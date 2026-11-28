@@ -73,7 +73,7 @@ async fn finishing_a_child_wakes_waiters() {
     notified.as_mut().enable();
 
     assert_eq!(
-        registry.finish_and_take_message(&parent, &child, RunEnd::Idle),
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
         None
     );
     tokio::time::timeout(std::time::Duration::from_secs(1), notified)
@@ -97,24 +97,24 @@ fn queued_messages_run_in_arrival_order_and_only_start_once() {
         Child::new(child.clone(), "call-1".to_owned()),
     );
     assert_eq!(
-        registry.finish_and_take_message(&parent, &child, RunEnd::Idle),
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
         None
     );
 
     assert_eq!(
         registry.queue_message(&parent, &child, "first".to_owned()),
-        Some(true)
+        Ok(true)
     );
     assert_eq!(
         registry.queue_message(&parent, &child, "second".to_owned()),
-        Some(false)
+        Ok(false)
     );
     assert_eq!(
         registry.take_queued_message(&parent, &child).as_deref(),
         Some("first")
     );
     assert_eq!(
-        registry.finish_and_take_message(&parent, &child, RunEnd::Idle),
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
         Some("second".to_owned())
     );
     assert!(
@@ -124,7 +124,7 @@ fn queued_messages_run_in_arrival_order_and_only_start_once() {
             .is_finished()
     );
     assert_eq!(
-        registry.finish_and_take_message(&parent, &child, RunEnd::Idle),
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
         None
     );
     assert!(
@@ -133,4 +133,115 @@ fn queued_messages_run_in_arrival_order_and_only_start_once() {
             .expect("registered")
             .is_finished()
     );
+}
+
+#[test]
+fn queued_child_messages_have_count_and_byte_limits() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+
+    for _ in 0..MAX_PENDING_CHILD_MESSAGES {
+        registry
+            .queue_message(&parent, &child, "x".to_owned())
+            .expect("message within count limit");
+    }
+    assert_eq!(
+        registry.queue_message(&parent, &child, "overflow".to_owned()),
+        Err(QueueMessageError::MessageLimit)
+    );
+
+    let byte_limited = ChildRegistry::new();
+    byte_limited.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-2".to_owned()),
+    );
+    byte_limited
+        .queue_message(&parent, &child, "x".repeat(MAX_PENDING_CHILD_MESSAGE_BYTES))
+        .expect("message within byte limit");
+    assert_eq!(
+        byte_limited.queue_message(&parent, &child, "x".to_owned()),
+        Err(QueueMessageError::ByteLimit)
+    );
+}
+
+#[test]
+fn turn_scoped_children_stop_after_their_first_turn() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    let mut entry = Child::new(child.clone(), "call-1".to_owned());
+    entry.turn_scoped = true;
+    registry.register(parent.clone(), entry);
+    registry
+        .queue_message(&parent, &child, "too late".to_owned())
+        .expect("child is running");
+
+    assert_eq!(
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
+        None
+    );
+    let finished = registry.get(&parent, &child).expect("registered");
+    assert!(finished.is_terminal());
+    assert_eq!(finished.pending_messages.as_slice(), &[] as &[String]);
+}
+
+#[test]
+fn turn_scoped_child_stays_available_while_its_question_is_pending() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    let mut entry = Child::new(child.clone(), "call-1".to_owned());
+    entry.turn_scoped = true;
+    registry.register(parent.clone(), entry);
+
+    assert_eq!(
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, true),
+        None
+    );
+    assert_eq!(
+        registry.get(&parent, &child).expect("registered").state,
+        ChildState::Idle,
+        "the parent must be able to answer before this turn-scoped child closes"
+    );
+    assert_eq!(
+        registry.queue_message(&parent, &child, "answer".to_owned()),
+        Ok(true)
+    );
+    assert_eq!(
+        registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
+        None
+    );
+    assert!(
+        registry
+            .get(&parent, &child)
+            .expect("registered")
+            .is_terminal()
+    );
+}
+
+#[test]
+fn an_interrupt_runs_the_queued_message_after_cancelling_the_current_turn() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+    registry
+        .queue_message(&parent, &child, "continue with this".to_owned())
+        .expect("child is running");
+
+    assert_eq!(
+        registry.finish_and_take_message(&parent, &child, RunEnd::Failed, false),
+        Some("continue with this".to_owned())
+    );
+    let resumed = registry.get(&parent, &child).expect("registered");
+    assert_eq!(resumed.state, ChildState::Running);
+    assert_eq!(resumed.pending_messages.as_slice(), &[] as &[String]);
 }

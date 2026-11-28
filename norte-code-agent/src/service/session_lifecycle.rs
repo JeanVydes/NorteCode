@@ -229,9 +229,12 @@ impl Service {
                 parent_client: record.parent_client.clone(),
                 parent_tool_call_id: record.parent_tool_call_id.clone(),
                 child_state: record.child_terminal,
+                child_lifetime: record.child_lifetime,
                 depth: record.depth,
                 delegator_suspended: record.delegator_suspended,
                 delegator_queue: record.delegator_queue.clone(),
+                pending_delegator_messages: record.pending_delegator_messages.clone(),
+                pending_delegator_question_id: record.pending_delegator_question_id.clone(),
                 pinned_turn_ids: record.pinned_turn_ids.clone(),
             }
             .value()

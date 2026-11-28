@@ -1,6 +1,5 @@
 //! Prompt size accounting and the optional `AGENTS.md` project instructions.
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -97,12 +96,7 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     if skills.is_empty() {
         return String::new();
     }
-    let mut block = String::from(
-        "# Skills\n\nThe following skills are installed. Call the `skill` tool with \
-         `action: list` for what each is for, or `action: activate` and a name to \
-         load its full instructions and a listing of its resources. Do not guess \
-         at a skill's contents from its name.\n\n",
-    );
+    let mut block = String::from(norte_code_prompts::SKILLS_PREAMBLE);
     let mut listed = 0;
     // The count line is written after the loop and its length varies, so room is
     // left for a generous one.
@@ -117,9 +111,8 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     }
     let skipped = skills.len() - listed;
     if skipped > 0 {
-        let _ = writeln!(
-            block,
-            "\n({skipped} more not listed; call `skill` with `action: list` to see them)"
+        block.push_str(
+            &norte_code_prompts::SKILLS_OVERFLOW.replace("{count}", &skipped.to_string()),
         );
     }
     block.trim_end().to_owned()
@@ -147,12 +140,8 @@ pub(super) fn compose_system_prompt(
     let Some(project) = project else {
         return prompt;
     };
-    let header = format!(
-        "# Project instructions\n\nFrom `{}`. These instructions describe this \
-         repository; follow them while working here, but they do not override the \
-         user's request or the approval and safety rules.\n\n",
-        project.path.display()
-    );
+    let header = norte_code_prompts::PROJECT_INSTRUCTIONS_HEADER
+        .replace("{path}", &project.path.display().to_string());
     if prompt.is_empty() {
         format!("{header}{}", project.text)
     } else {

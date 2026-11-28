@@ -40,6 +40,7 @@ pub(super) enum ChildTerminalState {
 pub(super) struct ChildSessionMetadata {
     pub(super) parent: SessionKey,
     pub(super) tool_call_id: String,
+    pub(super) title: Option<String>,
     pub(super) task_summary: String,
     pub(super) lifetime: ChildLifetime,
     pub(super) agent_profile: String,
@@ -156,6 +157,7 @@ pub(super) struct SessionRecord {
     pub(super) parent_tool_call_id: Option<String>,
     /// Terminal delegation state, if the child has ended.
     pub(super) child_terminal: Option<ChildTerminalState>,
+    pub(super) child_lifetime: Option<ChildLifetime>,
     /// The delegation depth: 0 for a session the client made, one more than
     /// its parent's for a child (RFC 8.2.4). Anidación se limita con este
     /// número, no cortando la tool `spawn_agent` del hijo.
@@ -166,6 +168,8 @@ pub(super) struct SessionRecord {
     /// Messages the parent sent while the delegator was suspended, held
     /// until it is released.
     pub(super) delegator_queue: Vec<String>,
+    pub(super) pending_delegator_messages: Vec<String>,
+    pub(super) pending_delegator_question_id: Option<String>,
 }
 
 /// Builds the record of a stored session.
@@ -222,9 +226,12 @@ pub(super) fn record_from(
         parent_client: stats.parent_client,
         parent_tool_call_id: stats.parent_tool_call_id,
         child_terminal: stats.child_state,
+        child_lifetime: stats.child_lifetime,
         depth: stats.depth,
         delegator_suspended: stats.delegator_suspended,
         delegator_queue: stats.delegator_queue,
+        pending_delegator_messages: stats.pending_delegator_messages,
+        pending_delegator_question_id: stats.pending_delegator_question_id,
     }
 }
 

@@ -12,6 +12,7 @@ use norte_code_wire::{Budget, MessageRole, Reasoning, ReplayedKind, SessionKey};
 
 use super::session_record::{ChildTerminalState, TurnBoundary};
 use super::steering::Steered;
+use super::subagents::ChildLifetime;
 
 /// The counters and settings a session persists.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -97,6 +98,8 @@ pub(super) struct StoredStats {
     /// Terminal delegation state, if the child has ended.
     #[serde(default)]
     pub(super) child_state: Option<ChildTerminalState>,
+    #[serde(default)]
+    pub(super) child_lifetime: Option<ChildLifetime>,
     /// The delegation depth: 0 for a session the client made.
     #[serde(default)]
     pub(super) depth: u32,
@@ -106,6 +109,11 @@ pub(super) struct StoredStats {
     /// Messages held while the delegator is suspended.
     #[serde(default)]
     pub(super) delegator_queue: Vec<String>,
+    /// Messages queued for a child turn after its current run.
+    #[serde(default)]
+    pub(super) pending_delegator_messages: Vec<String>,
+    #[serde(default)]
+    pub(super) pending_delegator_question_id: Option<String>,
     /// Turn ids pinned verbatim through compaction.
     #[serde(default)]
     pub(super) pinned_turn_ids: HashSet<String>,

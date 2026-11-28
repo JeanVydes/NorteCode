@@ -1,4 +1,4 @@
-//! Child listing, approval, question and handoff tools.
+//! Child listing and parent-question tools.
 
 use std::sync::{Arc, RwLock};
 
@@ -6,10 +6,10 @@ use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
 
 use super::super::{
-    ApprovalDecision, ApproveArgs, AskDelegatorArgs, HandoffArgs, ListArgs, Service,
-    SharedChildren, answer, answer_of, parent_key, phase_of, registered_child_state, service_of,
+    AskDelegatorArgs, ListArgs, Service, SharedChildren, answer, parent_key, phase_of,
+    registered_child_state, service_of,
 };
-use crate::service::subagent_views::{HandoffAccepted, ListedChild, ListedChildren};
+use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
 
 /// `list_agents` (RFC 8.2.7): the children a session has spawned.
 pub(crate) struct ListAgents {
@@ -30,7 +30,7 @@ impl ListAgents {
     pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<ListArgs> {
         norte::ToolDeclaration::new(
             "list_agents",
-            "List the child sessions this session has spawned, with their state, plus the agent profiles this session may delegate to. Use it to find a lost child id (the ids come from `spawn_agent`) and to learn which `agent_id` values `spawn_agent` accepts for this session's profile.",
+            norte_code_prompts::TOOL_LIST_AGENTS,
             Arc::new(self),
         )
     }
@@ -82,84 +82,22 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
     }
 }
 
-/// `approve_child_call` (RFC 8.2.9): approve or deny a tool call a child made.
-///
-/// Approvals in this host are rules, not interactive prompts (REQ 13.6 is out
-/// of scope here): a child that needs an approval is refused by the rule
-/// interceptor before the call runs, so there is nothing pending to approve.
-/// The tool exists so the model can record a decision on the stream; it
-/// answers `APPROVAL_NOT_PENDING` for any call id.
-pub(crate) struct ApproveChildCall {
-    children: SharedChildren,
-    questions: Arc<norte_code_protocol::tools::QuestionBroker>,
-}
-
-impl ApproveChildCall {
-    /// An approver over the shared child registry and the question broker.
-    pub(crate) fn new(
-        children: SharedChildren,
-        questions: Arc<norte_code_protocol::tools::QuestionBroker>,
-    ) -> Self {
-        Self {
-            children,
-            questions,
-        }
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<ApproveArgs> {
-        norte::ToolDeclaration::new(
-            "approve_child_call",
-            "Approve or deny a tool call a child session made. Approvals in this host are deterministic rules (`/allow`, `/deny`), so a call that needed one was already refused before it ran: this answers `APPROVAL_NOT_PENDING` for any id.",
-            Arc::new(self),
-        )
-    }
-}
-
-#[async_trait]
-impl FnExecutor<ApproveArgs, ToolOutput> for ApproveChildCall {
-    async fn call(&self, _args: ApproveArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("approve_child_call needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
-        _context: &ToolContext,
-        args: ApproveArgs,
-    ) -> norte::Result<ToolOutput> {
-        let _ = &self.children;
-        let _ = &self.questions;
-        let action = match args.decision {
-            ApprovalDecision::Approve => "approve",
-            ApprovalDecision::Deny => "deny",
-        };
-        Ok(ToolOutput::error(format!(
-            "APPROVAL_NOT_PENDING: cannot {action} call `{}` in `{}` because no approval is pending",
-            args.tool_call_id, args.child_session_id,
-        )))
-    }
-}
-
-/// `ask_delegator` (RFC 8.2.9): ask the parent (or a human, when the parent
-/// is one) a question and wait for the answer.
-///
-/// It reuses the question broker: the question is asked on this session, so
-/// whoever answers a parked question answers this one too.
+/// `ask_delegator` (RFC 8.2.9): return a question to the parent agent.
 pub(crate) struct AskDelegator {
-    questions: Arc<norte_code_protocol::tools::QuestionBroker>,
+    service: Arc<RwLock<Option<Arc<Service>>>>,
 }
 
 impl AskDelegator {
-    /// A delegator asker over the question broker.
-    pub(crate) fn new(questions: Arc<norte_code_protocol::tools::QuestionBroker>) -> Self {
-        Self { questions }
+    /// A question asker that writes the pending question to the child session.
+    pub(crate) fn new(service: Arc<RwLock<Option<Arc<Service>>>>) -> Self {
+        Self { service }
     }
 
     /// Turns the tool into a declaration the core registry accepts.
     pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<AskDelegatorArgs> {
         norte::ToolDeclaration::new(
             "ask_delegator",
-            "Ask the parent a question and wait for its answer. Use it when a child needs a decision only the parent (or the person behind it) can make. The question is asked on this session, so whoever answers a parked question answers this one.",
+            norte_code_prompts::TOOL_ASK_DELEGATOR,
             Arc::new(self),
         )
     }
@@ -176,82 +114,54 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         context: &ToolContext,
         args: AskDelegatorArgs,
     ) -> norte::Result<ToolOutput> {
-        let options = args.options.unwrap_or_default();
-        let multiple = options.len() > 1;
-        match self
-            .questions
-            .ask(context, args.question, options, multiple)
-            .await
-        {
-            Ok(answer) => Ok(ToolOutput::text(answer_of(answer))),
-            Err(error) => Ok(ToolOutput::error(format!("DELEGATOR_TIMEOUT: {error}"))),
-        }
-    }
-}
-
-/// `handoff_agent` (RFC 8.3): hand the rest of the turn to another agent.
-///
-/// The handoff takes effect at the end of the turn (`takes_effect:
-/// turn_end`). This host runs one configured agent, so a handoff to any
-/// other name is refused with `HANDOFF_NOT_ALLOWED`.
-pub(crate) struct HandoffAgent {
-    service: Arc<RwLock<Option<Arc<Service>>>>,
-}
-
-impl HandoffAgent {
-    /// A handoff over the service.
-    pub(crate) fn new(service: Arc<RwLock<Option<Arc<Service>>>>) -> Self {
-        Self { service }
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<HandoffArgs> {
-        norte::ToolDeclaration::new(
-            "handoff_agent",
-            "Hand the rest of this turn to another agent. It takes effect when the turn ends. This host runs one configured agent, so a handoff to any other agent is refused.",
-            Arc::new(self),
-        )
-    }
-}
-
-#[async_trait]
-impl FnExecutor<HandoffArgs, ToolOutput> for HandoffAgent {
-    async fn call(&self, _args: HandoffArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("handoff_agent needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
-        context: &ToolContext,
-        args: HandoffArgs,
-    ) -> norte::Result<ToolOutput> {
-        let Some(service) = service_of(&self.service) else {
-            return Ok(ToolOutput::error("handoff_agent: no service"));
-        };
-        let Some(parent) = context.session else {
-            return Ok(ToolOutput::error("handoff_agent needs a session"));
-        };
-        let Some(parent_key) = parent_key(&service, parent) else {
+        let (Some(session), Some(service)) = (context.session, service_of(&self.service)) else {
             return Ok(ToolOutput::error(
-                "handoff_agent: parent session is unknown",
+                "ask_delegator requires a delegated child session",
             ));
         };
-        let current = service
+        let Some(child) = parent_key(&service, session) else {
+            return Ok(ToolOutput::error("ask_delegator: child session is unknown"));
+        };
+        let parent = service
             .lock_sessions()
-            .get(&parent_key)
-            .and_then(|record| record.spec.clone())
-            .map(|spec| spec.model)
-            .unwrap_or_default();
-        if args.agent_id == current || args.agent_id.is_empty() {
-            return Ok(ToolOutput::text(answer(&HandoffAccepted {
-                accepted: true,
-                takes_effect: "turn_end",
-            })));
+            .get(&child)
+            .and_then(|record| record.parent_client.clone());
+        let Some(parent) = parent else {
+            return Ok(ToolOutput::error(
+                "ask_delegator can only be used by a child agent",
+            ));
+        };
+        if args.question.trim().is_empty() {
+            return Ok(ToolOutput::error("ask_delegator: question is empty"));
         }
-        let _ = &args.carry_context;
-        Ok(ToolOutput::error(format!(
-            "HANDOFF_NOT_ALLOWED: this host runs one agent ({current}); `{}` is not available",
-            args.agent_id
-        )))
+        let question_id = uuid::Uuid::new_v4().to_string();
+        {
+            let mut sessions = service.lock_sessions();
+            let Some(record) = sessions.get_mut(&child) else {
+                return Ok(ToolOutput::error("ask_delegator: child record disappeared"));
+            };
+            if record.pending_delegator_question_id.is_some() {
+                return Ok(ToolOutput::error(
+                    "DELEGATOR_QUESTION_PENDING: wait for the parent to answer the existing question",
+                ));
+            }
+            record.pending_delegator_question_id = Some(question_id.clone());
+        }
+        if let Err(error) = service.persist(&child).await {
+            if let Some(record) = service.lock_sessions().get_mut(&child) {
+                record.pending_delegator_question_id = None;
+            }
+            return Ok(ToolOutput::error(format!(
+                "ask_delegator: could not persist question: {error}"
+            )));
+        }
+        let options = args.options.unwrap_or_default();
+        Ok(ToolOutput::text(answer(&DelegatorQuestion {
+            question_id,
+            question: args.question,
+            options,
+            parent_session_id: parent.to_string(),
+            instructions: "Return this question to the parent agent. The parent should reply to this child with message_agent; that reply starts the child's next turn.",
+        })))
     }
 }

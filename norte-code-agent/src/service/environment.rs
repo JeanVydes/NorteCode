@@ -54,10 +54,7 @@ impl ToolEnvironment {
         let home = self
             .home()
             .map_or_else(|| "not set".to_owned(), |home| format!("`{home}`"));
-        format!(
-            "Each command starts with a clean environment: `HOME` is {home}, `PATH` is \
-             inherited from the host, and nothing else is."
-        )
+        norte_code_prompts::SHELL_ENVIRONMENT_NOTE.replace("{home}", &home)
     }
 }
 

@@ -69,6 +69,10 @@ pub(crate) async fn run_session_message(
     text: String,
     cancel: Option<&Cancellation>,
 ) -> SubagentOutcome {
+    let history_len = match service.session_history(child).await {
+        Ok(history) => history.len(),
+        Err(error) => return history_error(child, &error),
+    };
     let request_id = service.next_auto_request_id();
     let mut stream = match service
         .start_turn(
@@ -134,6 +138,7 @@ pub(crate) async fn run_session_message(
     let text = match service.session_history(child).await {
         Ok(history) => history
             .into_iter()
+            .skip(history_len)
             .rev()
             .find_map(|(role, kind, text)| {
                 (role == MessageRole::Assistant && kind == ReplayedKind::Text).then_some(text)
@@ -149,7 +154,7 @@ pub(crate) async fn run_session_message(
         }
     };
     SubagentOutcome {
-        is_error: failed || (!cancellation_requested && text.is_empty()),
+        is_error: failed || cancellation_requested || text.is_empty(),
         text: if text.is_empty() && cancellation_requested {
             "child turn cancelled".to_owned()
         } else if text.is_empty() {
@@ -157,6 +162,15 @@ pub(crate) async fn run_session_message(
         } else {
             text
         },
+        child: Some(child.clone()),
+        output_schema_valid: None,
+    }
+}
+
+fn history_error(child: &SessionKey, error: &impl std::fmt::Display) -> SubagentOutcome {
+    SubagentOutcome {
+        text: format!("could not read child history: {error}"),
+        is_error: true,
         child: Some(child.clone()),
         output_schema_valid: None,
     }

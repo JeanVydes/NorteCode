@@ -10,7 +10,8 @@ for a bounded, redacted excerpt of the parent history.
 Children have their own session id, history, tools and lifecycle. They can
 spawn further children up to the host's maximum delegation depth. Child runs
 use the parent's budget ledger; a separate reserved `budget_share` is not
-implemented.
+implemented. Parent session `/allow` and `/deny` rules are inherited by each
+child, alongside the child profile's disabled-tool list.
 
 ## Detached runs
 
@@ -25,17 +26,22 @@ message. Detached jobs are runtime tasks, not crash-recoverable work.
 interrupt the current turn before starting the follow-up. An idle child starts
 a new turn when messaged. `wait_agent` waits for idle or terminal state;
 `stop_agent` allows a grace period or cancels immediately. `list_agents` and
-`inspect_agent` expose the child state and available session details.
+`inspect_agent` expose the child state and available session details. Its
+`events` view returns bounded replayable message events from committed history,
+not every transient server event.
 
 The RAEP host advertises `X_NORTECODE_DELEGATION_BASIC` for the HTTP child
 session list. `GET /raep/v1/sessions/{session_id}/children` returns the
 parent's children and their typed runner state; the route enforces the same
 principal boundary as the parent session.
 
-`lifetime` accepts `turn` or `session`, but automatic turn-bound cleanup,
-idle expiry and parent-close descendant cleanup are not implemented yet.
-Inspection of child events, approval routing, client-tool access, and
-delegation idempotency are also not implemented.
+`lifetime` accepts `turn` or `session`. A turn-lifetime child closes after its
+first completed turn, except while it is waiting for a correlated answer from
+its parent agent. Idle expiry and parent-close descendant cleanup are not
+implemented yet. Interactive per-call approval routing, client-tool access,
+are not implemented. Replaying a `spawn_agent` call with the same parent and
+tool-call id reuses its recorded child and committed result; if that child is
+still active, the replay is rejected instead of starting duplicate work.
 
 `list_agents` also reports the agent profiles this session may spawn
 (`delegates`), so a parent does not need to guess which `agent_id` values are
@@ -44,9 +50,8 @@ list too.
 
 ## Handoff and takeover
 
-`handoff_agent` is present but does not switch profiles: requests for another
-agent are refused, and a request naming the current model is only accepted as
-a no-op. RAEP's `HANDOFF` frame is not supported.
+`handoff_agent` is not advertised because this host cannot switch the active
+agent in the middle of a turn. RAEP's `HANDOFF` frame is not supported.
 
 Client `takeover` on attach and delegation takeover are separate operations.
 The host accepts `DELEGATOR_CONTROL` suspend/release and holds messages while

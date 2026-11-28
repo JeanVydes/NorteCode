@@ -466,12 +466,7 @@ impl Service {
 }
 
 /// The instruction that turns the old transcript into a handoff summary.
-pub(super) const SUMMARY_PROMPT: &str = "\
-Rewrite this conversation as a concise handoff summary for another assistant that \
-will continue the work. Keep the user's goal, the decisions and constraints, the \
-files touched and why, the commands run and their failures, the open todos, and \
-the user's latest request. Do not invent facts and do not call tools. Output only \
-the summary.";
+pub(super) use norte_code_prompts::COMPACTION_SUMMARY as SUMMARY_PROMPT;
 
 /// The marker the compaction layer puts on the error that stops a request.
 /// What a compaction produced.

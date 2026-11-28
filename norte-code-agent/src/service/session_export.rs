@@ -220,10 +220,13 @@ impl Service {
             parent_client: None,
             parent_tool_call_id: None,
             child_terminal: None,
+            child_lifetime: None,
             agent_profile: Some(owner),
             depth: 0,
             delegator_suspended: false,
             delegator_queue: Vec::new(),
+            pending_delegator_messages: Vec::new(),
+            pending_delegator_question_id: None,
         };
         self.lock_sessions().insert(key.clone(), record);
         self.persist(&key).await?;
@@ -429,9 +432,12 @@ impl Service {
             parent_client: None,
             parent_tool_call_id: None,
             child_terminal: None,
+            child_lifetime: None,
             depth: 0,
             delegator_suspended: false,
             delegator_queue: Vec::new(),
+            pending_delegator_messages: Vec::new(),
+            pending_delegator_question_id: None,
         };
         self.lock_sessions().insert(key.clone(), record);
         self.persist(&key).await?;

@@ -62,11 +62,7 @@ impl ManageJobs {
     pub(super) fn into_declaration(self) -> norte::ToolDeclaration<ManageJobsArgs> {
         norte::ToolDeclaration::new(
             "manage_jobs",
-            "List the background jobs of this session, read what one has written, or stop one. \
-             A `shell` call started with `detach: true` returns the job id it became, and so \
-             does one that was detached while it ran; use `check` to read a job that is still \
-             running, and `stop` to end it early. A job that finished reports itself as a \
-             message, so there is nothing to read here for one you have already seen.",
+            norte_code_prompts::TOOL_MANAGE_JOBS,
             Arc::new(self),
         )
     }

@@ -321,8 +321,7 @@ impl Catalog {
                 skipped.push(format!("model `{}`: invalid model id", model.id));
                 continue;
             }
-            if model.provider_id.trim().is_empty()
-                || model.provider_id.trim() != model.provider_id
+            if model.provider_id.trim().is_empty() || model.provider_id.trim() != model.provider_id
             {
                 skipped.push(format!(
                     "model `{}`: invalid provider id `{}`",
@@ -382,8 +381,7 @@ impl Catalog {
                     id: model.id.clone(),
                 });
             }
-            if model.provider_id.trim().is_empty()
-                || model.provider_id.trim() != model.provider_id
+            if model.provider_id.trim().is_empty() || model.provider_id.trim() != model.provider_id
             {
                 return Err(CatalogError::InvalidProviderId {
                     id: model.provider_id.clone(),

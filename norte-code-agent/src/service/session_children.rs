@@ -26,6 +26,7 @@ impl Service {
         let ChildSessionMetadata {
             parent,
             tool_call_id,
+            title,
             task_summary,
             lifetime,
             agent_profile,
@@ -34,30 +35,49 @@ impl Service {
         } = metadata;
         let key = self
             .create_session_with_settings(
-                None,
+                title,
                 &system_prompt,
                 Some(spec.clone()),
                 disabled_tools.clone(),
                 Some(agent_profile.clone()),
             )
             .await?;
-        {
+        let (allowed_tools, denied_tools) = {
             let mut sessions = self.lock_sessions();
-            let depth = sessions.get(&parent).map_or(0, |record| record.depth) + 1;
+            let (depth, allowed_tools, denied_tools) = sessions.get(&parent).map_or_else(
+                || (1, Vec::new(), Vec::new()),
+                |record| {
+                    (
+                        record.depth.saturating_add(1),
+                        record.allowed_tools.clone(),
+                        record.denied_tools.clone(),
+                    )
+                },
+            );
             if let Some(record) = sessions.get_mut(&key) {
                 record.parent_client = Some(parent.clone());
                 record.parent_tool_call_id = Some(tool_call_id.clone());
                 record.child_terminal = None;
+                record.child_lifetime = Some(lifetime);
                 record.agent_profile = Some(agent_profile.clone());
                 record.depth = depth;
+                record.allowed_tools.clone_from(&allowed_tools);
+                record.denied_tools.clone_from(&denied_tools);
             }
+            (allowed_tools, denied_tools)
+        };
+        let child_id = self.require_record(&key)?.0;
+        for tool in allowed_tools {
+            self.approval_rules.allow_session(child_id, &tool);
+        }
+        for tool in denied_tools {
+            self.approval_rules.deny_session(child_id, &tool);
         }
         self.persist(&key).await?;
         self.lock_budget_states().insert(key.clone(), budget);
-        self.children.register(
-            parent.clone(),
-            super::delegator::Child::new(key.clone(), tool_call_id.clone()),
-        );
+        let mut child = super::delegator::Child::new(key.clone(), tool_call_id.clone());
+        child.turn_scoped = lifetime == super::subagents::ChildLifetime::Turn;
+        self.children.register(parent.clone(), child);
         self.children.set_cancel(&parent, &key, Arc::clone(&cancel));
         self.emit_delegation(ServerEvent::new(
             0,
@@ -78,6 +98,20 @@ impl Service {
         self.lock_sessions()
             .get(key)
             .map_or(0, |record| record.depth)
+    }
+
+    pub(super) fn child_for_tool_call(
+        &self,
+        parent: &SessionKey,
+        tool_call_id: &str,
+    ) -> Option<SessionKey> {
+        self.lock_sessions()
+            .iter()
+            .find(|(_, record)| {
+                record.parent_client.as_ref() == Some(parent)
+                    && record.parent_tool_call_id.as_deref() == Some(tool_call_id)
+            })
+            .map(|(key, _)| key.clone())
     }
 
     /// Whether `key`'s delegator is suspended (RFC 8.2.11).
@@ -134,6 +168,20 @@ impl Service {
         Ok((suspended, queued))
     }
 
+    pub(super) async fn persist_pending_child_messages(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+    ) -> Result<(), ServiceError> {
+        let pending = self.children.pending_messages(parent, child);
+        if let Some(record) = self.lock_sessions().get_mut(child) {
+            record.pending_delegator_messages = pending;
+        } else {
+            return Err(ServiceError::UnknownSession(child.to_string()));
+        }
+        self.persist(child).await
+    }
+
     /// Holds a message for `key` while its delegator is suspended (RFC
     /// 8.2.11). Returns how many messages are held now.
     ///
@@ -161,10 +209,23 @@ impl Service {
             record.delegator_queue.push(text.clone());
             (record.parent_client.clone(), record.delegator_queue.len())
         };
-        if let Some(parent) = parent {
-            let _ = self.children.hold(&parent, key, text);
+        if let Some(parent) = &parent {
+            let _ = self.children.hold(parent, key, text.clone());
         }
-        self.persist(key).await?;
+        if let Err(error) = self.persist(key).await {
+            if let Some(record) = self.lock_sessions().get_mut(key)
+                && record
+                    .delegator_queue
+                    .last()
+                    .is_some_and(|message| message == &text)
+            {
+                record.delegator_queue.pop();
+            }
+            if let Some(parent) = &parent {
+                self.children.unhold_last(parent, key, &text);
+            }
+            return Err(error);
+        }
         Ok(held)
     }
 
@@ -368,18 +429,24 @@ impl Service {
                             record.parent_tool_call_id.clone().unwrap_or_default(),
                             record.delegator_suspended,
                             record.delegator_queue.clone(),
+                            record.pending_delegator_messages.clone(),
                             matches!(record.phase, ProtocolPhase::Idle),
                             record.child_terminal,
+                            record.child_lifetime,
                         )
                     })
                 })
                 .collect::<Vec<_>>()
         };
         self.children.clear();
-        for (parent, child, tool_call_id, suspended, held, finished, terminal) in links {
+        for (parent, child, tool_call_id, suspended, held, pending, finished, terminal, lifetime) in
+            links
+        {
             let mut entry = super::delegator::Child::new(child, tool_call_id);
             entry.suspended = suspended;
             entry.held = held;
+            entry.pending_messages = pending;
+            entry.turn_scoped = lifetime == Some(super::subagents::ChildLifetime::Turn);
             entry.state = match terminal {
                 Some(ChildTerminalState::Failed) => super::delegator::ChildState::Failed,
                 Some(ChildTerminalState::Stopped) => super::delegator::ChildState::Stopped,

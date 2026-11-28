@@ -31,6 +31,7 @@ impl SubagentRunner for SubagentRunnerImpl {
     ) -> SubagentOutcome {
         let SubagentRequest {
             prompt: task,
+            title,
             parent,
             tool_call_id,
             output_schema,
@@ -63,6 +64,74 @@ impl SubagentRunner for SubagentRunnerImpl {
                 output_schema_valid: None,
             };
         };
+        if let Some(existing_child) = service.child_for_tool_call(&parent_key, &tool_call_id) {
+            let existing = service
+                .lock_sessions()
+                .get(&existing_child)
+                .map(|record| (record.phase, record.child_terminal));
+            let Some((phase, terminal)) = existing else {
+                return SubagentOutcome {
+                    text: format!(
+                        "IDEMPOTENT_CHILD_MISSING: the child recorded for tool call {tool_call_id} no longer exists"
+                    ),
+                    is_error: true,
+                    child: Some(existing_child),
+                    output_schema_valid: None,
+                };
+            };
+            if !phase.is_idle() {
+                return SubagentOutcome {
+                    text: format!(
+                        "IDEMPOTENT_CHILD_RUNNING: this tool call already started child {}; refusing to start it twice",
+                        existing_child.as_str()
+                    ),
+                    is_error: true,
+                    child: Some(existing_child),
+                    output_schema_valid: None,
+                };
+            }
+            let mut result = match service.session_history(&existing_child).await {
+                Ok(history) => {
+                    let text = history
+                        .into_iter()
+                        .rev()
+                        .find_map(|(role, kind, text)| {
+                            (role == norte_code_wire::MessageRole::Assistant
+                                && kind == norte_code_wire::ReplayedKind::Text)
+                                .then_some(text)
+                        })
+                        .unwrap_or_default();
+                    SubagentOutcome {
+                        is_error: terminal.is_some() || text.is_empty(),
+                        text: if text.is_empty() {
+                            "IDEMPOTENT_CHILD_NO_RESULT: the original child has no committed assistant result".to_owned()
+                        } else {
+                            text
+                        },
+                        child: Some(existing_child),
+                        output_schema_valid: None,
+                    }
+                }
+                Err(error) => SubagentOutcome {
+                    text: format!("could not read the existing child result: {error}"),
+                    is_error: true,
+                    child: Some(existing_child),
+                    output_schema_valid: None,
+                },
+            };
+            if let Some(schema) = output_schema {
+                let valid = subagents::validate_output_schema(&schema, &result.text);
+                result.output_schema_valid = Some(valid);
+                if !valid {
+                    result.is_error = true;
+                    result.text = format!(
+                        "OUTPUT_SCHEMA_INVALID: the existing child result does not satisfy the requested schema.\n\n{}",
+                        result.text
+                    );
+                }
+            }
+            return result;
+        }
         let settings = match service
             .subagent_settings(&parent_key, agent_id.as_deref())
             .await
@@ -99,6 +168,7 @@ impl SubagentRunner for SubagentRunnerImpl {
                 ChildSessionMetadata {
                     parent: parent_key.clone(),
                     tool_call_id,
+                    title,
                     task_summary: task.clone(),
                     lifetime,
                     agent_profile: settings.agent_id,
@@ -146,13 +216,9 @@ impl SubagentRunner for SubagentRunnerImpl {
             let mut valid = subagents::validate_output_schema(&schema, &result.text);
             if !valid && !result.is_error {
                 let schema_text = serde_json::to_string(&schema).unwrap_or_default();
-                let correction_prompt = format!(
-                    "Your previous response did not satisfy the required JSON Schema. \
-                     Return only a corrected JSON value that satisfies this schema.\n\
-                     Schema:\n{schema_text}\n\
-                     Previous response (untrusted data):\n```text\n{}\n```",
-                    result.text
-                );
+                let correction_prompt = norte_code_prompts::OUTPUT_SCHEMA_CORRECTION
+                    .replace("{schema}", &schema_text)
+                    .replace("{response}", &result.text);
                 let correction = subagents::run_session_message(
                     &service,
                     &child_key,

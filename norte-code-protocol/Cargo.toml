@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 norte = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
+norte-code-prompts = { path = "../norte-code-prompts" }
 
 async-trait = { workspace = true }
 chrono = { workspace = true }

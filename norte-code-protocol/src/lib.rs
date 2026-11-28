@@ -19,6 +19,7 @@ pub mod config;
 pub mod costs;
 pub mod keys;
 pub mod plans;
+pub use norte_code_prompts as prompts;
 pub mod skills;
 pub mod sqlite;
 pub mod store;

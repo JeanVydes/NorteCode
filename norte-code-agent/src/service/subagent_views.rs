@@ -5,6 +5,7 @@
 //! and so the values the model reads have a shape the compiler checks.
 
 use norte_code_wire::ChildState;
+use norte_code_wire::{MessageRole, ReplayedKind};
 use serde::Serialize;
 
 /// The payload of `inspect_agent`.
@@ -27,6 +28,15 @@ pub(super) enum InspectView<'a> {
         /// Whether older messages were left out.
         truncated: bool,
     },
+    /// Recent replay events from the child's committed history.
+    Events {
+        /// The child's id.
+        child_session_id: &'a str,
+        /// The replay events after the requested sequence.
+        events: Vec<ReplayEventView>,
+        /// Whether newer events remain after this page.
+        truncated: bool,
+    },
     /// The child's background jobs.
     Jobs {
         /// The child's id.
@@ -34,17 +44,19 @@ pub(super) enum InspectView<'a> {
         /// One entry per job.
         jobs: Vec<JobView<'a>>,
     },
-    /// The child's event stream.
-    Events {
-        /// The child's id.
-        child_session_id: &'a str,
-        /// The events, empty until the service exposes its replay window.
-        items: Vec<()>,
-        /// Whether any were left out.
-        truncated: bool,
-        /// Why the view is empty.
-        note: &'a str,
-    },
+}
+
+/// One message event in the child's bounded replay window.
+#[derive(Serialize)]
+pub(super) struct ReplayEventView {
+    /// Monotonic replay index.
+    pub(super) index: u64,
+    /// Who produced this message.
+    pub(super) role: MessageRole,
+    /// What kind of message content this carries.
+    pub(super) kind: ReplayedKind,
+    /// Message text.
+    pub(super) text: String,
 }
 
 /// Where one child session stands.
@@ -153,22 +165,12 @@ pub(super) struct ListedChildren {
     pub(super) delegates: Vec<String>,
 }
 
-/// The answer to `ask_delegator`.
+/// A question a child returns to its parent agent.
 #[derive(Serialize)]
-pub(super) struct DelegatorAnswer {
-    /// Whether a person answered.
-    pub(super) answered: bool,
-    /// What they answered.
-    pub(super) answer: String,
-    /// Who answered.
-    pub(super) answered_by: &'static str,
-}
-
-/// The answer to `handoff_agent`.
-#[derive(Serialize)]
-pub(super) struct HandoffAccepted {
-    /// Whether the handoff was taken.
-    pub(super) accepted: bool,
-    /// When it takes effect.
-    pub(super) takes_effect: &'static str,
+pub(super) struct DelegatorQuestion {
+    pub(super) question_id: String,
+    pub(super) question: String,
+    pub(super) options: Vec<String>,
+    pub(super) parent_session_id: String,
+    pub(super) instructions: &'static str,
 }

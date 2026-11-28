@@ -19,6 +19,9 @@ use norte::Cancellation;
 use norte_code_wire::SessionKey;
 use tokio::sync::Notify;
 
+const MAX_PENDING_CHILD_MESSAGES: usize = 64;
+const MAX_PENDING_CHILD_MESSAGE_BYTES: usize = 1_048_576;
+
 /// How a child's run ended.
 ///
 /// The call site used to pass two booleans: `terminal` and `failed`: and the
@@ -32,6 +35,14 @@ pub(super) enum RunEnd {
     Failed,
     /// It was stopped and will not run again.
     Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum QueueMessageError {
+    NotFound,
+    Terminal,
+    MessageLimit,
+    ByteLimit,
 }
 
 impl RunEnd {
@@ -68,6 +79,7 @@ pub(super) struct Child {
     pub(super) held: Vec<String>,
     /// Messages accepted with `delivery: queue` or `interrupt`.
     pub(super) pending_messages: Vec<String>,
+    pub(super) turn_scoped: bool,
     /// Current lifecycle state.
     pub(super) state: ChildState,
     /// Runtime cancellation handle, absent after restoring a process.
@@ -85,6 +97,7 @@ impl Child {
             suspended: false,
             held: Vec::new(),
             pending_messages: Vec::new(),
+            turn_scoped: false,
             state: ChildState::Running,
             cancel: None,
             changed: Arc::new(Notify::new()),
@@ -129,6 +142,7 @@ impl ChildRegistry {
             suspended: child.suspended,
             held: child.held.clone(),
             pending_messages: child.pending_messages.clone(),
+            turn_scoped: child.turn_scoped,
             state: child.state,
             cancel: child.cancel.clone(),
             changed: Arc::clone(&child.changed),
@@ -148,6 +162,7 @@ impl ChildRegistry {
                 suspended: child.suspended,
                 held: child.held.clone(),
                 pending_messages: child.pending_messages.clone(),
+                turn_scoped: child.turn_scoped,
                 state: child.state,
                 cancel: child.cancel.clone(),
                 changed: Arc::clone(&child.changed),
@@ -167,6 +182,7 @@ impl ChildRegistry {
                         suspended: child.suspended,
                         held: child.held.clone(),
                         pending_messages: child.pending_messages.clone(),
+                        turn_scoped: child.turn_scoped,
                         state: child.state,
                         cancel: child.cancel.clone(),
                         changed: Arc::clone(&child.changed),
@@ -221,6 +237,7 @@ impl ChildRegistry {
         parent: &SessionKey,
         id: &SessionKey,
         ended: RunEnd,
+        keep_turn_scoped_open: bool,
     ) -> Option<String> {
         let (changed, message) = {
             let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
@@ -228,9 +245,19 @@ impl ChildRegistry {
                 .get_mut(parent)
                 .and_then(|list| list.iter_mut().find(|child| child.child == *id))?;
             if !child.state.is_terminal() {
-                child.state = ended.into_state();
+                child.state =
+                    if child.turn_scoped && ended == RunEnd::Idle && !keep_turn_scoped_open {
+                        RunEnd::Stopped.into_state()
+                    } else if ended == RunEnd::Failed && !child.pending_messages.is_empty() {
+                        RunEnd::Idle.into_state()
+                    } else {
+                        ended.into_state()
+                    };
             }
-            let message = if child.state.is_terminal() || child.pending_messages.is_empty() {
+            let message = if child.state.is_terminal() {
+                child.pending_messages.clear();
+                None
+            } else if child.pending_messages.is_empty() {
                 None
             } else {
                 child.state = ChildState::Running;
@@ -251,20 +278,40 @@ impl ChildRegistry {
         parent: &SessionKey,
         id: &SessionKey,
         message: String,
-    ) -> Option<bool> {
+    ) -> Result<bool, QueueMessageError> {
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
         let child = children
             .get_mut(parent)
-            .and_then(|list| list.iter_mut().find(|child| child.child == *id))?;
+            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
+            .ok_or(QueueMessageError::NotFound)?;
         if child.state.is_terminal() {
-            return None;
+            return Err(QueueMessageError::Terminal);
+        }
+        if child.pending_messages.len() >= MAX_PENDING_CHILD_MESSAGES {
+            return Err(QueueMessageError::MessageLimit);
+        }
+        let pending_bytes = child
+            .pending_messages
+            .iter()
+            .map(String::len)
+            .fold(0_usize, usize::saturating_add);
+        if pending_bytes.saturating_add(message.len()) > MAX_PENDING_CHILD_MESSAGE_BYTES {
+            return Err(QueueMessageError::ByteLimit);
         }
         let start = child.state == ChildState::Idle && child.pending_messages.is_empty();
         child.pending_messages.push(message);
         if start {
             child.state = ChildState::Running;
         }
-        Some(start)
+        Ok(start)
+    }
+
+    pub(super) fn pending_messages(&self, parent: &SessionKey, id: &SessionKey) -> Vec<String> {
+        let children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        children
+            .get(parent)
+            .and_then(|list| list.iter().find(|child| child.child == *id))
+            .map_or_else(Vec::new, |child| child.pending_messages.clone())
     }
 
     /// Takes the next queued message for a child whose current run just ended.
@@ -330,6 +377,26 @@ impl ChildRegistry {
         }
     }
 
+    /// Removes the message whose persistence failed without dropping earlier
+    /// queued work.
+    pub(super) fn rollback_queued_message(
+        &self,
+        parent: &SessionKey,
+        id: &SessionKey,
+        was_running: bool,
+    ) {
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = children
+            .get_mut(parent)
+            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
+        {
+            child.pending_messages.pop();
+            if !was_running && child.state == ChildState::Running {
+                child.state = ChildState::Idle;
+            }
+        }
+    }
+
     /// Clears the registry before restoring it from durable session records.
     pub(super) fn clear(&self) {
         self.children
@@ -354,6 +421,17 @@ impl ChildRegistry {
                 child.held.len()
             }
             None => 0,
+        }
+    }
+
+    pub(super) fn unhold_last(&self, parent: &SessionKey, id: &SessionKey, expected: &str) {
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = children
+            .get_mut(parent)
+            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
+            && child.held.last().is_some_and(|message| message == expected)
+        {
+            child.held.pop();
         }
     }
 

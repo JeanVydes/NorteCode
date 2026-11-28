@@ -36,7 +36,7 @@ impl StopAgent {
     pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<StopArgs> {
         norte::ToolDeclaration::new(
             "stop_agent",
-            "Stop a child session you spawned. `mode: graceful` (the default) lets its current turn finish; `kill` cancels it now. A child whose delegator is suspended cannot be stopped: a human has taken it over, and releasing the delegator is what makes it stoppable again.",
+            norte_code_prompts::TOOL_STOP_AGENT,
             Arc::new(self),
         )
     }
@@ -178,7 +178,7 @@ impl WaitAgent {
     pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<WaitArgs> {
         norte::ToolDeclaration::new(
             "wait_agent",
-            "Wait for a child session you spawned to settle. Returns when the child is idle, or times out after `timeout_s` seconds (default 300) and says so.",
+            norte_code_prompts::TOOL_WAIT_AGENT,
             Arc::new(self),
         )
     }

@@ -177,7 +177,7 @@ impl Service {
         self
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn build(
         config: Config,
         catalog: Arc<Catalog>,
@@ -196,16 +196,7 @@ impl Service {
             .as_ref()
             .map_or(0, |project| project.text.chars().count());
         let secrets = collect_secrets(&config, &catalog);
-        // Discovered before the prompt is composed, so their names can go into
-        // it: a model cannot activate a skill it has no way of knowing about.
-        // Only the names: the descriptions are what `skill(action: list)`
-        // returns, and paying for them on every request to pick one out of a
-        // list the session most often does not need is the cost the prompt
-        // block stays clear of.
         let skills = Arc::new(discover_skills(&config, &workspace_root));
-        // By precedence, not by name: the prompt's budget is spent on the
-        // skills closest to this workspace first, so a bundled set cannot crowd
-        // out the one the session was set up for.
         let skill_index: Vec<String> = skills
             .skills_by_precedence()
             .iter()
@@ -231,11 +222,11 @@ impl Service {
         let plans = Arc::new(PlanRepository::new(Arc::clone(&directory)));
         let approval_rules = Arc::new(ApprovalRules::new(&config.approvals));
         let agent_profiles = BTreeMap::from([(config.name.clone(), config.clone())]);
-        // The delegation channel is built before the struct so the receiver
-        // can be stored beside the sender: the host takes it once at startup
-        // and spawns the drain that turns these events into RAEP frames.
         let (delegation_sender, delegation_receiver) =
             tokio::sync::broadcast::channel::<ServerEvent>(256);
+        let subagent_gate = Arc::new(super::subagents::Gate::new(
+            config.delegation.max_concurrent,
+        ));
         let service = Self {
             max_queued_inputs: AtomicUsize::new(8),
             config: RwLock::new(config),
@@ -259,6 +250,7 @@ impl Service {
             todo: Arc::new(TodoState::default()),
             questions,
             children: Arc::new(delegator::ChildRegistry::new()),
+            subagent_gate,
             secrets: RwLock::new(secrets),
             directory,
             effects,

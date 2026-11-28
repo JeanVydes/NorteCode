@@ -155,6 +155,8 @@ pub struct Service {
     questions: Arc<QuestionBroker>,
     /// The children the service has spawned, by parent (RFC 8.2).
     children: SharedChildren,
+    /// Service-wide limit shared by every tool registry and parent session.
+    subagent_gate: Arc<subagents::Gate>,
     secrets: RwLock<Vec<String>>,
     directory: Arc<dyn SessionDirectory>,
     effects: Arc<EffectJournal>,

@@ -186,9 +186,26 @@ impl QuestionBroker {
     pub async fn ask(
         &self,
         context: &ToolContext,
+        question: String,
+        options: Vec<String>,
+        multiple: bool,
+    ) -> std::result::Result<String, String> {
+        self.ask_with_timeout(context, question, options, multiple, self.timeout)
+            .await
+    }
+
+    /// Ask a question with a caller-selected timeout.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the question cannot be answered or times out.
+    pub async fn ask_with_timeout(
+        &self,
+        context: &ToolContext,
         mut question: String,
         mut options: Vec<String>,
         mut multiple: bool,
+        timeout: Duration,
     ) -> std::result::Result<String, String> {
         let call_id = context.call_id.map(|call| call.to_string());
         let mut id = call_id.as_ref().map_or_else(
@@ -257,12 +274,12 @@ impl QuestionBroker {
             () = context.cancelled() => {
                 Err("the turn was cancelled while waiting for an answer".to_owned())
             }
-            result = tokio::time::timeout(self.timeout, receiver) => match result {
+            result = tokio::time::timeout(timeout, receiver) => match result {
                 Ok(Ok(answer)) => Ok(answer),
                 Ok(Err(_)) => Err("the question was dropped before it was answered".to_owned()),
                 Err(_) => Err(format!(
                     "no answer after {} seconds; ask again or decide from context",
-                    self.timeout.as_secs()
+                    timeout.as_secs()
                 )),
             }
         };
@@ -306,11 +323,7 @@ impl AskUserTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<AskUserArgs> {
-        ToolDeclaration::new(
-            "ask_user",
-            "Ask the human one question and wait for their answer. Use it only when the task cannot proceed without a decision or missing fact, not for confirmation you can infer. Pass `options` to offer closed choices; set `multiple` to true when several may apply. The client always adds a free-form \"something else\" choice.",
-            Arc::new(self),
-        )
+        ToolDeclaration::new("ask_user", crate::prompts::TOOL_ASK_USER, Arc::new(self))
     }
 }
 

@@ -174,6 +174,13 @@ impl TelemetryPage {
         self.chart_areas.get(index).copied().unwrap_or_default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn chart_row(&self, row: u16) -> String {
+        (0..self.chart_page.area.width)
+            .map(|column| self.chart_page[(column, row)].symbol())
+            .collect()
+    }
+
     pub(super) fn rebuild_charts(&mut self) {
         let data = series(self.report.as_deref(), self.interval);
         let interval = self.interval;
@@ -453,7 +460,7 @@ impl TelemetryPage {
             paint_time_labels(
                 &self.bucket_labels,
                 page,
-                body_y + CHART_SLOT - 2,
+                body_y + CHART_SLOT - 1,
                 layout.area.width,
                 layout.window,
                 theme,

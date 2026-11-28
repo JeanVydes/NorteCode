@@ -219,8 +219,7 @@ impl Service {
         disabled: &[String],
     ) -> Result<(), ServiceError> {
         use subagents::{
-            ApproveChildCall, AskDelegator, HandoffAgent, InspectAgent, ListAgents, MessageAgent,
-            StopAgent, WaitAgent,
+            AskDelegator, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
         };
         let children = Arc::clone(&self.children);
         self.register_tool(
@@ -251,18 +250,7 @@ impl Service {
         self.register_tool(
             tools,
             disabled,
-            ApproveChildCall::new(Arc::clone(&children), Arc::clone(&self.questions))
-                .into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            disabled,
-            AskDelegator::new(Arc::clone(&self.questions)).into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            disabled,
-            HandoffAgent::new(Arc::clone(&self.job_host)).into_declaration(),
+            AskDelegator::new(Arc::clone(&self.job_host)).into_declaration(),
         )?;
         Ok(())
     }
@@ -325,7 +313,7 @@ impl Service {
             Arc::clone(&self.detaches),
             Arc::clone(&self.children),
             Arc::clone(&self.job_host),
-            self.config().delegation.max_concurrent,
+            Arc::clone(&self.subagent_gate),
         );
         self.register_tool(
             &mut tools,

@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
 
 use super::{
-    DetachedRun, Steered, SubagentArgs, SubagentOutcome, SubagentRequest, SubagentTool,
-    emit_child_update, outcome_to_output, parent_key, report, service_of, started, subagent_label,
+    DetachedRun, Steered, SubagentArgs, SubagentRequest, SubagentTool, emit_child_update,
+    outcome_to_output, parent_key, report, service_of, started, subagent_label,
 };
 use norte::Cancellation;
 use std::sync::Arc;
@@ -40,6 +40,7 @@ impl SubagentTool {
         let gate = Arc::clone(&self.gate);
         let request = SubagentRequest {
             prompt: args.prompt,
+            title: args.title,
             parent,
             tool_call_id,
             output_schema: args.output_schema,
@@ -51,7 +52,10 @@ impl SubagentTool {
         tokio::spawn(async move {
             let outcome = runner.run(request, Arc::clone(&cancel)).await;
             jobs.write_id(&job_id, &outcome.text);
-            jobs.finish(&job_id, None);
+            if cancel.is_cancelled() {
+                jobs.cancel(&job_id);
+            }
+            jobs.finish(&job_id, outcome.is_error.then_some(1));
             steering.push(
                 parent,
                 Steered::new(
@@ -90,6 +94,15 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
                 "spawn_agent needs a client attached: a child session belongs to a parent one",
             ));
         };
+        if args
+            .output_schema
+            .as_ref()
+            .is_some_and(|schema| !super::output_schema_is_supported(schema))
+        {
+            return Ok(ToolOutput::error(
+                "OUTPUT_SCHEMA_UNSUPPORTED: use only the supported JSON Schema subset: type, enum, const, object and array constraints, string length, numeric bounds, description, title, $schema and $id",
+            ));
+        }
         let tool_call_id = call_id.to_string();
         // The delegation depth is the parent's depth plus one (RFC 8.2.4):
         // past the limit the call is an error the model reads, not a child
@@ -130,36 +143,29 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
         // A waited call remains part of the parent turn and can be detached
         // by the user while it is running.
         let turn_cancelled = context.cancellation();
+        let run = self.runner.run(
+            SubagentRequest {
+                prompt: args.prompt.clone(),
+                title: args.title.clone(),
+                parent,
+                tool_call_id: tool_call_id.clone(),
+                output_schema: args.output_schema.clone(),
+                lifetime: args.lifetime,
+                agent_id: args.agent_id.clone(),
+                context_mode: args.context_mode,
+            },
+            Arc::clone(&cancel),
+        );
+        tokio::pin!(run);
         let outcome = tokio::select! {
-            outcome = self.runner.run(
-                SubagentRequest {
-                    prompt: args.prompt.clone(),
-                    parent,
-                    tool_call_id: tool_call_id.clone(),
-                    output_schema: args.output_schema.clone(),
-                    lifetime: args.lifetime,
-                    agent_id: args.agent_id.clone(),
-                    context_mode: args.context_mode,
-                },
-                Arc::clone(&cancel),
-            ) => outcome,
+            outcome = &mut run => outcome,
             () = token.cancelled() => {
                 cancel.cancel();
-                SubagentOutcome {
-                    text: String::new(),
-                    is_error: false,
-                    child: None,
-                    output_schema_valid: None,
-                }
+                run.await
             },
             () = turn_cancelled.cancelled() => {
                 cancel.cancel();
-                SubagentOutcome {
-                    text: String::new(),
-                    is_error: true,
-                    child: None,
-                    output_schema_valid: None,
-                }
+                run.await
             },
         };
         self.detaches.release(parent, &token);

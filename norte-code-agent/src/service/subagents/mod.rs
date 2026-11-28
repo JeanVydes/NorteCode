@@ -32,7 +32,7 @@ use super::delegator::SharedChildren;
 use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
 use super::steering::{Steered, Steering};
-use super::subagent_views::{ChildResult, DelegatorAnswer};
+use super::subagent_views::ChildResult;
 
 /// The child session id is the parent-visible name of a child: the
 /// `SessionKey` the service created for it, which is what `children_of`
@@ -83,6 +83,7 @@ pub(super) struct SubagentOutcome {
 /// Input to one delegated run.
 pub(super) struct SubagentRequest {
     pub(super) prompt: String,
+    pub(super) title: Option<String>,
     pub(super) parent: SessionId,
     pub(super) tool_call_id: String,
     pub(super) output_schema: Option<serde_json::Value>,
@@ -121,6 +122,13 @@ pub(super) struct Gate {
 }
 
 impl Gate {
+    pub(super) fn new(cap: usize) -> Self {
+        Self {
+            cap: cap.max(1),
+            running: AtomicUsize::new(0),
+        }
+    }
+
     /// Takes a slot, or reports that there is none.
     pub(super) fn acquire(&self) -> std::result::Result<(), String> {
         let mut running = self.running.load(Ordering::Acquire);
@@ -203,7 +211,7 @@ impl SubagentTool {
             detaches,
             Arc::new(super::delegator::ChildRegistry::new()),
             service,
-            max_concurrent,
+            Arc::new(Gate::new(max_concurrent)),
         )
     }
 }
@@ -220,7 +228,7 @@ impl SubagentTool {
         detaches: Arc<DetachRegistry>,
         children: SharedChildren,
         service: Arc<RwLock<Option<Arc<Service>>>>,
-        max_concurrent: usize,
+        gate: Arc<Gate>,
     ) -> Self {
         Self {
             runner,
@@ -229,10 +237,7 @@ impl SubagentTool {
             detaches,
             children,
             service,
-            gate: Arc::new(Gate {
-                cap: max_concurrent.max(1),
-                running: AtomicUsize::new(0),
-            }),
+            gate,
         }
     }
 
@@ -247,13 +252,13 @@ impl SubagentTool {
     /// A child created through it is a full session the parent can attach
     /// to and inspect. The other delegation tools (`inspect_agent`,
     /// `message_agent`, `stop_agent`, `wait_agent`, `list_agents`,
-    /// `approve_child_call`, `ask_delegator`, `handoff_agent`) are separate
+    /// and `ask_delegator`) are separate
     /// declarations over the same child registry, registered alongside this
     /// one in `Service::tools`.
     pub(super) fn into_delegation_declaration(self) -> norte::ToolDeclaration<SpawnArgs> {
         norte::ToolDeclaration::new(
             "spawn_agent",
-            "Create a child session (a sub-agent) and run `task` as its first turn, returning its final message ca. 2 KiB. The child is a full session: it has its own id, history and tools, and the parent can later inspect it, message it, stop it or wait for it (`inspect_agent`, `message_agent`, `stop_agent`, `wait_agent`). With `detach: true` the call becomes a job. A child cannot spawn past the delegation depth limit (3).",
+            norte_code_prompts::TOOL_SPAWN_AGENT,
             Arc::new(SpawnTool::new(self)),
         )
     }
@@ -279,6 +284,10 @@ fn emit_child_update(
         if was_terminal {
             return;
         }
+        let awaiting_parent_answer = service
+            .lock_sessions()
+            .get(child)
+            .is_some_and(|record| record.pending_delegator_question_id.is_some());
         let next_message = children.finish_and_take_message(
             &parent_key,
             child,
@@ -287,11 +296,30 @@ fn emit_child_update(
             } else {
                 super::delegator::RunEnd::Idle
             },
+            awaiting_parent_answer,
         );
+        let service_for_persist = Arc::clone(&service);
+        let parent_for_persist = parent_key.clone();
+        let child_for_persist = child.clone();
+        tokio::spawn(async move {
+            if let Err(error) = service_for_persist
+                .persist_pending_child_messages(&parent_for_persist, &child_for_persist)
+                .await
+            {
+                tracing::warn!(%error, child = %child_for_persist, "could not persist child message queue");
+            }
+        });
         let registered = children.get(&parent_key, child);
         let (state, reason) = match registered.as_ref() {
             Some(child) if child.is_failed() => (ChildState::Failed, "turn_failed"),
-            Some(child) if child.is_terminal() => (ChildState::Stopped, "state_change"),
+            Some(child) if child.is_terminal() => (
+                ChildState::Stopped,
+                if child.turn_scoped {
+                    "turn_finished"
+                } else {
+                    "state_change"
+                },
+            ),
             Some(child) if !child.is_finished() => (ChildState::Running, "turn_finished"),
             Some(_) => (ChildState::Idle, "turn_finished"),
             None => (ChildState::Failed, "turn_failed"),
@@ -497,23 +525,6 @@ pub(super) fn child_state_label(
     }
 }
 
-/// The answer to `ask_delegator`, which carries the delegation answer.
-fn answer_of(text: String) -> String {
-    answer(&DelegatorAnswer {
-        answered: true,
-        answer: text,
-        answered_by: "parent",
-    })
-}
-
-/// Serializes one tool answer.
-///
-/// A closed struct cannot fail to serialize; a `Null` here would mean the
-/// payload stopped matching its own type, which the compiler already rules out.
-fn answer<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
-}
-
 pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
     let summary: String = outcome.text.chars().take(2048).collect();
     let output = outcome
@@ -540,15 +551,15 @@ mod state;
 mod tools;
 mod validation;
 
+pub(super) use super::delegator::QueueMessageError;
 pub(super) use args::*;
 pub(super) use state::{
     child_key, parent_key, phase_of, registered_child_state, run_session_message, service_of,
 };
 pub(super) use tools::{
-    ApproveChildCall, AskDelegator, HandoffAgent, InspectAgent, ListAgents, MessageAgent,
-    StopAgent, WaitAgent,
+    AskDelegator, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
 };
-pub(super) use validation::{clip, validate_output_schema};
+pub(super) use validation::{clip, output_schema_is_supported, validate_output_schema};
 
 fn schedule_child_turn(
     service: Arc<Service>,
@@ -574,3 +585,11 @@ fn schedule_child_turn(
         emit_child_update(&children, &service_slot, parent, &outcome);
     });
 }
+
+fn answer<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
+}
+
+#[cfg(test)]
+#[path = "validation_tests.rs"]
+mod validation_tests;

@@ -486,12 +486,14 @@ fn the_chart_composition_buffer_is_reused() {
 }
 
 #[test]
-fn both_line_charts_draw_the_time_axis() {
+fn chart_time_axis_shows_bucket_labels() {
     let (mut tree, _, theme) = chart_tree();
-    let area = render_charts(&mut tree, &theme, 70);
-    let painted = crate::test_support::rendered_in(&mut tree, area, &theme);
-
-    assert!(painted.match_indices("09:00").count() >= 3);
+    render_charts(&mut tree, &theme, 70);
+    let page = page(&tree);
+    let input_axis = page.chart_row(38);
+    let output_axis = page.chart_row(58);
+    assert!(input_axis.contains("09:00"), "{input_axis}");
+    assert!(output_axis.contains("09:00"), "{output_axis}");
 }
 
 #[test]
@@ -511,9 +513,6 @@ fn missing_timings_still_paint_a_plot_in_the_grid() {
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
-    assert!(
-        rows.iter().any(|line| line.contains("No samples")),
-        "{rows:?}"
-    );
+    assert!(rows.iter().any(|line| line.contains("No data")), "{rows:?}");
     assert!(rows.iter().any(|line| line.contains('└')));
 }

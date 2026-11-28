@@ -127,11 +127,7 @@ impl TodoTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<TodoArgs> {
-        ToolDeclaration::new(
-            "todo",
-            "Replace the task list for this session. Send the complete list every time, with a status per item. Use it before multi-step work and after each step; the user sees the list in the footer.",
-            Arc::new(self),
-        )
+        ToolDeclaration::new("todo", crate::prompts::TOOL_TODO, Arc::new(self))
     }
 }
 

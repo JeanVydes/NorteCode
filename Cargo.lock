@@ -1537,6 +1537,7 @@ dependencies = [
  "futures-util",
  "norte",
  "norte-code-plugin-api",
+ "norte-code-prompts",
  "norte-code-protocol",
  "norte-code-wire",
  "norte-mcp",
@@ -1614,6 +1615,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-prompts"
+version = "0.1.0"
+
+[[package]]
 name = "norte-code-protocol"
 version = "0.1.0"
 dependencies = [
@@ -1622,6 +1627,7 @@ dependencies = [
  "globset",
  "ignore",
  "norte",
+ "norte-code-prompts",
  "norte-code-wire",
  "norte-testing",
  "regex",

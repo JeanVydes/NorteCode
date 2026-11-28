@@ -9272,7 +9272,8 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
                     call_id: call,
                     name: None,
                     arguments: serde_json::json!({
-                        "task": "What is 2 + 2?"
+                        "task": "What is 2 + 2?",
+                        "title": "Math answer"
                     })
                     .to_string(),
                 },
@@ -9334,7 +9335,11 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
         .expect("parent session");
     let children = service.children_of(&parent);
     assert_eq!(children.len(), 1);
-    assert_eq!(children[0].state, super::ChildSessionState::Idle);
+    assert_eq!(
+        service.session_title(&children[0].session).as_deref(),
+        Some("Math answer")
+    );
+    assert_eq!(children[0].state, super::ChildSessionState::Stopped);
 }
 
 #[tokio::test]
@@ -9677,6 +9682,7 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
             super::session_record::ChildSessionMetadata {
                 parent: parent.clone(),
                 tool_call_id: "call-1".to_owned(),
+                title: None,
                 task_summary: "test task".to_owned(),
                 lifetime: super::subagents::ChildLifetime::Turn,
                 agent_profile: settings.agent_id,
@@ -9690,6 +9696,208 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
         .await
         .expect("child session");
     (service, parent, child)
+}
+
+#[tokio::test]
+async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
+    use super::subagent_runner::SubagentRunnerImpl;
+    use super::subagents::{ChildLifetime, SubagentRequest, SubagentRunner};
+
+    let (service, parent, _) = service_with_child_session().await;
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let runner = SubagentRunnerImpl::new(Some(Arc::clone(&service)));
+    let request = || SubagentRequest {
+        prompt: "return the scripted answer".to_owned(),
+        title: None,
+        parent: parent_id,
+        tool_call_id: "retryable-call-id".to_owned(),
+        output_schema: None,
+        lifetime: ChildLifetime::Turn,
+        agent_id: None,
+        context_mode: None,
+    };
+
+    let first = runner
+        .run(request(), Arc::new(norte::Cancellation::new()))
+        .await;
+    let first_child = first.child.clone().expect("child was created");
+    assert!(!first.is_error, "first call succeeds: {first:?}");
+    assert_eq!(first.text, "ok");
+
+    let count_after_first = service.children_of(&parent).len();
+    let replay = runner
+        .run(request(), Arc::new(norte::Cancellation::new()))
+        .await;
+
+    assert!(
+        !replay.is_error,
+        "replay returns the original result: {replay:?}"
+    );
+    assert_eq!(replay.text, first.text);
+    assert_eq!(replay.child.as_ref(), Some(&first_child));
+    assert_eq!(service.children_of(&parent).len(), count_after_first);
+}
+
+async fn asked_delegator_question() -> (
+    Arc<Service>,
+    norte_code_wire::SessionKey,
+    norte_code_wire::SessionKey,
+    String,
+) {
+    let (service, parent, child) = service_with_child_session().await;
+    let child_session = service
+        .lock_sessions()
+        .get(&child)
+        .expect("child record")
+        .id;
+    let child_context = ToolContext::new()
+        .with_session(child_session)
+        .with_call(CallId::new());
+    let asker = super::subagents::AskDelegator::new(Arc::clone(&service.job_host));
+    let question_output = asker
+        .call_with_context(
+            &child_context,
+            super::subagents::AskDelegatorArgs {
+                question: "Which approach should I take?".to_owned(),
+                options: Some(vec!["A".to_owned(), "B".to_owned()]),
+            },
+        )
+        .await
+        .expect("question tool");
+    let question_json = question_output
+        .parts
+        .iter()
+        .filter_map(norte::Part::as_text)
+        .collect::<String>();
+    let question: serde_json::Value =
+        serde_json::from_str(&question_json).expect("question payload");
+    let question_id = question["question_id"].as_str().expect("question id");
+    assert_eq!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+        Some(question_id)
+    );
+    (service, parent, child, question_id.to_owned())
+}
+
+#[tokio::test]
+async fn delegator_question_requires_and_consumes_its_correlation_id() {
+    let (service, parent, child, question_id) = asked_delegator_question().await;
+    let parent_session = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let parent_context = ToolContext::new()
+        .with_session(parent_session)
+        .with_call(CallId::new());
+    let messenger = super::subagents::MessageAgent::new(
+        Arc::clone(&service.children),
+        Arc::clone(&service.job_host),
+    );
+    let wrong_reply = messenger
+        .call_with_context(
+            &parent_context,
+            super::subagents::MessageArgs {
+                child_session_id: child.clone(),
+                content: serde_json::Value::String("Choose A".to_owned()),
+                delivery: Some(super::subagents::MessageDelivery::Queue),
+                reply_to_question_id: Some("wrong-id".to_owned()),
+            },
+        )
+        .await
+        .expect("wrong reply result");
+    assert!(
+        wrong_reply
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .any(|text| text.contains("DELEGATOR_QUESTION_MISMATCH"))
+    );
+    assert_eq!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+        Some(question_id.as_str()),
+        "a rejected response leaves the question pending"
+    );
+    let correct_reply = messenger
+        .call_with_context(
+            &parent_context,
+            super::subagents::MessageArgs {
+                child_session_id: child.clone(),
+                content: serde_json::Value::String("Choose A".to_owned()),
+                delivery: Some(super::subagents::MessageDelivery::Queue),
+                reply_to_question_id: Some(question_id.clone()),
+            },
+        )
+        .await
+        .expect("correct reply result");
+    assert!(
+        correct_reply
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .any(|text| text.contains("accepted"))
+    );
+    assert_eq!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+        None,
+        "an accepted response consumes the pending question"
+    );
+    assert!(service.children.pending_messages(&parent, &child)[0].contains(&question_id));
+}
+
+#[tokio::test]
+async fn child_sessions_inherit_the_parent_session_tool_rules() {
+    let (service, parent, _) = service_with_child_session().await;
+    service
+        .set_approval_rule(Some(&parent), "shell", false, false)
+        .await
+        .expect("deny shell for parent");
+    let settings = service
+        .subagent_settings(&parent, None)
+        .await
+        .expect("child settings");
+    let child = service
+        .create_session_child(
+            super::session_record::ChildSessionMetadata {
+                parent: parent.clone(),
+                tool_call_id: "call-child-policy".to_owned(),
+                title: None,
+                task_summary: "inherit tool policy".to_owned(),
+                lifetime: super::subagents::ChildLifetime::Turn,
+                agent_profile: settings.agent_id,
+                system_prompt: settings.system_prompt,
+                cancel: Arc::new(norte::Cancellation::new()),
+            },
+            settings.model,
+            settings.disabled_tools,
+            settings.budget,
+        )
+        .await
+        .expect("child session");
+    let (child_id, _, _) = service.require_record(&child).expect("child record");
+
+    assert!(service.approval_rules.denies(child_id, "shell"));
+    assert!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .expect("child record")
+            .denied_tools
+            .contains(&"shell".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -9726,6 +9934,12 @@ async fn a_child_session_never_sees_the_subagent_tool() {
         !parent_names.contains(&"subagent"),
         "the internal subagent tool is gone: {parent_names:?}"
     );
+    for unsupported in ["approve_child_call", "handoff_agent"] {
+        assert!(
+            !parent_names.contains(&unsupported),
+            "unsupported delegation capability `{unsupported}` is not advertised: {parent_names:?}"
+        );
+    }
 
     let child_tools = service.tools(Some(&child)).expect("child tools").specs();
     let child_names: Vec<&str> = child_tools.iter().map(|tool| tool.name.as_str()).collect();
@@ -9752,6 +9966,57 @@ async fn a_child_session_never_sees_the_subagent_tool() {
     assert!(
         !child_names.contains(&"todo"),
         "deny withholds todo: {child_names:?}"
+    );
+}
+
+#[tokio::test]
+async fn inspect_agent_events_returns_bounded_replay_events() {
+    let (service, parent, child) = service_with_child_session().await;
+    let outcome = super::subagents::run_session_message(
+        &service,
+        &child,
+        "inspect this child".to_owned(),
+        None,
+    )
+    .await;
+    assert!(!outcome.is_error, "child turn completed: {outcome:?}");
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let inspector = super::subagents::InspectAgent::new(
+        Arc::clone(&service.children),
+        Arc::clone(&service.job_host),
+    );
+    let output = inspector
+        .call_with_context(
+            &ToolContext::new()
+                .with_session(parent_id)
+                .with_call(CallId::new()),
+            super::subagents::InspectArgs {
+                child_session_id: child,
+                view: Some(super::subagents::InspectViewKind::Events),
+                from_seq: Some(0),
+                limit: Some(10),
+            },
+        )
+        .await
+        .expect("events view");
+    assert!(!output.is_error);
+    let payload: serde_json::Value = serde_json::from_str(
+        &output
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .collect::<String>(),
+    )
+    .expect("typed events payload");
+    assert_eq!(payload["view"], "events");
+    assert!(
+        payload["events"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
     );
 }
 
@@ -9832,6 +10097,14 @@ async fn child_registry_restores_persisted_delegation_state() {
         .hold_delegator_message(&child, "held".to_owned())
         .await
         .expect("hold message");
+    service
+        .children
+        .queue_message(&parent, &child, "pending".to_owned())
+        .expect("queue pending message");
+    service
+        .persist_pending_child_messages(&parent, &child)
+        .await
+        .expect("persist pending message");
 
     service.restore_child_registry();
 
@@ -9841,6 +10114,7 @@ async fn child_registry_restores_persisted_delegation_state() {
         .expect("restored child");
     assert!(restored.suspended);
     assert_eq!(restored.held, ["held"]);
+    assert_eq!(restored.pending_messages, ["pending"]);
     assert_eq!(restored.tool_call_id, "call-1");
 }
 

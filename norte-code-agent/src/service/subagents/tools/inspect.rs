@@ -10,7 +10,8 @@ use super::super::{
     InspectArgs, InspectViewKind, RwLock, Service, SharedChildren, answer, child_key, clip,
     parent_key, phase_of, registered_child_state, service_of,
 };
-use crate::service::subagent_views::{ChildStatus, InspectView, JobView};
+use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
+use crate::service::turn_history::{compaction_ancestors, replay_events};
 
 /// `inspect_agent` (RFC 8.2.7): look at a child the parent spawned.
 pub(crate) struct InspectAgent {
@@ -31,7 +32,7 @@ impl InspectAgent {
     pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<InspectArgs> {
         norte::ToolDeclaration::new(
             "inspect_agent",
-            "Look at a child session you spawned: its state and what it last said. `view: status` (the default) is the one to reach for in a turn; `transcript` returns its history, `jobs` its background jobs.",
+            norte_code_prompts::TOOL_INSPECT_AGENT,
             Arc::new(self),
         )
     }
@@ -61,6 +62,12 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
         let Ok(child) = child_key(&args.child_session_id) else {
             return Ok(ToolOutput::error("inspect_agent needs a child_session_id"));
         };
+        if self.children.get(&parent_key, &child).is_none() {
+            return Ok(ToolOutput::error(format!(
+                "CHILD_NOT_FOUND: no child `{}` under this session; use `list_agents`",
+                args.child_session_id
+            )));
+        }
         let view = args.view.unwrap_or_default();
         match view {
             InspectViewKind::Status => {
@@ -88,14 +95,50 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
             }
             InspectViewKind::Transcript => Ok(inspect_transcript(&service, &child, &args).await),
             InspectViewKind::Jobs => Ok(inspect_jobs(&service, &child, &args)),
-            InspectViewKind::Events => Ok(ToolOutput::text(answer(&InspectView::Events {
-                child_session_id: child.as_str(),
-                items: Vec::new(),
-                truncated: false,
-                note: "the event view reads the RAEP replay window, which the service does not expose to the model yet",
-            }))),
+            InspectViewKind::Events => Ok(inspect_events(&service, &child, &args).await),
         }
     }
+}
+
+async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArgs) -> ToolOutput {
+    let (nid, spec, _) = match service.require_record(child) {
+        Ok(found) => found,
+        Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
+    };
+    let Some(spec) = spec else {
+        return ToolOutput::error("inspect_agent: child has no model");
+    };
+    let engine = match service.engine(&spec, Some(child)) {
+        Ok(engine) => engine,
+        Err(error) => return ToolOutput::error(format!("inspect_agent: {error}")),
+    };
+    let ancestors = compaction_ancestors(service.directory.as_ref(), nid).await;
+    let from = args.from_seq.unwrap_or(0);
+    let limit = args.limit.unwrap_or(20).clamp(1, 200);
+    let events = replay_events(0, child, &engine, nid, &ancestors).await;
+    let events: Vec<ReplayEventView> = events
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            norte_code_wire::ServerEventKind::MessageReplayed {
+                index,
+                role,
+                kind,
+                text,
+            } if index > from => Some(ReplayEventView {
+                index,
+                role,
+                kind,
+                text: clip(&text, 400),
+            }),
+            _ => None,
+        })
+        .collect();
+    let truncated = events.len() > limit;
+    ToolOutput::text(answer(&InspectView::Events {
+        child_session_id: child.as_str(),
+        events: events.into_iter().take(limit).collect(),
+        truncated,
+    }))
 }
 
 async fn inspect_transcript(

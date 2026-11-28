@@ -84,6 +84,7 @@ fn the_preview_repaints_when_the_theme_changes() {
     let area = Rect::new(0, 0, 80, 20);
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &dark);
+    tree.tick(std::time::Duration::from_millis(200));
 
     model.preferences.theme = ThemeChoice::BuiltIn(ThemeKind::ByeRetina);
     let light = model.preferences.catalog.theme(&model.preferences.theme);
@@ -201,6 +202,7 @@ fn the_selected_review_option_is_painted_as_primary() {
     tree.render(area, &mut buf, &theme);
 
     press(&mut tree, KeyCode::Right);
+    tree.tick(std::time::Duration::from_millis(200));
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &theme);
 

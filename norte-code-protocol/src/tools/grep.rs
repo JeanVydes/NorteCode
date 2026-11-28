@@ -53,11 +53,7 @@ impl GrepTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<GrepArgs> {
-        ToolDeclaration::new(
-            "grep",
-            "Search files line by line with a regular expression. Honors .gitignore, skips binary files and returns `path:line: text`. Use it to find a symbol or string before reading the surrounding code.",
-            Arc::new(self),
-        )
+        ToolDeclaration::new("grep", crate::prompts::TOOL_GREP, Arc::new(self))
     }
 }
 

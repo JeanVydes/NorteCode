@@ -500,15 +500,7 @@ impl PlanTool {
     }
 
     pub(super) fn into_declaration(self) -> norte::ToolDeclaration<PlanArgs> {
-        norte::ToolDeclaration::new(
-            "plan",
-            "Manage plans for this session. Propose submits a plan for explicit user approval. \
-             List returns each plan's front matter metadata. Get returns the complete Markdown \
-             file, including its front matter. SetStatus may set pending or canceled, but only \
-             user approval can activate a plan. Delete removes a plan. Plans are Markdown files \
-             the user can edit.",
-            Arc::new(self),
-        )
+        norte::ToolDeclaration::new("plan", norte_code_prompts::TOOL_PLAN, Arc::new(self))
     }
 
     async fn review(

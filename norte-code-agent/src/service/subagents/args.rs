@@ -39,20 +39,13 @@ pub(crate) enum WaitTarget {
     Finished,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ApprovalDecision {
-    Approve,
-    Deny,
-}
-
 /// The arguments of `inspect_agent` (RFC 8.2.7).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InspectArgs {
     /// The child to inspect, by the id `spawn_agent` returned.
     pub child_session_id: SessionKey,
-    /// What to look at: `status` (default), `transcript`, `events` or `jobs`.
+    /// What to look at: `status` (default), `transcript`, replayable `events` or `jobs`.
     #[serde(default)]
     pub view: Option<InspectViewKind>,
     /// Only the events after this sequence.
@@ -75,6 +68,9 @@ pub(crate) struct MessageArgs {
     /// How it is delivered: `steer` (default), `queue` or `interrupt`.
     #[serde(default)]
     pub delivery: Option<MessageDelivery>,
+    /// The question ID returned by `ask_delegator`, when answering that request.
+    #[serde(default)]
+    pub reply_to_question_id: Option<String>,
 }
 
 /// The arguments of `stop_agent` (RFC 8.2.7).
@@ -121,57 +117,15 @@ pub(crate) struct ListArgs {
     pub limit: Option<usize>,
 }
 
-/// The arguments of `approve_child_call` (RFC 8.2.9).
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ApproveArgs {
-    /// The child whose call is being approved.
-    pub child_session_id: SessionKey,
-    /// The tool call to approve or deny.
-    pub tool_call_id: String,
-    /// `approve` or `deny`.
-    pub decision: ApprovalDecision,
-    /// Why.
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
 /// The arguments of `ask_delegator` (RFC 8.2.9).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AskDelegatorArgs {
-    /// The question for the parent (or, when the parent is a human, for them).
+    /// The question for the parent agent.
     pub question: String,
-    /// Closed choices, when the model offered any.
+    /// Suggested answers for the parent agent.
     #[serde(default)]
     pub options: Option<Vec<String>>,
-    /// How long to wait, in seconds (default 60).
-    #[serde(default)]
-    pub timeout_s: Option<u64>,
-}
-
-/// The arguments of `handoff_agent` (RFC 8.3).
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HandoffArgs {
-    /// The agent the rest of the turn is handed to.
-    pub agent_id: String,
-    /// Why.
-    #[serde(default)]
-    pub reason: Option<String>,
-    /// How much of the context the new agent carries: `full`, `summary` or
-    /// `none` (default `summary`).
-    #[serde(default)]
-    pub carry_context: Option<CarryContext>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CarryContext {
-    Full,
-    #[default]
-    Summary,
-    None,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -203,6 +157,6 @@ pub(crate) enum ContextMode {
 // Each tool is a thin declaration over the shared services the parent and
 // the child both live in: the child registry (who is whose child, and
 // whether its delegator is suspended) and the service (to read the child's
-// phase and to steer it). `ask_delegator` reuses the question broker, which
-// is how the child already asks a human.
+// phase and to steer it. `ask_delegator` stores a correlated question on the
+// child session, which the parent agent answers through `message_agent`.
 // ---------------------------------------------------------------------------

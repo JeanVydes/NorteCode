@@ -163,36 +163,31 @@ impl TelemetryPage {
                 ) {
                     return None;
                 }
-                if !self.chart_grid
-                    && mouse.column >= self.chart_viewport.x
-                    && mouse.column < self.chart_viewport.right()
-                    && mouse.row >= self.chart_viewport.y
-                    && mouse.row < self.chart_viewport.bottom()
-                {
-                    let delta = if mouse.kind == MouseEventKind::ScrollUp {
-                        -3
-                    } else {
-                        3
-                    };
-                    self.chart_scroll.scroll(delta, CHART_ROWS);
-                    return Some(Outcome::Consumed);
-                }
                 let chart = self.chart_areas.iter().position(|area| {
                     mouse.column >= area.x
                         && mouse.column < area.x.saturating_add(area.width)
                         && mouse.row >= area.y
                         && mouse.row < area.y.saturating_add(area.height)
                 });
-                if chart.is_none_or(|index| index == 0) {
-                    return None;
-                }
                 let delta = if mouse.kind == MouseEventKind::ScrollUp {
                     -3
                 } else {
                     3
                 };
-                self.scroll_chart_history(delta);
-                Some(Outcome::Consumed)
+                if chart.is_some() {
+                    self.scroll_chart_history(delta);
+                    return Some(Outcome::Consumed);
+                }
+                if !self.chart_grid
+                    && mouse.column >= self.chart_viewport.x
+                    && mouse.column < self.chart_viewport.right()
+                    && mouse.row >= self.chart_viewport.y
+                    && mouse.row < self.chart_viewport.bottom()
+                {
+                    self.chart_scroll.scroll(delta, CHART_ROWS);
+                    return Some(Outcome::Consumed);
+                }
+                None
             }
             TelemetryView::Leaderboards => match self.leaderboard.handle_mouse(mouse) {
                 LeaderboardClick::Tab => {

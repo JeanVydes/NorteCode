@@ -61,11 +61,7 @@ impl SkillTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<SkillArgs> {
-        ToolDeclaration::new(
-            "skill",
-            "List the installed skills, or activate one to load its full instructions. Activate when a skill's description matches the task; the result contains the skill body and a listing of its resources.",
-            Arc::new(self),
-        )
+        ToolDeclaration::new("skill", crate::prompts::TOOL_SKILL, Arc::new(self))
     }
 
     fn list(&self, session: Option<SessionId>) -> ToolOutput {
@@ -204,7 +200,7 @@ impl SkillResourceTool {
     pub fn into_declaration(self) -> ToolDeclaration<SkillResourceArgs> {
         ToolDeclaration::new(
             "skill_resource",
-            "Read a file that belongs to an installed skill, such as a reference document, template or script. Paths are relative to the skill root; activate the skill first to see what it provides.",
+            crate::prompts::TOOL_SKILL_RESOURCE,
             Arc::new(self),
         )
     }
@@ -321,7 +317,7 @@ impl SkillScriptTool {
     pub fn into_declaration(self) -> ToolDeclaration<SkillScriptArgs> {
         ToolDeclaration::new(
             "skill_script",
-            "Run an executable script bundled with an installed skill. Use it only when the skill's instructions call for it. Arguments are passed as separate argv entries; the script runs in the workspace root with no provider secrets in its environment.",
+            crate::prompts::TOOL_SKILL_SCRIPT,
             Arc::new(self),
         )
     }
