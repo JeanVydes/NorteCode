@@ -6,8 +6,9 @@ use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
 
 use super::super::{
-    AskDelegatorArgs, ListArgs, Service, SharedChildren, answer, parent_key, phase_of,
-    registered_child_state, service_of,
+    AskDelegatorArgs, ListArgs, MAX_CHILD_STATE_FILTERS, MAX_LIST_CHILDREN, MAX_OPTION_CHARS,
+    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, Service, SharedChildren, answer, parent_key,
+    phase_of, registered_child_state, service_of,
 };
 use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
 
@@ -55,7 +56,29 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
         let Some(parent_key) = parent_key(&service, parent) else {
             return Ok(ToolOutput::error("list_agents: parent session is unknown"));
         };
-        let limit = args.limit.unwrap_or(100).clamp(1, 100);
+        if let Some(states) = &args.state {
+            if states.is_empty() || states.len() > MAX_CHILD_STATE_FILTERS {
+                return Ok(ToolOutput::error(format!(
+                    "INVALID_STATE_FILTER: provide 1 to {MAX_CHILD_STATE_FILTERS} child states, or omit `state` to include every state."
+                )));
+            }
+            let mut unique_states = states.clone();
+            unique_states.sort_by_key(|state| state.label());
+            unique_states.dedup();
+            if unique_states.len() != states.len() {
+                return Ok(ToolOutput::error(
+                    "DUPLICATE_STATE_FILTER: list each child state once, or omit duplicate values.",
+                ));
+            }
+        }
+        if let Some(limit) = args.limit
+            && !(1..=MAX_LIST_CHILDREN).contains(&limit)
+        {
+            return Ok(ToolOutput::error(format!(
+                "INVALID_LIMIT: list_agents.limit must be between 1 and {MAX_LIST_CHILDREN}; received {limit}. Omit it for the default."
+            )));
+        }
+        let limit = args.limit.unwrap_or(MAX_LIST_CHILDREN);
         let mut items: Vec<ListedChild> = Vec::new();
         for child in self.children.of(&parent_key) {
             let phase = phase_of(&service, &child.child);
@@ -87,6 +110,34 @@ pub(crate) struct AskDelegator {
     service: Arc<RwLock<Option<Arc<Service>>>>,
 }
 
+pub(super) fn validate_ask_delegator_args(args: &AskDelegatorArgs) -> Option<String> {
+    if args.question.trim().is_empty() {
+        return Some("INVALID_QUESTION: question must contain non-whitespace text".to_owned());
+    }
+    let question_chars = args.question.chars().count();
+    if question_chars > MAX_QUESTION_CHARS {
+        return Some(format!(
+            "QUESTION_TOO_LONG: question is {question_chars} characters; the limit is {MAX_QUESTION_CHARS}. Ask one concise question."
+        ));
+    }
+    if let Some(options) = &args.options {
+        if options.is_empty() || options.len() > MAX_QUESTION_OPTIONS {
+            return Some(format!(
+                "INVALID_OPTIONS: provide between 1 and {MAX_QUESTION_OPTIONS} options, or omit options"
+            ));
+        }
+        for (index, option) in options.iter().enumerate() {
+            let chars = option.chars().count();
+            if option.trim().is_empty() || chars > MAX_OPTION_CHARS {
+                return Some(format!(
+                    "INVALID_OPTION: options[{index}] must contain non-whitespace text of at most {MAX_OPTION_CHARS} characters; received {chars}."
+                ));
+            }
+        }
+    }
+    None
+}
+
 impl AskDelegator {
     /// A question asker that writes the pending question to the child session.
     pub(crate) fn new(service: Arc<RwLock<Option<Arc<Service>>>>) -> Self {
@@ -114,6 +165,9 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         context: &ToolContext,
         args: AskDelegatorArgs,
     ) -> norte::Result<ToolOutput> {
+        if let Some(error) = validate_ask_delegator_args(&args) {
+            return Ok(ToolOutput::error(error));
+        }
         let (Some(session), Some(service)) = (context.session, service_of(&self.service)) else {
             return Ok(ToolOutput::error(
                 "ask_delegator requires a delegated child session",
@@ -131,9 +185,6 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
                 "ask_delegator can only be used by a child agent",
             ));
         };
-        if args.question.trim().is_empty() {
-            return Ok(ToolOutput::error("ask_delegator: question is empty"));
-        }
         let question_id = uuid::Uuid::new_v4().to_string();
         {
             let mut sessions = service.lock_sessions();
@@ -142,7 +193,7 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
             };
             if record.pending_delegator_question_id.is_some() {
                 return Ok(ToolOutput::error(
-                    "DELEGATOR_QUESTION_PENDING: wait for the parent to answer the existing question",
+                    "DELEGATOR_QUESTION_PENDING: do not ask again; finish this turn while the original question is pending. The parent's correlated message will resume you.",
                 ));
             }
             record.pending_delegator_question_id = Some(question_id.clone());

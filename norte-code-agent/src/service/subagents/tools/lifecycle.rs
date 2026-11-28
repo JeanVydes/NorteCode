@@ -7,9 +7,9 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::ChildState;
 
 use super::super::{
-    RwLock, Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
-    emit_child_state, parent_key, persist_child_terminal, phase_of, registered_child_state,
-    service_of,
+    MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, RwLock, Service,
+    SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key, emit_child_state,
+    parent_key, persist_child_terminal, phase_of, registered_child_state, service_of,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -21,6 +21,39 @@ use crate::service::subagent_views::{ChildStateView, WaitView};
 pub(crate) struct StopAgent {
     children: SharedChildren,
     service: Arc<RwLock<Option<Arc<Service>>>>,
+}
+
+pub(super) fn validate_stop_args(args: &StopArgs) -> Option<String> {
+    if let Some(reason) = args.reason.as_deref() {
+        if reason.trim().is_empty() {
+            return Some("INVALID_REASON: reason must contain text or be omitted.".to_owned());
+        }
+        let chars = reason.chars().count();
+        if chars > MAX_STOP_REASON_CHARS {
+            return Some(format!(
+                "REASON_TOO_LONG: reason is {chars} characters; the limit is {MAX_STOP_REASON_CHARS}. Use a short explanation."
+            ));
+        }
+    }
+    if let Some(timeout) = args.timeout_s
+        && !(1..=MAX_STOP_TIMEOUT_SECS).contains(&timeout)
+    {
+        return Some(format!(
+            "INVALID_TIMEOUT: stop_agent.timeout_s must be between 1 and {MAX_STOP_TIMEOUT_SECS} seconds; received {timeout}. Omit it for the 30-second default."
+        ));
+    }
+    None
+}
+
+pub(super) fn validate_wait_args(args: &WaitArgs) -> Option<String> {
+    if let Some(timeout) = args.timeout_s
+        && timeout > MAX_WAIT_TIMEOUT_SECS
+    {
+        return Some(format!(
+            "INVALID_TIMEOUT: wait_agent.timeout_s must be between 0 and {MAX_WAIT_TIMEOUT_SECS} seconds; received {timeout}. Use 0 for an immediate status check or omit it for the 300-second default."
+        ));
+    }
+    None
 }
 
 impl StopAgent {
@@ -53,6 +86,9 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         context: &ToolContext,
         args: StopArgs,
     ) -> norte::Result<ToolOutput> {
+        if let Some(error) = validate_stop_args(&args) {
+            return Ok(ToolOutput::error(error));
+        }
         let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
             return Ok(ToolOutput::error(
                 "stop_agent needs a client attached: a child belongs to a parent session",
@@ -61,12 +97,13 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         let Some(parent_key) = parent_key(&service, parent) else {
             return Ok(ToolOutput::error("stop_agent: parent session is unknown"));
         };
-        let Ok(child) = child_key(&args.child_session_id) else {
-            return Ok(ToolOutput::error("stop_agent needs a child_session_id"));
+        let child = match child_key(&args.child_session_id) {
+            Ok(child) => child,
+            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         let Some(registered) = self.children.get(&parent_key, &child) else {
             return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: no child `{}` under this session",
+                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
                 args.child_session_id
             )));
         };
@@ -83,7 +120,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
                 state: registered_child_state(&registered, phase_of(&service, &child)),
             })));
         }
-        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(30).min(600));
+        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(30));
         self.children.clear_pending_messages(&parent_key, &child);
         if mode == StopMode::Kill {
             if let Some(cancel) = &registered.cancel {
@@ -195,6 +232,9 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         context: &ToolContext,
         args: WaitArgs,
     ) -> norte::Result<ToolOutput> {
+        if let Some(error) = validate_wait_args(&args) {
+            return Ok(ToolOutput::error(error));
+        }
         let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
             return Ok(ToolOutput::error(
                 "wait_agent needs a client attached: a child belongs to a parent session",
@@ -203,12 +243,13 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let Some(parent_key) = parent_key(&service, parent) else {
             return Ok(ToolOutput::error("wait_agent: parent session is unknown"));
         };
-        let Ok(child) = child_key(&args.child_session_id) else {
-            return Ok(ToolOutput::error("wait_agent needs a child_session_id"));
+        let child = match child_key(&args.child_session_id) {
+            Ok(child) => child,
+            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         let Some(child_record) = self.children.get(&parent_key, &child) else {
             return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: no child `{}` under this session",
+                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
                 args.child_session_id
             )));
         };
@@ -216,7 +257,7 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
             WaitTarget::Idle => WaitUntil::Idle,
             WaitTarget::Finished => WaitUntil::Finished,
         };
-        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(300).min(600));
+        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(300));
         let deadline = tokio::time::Instant::now() + timeout;
         let changed = Arc::clone(&child_record.changed);
         let mut timed_out = false;

@@ -451,6 +451,44 @@ impl SpawnTool {
     }
 }
 
+fn validate_spawn_args(args: &SpawnArgs) -> Option<String> {
+    if args.task.trim().is_empty() {
+        return Some("INVALID_TASK: task must contain the complete work request; include the goal, needed context, and expected result.".to_owned());
+    }
+    let task_chars = args.task.chars().count();
+    if task_chars > args::MAX_SPAWN_TASK_CHARS {
+        return Some(format!(
+            "TASK_TOO_LONG: task is {task_chars} characters; the limit is {}. Send only context needed by the child, or summarize it.",
+            args::MAX_SPAWN_TASK_CHARS
+        ));
+    }
+    if let Some(title) = args.title.as_deref() {
+        if title.trim().is_empty() {
+            return Some("INVALID_TITLE: title must contain non-whitespace text; omit it to derive a label from the task.".to_owned());
+        }
+        let title_chars = title.chars().count();
+        if title_chars > args::MAX_SPAWN_TITLE_CHARS {
+            return Some(format!(
+                "TITLE_TOO_LONG: title is {title_chars} characters; the limit is {}. Use a short label or omit it.",
+                args::MAX_SPAWN_TITLE_CHARS
+            ));
+        }
+    }
+    if let Some(agent_id) = args.agent_id.as_deref() {
+        if agent_id.trim().is_empty() {
+            return Some("INVALID_AGENT_ID: omit `agent_id` to use the default profile, or provide an id returned by `list_agents`.".to_owned());
+        }
+        let chars = agent_id.chars().count();
+        if chars > args::MAX_AGENT_ID_CHARS {
+            return Some(format!(
+                "AGENT_ID_TOO_LONG: agent_id is {chars} characters; the limit is {}. Use an id returned by `list_agents`.",
+                args::MAX_AGENT_ID_CHARS
+            ));
+        }
+    }
+    None
+}
+
 #[async_trait]
 impl FnExecutor<SpawnArgs, ToolOutput> for SpawnTool {
     async fn call(&self, _args: SpawnArgs) -> norte::Result<ToolOutput> {
@@ -462,6 +500,9 @@ impl FnExecutor<SpawnArgs, ToolOutput> for SpawnTool {
         context: &ToolContext,
         args: SpawnArgs,
     ) -> norte::Result<ToolOutput> {
+        if let Some(error) = validate_spawn_args(&args) {
+            return Ok(ToolOutput::error(error));
+        }
         self.0
             .call_with_context(
                 context,
@@ -488,10 +529,13 @@ impl FnExecutor<SpawnArgs, ToolOutput> for SpawnTool {
 pub(super) struct SpawnArgs {
     /// The configured child agent, which must be allowed by the parent profile.
     #[serde(default)]
+    #[schemars(length(min = 1, max = args::MAX_AGENT_ID_CHARS))]
     pub agent_id: Option<String>,
-    /// The task for the child.
+    /// The task for the child (1 to 32768 characters).
+    #[schemars(length(min = 1, max = args::MAX_SPAWN_TASK_CHARS))]
     pub task: String,
-    /// The child session's title.
+    /// The child session's title (1 to 120 characters, when provided).
+    #[schemars(length(min = 1, max = args::MAX_SPAWN_TITLE_CHARS))]
     pub title: Option<String>,
     /// Whether the call is let go of as a job.
     #[serde(default)]

@@ -7,8 +7,8 @@ use norte::id::SessionId;
 use norte_code_wire::SessionKey;
 
 use crate::service::Service;
-use crate::service::subagents::SubagentOutcome;
 use crate::service::subagents::child_state_label;
+use crate::service::subagents::{MAX_CHILD_ID_CHARS, SubagentOutcome};
 use futures_util::StreamExt;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
 
@@ -24,6 +24,8 @@ pub(crate) fn parent_key(service: &Service, parent: SessionId) -> Option<Session
 pub(crate) fn child_key(id: &SessionKey) -> Result<SessionKey, &'static str> {
     if id.as_str().trim().is_empty() {
         Err("child_session_id is required")
+    } else if id.as_str().chars().count() > MAX_CHILD_ID_CHARS {
+        Err("child_session_id exceeds the 128-character limit")
     } else {
         Ok(id.clone())
     }

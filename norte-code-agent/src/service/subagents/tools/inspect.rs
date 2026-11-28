@@ -7,8 +7,9 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::SessionKey;
 
 use super::super::{
-    InspectArgs, InspectViewKind, RwLock, Service, SharedChildren, answer, child_key, clip,
-    parent_key, phase_of, registered_child_state, service_of,
+    InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
+    SharedChildren, answer, child_key, clip, parent_key, phase_of, registered_child_state,
+    service_of,
 };
 use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
 use crate::service::turn_history::{compaction_ancestors, replay_events};
@@ -49,6 +50,9 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
         context: &ToolContext,
         args: InspectArgs,
     ) -> norte::Result<ToolOutput> {
+        if let Some(error) = validate_inspect_args(&args) {
+            return Ok(ToolOutput::error(error));
+        }
         let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
             return Ok(ToolOutput::error(
                 "inspect_agent needs a client attached: a child belongs to a parent session",
@@ -59,8 +63,9 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                 "inspect_agent: parent session is unknown",
             ));
         };
-        let Ok(child) = child_key(&args.child_session_id) else {
-            return Ok(ToolOutput::error("inspect_agent needs a child_session_id"));
+        let child = match child_key(&args.child_session_id) {
+            Ok(child) => child,
+            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         if self.children.get(&parent_key, &child).is_none() {
             return Ok(ToolOutput::error(format!(
@@ -100,6 +105,48 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
     }
 }
 
+pub(super) fn validate_inspect_args(args: &InspectArgs) -> Option<String> {
+    let view = args.view.unwrap_or_default();
+    match view {
+        InspectViewKind::Status if args.from_seq.is_some() || args.limit.is_some() => Some(
+            "UNUSED_ARGUMENT: view `status` has no pagination. Omit `from_seq` and `limit`, or choose `transcript`, `events`, or `jobs`.".to_owned(),
+        ),
+        InspectViewKind::Jobs if args.from_seq.is_some() => Some(
+            "UNUSED_ARGUMENT: view `jobs` does not support `from_seq`; omit it or choose `transcript` or `events`.".to_owned(),
+        ),
+        _ => {
+            if let Some(limit) = args.limit {
+                let max = if view == InspectViewKind::Jobs {
+                    MAX_INSPECT_JOBS
+                } else {
+                    MAX_INSPECT_ITEMS
+                };
+                if !(1..=max).contains(&limit) {
+                    return Some(format!(
+                        "INVALID_LIMIT: inspect_agent.limit for `{}` must be between 1 and {max}; received {limit}.",
+                        inspect_view_name(view)
+                    ));
+                }
+            }
+            if view == InspectViewKind::Transcript
+                && args.from_seq.is_some_and(|offset| usize::try_from(offset).is_err())
+            {
+                return Some("INVALID_FROM_SEQ: transcript offset is larger than this server can index; provide a smaller `from_seq` or omit it.".to_owned());
+            }
+            None
+        }
+    }
+}
+
+fn inspect_view_name(view: InspectViewKind) -> &'static str {
+    match view {
+        InspectViewKind::Status => "status",
+        InspectViewKind::Transcript => "transcript",
+        InspectViewKind::Events => "events",
+        InspectViewKind::Jobs => "jobs",
+    }
+}
+
 async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArgs) -> ToolOutput {
     let (nid, spec, _) = match service.require_record(child) {
         Ok(found) => found,
@@ -114,7 +161,7 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
     };
     let ancestors = compaction_ancestors(service.directory.as_ref(), nid).await;
     let from = args.from_seq.unwrap_or(0);
-    let limit = args.limit.unwrap_or(20).clamp(1, 200);
+    let limit = args.limit.unwrap_or(20);
     let events = replay_events(0, child, &engine, nid, &ancestors).await;
     let events: Vec<ReplayEventView> = events
         .into_iter()
@@ -161,7 +208,7 @@ async fn inspect_transcript(
         Ok(history) => history,
         Err(error) => return ToolOutput::error(format!("inspect_agent: {error}")),
     };
-    let limit = args.limit.unwrap_or(20).clamp(1, 200);
+    let limit = args.limit.unwrap_or(20);
     let from = usize::try_from(args.from_seq.unwrap_or(0)).unwrap_or(usize::MAX);
     let items: Vec<String> = history
         .iter()
@@ -185,7 +232,7 @@ fn inspect_jobs(service: &Service, child: &SessionKey, args: &InspectArgs) -> To
         Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
     };
     let jobs = service.jobs.list(Some(nid));
-    let limit = args.limit.unwrap_or(20).clamp(1, 100);
+    let limit = args.limit.unwrap_or(20);
     let jobs = jobs
         .iter()
         .take(limit)

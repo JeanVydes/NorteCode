@@ -15,6 +15,7 @@ use crate::service::steering::Steered;
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
 
 const MAX_CHILD_MESSAGE_BYTES: usize = 262_144;
+const MAX_CHILD_MESSAGE_PARTS: usize = 128;
 
 /// `message_agent` (RFC 8.2.8): send a message to a child session.
 ///
@@ -256,15 +257,25 @@ impl FnExecutor<MessageArgs, ToolOutput> for MessageAgent {
                 "message_agent: parent session is unknown",
             ));
         };
-        let Ok(child) = child_key(&args.child_session_id) else {
-            return Ok(ToolOutput::error("message_agent needs a child_session_id"));
+        let child = match child_key(&args.child_session_id) {
+            Ok(child) => child,
+            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         let text = match message_text(&args.content) {
             Ok(text) => text,
             Err(error) => return Ok(ToolOutput::error(error)),
         };
         if text.trim().is_empty() {
-            return Ok(ToolOutput::error("message_agent: content is empty"));
+            return Ok(ToolOutput::error(
+                "INVALID_CONTENT: message text must contain non-whitespace text.",
+            ));
+        }
+        if let Some(question_id) = args.reply_to_question_id.as_deref()
+            && uuid::Uuid::parse_str(question_id).is_err()
+        {
+            return Ok(ToolOutput::error(
+                "INVALID_QUESTION_ID: use the exact UUID returned by ask_delegator, or omit `reply_to_question_id` when this is not an answer.",
+            ));
         }
         let delivery = args.delivery.unwrap_or_default();
         Ok(self
@@ -281,17 +292,40 @@ impl FnExecutor<MessageArgs, ToolOutput> for MessageAgent {
     }
 }
 
-fn message_text(content: &serde_json::Value) -> Result<String, &'static str> {
+pub(super) fn message_text(content: &serde_json::Value) -> Result<String, &'static str> {
     match content {
         serde_json::Value::String(text) if text.len() <= MAX_CHILD_MESSAGE_BYTES => {
             Ok(text.clone())
         }
         serde_json::Value::String(_) => Err("message_agent: text exceeds the 256 KiB limit"),
         serde_json::Value::Array(parts) => {
+            if parts.len() > MAX_CHILD_MESSAGE_PARTS {
+                return Err(
+                    "message_agent: content has more than 128 parts; combine them into fewer text parts",
+                );
+            }
             let mut text = String::new();
             for part in parts {
+                let Some(object) = part.as_object() else {
+                    return Err(
+                        "message_agent: each content part must be an object containing `text`",
+                    );
+                };
+                if object.keys().any(|key| key != "text" && key != "type") {
+                    return Err(
+                        "message_agent: content parts accept only `type` and `text` fields",
+                    );
+                }
+                if object
+                    .get("type")
+                    .is_some_and(|kind| kind.as_str() != Some("text"))
+                {
+                    return Err(
+                        "message_agent: only `text` content parts are carried; use type `text`",
+                    );
+                }
                 let Some(chunk) = part.get("text").and_then(serde_json::Value::as_str) else {
-                    return Err("message_agent: only text content parts are carried");
+                    return Err("message_agent: each content part needs a string `text` field");
                 };
                 text.push_str(chunk);
                 if text.len() > MAX_CHILD_MESSAGE_BYTES {

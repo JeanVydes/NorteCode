@@ -4,6 +4,21 @@ use norte_code_wire::{ChildState, SessionKey};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub(super) const MAX_WAIT_TIMEOUT_SECS: u64 = 600;
+pub(super) const MAX_STOP_TIMEOUT_SECS: u64 = 600;
+pub(super) const MAX_LIST_CHILDREN: usize = 100;
+pub(super) const MAX_INSPECT_ITEMS: usize = 200;
+pub(super) const MAX_INSPECT_JOBS: usize = 100;
+pub(super) const MAX_CHILD_STATE_FILTERS: usize = 5;
+pub(super) const MAX_CHILD_ID_CHARS: usize = 128;
+pub(super) const MAX_SPAWN_TASK_CHARS: usize = 32_768;
+pub(super) const MAX_SPAWN_TITLE_CHARS: usize = 120;
+pub(super) const MAX_AGENT_ID_CHARS: usize = 128;
+pub(super) const MAX_STOP_REASON_CHARS: usize = 256;
+pub(super) const MAX_QUESTION_CHARS: usize = 4_096;
+pub(super) const MAX_QUESTION_OPTIONS: usize = 8;
+pub(super) const MAX_OPTION_CHARS: usize = 160;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum InspectViewKind {
@@ -31,7 +46,7 @@ pub(crate) enum StopMode {
     Kill,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WaitTarget {
     #[default]
@@ -44,6 +59,7 @@ pub(crate) enum WaitTarget {
 #[serde(deny_unknown_fields)]
 pub(crate) struct InspectArgs {
     /// The child to inspect, by the id `spawn_agent` returned.
+    #[schemars(length(min = 1, max = MAX_CHILD_ID_CHARS))]
     pub child_session_id: SessionKey,
     /// What to look at: `status` (default), `transcript`, replayable `events` or `jobs`.
     #[serde(default)]
@@ -53,6 +69,7 @@ pub(crate) struct InspectArgs {
     pub from_seq: Option<u64>,
     /// How many entries at most.
     #[serde(default)]
+    #[schemars(range(min = 1, max = MAX_INSPECT_ITEMS))]
     pub limit: Option<usize>,
 }
 
@@ -61,6 +78,7 @@ pub(crate) struct InspectArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct MessageArgs {
     /// The child to message.
+    #[schemars(length(min = 1, max = MAX_CHILD_ID_CHARS))]
     pub child_session_id: SessionKey,
     /// The message. A string, or an array of content parts (only text is
     /// carried here; a part that is not text is refused).
@@ -78,15 +96,18 @@ pub(crate) struct MessageArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct StopArgs {
     /// The child to stop.
+    #[schemars(length(min = 1, max = MAX_CHILD_ID_CHARS))]
     pub child_session_id: SessionKey,
     /// `graceful` (default) waits for its turn to end; `kill` cancels it.
     #[serde(default)]
     pub mode: Option<StopMode>,
     /// Why it is being stopped.
     #[serde(default)]
+    #[schemars(length(min = 1, max = MAX_STOP_REASON_CHARS))]
     pub reason: Option<String>,
     /// Grace period before escalation to cancellation.
     #[serde(default)]
+    #[schemars(range(min = 1, max = MAX_STOP_TIMEOUT_SECS))]
     pub timeout_s: Option<u64>,
 }
 
@@ -95,13 +116,15 @@ pub(crate) struct StopArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct WaitArgs {
     /// The child to wait for.
+    #[schemars(length(min = 1, max = MAX_CHILD_ID_CHARS))]
     pub child_session_id: SessionKey,
     /// `idle` (default) waits for its current turn to finish; `finished`
     /// waits for it to reach a terminal state.
     #[serde(default)]
     pub until: Option<WaitTarget>,
-    /// How long to wait, in seconds (default 300).
+    /// How long to wait, in seconds (default 300, maximum 600; zero checks immediately).
     #[serde(default)]
+    #[schemars(range(max = MAX_WAIT_TIMEOUT_SECS))]
     pub timeout_s: Option<u64>,
 }
 
@@ -109,11 +132,13 @@ pub(crate) struct WaitArgs {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListArgs {
-    /// Only the children in these states.
+    /// Only the children in these states (one to five distinct enum values).
     #[serde(default)]
+    #[schemars(length(min = 1, max = MAX_CHILD_STATE_FILTERS))]
     pub state: Option<Vec<ChildState>>,
     /// How many at most.
     #[serde(default)]
+    #[schemars(range(min = 1, max = MAX_LIST_CHILDREN))]
     pub limit: Option<usize>,
 }
 
@@ -121,10 +146,15 @@ pub(crate) struct ListArgs {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AskDelegatorArgs {
-    /// The question for the parent agent.
+    /// The question for the parent agent, from 1 to 4096 characters.
+    #[schemars(length(min = 1, max = MAX_QUESTION_CHARS))]
     pub question: String,
-    /// Suggested answers for the parent agent.
+    /// Suggested answers for the parent agent (up to 8, 160 characters each).
     #[serde(default)]
+    #[schemars(
+        length(min = 1, max = MAX_QUESTION_OPTIONS),
+        inner(length(min = 1, max = MAX_OPTION_CHARS))
+    )]
     pub options: Option<Vec<String>>,
 }
 
