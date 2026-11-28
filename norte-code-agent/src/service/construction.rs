@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
 use norte_code_protocol::tools::{QuestionBroker, TodoState};
 use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{ServerEvent, SessionKey};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::provider::{ModelFactory, ModelSpec};
 use crate::runtime::{
@@ -229,6 +230,7 @@ impl Service {
         ));
         let service = Self {
             max_queued_inputs: AtomicUsize::new(8),
+            session_archiver_started: AtomicBool::new(false),
             config: RwLock::new(config),
             agent_profiles: RwLock::new(agent_profiles),
             catalog: RwLock::new(catalog),
@@ -275,6 +277,7 @@ impl Service {
             job_auto_turn_changed: tokio::sync::Notify::new(),
             job_turn_policies: Mutex::new(HashMap::new()),
             turn_locks: Mutex::new(BTreeMap::new()),
+            session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),
             budget_states: Mutex::new(BTreeMap::new()),
             approval_rules,

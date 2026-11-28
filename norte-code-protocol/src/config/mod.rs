@@ -38,7 +38,7 @@ pub use approvals::ApprovalsConfig;
 pub use budget::{BudgetConfig, BudgetsConfig};
 pub use cost::CostConfig;
 pub use delegation::{
-    DEFAULT_MAX_CONCURRENT_DELEGATES, DEFAULT_MAX_DELEGATION_DEPTH,
+    DEFAULT_CHILD_IDLE_TTL_S, DEFAULT_MAX_CONCURRENT_DELEGATES, DEFAULT_MAX_DELEGATION_DEPTH,
     DEFAULT_MAX_HELD_DELEGATOR_MESSAGES, DelegationConfig,
 };
 pub use engine::{CompactionConfig, CompactionTrigger, ReasoningConfig, RetryConfig};

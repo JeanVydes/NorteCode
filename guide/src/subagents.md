@@ -37,9 +37,16 @@ principal boundary as the parent session.
 
 `lifetime` accepts `turn` or `session`. A turn-lifetime child closes after its
 first completed turn, except while it is waiting for a correlated answer from
-its parent agent. Idle expiry and parent-close descendant cleanup are not
-implemented yet. Interactive per-call approval routing, client-tool access,
-are not implemented. Replaying a `spawn_agent` call with the same parent and
+its parent agent. Idle child sessions are archived after
+`delegation.child_idle_ttl_s` seconds from their last attach or work interaction
+(48 hours by default). Archiving preserves the transcript; attaching or sending
+work to the child clears the archived state. Deleting a session deletes its
+entire descendant tree, including child histories and their RAEP replay and
+upload records. Shared session budgets are deliberate: all child usage is
+charged to the parent's budget ledger.
+
+Interactive per-call approval routing and client-tool access are not
+implemented. Replaying a `spawn_agent` call with the same parent and
 tool-call id reuses its recorded child and committed result; if that child is
 still active, the replay is rejected instead of starting duplicate work.
 

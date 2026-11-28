@@ -628,6 +628,7 @@ fn runtime_limit_defaults_match_the_previous_hardcoded_values() {
     assert_eq!(config.delegation.max_depth, 3);
     assert_eq!(config.delegation.max_concurrent, 3);
     assert_eq!(config.delegation.max_held_messages, 20);
+    assert_eq!(config.delegation.child_idle_ttl_s, 172_800);
     assert_eq!(config.skills.limits.max_skill_file_bytes, 1024 * 1024);
     assert_eq!(config.skills.limits.default_script_timeout_ms, 120_000);
 }
@@ -643,6 +644,9 @@ fn invalid_runtime_limits_name_the_offending_field() {
     let error =
         Config::from_json(r#"{"delegation":{"max_depth":0}}"#).expect_err("delegation depth");
     assert!(error.to_string().contains("delegation.max_depth"));
+    let error = Config::from_json(r#"{"delegation":{"child_idle_ttl_s":59}}"#)
+        .expect_err("child idle ttl below minimum");
+    assert!(error.to_string().contains("delegation.child_idle_ttl_s"));
     let error = Config::from_json(r#"{"provider_http":{"request_timeout_ms":1000}}"#)
         .expect_err("provider request timeout shorter than connect");
     assert!(

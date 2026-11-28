@@ -5,7 +5,7 @@ use norte_code_agent::Service;
 use norte_code_wire::{ClientRequestKind, SessionKey};
 use raep_types::{AttachMode, Envelope, SessionAttach, StandardFrameType};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[allow(unused_imports)]
@@ -256,7 +256,7 @@ impl NorteCodeRaepHost {
             title_source: info.title_source,
             labels: BTreeMap::new(),
             pinned: false,
-            archived: false,
+            archived: info.archived,
             status: if self
                 .services
                 .values()
@@ -279,7 +279,11 @@ impl NorteCodeRaepHost {
             parent_session_id: info.parent.as_ref().map(ToString::to_string),
             created_at: Some(created_at),
             updated_at: Some(updated_at),
-            last_activity_at: Some(updated_at),
+            last_activity_at: info
+                .last_activity_at
+                .as_deref()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map_or(Some(updated_at), |value| Some(value.timestamp_millis())),
             turn_count: Some(turn_count),
             has_pending: Some(false),
         })
@@ -397,6 +401,19 @@ impl NorteCodeRaepHost {
             return Ok(false);
         }
         let service = self.service_for_session(session_id)?;
+        let mut pending = vec![SessionKey::new(session_id)];
+        let mut session_ids = BTreeSet::new();
+        while let Some(parent) = pending.pop() {
+            if !session_ids.insert(parent.clone()) {
+                continue;
+            }
+            pending.extend(
+                service
+                    .children_of(&parent)
+                    .into_iter()
+                    .map(|child| child.session),
+            );
+        }
         let events = service
             .submit(norte_code_wire::ClientRequest {
                 request_id: 0,
@@ -409,14 +426,22 @@ impl NorteCodeRaepHost {
         self.collect_service_events(session_id, events).await?;
         {
             let mut state = self.state.lock().await;
-            state.session_owners.remove(session_id);
-            state.attached.remove(session_id);
-            state.attachment_ids.remove(session_id);
-            state.attachment_modes.remove(session_id);
+            for session in &session_ids {
+                let id = session.as_str();
+                state.session_owners.remove(id);
+                state.attached.remove(id);
+                state.attachment_ids.remove(id);
+                state.attachment_modes.remove(id);
+            }
+            state
+                .session_create_keys
+                .retain(|_, created| !session_ids.iter().any(|id| id.as_str() == created));
         }
-        self.remove_replay(session_id).await?;
-        if let Some(index) = &self.upload_index {
-            index.delete_session(session_id).await?;
+        for session in session_ids {
+            self.remove_replay(session.as_str()).await?;
+            if let Some(index) = &self.upload_index {
+                index.delete_session(session.as_str()).await?;
+            }
         }
         Ok(true)
     }
@@ -565,6 +590,10 @@ impl NorteCodeRaepHost {
                 )));
             }
         }
+        service
+            .touch_session(&SessionKey::new(session_id.clone()))
+            .await
+            .map_err(|error| HostError::Service(error.to_string()))?;
         // `agent_override` on attach (RFC 6/7): same fragment as in
         // `SESSION_CONFIGURE`. Applied through the same translation, after
         // the session is bound but before `SESSION_ATTACHED` is emitted.
@@ -706,16 +735,21 @@ impl NorteCodeRaepHost {
 /// The moment the list should sort by: the last time anything touched the
 /// session's head, or its creation when it was never run.
 fn recency(info: &norte_code_wire::SessionInfo) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(info.updated_at.as_deref().unwrap_or_default())
-        .map_or_else(
-            |_| {
-                info.created_at
-                    .as_deref()
-                    .and_then(|created| chrono::DateTime::parse_from_rfc3339(created).ok())
-                    .map_or(i64::MIN, |value| value.timestamp_millis())
-            },
-            |value| value.timestamp_millis(),
-        )
+    chrono::DateTime::parse_from_rfc3339(
+        info.last_activity_at
+            .as_deref()
+            .or(info.updated_at.as_deref())
+            .unwrap_or_default(),
+    )
+    .map_or_else(
+        |_| {
+            info.created_at
+                .as_deref()
+                .and_then(|created| chrono::DateTime::parse_from_rfc3339(created).ok())
+                .map_or(i64::MIN, |value| value.timestamp_millis())
+        },
+        |value| value.timestamp_millis(),
+    )
 }
 
 /// Newest first; two sessions never touched keep creation order.
@@ -738,9 +772,11 @@ mod tests {
             model: None,
             created_at: Some(created_at.to_owned()),
             updated_at: updated_at.map(str::to_owned),
+            last_activity_at: None,
             turn_count: None,
             phase: norte_code_wire::Phase::Idle,
             parent: None,
+            archived: false,
         }
     }
 

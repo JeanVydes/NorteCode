@@ -238,6 +238,8 @@ pub(crate) struct UiModel {
     pub(crate) sessions: Vec<SessionSummary>,
     /// The session the interface is attached to; set on attach.
     pub(crate) active: Option<norte_code_wire::SessionKey>,
+    /// Whether the attached session has a parent session.
+    pub(crate) active_is_subagent: bool,
     /// Model selection to apply when this draft creates its first session.
     pub(crate) pending_new_session_model: Option<crate::client::NewSessionModel>,
     /// Reasoning selection to apply when this draft creates its first session.
@@ -574,6 +576,7 @@ impl UiModel {
             active_turn: None,
             sessions: Vec::new(),
             active: None,
+            active_is_subagent: false,
             pending_new_session_model: None,
             pending_new_session_reasoning: None,
             active_reasoning: None,

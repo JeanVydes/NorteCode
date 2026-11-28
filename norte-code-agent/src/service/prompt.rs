@@ -98,14 +98,18 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     }
     let mut block = String::from(norte_code_prompts::SKILLS_PREAMBLE);
     let mut listed = 0;
-    // The count line is written after the loop and its length varies, so room is
-    // left for a generous one.
-    let budget = MAX_SKILLS_BLOCK_CHARS.saturating_sub(80);
+    // The count line is written after the loop and its length varies, so
+    // reserve enough room for the largest count it could report.
+    let overflow =
+        norte_code_prompts::SKILLS_OVERFLOW.replace("{count}", &skills.len().to_string());
+    let budget = MAX_SKILLS_BLOCK_CHARS.saturating_sub(overflow.chars().count());
+    let mut block_chars = block.chars().count();
     for name in skills {
         let line = format!("- `{name}`\n");
-        if block.len() + line.len() > budget {
+        if block_chars + line.chars().count() > budget {
             break;
         }
+        block_chars += line.chars().count();
         block.push_str(&line);
         listed += 1;
     }

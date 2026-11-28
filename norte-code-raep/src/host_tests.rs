@@ -1372,6 +1372,11 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
         },
     )
     .expect("host");
+    let summary = host
+        .session_summary(&session_id, "alice")
+        .await
+        .expect("session summary");
+    assert_eq!(summary["agent"]["id"], "norte-code-subagent");
     let mut frame = Envelope::new(
         standard(StandardFrameType::SessionAttach),
         json!({"agent_id": "norte-code-subagent", "create_if_missing": false}),

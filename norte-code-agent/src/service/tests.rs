@@ -4760,7 +4760,7 @@ fn the_skills_block_is_bounded_and_says_what_it_left_out() {
         block.chars().count()
     );
     assert!(
-        block.contains("more not listed"),
+        block.contains("additional skills are not shown"),
         "the skills that did not fit are counted, not dropped in silence: {block}"
     );
     assert!(block.contains("`skill-number-000`"), "{block}");
@@ -9699,6 +9699,95 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
 }
 
 #[tokio::test]
+async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
+    let (service, _, child) = service_with_child_session().await;
+    service
+        .config
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .delegation
+        .child_idle_ttl_s = 60;
+    let now = chrono::Utc::now().timestamp_millis();
+    {
+        let mut sessions = service.lock_sessions();
+        let record = sessions.get_mut(&child).expect("child record");
+        record.created_at =
+            chrono::DateTime::from_timestamp_millis(now - 86_400_000).expect("yesterday");
+        record.activity_at_ms = Some(now - 86_400_000);
+        record.last_interaction_at_ms = Some(now);
+    }
+
+    assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 0);
+    assert!(
+        !service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+
+    service
+        .lock_sessions()
+        .get_mut(&child)
+        .expect("child record")
+        .last_interaction_at_ms = Some(now - 61_000);
+    assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 1);
+    assert!(
+        service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+
+    service.touch_session(&child).await.unwrap();
+    assert!(
+        !service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_session_deletes_all_descendant_sessions() {
+    let (service, parent, child) = service_with_child_session().await;
+    let settings = service
+        .subagent_settings(&child, None)
+        .await
+        .expect("grandchild settings");
+    let grandchild = service
+        .create_session_child(
+            super::session_record::ChildSessionMetadata {
+                parent: child.clone(),
+                tool_call_id: "call-grandchild".to_owned(),
+                title: None,
+                task_summary: "nested cleanup test".to_owned(),
+                lifetime: super::subagents::ChildLifetime::Session,
+                agent_profile: settings.agent_id,
+                system_prompt: settings.system_prompt,
+                cancel: Arc::new(norte::Cancellation::new()),
+            },
+            settings.model,
+            settings.disabled_tools,
+            settings.budget,
+        )
+        .await
+        .expect("grandchild session");
+
+    service.delete_session_tree(&parent).await.unwrap();
+
+    assert!(service.sessions().is_empty());
+    assert!(service.children_of(&parent).is_empty());
+    assert!(service.children_of(&child).is_empty());
+    assert!(service.require_record(&grandchild).is_err());
+}
+
+#[tokio::test]
 async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
     use super::subagent_runner::SubagentRunnerImpl;
     use super::subagents::{ChildLifetime, SubagentRequest, SubagentRunner};
@@ -9808,7 +9897,7 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
                 child_session_id: child.clone(),
                 content: serde_json::Value::String("Choose A".to_owned()),
                 delivery: Some(super::subagents::MessageDelivery::Queue),
-                reply_to_question_id: Some("wrong-id".to_owned()),
+                reply_to_question_id: Some(uuid::Uuid::new_v4().to_string()),
             },
         )
         .await

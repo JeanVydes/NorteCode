@@ -46,6 +46,7 @@ impl Service {
             .job_host
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(self));
+        self.start_session_archiver();
     }
     /// Subscribes to the delegation events the service emits (RFC 8.2.10).
     ///

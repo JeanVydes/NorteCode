@@ -250,6 +250,26 @@ fn event_stream_url_uses_the_session_agent() {
 }
 
 #[test]
+fn session_resource_agent_is_used_for_later_reconnects() {
+    let client = RemoteClient::new("http://localhost:8787", None, None).expect("client");
+    let summary = norte_code_wire::SessionSummary {
+        session_id: "child-session".to_owned(),
+        agent: Some(norte_code_wire::AgentRef {
+            id: "norte-code-subagent".to_owned(),
+            version: "test".to_owned(),
+        }),
+        ..norte_code_wire::SessionSummary::default()
+    };
+
+    client.remember_session_agent(&summary);
+
+    assert_eq!(
+        client.events_url("child-session"),
+        "http://localhost:8787/raep/v1/sessions/child-session/events?agent_id=norte-code-subagent"
+    );
+}
+
+#[test]
 fn decodes_the_legacy_model_changed_extension() {
     let frame = frame(
         FrameType::Extension("norte_code.model_changed".to_owned()),

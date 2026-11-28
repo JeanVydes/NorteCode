@@ -1899,7 +1899,7 @@ log file gets the plain rows instead of the box drawing.
 - The mdBook guide under `guide/`: concepts, task guides and reference pages for
   the service, protocol, sessions, tools, approvals, compaction, budgets,
   storage, skills and CLI. A Pages workflow builds it on pull requests and
-  publishes it from `dev`.
+  publishes it with GitHub Pages.
 - Initial Cargo workspace: the protocol, agent service, config, catalog, cost,
   tools, SQLite store, CLI and TUI crates, with CI, formatting and lint
   configuration.
@@ -2122,4 +2122,4 @@ log file gets the plain rows instead of the box drawing.
   rest of a result. `grep` also clips its 500-character line width by
   characters instead of bytes, matching `read` for accented text.
 
-[Unreleased]: https://github.com/JeanVydes/NorteCode/commits/dev
+[Unreleased]: https://github.com/JeanVydes/NorteCode/commits/main

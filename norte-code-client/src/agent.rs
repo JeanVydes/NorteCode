@@ -154,9 +154,13 @@ pub fn into_session_info(summary: SessionSummary) -> norte_code_wire::SessionInf
         model: None,
         created_at: None,
         updated_at: None,
+        last_activity_at: summary.last_activity_at.and_then(|milliseconds| {
+            chrono::DateTime::from_timestamp_millis(milliseconds).map(|moment| moment.to_rfc3339())
+        }),
         turn_count: None,
         phase: norte_code_wire::Phase::Idle,
         reasoning: None,
         parent: None,
+        archived: summary.archived,
     }
 }

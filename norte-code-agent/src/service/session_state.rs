@@ -236,7 +236,9 @@ impl Service {
             });
             record.turn_boundaries.sort_by_key(|boundary| boundary.turn);
             record.last_turn = record.last_turn.max(turn);
-            record.activity_at_ms = Some(chrono::Utc::now().timestamp_millis());
+            let now = chrono::Utc::now().timestamp_millis();
+            record.activity_at_ms = Some(now);
+            record.last_interaction_at_ms = Some(now);
         }
         self.persist(key).await
     }

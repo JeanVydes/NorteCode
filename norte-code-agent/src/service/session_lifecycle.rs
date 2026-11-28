@@ -64,6 +64,9 @@ impl Service {
                 && let Ok(session) = self.store.load(record.id).await
             {
                 record.activity_at_ms = Some(session.updated_at.timestamp_millis());
+                if record.last_interaction_at_ms.is_none() {
+                    record.last_interaction_at_ms = record.activity_at_ms;
+                }
             }
             records.push((key.clone(), record));
             if needs_repair {
@@ -204,6 +207,8 @@ impl Service {
                 context_used: record.context_used,
                 last_turn: record.last_turn,
                 activity_at_ms: record.activity_at_ms,
+                last_interaction_at_ms: record.last_interaction_at_ms,
+                archived: record.archived,
                 turn_boundaries: record.turn_boundaries.clone(),
                 rewound_history: record
                     .rewound_history

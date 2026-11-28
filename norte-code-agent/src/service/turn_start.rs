@@ -61,6 +61,7 @@ impl Service {
         let cancellation = CancellationToken::new();
         let cancel_generation = self.register_cancel(key.clone(), cancellation.clone());
         let result: Result<EventStream, ServiceError> = async {
+            self.touch_session(&key).await?;
             let mut leading = Vec::new();
             if let Some(changed) = self.apply_pending_model(request_id, &key).await? {
                 leading.push(changed);

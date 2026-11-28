@@ -163,6 +163,14 @@ impl RemoteClient {
             .insert(session_id.to_owned(), agent_id.into());
     }
 
+    /// Remembers the authoritative agent carried by a session resource before
+    /// opening or reconnecting its event stream.
+    pub fn remember_session_agent(&self, summary: &norte_code_wire::SessionSummary) {
+        if let Some(agent) = summary.agent.as_ref() {
+            self.set_session_agent(&summary.session_id, agent.id.clone());
+        }
+    }
+
     pub(crate) fn agent_for_session(&self, session_id: &str) -> String {
         self.session_agents
             .lock()
@@ -478,10 +486,12 @@ impl RemoteClient {
                                 model: None,
                                 created_at: None,
                                 updated_at: None,
+                                last_activity_at: None,
                                 turn_count: None,
                                 phase: norte_code_wire::Phase::Idle,
                                 reasoning: None,
                                 parent: None,
+                                archived: false,
                             },
                         );
                     }

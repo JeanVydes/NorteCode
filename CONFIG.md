@@ -334,6 +334,7 @@ This block is per agent and bounds the child sessions that agent can create.
 | `max_depth` | integer `1..=8` | `3` | Deepest chain of child sessions. |
 | `max_concurrent` | integer `1..=64` | `3` | Child sessions that may run at once. |
 | `max_held_messages` | integer `1..=1000` | `20` | Delegate queue size: parent messages held for a running child and replayed when it finishes. |
+| `child_idle_ttl_s` | integer `60..=31536000` | `172800` | Archive an idle child session after this many seconds since its last attach or work interaction (48 hours). Archiving preserves its history; attaching or messaging it makes it active again. |
 
 The agent's `delegates` list still decides which profiles may be spawned. These
 limits only bound how many children run and how deep they go.

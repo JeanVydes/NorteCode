@@ -11,6 +11,8 @@ pub const DEFAULT_MAX_DELEGATION_DEPTH: usize = 3;
 pub const DEFAULT_MAX_CONCURRENT_DELEGATES: usize = 3;
 /// Default number of parent messages held for a running child.
 pub const DEFAULT_MAX_HELD_DELEGATOR_MESSAGES: usize = 20;
+/// Default idle lifetime of a child session before it is archived.
+pub const DEFAULT_CHILD_IDLE_TTL_S: u64 = 48 * 60 * 60;
 
 /// How much delegation one turn may start and keep.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -22,6 +24,8 @@ pub struct DelegationConfig {
     pub max_concurrent: usize,
     /// How many parent messages are replayed when a child finishes.
     pub max_held_messages: usize,
+    /// Idle time after a child's last completed interaction before archiving it.
+    pub child_idle_ttl_s: u64,
 }
 
 impl Default for DelegationConfig {
@@ -30,6 +34,7 @@ impl Default for DelegationConfig {
             max_depth: DEFAULT_MAX_DELEGATION_DEPTH,
             max_concurrent: DEFAULT_MAX_CONCURRENT_DELEGATES,
             max_held_messages: DEFAULT_MAX_HELD_DELEGATOR_MESSAGES,
+            child_idle_ttl_s: DEFAULT_CHILD_IDLE_TTL_S,
         }
     }
 }
@@ -54,6 +59,12 @@ impl DelegationConfig {
             return Err(invalid(
                 "delegation.max_held_messages",
                 "must be between 1 and 1000",
+            ));
+        }
+        if !(60..=31_536_000).contains(&self.child_idle_ttl_s) {
+            return Err(invalid(
+                "delegation.child_idle_ttl_s",
+                "must be between 60 and 31536000 seconds",
             ));
         }
         Ok(())

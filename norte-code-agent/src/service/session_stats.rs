@@ -121,6 +121,12 @@ pub(super) struct StoredStats {
     /// epoch. The honest "última interacción" the session list shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) activity_at_ms: Option<i64>,
+    /// When a client last attached or sent work, in epoch milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_interaction_at_ms: Option<i64>,
+    /// Whether the session has been archived after its idle lifetime.
+    #[serde(default)]
+    pub(super) archived: bool,
 }
 
 impl StoredStats {

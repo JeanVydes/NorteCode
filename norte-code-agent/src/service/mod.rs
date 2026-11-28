@@ -39,8 +39,10 @@ mod plugin_messages;
 mod prompt;
 mod questions;
 mod sandbox;
+mod session_archival;
 mod session_artifacts;
 mod session_children;
+mod session_cleanup;
 mod session_export;
 mod session_lifecycle;
 mod session_record;
@@ -69,7 +71,7 @@ mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::runtime::Store;
@@ -128,6 +130,7 @@ pub struct Service {
     /// One more is refused with `SessionBusy` (`ERROR SESSION_BUSY` on the
     /// wire) instead of growing `pending_steers` without bound.
     max_queued_inputs: AtomicUsize,
+    session_archiver_started: AtomicBool,
     config: RwLock<Config>,
     agent_profiles: RwLock<BTreeMap<String, Config>>,
     catalog: RwLock<Arc<Catalog>>,
@@ -201,6 +204,8 @@ pub struct Service {
     /// Serializes durable turn boundaries for each session. Steering does not
     /// take this lock; it is deliberately allowed to reach the turn in flight.
     turn_locks: Mutex<BTreeMap<SessionKey, Arc<AsyncMutex<()>>>>,
+    /// Serializes child creation against recursive deletion of a session tree.
+    session_tree_lock: AsyncMutex<()>,
     /// The request ids handed to auto-turns, so their events are not mistaken
     /// for a client request's.
     auto_request_id: AtomicU64,

@@ -93,6 +93,8 @@ pub(crate) struct Rail {
     pub(crate) session: Option<String>,
     /// The session title, when the host reported one.
     pub(crate) title: Option<String>,
+    /// Whether the attached session was created as a child of another session.
+    pub(crate) is_subagent: bool,
     /// The provider id, when the host reported one.
     pub(crate) provider: Option<String>,
     /// The model id, when the host reported one.
@@ -135,6 +137,7 @@ impl Rail {
             attachment: SessionAttachmentState::Disconnected,
             session: None,
             title: None,
+            is_subagent: false,
             provider: None,
             model: None,
             thinking: "auto".to_owned(),
@@ -224,6 +227,9 @@ impl Rail {
                 Some(_) => 2,
                 None => 3,
             };
+            if self.is_subagent {
+                height += 1;
+            }
             height += 3;
             height += 3;
             height += if matches!(self.attachment, SessionAttachmentState::Failed { .. }) {
@@ -463,6 +469,7 @@ impl View for Rail {
                 y,
                 self.session.as_deref(),
                 self.title.as_deref(),
+                self.is_subagent,
                 theme,
             );
             y = paint_model(
@@ -562,6 +569,7 @@ fn paint_session(
     y: u16,
     session: Option<&str>,
     title: Option<&str>,
+    is_subagent: bool,
     theme: &Theme,
 ) -> u16 {
     let dim = Style::default().fg(theme.muted).bg(theme.background);
@@ -569,7 +577,7 @@ fn paint_session(
     buf.set_stringn(inner.x + 1, y, SESSION, 7, dim.add_modifier(Modifier::BOLD));
     let y = y + 1;
     let usable = usize::from(inner.width.saturating_sub(2));
-    if let Some(label) = title.or(session) {
+    let mut next_y = if let Some(label) = title.or(session) {
         let chars: Vec<char> = label.chars().collect();
         let first: String = chars.iter().take(usable).collect();
         buf.set_stringn(
@@ -595,7 +603,21 @@ fn paint_session(
     } else {
         buf.set_stringn(inner.x + 1, y, NO_SESSION, 10, dim);
         y + 2
+    };
+    if is_subagent {
+        buf.set_stringn(
+            inner.x + 1,
+            next_y,
+            "↳ subagent",
+            10,
+            Style::default()
+                .fg(theme.accent)
+                .bg(theme.background)
+                .add_modifier(Modifier::BOLD),
+        );
+        next_y += 1;
     }
+    next_y
 }
 
 fn paint_model(

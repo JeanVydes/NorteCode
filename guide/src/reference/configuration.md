@@ -1,7 +1,7 @@
 # Configuration
 
 The full field-by-field version, including every validation range, is the
-repository's [`CONFIG.md`](https://github.com/JeanVydes/NorteCode/blob/dev/CONFIG.md).
+repository's [`CONFIG.md`](https://github.com/JeanVydes/NorteCode/blob/main/CONFIG.md).
 
 ## Files and precedence
 
@@ -139,6 +139,7 @@ underneath the call; the two policies are separate.
 | `max_depth` | `3` | Deepest chain of child sessions. |
 | `max_concurrent` | `3` | Child sessions that may run at once. |
 | `max_held_messages` | `20` | Delegate queue size: parent messages held for a running child. |
+| `child_idle_ttl_s` | `172800` | Archive an idle child after this many seconds since its last attach or work interaction (48 hours; `60..=31536000`). The transcript remains available and a later attach or message reactivates it. |
 
 ## `mcp_limits`
 
@@ -215,10 +216,13 @@ stop it, and its result is delivered to the parent when the run finishes.
 `message_agent`, `stop_agent`, `wait_agent`, `list_agents` and
 `inspect_agent` provide child lifecycle controls.
 
-The tool accepts `lifetime: "turn"` or `"session"`, but the host does not yet
-enforce different cleanup behavior for those values. Automatic idle expiry,
-parent-close cleanup, full event inspection, approval routing and
-delegation-tool idempotency are also not implemented.
+`lifetime: "turn"` children close after their first completed turn unless they
+are waiting for a correlated answer from their parent. Idle child sessions are
+archived according to `delegation.child_idle_ttl_s`, measured from their last
+attach or work interaction. Deleting a session removes its full descendant
+tree and related RAEP replay/upload records. Child usage intentionally shares
+the parent's budget ledger. Full transient-event inspection, interactive
+approval routing and client-tool access are not implemented.
 
 ## `tools.auto_turn_on_job_end`
 

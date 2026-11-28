@@ -159,6 +159,9 @@ pub struct SessionInfo {
     /// never completed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// When a client last attached or sent work to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<String>,
     /// How many turns it has run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_count: Option<u64>,
@@ -170,6 +173,9 @@ pub struct SessionInfo {
     /// The client key of the parent, when this session is a subagent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionKey>,
+    /// Whether the session has been archived after inactivity.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// Metadata for one plugin managed by the remote host.

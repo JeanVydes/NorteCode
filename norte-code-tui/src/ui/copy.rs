@@ -52,8 +52,6 @@ pub(crate) fn switch_tab_command(tab: &str) -> String {
     format!("Go to {tab}")
 }
 
-pub(crate) const SESSIONS_CAPTION: &str = "sessions · newest first";
-pub(crate) const SESSIONS_HINT: &str = "⏎ attach · n new · r rename · d delete";
 pub(crate) const RENAME_TITLE: &str = "rename session";
 pub(crate) const DELETE_TITLE: &str = "delete session";
 

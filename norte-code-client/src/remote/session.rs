@@ -234,6 +234,9 @@ impl AgentClient for RemoteClient {
             .json()
             .await
             .map_err(|error| ClientError::new(format!("invalid RAEP session list: {error}")))?;
+        for session in &body.sessions {
+            self.remember_session_agent(session);
+        }
         Ok(body.sessions)
     }
 

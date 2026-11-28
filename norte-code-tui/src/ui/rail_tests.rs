@@ -66,6 +66,23 @@ fn the_rail_shows_the_session_title_instead_of_its_id() {
 }
 
 #[test]
+fn the_rail_marks_a_subagent_session() {
+    let model = UiModel::detached();
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
+    let mut tree = build_tree(&model);
+    let rail = tree.find_mut::<Rail>("rail").expect("rail in tree");
+    rail.set_title(Some("Review child".to_owned()));
+    rail.is_subagent = true;
+    let area = Rect::new(0, 0, 100, 40);
+    let mut buf = Buffer::empty(area);
+    tree.render(area, &mut buf, &theme);
+
+    let text = painted_text(&buf, area);
+    assert!(text.contains("Review child"), "{text}");
+    assert!(text.contains("subagent"), "{text}");
+}
+
+#[test]
 fn the_rail_shows_the_active_thinking_and_queue_modes() {
     let model = UiModel::detached();
     let theme = model.preferences.catalog.theme(&model.preferences.theme);

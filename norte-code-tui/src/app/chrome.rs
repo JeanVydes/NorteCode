@@ -58,6 +58,9 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if rail.title != model.attached_title {
             rail.set_title(model.attached_title.clone());
         }
+        if rail.is_subagent != model.active_is_subagent {
+            rail.is_subagent = model.active_is_subagent;
+        }
         let selection = model.effective_model_selection();
         let model_id = selection.map(|(_, model)| model);
         if rail.model.as_deref() != model_id {

@@ -1077,6 +1077,7 @@ async fn attach_shared(
     preserve_transcript: bool,
 ) -> SessionKey {
     let session = SessionKey::new(summary.session_id.clone());
+    client.remember_session_agent(&summary);
     let _ = events
         .send(ClientEvent::Attached {
             session: *summary,

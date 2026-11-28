@@ -23,6 +23,8 @@ impl Service {
         disabled_tools: Vec<String>,
         budget: Arc<Mutex<BudgetBook>>,
     ) -> Result<SessionKey, ServiceError> {
+        let _tree_guard = self.session_tree_lock.lock().await;
+        self.require_record(&metadata.parent)?;
         let ChildSessionMetadata {
             parent,
             tool_call_id,
@@ -56,6 +58,10 @@ impl Service {
             );
             if let Some(record) = sessions.get_mut(&key) {
                 record.parent_client = Some(parent.clone());
+                // Spawning the child with a task is its first interaction.
+                // Do not let an unstarted-but-created child remain forever
+                // without an idle timestamp.
+                record.last_interaction_at_ms = Some(chrono::Utc::now().timestamp_millis());
                 record.parent_tool_call_id = Some(tool_call_id.clone());
                 record.child_terminal = None;
                 record.child_lifetime = Some(lifetime);
@@ -288,10 +294,15 @@ impl Service {
                     chrono::DateTime::from_timestamp_millis(milliseconds)
                         .map(|moment| moment.to_rfc3339())
                 }),
+                last_activity_at: record.last_interaction_at_ms.and_then(|milliseconds| {
+                    chrono::DateTime::from_timestamp_millis(milliseconds)
+                        .map(|moment| moment.to_rfc3339())
+                }),
                 turn_count: Some(record.last_turn),
                 phase: record.phase,
                 reasoning: record.reasoning.clone(),
                 parent: record.parent_client.clone(),
+                archived: record.archived,
             })
             .collect()
     }
@@ -314,26 +325,8 @@ impl Service {
     }
 
     /// Forgets the session and its row.
-    pub(super) async fn delete(&self, key: &SessionKey) -> Result<(), ServiceError> {
-        let (id, _, _) = self.require_record(key)?;
-        let parent = self
-            .lock_sessions()
-            .get(key)
-            .and_then(|record| record.parent_client.clone());
-        self.cancel_turn(key);
-        self.jobs.cancel_session(id);
-        self.plans
-            .remove_session_folder(key)
-            .await
-            .map_err(ServiceError::Plan)?;
-        self.lock_sessions()
-            .remove(key)
-            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-        if let Some(parent) = parent {
-            self.children.remove(&parent, key);
-        }
-        self.directory.delete_session(key.as_str()).await?;
-        Ok(())
+    pub(super) async fn delete(self: &Arc<Self>, key: &SessionKey) -> Result<(), ServiceError> {
+        self.delete_session_tree(key).await
     }
 
     /// The record of a session, with the model and the phase it is in.

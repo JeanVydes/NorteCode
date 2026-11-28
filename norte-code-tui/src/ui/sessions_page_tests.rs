@@ -73,6 +73,16 @@ fn enter() -> crossterm::event::KeyEvent {
     }
 }
 
+fn horizontal(code: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
+    use crossterm::event::{KeyEventKind, KeyModifiers};
+    crossterm::event::KeyEvent {
+        code,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: crossterm::event::KeyEventState::empty(),
+    }
+}
+
 fn key_input(character: char) -> InputEvent {
     InputEvent::from(Event::Key(key(character)))
 }
@@ -116,6 +126,71 @@ fn enter_asks_to_attach_the_selected_session() {
     assert!(
         matches!(&actions[..], [SessionsAction::Attach { session } ] if session.session_id == "a")
     );
+}
+
+#[test]
+fn enter_opens_a_session_while_arrows_expand_and_collapse_children() {
+    use crossterm::event::KeyCode;
+
+    let mut parent = session("parent", Some("Parent"));
+    parent.updated_at = Some(10);
+    let mut child = session("child", Some("Child"));
+    child.parent_session_id = Some("parent".to_owned());
+    let mut other = session("other", Some("Other"));
+    other.updated_at = Some(20);
+    let mut page = page_with(vec![child, other, parent]);
+
+    assert_eq!(page.visible_rows().len(), 2, "children start collapsed");
+    page.handle_listing_key(&enter());
+    assert!(matches!(
+        page.take_pending().as_slice(),
+        [SessionsAction::Attach { session }] if session.session_id == "other"
+    ));
+
+    page.selected = 1; // parent after sorting by updated time and stable id
+    page.handle_listing_key(&horizontal(KeyCode::Right));
+    assert_eq!(page.visible_rows().len(), 3);
+    assert_eq!(page.selected_session().unwrap().session_id, "parent");
+    page.handle_listing_key(&horizontal(KeyCode::Right));
+    assert_eq!(page.selected_session().unwrap().session_id, "child");
+    page.handle_listing_key(&enter());
+    assert!(matches!(
+        page.take_pending().as_slice(),
+        [SessionsAction::Attach { session }] if session.session_id == "child"
+    ));
+    page.handle_listing_key(&horizontal(KeyCode::Left));
+    assert_eq!(page.selected_session().unwrap().session_id, "parent");
+    page.handle_listing_key(&horizontal(KeyCode::Left));
+    assert_eq!(page.visible_rows().len(), 2);
+}
+
+#[test]
+fn ordering_cycles_through_updated_created_and_turn_count() {
+    let mut older = session("older", Some("Older"));
+    older.updated_at = Some(10);
+    older.created_at = Some(10);
+    older.turn_count = Some(4);
+    let mut newer = session("newer", Some("Newer"));
+    newer.updated_at = Some(30);
+    newer.created_at = Some(20);
+    newer.turn_count = Some(1);
+    let mut busiest = session("busiest", Some("Busiest"));
+    busiest.updated_at = Some(20);
+    busiest.created_at = Some(30);
+    busiest.turn_count = Some(9);
+
+    let mut page = page_with(vec![older, newer, busiest]);
+    let ids = |page: &SessionsPage| {
+        page.visible_rows()
+            .iter()
+            .map(|row| page.sessions[row.index].session_id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&page), ["newer", "busiest", "older"]);
+    page.handle_listing_key(&key('o'));
+    assert_eq!(ids(&page), ["busiest", "newer", "older"]);
+    page.handle_listing_key(&key('o'));
+    assert_eq!(ids(&page), ["busiest", "older", "newer"]);
 }
 
 #[test]

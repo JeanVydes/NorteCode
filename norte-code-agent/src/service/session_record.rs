@@ -51,6 +51,7 @@ pub(super) struct ChildSessionMetadata {
 /// What the service remembers about a session.
 #[derive(Debug)]
 #[allow(dead_code)]
+#[allow(clippy::struct_excessive_bools)] // These are independent lifecycle flags, not one shared state.
 pub(super) struct SessionRecord {
     pub(super) id: norte::SessionId,
     pub(super) title: Option<String>,
@@ -93,6 +94,8 @@ pub(super) struct SessionRecord {
     /// When the session last finished a turn, in milliseconds since the
     /// epoch. The honest "update" the session list shows.
     pub(super) activity_at_ms: Option<i64>,
+    pub(super) last_interaction_at_ms: Option<i64>,
+    pub(super) archived: bool,
     /// Durable turn-to-conversation boundaries, including compacted ancestors.
     pub(super) turn_boundaries: Vec<TurnBoundary>,
     /// History items retained after their turns leave the active model context.
@@ -204,6 +207,13 @@ pub(super) fn record_from(
         context_used: stats.context_used,
         last_turn: stats.last_turn,
         activity_at_ms: stats.activity_at_ms,
+        last_interaction_at_ms: stats
+            .last_interaction_at_ms
+            .or(stats.activity_at_ms)
+            // Older stored children have no explicit interaction timestamp.
+            // Their creation time is the only safe lower bound to age them.
+            .or_else(|| Some(entry.created_at.timestamp_millis())),
+        archived: stats.archived,
         turn_boundaries: stats.turn_boundaries,
         rewound_history: stats.rewound_history.into_iter().map(Into::into).collect(),
         imported_from: stats.imported_from,

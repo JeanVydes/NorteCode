@@ -9,7 +9,7 @@ description = "A terminal-based agentic coding tool built on Norte."
 default-theme = "navy"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/JeanVydes/NorteCode"
-edit-url-template = "https://github.com/JeanVydes/NorteCode/edit/dev/guide/{path}"
+edit-url-template = "https://github.com/JeanVydes/NorteCode/edit/main/guide/{path}"
 no-section-label = true
 smart-punctuation = true
 

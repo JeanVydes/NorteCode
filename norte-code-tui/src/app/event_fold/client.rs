@@ -44,6 +44,7 @@ fn apply_attached(
     model.active_provider.clone_from(&session.provider);
     model.active_reasoning.clone_from(&session.reasoning);
     model.active = Some(norte_code_wire::SessionKey::new(session.session_id.clone()));
+    model.active_is_subagent = session.parent_session_id.is_some();
     model.pending_new_session_model = None;
     model.pending_new_session_reasoning = None;
     model.attached_title = Some(title.clone());
@@ -263,6 +264,7 @@ pub(in crate::app) fn drain_server_events(
             }
             Ok(ClientEvent::DraftStarted { model: selection }) => {
                 model.active = None;
+                model.active_is_subagent = false;
                 model.pending_new_session_model = selection;
                 model.pending_new_session_reasoning = None;
                 model.active_model = None;
@@ -294,6 +296,7 @@ pub(in crate::app) fn drain_server_events(
                 }
                 model.sessions.clear();
                 model.active = None;
+                model.active_is_subagent = false;
                 model.pending_new_session_model = None;
                 model.pending_new_session_reasoning = None;
                 model.active_model = None;

@@ -6,6 +6,7 @@
 //! session is marked and cannot be deleted from here.
 
 use std::any::Any;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
@@ -19,9 +20,7 @@ use terminalui::components::input::Input;
 use terminalui::components::pagination::Pagination;
 use terminalui::{Context, InputEvent, Node, Outcome, Stack, Theme, View, node};
 
-use super::copy::{
-    CANCEL, CONFIRM, NO_SESSIONS, SESSIONS_CAPTION, SESSIONS_HINT, TITLE_REQUIRED, delete_question,
-};
+use super::copy::{CANCEL, CONFIRM, NO_SESSIONS, TITLE_REQUIRED, delete_question};
 use super::detail_panel::{DetailPanel, Field};
 use super::node_lookup::find_node_mut;
 
@@ -32,6 +31,40 @@ const DETAIL_INDEX: usize = 1;
 const NEW_INDEX: usize = 2;
 const RENAME_DIALOG_INDEX: usize = 3;
 const DELETE_DIALOG_INDEX: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum SessionOrder {
+    #[default]
+    Updated,
+    Created,
+    Turns,
+}
+
+impl SessionOrder {
+    fn next(self) -> Self {
+        match self {
+            Self::Updated => Self::Created,
+            Self::Created => Self::Turns,
+            Self::Turns => Self::Updated,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Updated => "last updated",
+            Self::Created => "created",
+            Self::Turns => "turns",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SessionRow {
+    index: usize,
+    depth: usize,
+    has_children: bool,
+    expanded: bool,
+}
 
 /// The interaction mode of the page.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -87,6 +120,12 @@ pub(crate) struct SessionsPage {
     /// Fleet telemetry rolled up by session, for the rows and detail panel.
     #[serde(skip)]
     usage: crate::session_stats::SharedUsage,
+    /// Expanded parent sessions, kept only for this TUI instance.
+    #[serde(skip)]
+    expanded: HashSet<String>,
+    /// Sort order applied to parents and their children.
+    #[serde(skip)]
+    order: SessionOrder,
     /// The selected row.
     selected: usize,
     #[serde(skip)]
@@ -123,6 +162,8 @@ impl SessionsPage {
             sessions: Vec::new(),
             active: None,
             usage: crate::session_stats::SharedUsage::default(),
+            expanded: HashSet::new(),
+            order: SessionOrder::default(),
             selected: 0,
             painted_selection: None,
             detail_transition: None,
@@ -191,6 +232,9 @@ impl SessionsPage {
         active: Option<String>,
         usage: crate::session_stats::SharedUsage,
     ) {
+        let selected_id = self
+            .selected_session()
+            .map(|session| session.session_id.clone());
         let unchanged =
             self.sessions == sessions && self.active == active && Arc::ptr_eq(&self.usage, &usage);
         if unchanged {
@@ -199,7 +243,18 @@ impl SessionsPage {
         self.sessions = sessions;
         self.active = active;
         self.usage = usage;
-        self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
+        self.expanded.retain(|id| {
+            self.sessions
+                .iter()
+                .any(|session| session.session_id == *id)
+        });
+        let rows = self.visible_rows();
+        self.selected = selected_id
+            .and_then(|id| {
+                rows.iter()
+                    .position(|row| self.sessions[row.index].session_id == id)
+            })
+            .unwrap_or_else(|| self.selected.min(rows.len().saturating_sub(1)));
         self.clamp_view();
     }
 
@@ -210,7 +265,170 @@ impl SessionsPage {
     }
 
     fn selected_session(&self) -> Option<&norte_code_wire::SessionSummary> {
-        self.sessions.get(self.selected)
+        let index = self.visible_rows().get(self.selected)?.index;
+        self.sessions.get(index)
+    }
+
+    fn turn_count(&self, index: usize) -> u64 {
+        let session = &self.sessions[index];
+        session.turn_count.unwrap_or_else(|| {
+            self.usage
+                .get(&session.session_id)
+                .map_or(0, |usage| usage.turns.len() as u64)
+        })
+    }
+
+    fn order_value(&self, index: usize) -> i64 {
+        let session = &self.sessions[index];
+        match self.order {
+            SessionOrder::Updated => session
+                .last_activity_at
+                .or(session.updated_at)
+                .or(session.created_at)
+                .unwrap_or(i64::MIN),
+            SessionOrder::Created => session.created_at.unwrap_or(i64::MIN),
+            SessionOrder::Turns => i64::try_from(self.turn_count(index)).unwrap_or(i64::MAX),
+        }
+    }
+
+    fn sorted_indices(&self, mut indices: Vec<usize>) -> Vec<usize> {
+        indices.sort_by(|left, right| {
+            self.order_value(*right)
+                .cmp(&self.order_value(*left))
+                .then_with(|| {
+                    self.sessions[*left]
+                        .session_id
+                        .cmp(&self.sessions[*right].session_id)
+                })
+        });
+        indices
+    }
+
+    fn has_children(&self, index: usize) -> bool {
+        let id = &self.sessions[index].session_id;
+        self.sessions
+            .iter()
+            .any(|session| session.parent_session_id.as_deref() == Some(id.as_str()))
+    }
+
+    fn visible_rows(&self) -> Vec<SessionRow> {
+        let mut rows = Vec::with_capacity(self.sessions.len());
+        let mut visited = HashSet::with_capacity(self.sessions.len());
+        let roots = self.sorted_indices(
+            self.sessions
+                .iter()
+                .enumerate()
+                .filter_map(|(index, session)| {
+                    let has_parent = session.parent_session_id.as_ref().is_some_and(|parent| {
+                        self.sessions
+                            .iter()
+                            .any(|candidate| candidate.session_id == *parent)
+                    });
+                    (!has_parent).then_some(index)
+                })
+                .collect(),
+        );
+        for root in roots {
+            self.append_visible(root, 0, &mut visited, &mut rows);
+        }
+        // A malformed cycle has no natural root. Surface one entry from each
+        // cycle so it remains reachable, while keeping ordinary children folded.
+        for index in self.sorted_indices((0..self.sessions.len()).collect()) {
+            if visited.contains(&index) {
+                continue;
+            }
+            let mut path = HashSet::new();
+            let mut current = index;
+            loop {
+                if !path.insert(current) {
+                    self.append_visible(current, 0, &mut visited, &mut rows);
+                    break;
+                }
+                let Some(parent_id) = self.sessions[current].parent_session_id.as_deref() else {
+                    break;
+                };
+                let Some(parent) = self
+                    .sessions
+                    .iter()
+                    .position(|session| session.session_id == parent_id)
+                else {
+                    break;
+                };
+                current = parent;
+            }
+        }
+        rows
+    }
+
+    fn append_visible(
+        &self,
+        index: usize,
+        depth: usize,
+        visited: &mut HashSet<usize>,
+        rows: &mut Vec<SessionRow>,
+    ) {
+        if !visited.insert(index) {
+            return;
+        }
+        let session = &self.sessions[index];
+        let expanded = self.expanded.contains(&session.session_id);
+        let has_children = self.has_children(index);
+        rows.push(SessionRow {
+            index,
+            depth,
+            has_children,
+            expanded,
+        });
+        if !expanded {
+            return;
+        }
+        let children = self.sorted_indices(
+            self.sessions
+                .iter()
+                .enumerate()
+                .filter_map(|(child, candidate)| {
+                    (candidate.parent_session_id.as_deref() == Some(session.session_id.as_str()))
+                        .then_some(child)
+                })
+                .collect(),
+        );
+        for child in children {
+            self.append_visible(child, depth + 1, visited, rows);
+        }
+    }
+
+    fn expand_selected(&mut self) {
+        let rows = self.visible_rows();
+        let Some(row) = rows.get(self.selected).copied() else {
+            return;
+        };
+        let id = self.sessions[row.index].session_id.clone();
+        if row.has_children && !row.expanded {
+            self.expanded.insert(id);
+        } else if row.expanded
+            && rows
+                .get(self.selected + 1)
+                .is_some_and(|child| child.depth > row.depth)
+        {
+            self.selected += 1;
+        }
+    }
+
+    fn collapse_selected(&mut self) {
+        let rows = self.visible_rows();
+        let Some(row) = rows.get(self.selected).copied() else {
+            return;
+        };
+        if row.depth > 0 {
+            if let Some(parent) = rows[..self.selected]
+                .iter()
+                .rposition(|candidate| candidate.depth + 1 == row.depth)
+            {
+                self.selected = parent;
+            }
+        } else if row.expanded {
+            self.expanded.remove(&self.sessions[row.index].session_id);
+        }
     }
 
     fn body_rows(&self) -> usize {
@@ -224,7 +442,8 @@ impl SessionsPage {
         if body == 0 {
             return;
         }
-        if self.sessions.len() <= body {
+        let len = self.visible_rows().len();
+        if len <= body {
             self.offset = 0;
         } else if self.selected < self.offset || self.selected >= self.offset + body {
             // Jump whole pages so the pager number and the visible rows agree.
@@ -244,7 +463,8 @@ impl SessionsPage {
     /// Keep the pager's page count and the list's offset in agreement.
     fn sync_pager(&mut self) {
         let body = self.body_rows().max(1);
-        let total = self.sessions.len().div_ceil(body).max(1);
+        let len = self.visible_rows().len();
+        let total = len.div_ceil(body).max(1);
         let Some(pager) = self
             .children
             .first_mut()
@@ -258,7 +478,7 @@ impl SessionsPage {
         let expected = (self.offset / body).min(total - 1);
         if pager.page() != expected {
             // The pager itself was clicked or keyed; follow its page.
-            self.offset = (pager.page() * body).min(self.sessions.len().saturating_sub(1));
+            self.offset = (pager.page() * body).min(len.saturating_sub(1));
             self.selected = self.offset;
             self.clamp_view();
         }
@@ -277,7 +497,7 @@ impl SessionsPage {
                 super::session_detail::fields(session, &usage)
             },
         );
-        let title = if self.sessions.is_empty() {
+        let title = if self.visible_rows().is_empty() {
             "session".to_owned()
         } else {
             format!("session · {}", self.selected + 1)
@@ -459,17 +679,25 @@ impl SessionsPage {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(self.sessions.len().saturating_sub(1));
+                self.selected =
+                    (self.selected + 1).min(self.visible_rows().len().saturating_sub(1));
             }
             KeyCode::PageUp => {
                 self.selected = self.selected.saturating_sub(self.body_rows().max(1));
             }
             KeyCode::PageDown => {
                 self.selected = (self.selected + self.body_rows().max(1))
-                    .min(self.sessions.len().saturating_sub(1));
+                    .min(self.visible_rows().len().saturating_sub(1));
             }
             KeyCode::Home => self.selected = 0,
-            KeyCode::End => self.selected = self.sessions.len().saturating_sub(1),
+            KeyCode::End => self.selected = self.visible_rows().len().saturating_sub(1),
+            KeyCode::Right => self.expand_selected(),
+            KeyCode::Left => self.collapse_selected(),
+            KeyCode::Char('o') => {
+                self.order = self.order.next();
+                self.selected = 0;
+                self.offset = 0;
+            }
             KeyCode::Char('n') => self.pending.push(SessionsAction::Create),
             KeyCode::Enter => self.attach(),
             KeyCode::Char('r') => {
@@ -499,7 +727,8 @@ impl SessionsPage {
                 Outcome::Consumed
             }
             MouseEventKind::ScrollDown => {
-                self.selected = (self.selected + 3).min(self.sessions.len().saturating_sub(1));
+                self.selected =
+                    (self.selected + 3).min(self.visible_rows().len().saturating_sub(1));
                 self.clamp_view();
                 Outcome::Consumed
             }
@@ -516,7 +745,7 @@ impl SessionsPage {
                     && y <= self.area.y + u16::try_from(self.body_rows() * 2).unwrap_or(0)
                 {
                     let index = self.offset + usize::from(y - self.area.y - 1) / 2;
-                    if index < self.sessions.len() {
+                    if index < self.visible_rows().len() {
                         self.selected = index;
                         self.clamp_view();
                         return Outcome::Consumed;
@@ -583,7 +812,7 @@ impl View for SessionsPage {
             ..area
         };
 
-        Self::paint_caption(list_area, buf, theme);
+        self.paint_caption(list_area, buf, theme);
         let button_rect = Rect {
             x: list_area.x + list_area.width.saturating_sub(8),
             y: list_area.y,
@@ -695,12 +924,12 @@ impl View for SessionsPage {
 }
 
 impl SessionsPage {
-    fn paint_caption(area: Rect, buf: &mut Buffer, theme: &Theme) {
-        let caption = SESSIONS_CAPTION;
+    fn paint_caption(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        let caption = format!("sessions · {} ↓", self.order.label());
         buf.set_stringn(
             area.x + 1,
             area.y,
-            caption,
+            &caption,
             caption.chars().count(),
             Style::default().fg(theme.muted),
         );
@@ -708,7 +937,7 @@ impl SessionsPage {
 
     fn paint_hint(area: Rect, buf: &mut Buffer, theme: &Theme) {
         let y = area.y + area.height.saturating_sub(2);
-        let hint = SESSIONS_HINT;
+        let hint = "⏎ open · → expand · ← collapse · o order · n new · r rename · d delete";
         buf.set_stringn(
             area.x + 1,
             y,
@@ -718,13 +947,15 @@ impl SessionsPage {
         );
     }
 
+    #[allow(clippy::too_many_lines)]
     fn paint_list(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let rows = self.body_rows();
-        let end = (self.offset + rows).min(self.sessions.len());
-        for (offset, index) in (self.offset..end).enumerate() {
+        let visible = self.visible_rows();
+        let end = (self.offset + rows).min(visible.len());
+        for (offset, row) in visible[self.offset..end].iter().enumerate() {
             let y = area.y + 1 + u16::try_from(offset * 2).unwrap_or(0);
-            let session = &self.sessions[index];
-            let selected = self.selected == index;
+            let session = &self.sessions[row.index];
+            let selected = self.selected == self.offset + offset;
             let is_active = self.active.as_deref() == Some(session.session_id.as_str());
             let background = if selected {
                 theme.secondary
@@ -735,20 +966,34 @@ impl SessionsPage {
                 Rect::new(area.x, y, area.width, 2),
                 Style::default().bg(background),
             );
-            let marker = if is_active {
-                "●"
+            let marker = if row.has_children {
+                if row.expanded { "▾" } else { "▸" }
+            } else if session.parent_session_id.is_some() {
+                "↳"
             } else if session.pinned {
                 "◆"
             } else {
                 " "
             };
+            let indent = u16::try_from(row.depth.saturating_mul(2)).unwrap_or(u16::MAX);
+            let marker_x = area.x.saturating_add(indent);
             buf.set_stringn(
-                area.x,
+                marker_x,
                 y,
                 marker,
                 1,
                 Style::default().fg(theme.accent).bg(background),
             );
+            let status_x = marker_x.saturating_add(1);
+            if is_active {
+                buf.set_stringn(
+                    status_x,
+                    y,
+                    "●",
+                    1,
+                    Style::default().fg(theme.success).bg(background),
+                );
+            }
             let title = session
                 .title
                 .as_deref()
@@ -762,11 +1007,17 @@ impl SessionsPage {
                 } else {
                     Modifier::empty()
                 });
+            let title = if session.parent_session_id.is_some() {
+                format!("{title} · subagent")
+            } else {
+                title.to_owned()
+            };
+            let title_x = status_x.saturating_add(1);
             buf.set_stringn(
-                area.x + 2,
+                title_x,
                 y,
-                title,
-                usize::from(area.width.saturating_sub(3)),
+                &title,
+                usize::from(area.right().saturating_sub(title_x)),
                 title_style,
             );
             let provider = session.provider.as_deref().unwrap_or("unknown provider");
@@ -784,8 +1035,8 @@ impl SessionsPage {
                 |count| format!("{count} {}", if count == 1 { "turn" } else { "turns" }),
             );
             let updated = session
-                .updated_at
-                .or(session.last_activity_at)
+                .last_activity_at
+                .or(session.updated_at)
                 .or(session.created_at)
                 .and_then(chrono::DateTime::from_timestamp_millis)
                 .map_or_else(
@@ -796,16 +1047,17 @@ impl SessionsPage {
                             .to_string()
                     },
                 );
-            let summary = format!("{provider} / {model} · {turn_label} · {updated}");
+            let archived = if session.archived { " · archived" } else { "" };
+            let summary = format!("{provider} / {model} · {turn_label} · {updated}{archived}");
             buf.set_stringn(
-                area.x + 2,
+                title_x,
                 y + 1,
                 summary,
-                usize::from(area.width.saturating_sub(3)),
+                usize::from(area.right().saturating_sub(title_x)),
                 Style::default().fg(theme.muted).bg(background),
             );
         }
-        if self.sessions.is_empty() {
+        if visible.is_empty() {
             let text = NO_SESSIONS;
             buf.set_stringn(
                 area.x + 1,
