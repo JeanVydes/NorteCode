@@ -169,8 +169,9 @@ fn fold_tool_started(
 ) {
     model.session_mut().turn = TurnState::Streaming;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        let edit =
-            arguments.and_then(|value| serde_json::from_value::<EditArgs>(value.clone()).ok());
+        let edit = arguments
+            .filter(|_| tool == "edit")
+            .and_then(|value| serde_json::from_value::<EditArgs>(value.clone()).ok());
         let shell =
             arguments.and_then(|value| serde_json::from_value::<ShellArgs>(value.clone()).ok());
         let command = shell.as_ref().and_then(ShellArgs::command);

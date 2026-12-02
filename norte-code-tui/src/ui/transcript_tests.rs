@@ -770,10 +770,14 @@ fn split_diff_paints_both_sides_in_one_row() {
             crate::diff::Line {
                 kind: crate::diff::LineKind::Removed,
                 text: "old".to_string(),
+                old_number: None,
+                new_number: None,
             },
             crate::diff::Line {
                 kind: crate::diff::LineKind::Added,
                 text: "new".to_string(),
+                old_number: None,
+                new_number: None,
             },
         ],
     };
@@ -1181,6 +1185,8 @@ fn a_scrolled_partial_diff_matches_the_same_rows_in_the_full_render() {
                         LineKind::Added
                     },
                     text: format!("visible_code_row_{index:02}"),
+                    old_number: None,
+                    new_number: None,
                 })
                 .collect(),
         }),

@@ -85,6 +85,10 @@ pub(in crate::app) fn poll_event(
             handle_clear_action(tree, commands.as_ref(), action);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
+        Event::Mouse(mouse) if plan_overlay_visible(tree) => {
+            handle_plan_mouse(tree, commands, model, mouse);
+            Ok(PollOutcome::Event(InputKind::Mouse))
+        }
         Event::Mouse(mouse) => {
             if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
                 composer.hover(mouse.column, mouse.row);
@@ -132,6 +136,22 @@ pub(in crate::app) fn poll_event(
         }
     }
     outcome
+}
+
+fn plan_overlay_visible(tree: &terminalui::Tree) -> bool {
+    tree.find::<ui::ModalPane>("root")
+        .is_some_and(|root| root.visible() == ui::PLAN_OVERLAY_LAYER)
+}
+
+pub(in crate::app) fn handle_plan_mouse(
+    tree: &mut terminalui::Tree,
+    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &mut UiModel,
+    mouse: crossterm::event::MouseEvent,
+) {
+    let _ = tree.handle_event(&terminalui::InputEvent::Mouse(mouse));
+    drain_plan_review(tree, commands, model);
+    ui::sync_views(tree, model);
 }
 
 pub(in crate::app) fn cycle_theme(tree: &mut terminalui::Tree, model: &mut UiModel) {

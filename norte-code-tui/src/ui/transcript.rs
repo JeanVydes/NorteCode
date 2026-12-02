@@ -587,9 +587,9 @@ impl Transcript {
                 let summary = first.strip_suffix('{').unwrap_or(first).trim().to_owned();
                 let rest = lines.collect::<Vec<_>>().join("\n");
                 let arguments = if has_brace { format!("{{{rest}") } else { rest };
-                let edit = serde_json::from_str::<serde_json::Value>(&arguments)
-                    .ok()
-                    .and_then(|value| serde_json::from_value::<crate::diff::EditArgs>(value).ok());
+                let edit = (summary == "edit")
+                    .then(|| serde_json::from_str::<crate::diff::EditArgs>(&arguments).ok())
+                    .flatten();
                 let shell = serde_json::from_str::<serde_json::Value>(&arguments)
                     .ok()
                     .and_then(|value| {
@@ -647,13 +647,22 @@ impl Transcript {
                 name,
                 output: tool_output,
                 console,
+                state,
+                diff,
+                error,
                 ..
             } = item
                 && id == call_id
             {
-                *tool_output = (!matches!(name.as_str(), "edit" | "shell" | "bash")
-                    && !output.is_empty())
-                .then(|| output.to_owned());
+                if name == "edit" && output.starts_with("edit failed:") {
+                    *state = ToolState::Failed;
+                    *diff = None;
+                    *error = Some(output.to_owned());
+                } else {
+                    *tool_output = (!matches!(name.as_str(), "shell" | "bash")
+                        && !output.is_empty())
+                    .then(|| output.to_owned());
+                }
                 if let Some(console) = console {
                     for line in output.lines() {
                         crate::console_log::push_line(
@@ -827,6 +836,8 @@ impl Transcript {
                 console,
                 output: tool_output,
                 error: tool_error,
+                diff,
+                meta,
                 name,
                 ..
             } = item
@@ -846,11 +857,18 @@ impl Transcript {
                     && console.as_ref().is_some_and(|console| {
                         console.lines().join("\n").trim() == output.unwrap_or_default().trim()
                     });
-                *tool_output = if matches!(name.as_str(), "edit") || duplicate_console_output {
+                *tool_output = if (name == "edit"
+                    && diff.as_ref().is_some_and(|diff| diff.number_width() > 0))
+                    || duplicate_console_output
+                {
                     None
                 } else {
                     output.map(str::to_owned)
                 };
+                if name == "edit" && is_error {
+                    *diff = None;
+                    *meta = None;
+                }
                 *tool_error = error.filter(|text| !text.is_empty()).map(str::to_owned);
                 finished = true;
             }
@@ -2734,22 +2752,23 @@ fn paint_diff_frame(
     theme: &Theme,
 ) {
     let (removed, added) = diff.counts();
-    let title = format!(" {path}  −{removed} +{added} ");
+    let suffix = if diff.number_width() == 0 {
+        " · fragment"
+    } else {
+        ""
+    };
+    let title = format!(" −{removed} +{added}{suffix}  {path} ");
     let top = format!("╭─{title}");
-    let head_len = u16::try_from(top.chars().count())
+    let head_len = u16::try_from(top.width())
         .unwrap_or(u16::MAX)
         .saturating_add(1);
     let top = format!(
-        "{top}{}╮",
+        "{top}{}",
         "─".repeat(usize::from(area.width.saturating_sub(head_len)))
     );
-    buf.set_stringn(
-        area.x,
-        area.y,
-        &top,
-        usize::from(area.width),
-        Style::default().fg(theme.border),
-    );
+    let border = Style::default().fg(theme.border);
+    buf.set_stringn(area.x, area.y, top, usize::from(area.width - 1), border);
+    buf.set_stringn(area.right() - 1, area.y, "╮", 1, border);
     for row in 1..area.height - 1 {
         let y = area.y + row;
         if y < clip {
@@ -2787,23 +2806,24 @@ fn paint_diff_unified(
     clip: u16,
     theme: &Theme,
 ) {
+    let digits = diff.number_width();
     for (offset, line) in diff.lines.iter().enumerate() {
         let y = area.y + 1 + u16::try_from(offset).unwrap_or(u16::MAX);
-        if y >= area.y + area.height - 1 || y >= clip {
+        if y >= area.bottom() - 1 || y >= clip {
             return;
         }
-        let (sign, color) = sign_and_color(line.kind, theme);
-        paint_diff_line(
-            buf,
-            x,
-            y,
-            width,
-            sign,
-            &line.text,
-            offset + 1,
-            theme,
-            Style::default().fg(color).bg(theme.secondary),
-        );
+        let numbers = if line.old_number.is_some() || line.new_number.is_some() {
+            format!(
+                "{} {}",
+                line_number(line.old_number, digits),
+                line_number(line.new_number, digits)
+            )
+        } else if line.kind == LineKind::Context {
+            String::new()
+        } else {
+            format!("{:width$}", "", width = digits * 2 + 1)
+        };
+        paint_diff_line(buf, Rect::new(x, y, width, 1), line, &numbers, theme);
     }
 }
 
@@ -2819,20 +2839,24 @@ fn paint_diff_split(
     let mut y = area.y + 1;
     let mut index = 0usize;
     let half = width.saturating_sub(1) / 2;
-    while index < diff.lines.len() && y < area.y + area.height - 1 && y < clip {
-        if diff.lines[index].kind == LineKind::Context {
-            let line = &diff.lines[index];
-            paint_diff_line(
-                buf,
-                x,
-                y,
-                width,
-                " ",
-                &line.text,
-                index + 1,
-                theme,
-                Style::default().fg(theme.muted).bg(theme.secondary),
-            );
+    let right_width = width.saturating_sub(half + 1);
+    let digits = diff.number_width();
+    while index < diff.lines.len() && y < area.bottom() - 1 && y < clip {
+        let line = &diff.lines[index];
+        if line.kind == LineKind::Context {
+            if line.old_number.is_none() && line.new_number.is_none() {
+                paint_diff_line(buf, Rect::new(x, y, width, 1), line, "", theme);
+            } else {
+                paint_diff_pair(
+                    buf,
+                    Rect::new(x, y, half, 1),
+                    right_width,
+                    Some(line),
+                    Some(line),
+                    digits,
+                    theme,
+                );
+            }
             y += 1;
             index += 1;
             continue;
@@ -2841,47 +2865,72 @@ fn paint_diff_split(
         while index < diff.lines.len() && diff.lines[index].kind != LineKind::Context {
             index += 1;
         }
-        let removed: Vec<_> = diff.lines[start..index]
+        let run = &diff.lines[start..index];
+        let mut removed = run
             .iter()
             .filter(|line| line.kind == LineKind::Removed)
-            .collect();
-        let added: Vec<_> = diff.lines[start..index]
+            .peekable();
+        let mut added = run
             .iter()
             .filter(|line| line.kind == LineKind::Added)
-            .collect();
-        for pair in 0..removed.len().max(added.len()) {
-            if y >= area.y + area.height - 1 || y >= clip {
-                return;
-            }
-            if let Some(line) = removed.get(pair) {
-                paint_diff_line(
-                    buf,
-                    x,
-                    y,
-                    half,
-                    "−",
-                    &line.text,
-                    index + 1,
-                    theme,
-                    Style::default().fg(theme.destructive).bg(theme.secondary),
-                );
-            }
-            if let Some(line) = added.get(pair) {
-                paint_diff_line(
-                    buf,
-                    x + half + 1,
-                    y,
-                    width.saturating_sub(half + 1),
-                    "+",
-                    &line.text,
-                    index + 1,
-                    theme,
-                    Style::default().fg(theme.success).bg(theme.secondary),
-                );
-            }
+            .peekable();
+        while (removed.peek().is_some() || added.peek().is_some())
+            && y < area.bottom() - 1
+            && y < clip
+        {
+            paint_diff_pair(
+                buf,
+                Rect::new(x, y, half, 1),
+                right_width,
+                removed.next(),
+                added.next(),
+                digits,
+                theme,
+            );
             y += 1;
         }
     }
+}
+
+fn paint_diff_pair(
+    buf: &mut Buffer,
+    left: Rect,
+    right_width: u16,
+    old: Option<&crate::diff::Line>,
+    new: Option<&crate::diff::Line>,
+    digits: usize,
+    theme: &Theme,
+) {
+    if let Some(line) = old {
+        paint_diff_line(
+            buf,
+            left,
+            line,
+            &line_number(line.old_number, digits),
+            theme,
+        );
+    }
+    buf.set_stringn(
+        left.right(),
+        left.y,
+        "│",
+        1,
+        Style::default().fg(theme.border),
+    );
+    if let Some(line) = new {
+        let right = Rect::new(left.right() + 1, left.y, right_width, 1);
+        paint_diff_line(
+            buf,
+            right,
+            line,
+            &line_number(line.new_number, digits),
+            theme,
+        );
+    }
+}
+
+fn line_number(number: Option<usize>, digits: usize) -> String {
+    number.map_or_else(|| format!("{:digits$}", ""), |n| format!("{n:>digits$}"))
 }
 
 fn sign_and_color(kind: LineKind, theme: &Theme) -> (&'static str, ratatui::style::Color) {
@@ -2892,35 +2941,56 @@ fn sign_and_color(kind: LineKind, theme: &Theme) -> (&'static str, ratatui::styl
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_diff_line(
     buf: &mut Buffer,
-    x: u16,
-    y: u16,
-    width: u16,
-    sign: &str,
-    line: &str,
-    number: usize,
+    area: Rect,
+    line: &crate::diff::Line,
+    numbers: &str,
     theme: &Theme,
-    style: Style,
 ) {
-    let gutter = 4u16;
-    let number_text = format!("{number:>3}");
-    buf.set_stringn(
-        x,
-        y,
-        &number_text,
-        gutter as usize,
-        Style::default().fg(theme.muted).bg(theme.secondary),
-    );
-    buf.set_stringn(x + gutter, y, sign, 1, style);
-    buf.set_stringn(
-        x + gutter + 2,
-        y,
-        line,
-        usize::from(width.saturating_sub(gutter + 2)),
-        style,
-    );
+    let (sign, color) = sign_and_color(line.kind, theme);
+    let gutter = u16::try_from(numbers.len()).unwrap_or(u16::MAX);
+    let gutter = if gutter + 3 < area.width { gutter } else { 0 };
+    let style = Style::default().fg(color).bg(theme.secondary);
+    if gutter > 0 {
+        buf.set_stringn(
+            area.x,
+            area.y,
+            numbers,
+            usize::from(gutter),
+            Style::default().fg(theme.muted).bg(theme.secondary),
+        );
+    }
+    let sign_offset = if gutter == 0 { 0 } else { gutter + 1 };
+    if sign_offset < area.width {
+        buf.set_stringn(area.x + sign_offset, area.y, sign, 1, style);
+    }
+    let text_offset = sign_offset + 2;
+    if text_offset < area.width {
+        let mut text = String::new();
+        let mut columns = 0;
+        for ch in line.text.chars() {
+            if ch == '\t' {
+                let spaces = 4 - columns % 4;
+                text.extend(std::iter::repeat_n(' ', spaces));
+                columns += spaces;
+            } else {
+                let ch = if ch.is_control() { '�' } else { ch };
+                text.push(ch);
+                columns += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            }
+            if columns > usize::from(area.width - text_offset) {
+                break;
+            }
+        }
+        buf.set_stringn(
+            area.x + text_offset,
+            area.y,
+            text,
+            usize::from(area.width - text_offset),
+            style,
+        );
+    }
 }
 
 fn paint_notice(buf: &mut Buffer, area: Rect, text: &str, tone: Tone, clip: u16, theme: &Theme) {

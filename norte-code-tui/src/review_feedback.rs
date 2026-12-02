@@ -7,7 +7,7 @@ use crate::answer::QuestionAnswer;
 mod tests;
 
 /// Maximum number of characters a plan note can carry.
-const MAX_CHARS: usize = 8192;
+pub(crate) const MAX_CHARS: usize = 8192;
 
 /// Validated feedback about a plan under review.
 #[derive(Clone, Debug, Eq, PartialEq)]

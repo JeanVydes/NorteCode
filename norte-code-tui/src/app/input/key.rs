@@ -1,6 +1,6 @@
 //! Key presses: shortcuts, prompts, and the composer send path.
 
-use crossterm::event::{Event, KeyCode, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::client::{ClientEvent, UiCommand, start};
 use crate::config::ClientConfig;
@@ -225,10 +225,21 @@ pub(in crate::app) fn handle_key(
     model: &mut UiModel,
     config: Option<&ClientConfig>,
 ) -> bool {
+    // Enhanced terminals report release separately. Never dispatch it as a
+    // shortcut, navigation step, or text input.
+    if key.kind == KeyEventKind::Release {
+        return false;
+    }
     if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('q') {
         return true;
     }
     if super::handle_clear_key(tree, commands.as_ref(), key) {
+        return false;
+    }
+    if super::plan_overlay_visible(tree) {
+        let _ = tree.handle_event(&terminalui::InputEvent::Key(key));
+        super::drain_plan_review(tree, commands, model);
+        ui::sync_views(tree, model);
         return false;
     }
     if handle_palette_key(tree, key, commands, model) {

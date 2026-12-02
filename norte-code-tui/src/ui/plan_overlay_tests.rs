@@ -243,3 +243,42 @@ fn the_read_only_preview_keeps_its_options_inert() {
     assert!(overlay.is_open());
     assert_eq!(overlay.take_action(), None);
 }
+
+#[test]
+fn wheel_scrolls_inside_the_dialog_and_pages_are_bounded_in_feedback() {
+    use std::fmt::Write as _;
+    let (mut tree, theme) = review_tree();
+    let mut content = String::new();
+    for i in 0..100 {
+        writeln!(content, "line {i}\n").unwrap();
+    }
+    tree.find_mut::<PlanOverlay>("plan_overlay")
+        .unwrap()
+        .begin_review("q_1".to_owned(), content);
+    let area = Rect::new(0, 0, 80, 24);
+    tree.render(area, &mut Buffer::empty(area), &theme);
+    let wheel = |column, row| {
+        InputEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    tree.handle_event(&wheel(0, 0));
+    assert_eq!(tree.find::<PlanOverlay>("plan_overlay").unwrap().scroll, 0);
+    let body = tree.find::<PlanOverlay>("plan_overlay").unwrap().body;
+    tree.handle_event(&wheel(body.x + 1, body.y));
+    assert_eq!(tree.find::<PlanOverlay>("plan_overlay").unwrap().scroll, 3);
+    press(&mut tree, KeyCode::Char('f'));
+    press(&mut tree, KeyCode::PageDown);
+    let page = u16::max(body.height.saturating_sub(1), 1);
+    assert_eq!(
+        tree.find::<PlanOverlay>("plan_overlay").unwrap().scroll,
+        3 + page
+    );
+    for _ in 0..100 {
+        press(&mut tree, KeyCode::PageUp);
+    }
+    assert_eq!(tree.find::<PlanOverlay>("plan_overlay").unwrap().scroll, 0);
+}

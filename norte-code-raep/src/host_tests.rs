@@ -1394,6 +1394,99 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
 }
 
 #[tokio::test]
+async fn session_summaries_keep_the_confirmed_model_after_reattach() {
+    use norte_code_protocol::{InMemoryStore, catalog::Catalog, config::Config};
+    use norte_code_wire::catalog::{Models, Providers};
+
+    let providers: Providers = serde_json::from_value(json!({"providers": {
+        "test": {"name": "Test", "environment_keys": [], "wires": [
+            {"api": "http://127.0.0.1:1/v1", "schema": "openai", "auth": "disabled"}
+        ]}
+    }}))
+    .expect("providers");
+    let models: Models = serde_json::from_value(json!({"models": [
+        {"id": "initial", "provider_id": "test"},
+        {"id": "selected", "provider_id": "test"}
+    ]}))
+    .expect("models");
+    let catalog = Arc::new(Catalog::new(providers, models).expect("catalog"));
+    let store = Arc::new(InMemoryStore::new());
+    let directory = Arc::new(norte_code_protocol::sqlite::InMemoryDirectory::new());
+    let build = |name: String| {
+        let config = Config {
+            name,
+            ..Config::default()
+        };
+        let spec =
+            norte_code_agent::ModelSpec::from_catalog(&config, &catalog, "test", "initial", None)
+                .expect("spec");
+        Service::with_directory(
+            config,
+            Arc::clone(&catalog),
+            Some(spec),
+            Arc::new(norte_code_agent::VendorModels),
+            store.clone(),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            directory.clone(),
+            "system",
+        )
+    };
+    let seed = Arc::new(build("seed".to_owned()).await.expect("seed service"));
+    let mut services = HashMap::from([
+        ("norte-code".to_owned(), seed.clone()),
+        ("alternate".to_owned(), seed),
+    ]);
+    // The old summary used the first copy found. Put the owner last so the
+    // regression fails regardless of the hash map's iteration order.
+    let (stale_name, owner_name) = {
+        let mut keys = services.keys().cloned();
+        (keys.next().unwrap(), keys.next().unwrap())
+    };
+    let owner = Arc::new(build(owner_name.clone()).await.expect("owner"));
+    let key = owner.start_session(None).await.expect("session");
+    let stale = Arc::new(build(stale_name.clone()).await.expect("stale copy"));
+    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
+    services.insert(stale_name, stale.clone());
+    services.insert(owner_name.clone(), owner);
+    let host = NorteCodeRaepHost::with_agents(services, HostConfig::default()).expect("host");
+    let attach = |timestamp| {
+        let mut frame = Envelope::new(
+            standard(StandardFrameType::SessionAttach),
+            json!({"agent_id": owner_name, "create_if_missing": false}),
+            timestamp,
+        );
+        frame.session_id = key.to_string();
+        frame
+    };
+    host.handle(attach(1)).await.expect("initial attach");
+    host.handle(command_frame(
+        key.as_str(),
+        norte_code_wire::ClientRequestKind::SetModel {
+            session: key.clone(),
+            provider: "test".to_owned(),
+            model: "selected".to_owned(),
+        },
+        2,
+    ))
+    .await
+    .expect("switch model");
+    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
+
+    let attached = host.handle(attach(3)).await.expect("reattach");
+    assert_eq!(attached[0].payload["agent"]["model"]["id"], "selected");
+    let summary = host
+        .session_summary(key.as_str(), "alice")
+        .await
+        .expect("summary");
+    assert_eq!(summary["model"]["id"], "selected");
+    assert_eq!(summary["provider"], "test");
+    let listed = host.session_summaries("alice").await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["model"]["id"], "selected");
+    assert_eq!(listed[0]["provider"], "test");
+}
+
+#[tokio::test]
 async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
     let service = Arc::new(
         Service::new(

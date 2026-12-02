@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+mod source;
+
 /// The arguments an `edit` call carries, decoded at the wire boundary.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct EditArgs {
@@ -22,6 +24,24 @@ pub(crate) struct EditReplacement {
     pub(crate) search: Option<String>,
     /// The text after the change.
     pub(crate) replace: Option<String>,
+    pub(crate) occurrence: Option<usize>,
+}
+
+impl EditArgs {
+    fn replacements(&self) -> impl Iterator<Item = (Option<&str>, Option<&str>, Option<usize>)> {
+        let edits = self.edits.iter().flatten().map(|edit| {
+            (
+                edit.search.as_deref(),
+                edit.replace.as_deref(),
+                edit.occurrence,
+            )
+        });
+        edits.chain(self.edits.is_none().then_some((
+            self.old_string.as_deref(),
+            self.new_string.as_deref(),
+            None,
+        )))
+    }
 }
 
 /// How a code change is drawn.
@@ -80,6 +100,35 @@ pub(crate) struct Line {
     pub(crate) kind: LineKind,
     /// The text of the line.
     pub(crate) text: String,
+    pub(crate) old_number: Option<usize>,
+    pub(crate) new_number: Option<usize>,
+}
+
+impl Line {
+    pub(crate) fn marker(text: &str) -> Self {
+        Self::numbered(LineKind::Context, text, None, None)
+    }
+
+    fn numbered(
+        kind: LineKind,
+        text: &str,
+        old_number: Option<usize>,
+        new_number: Option<usize>,
+    ) -> Self {
+        let text = if let Some(line) = text.strip_suffix('\n') {
+            line.strip_suffix('\r').unwrap_or(line).to_owned()
+        } else if kind != LineKind::Context && (old_number.is_some() || new_number.is_some()) {
+            format!("{text} ⟨no final newline⟩")
+        } else {
+            text.to_owned()
+        };
+        Self {
+            kind,
+            text,
+            old_number,
+            new_number,
+        }
+    }
 }
 
 /// The change an edit made, with context when the host sent the source.
@@ -89,60 +138,36 @@ pub(crate) struct Diff {
     pub(crate) lines: Vec<Line>,
 }
 
-const CONTEXT: usize = 3;
 const MAX_LINES: usize = 400;
 
 impl Diff {
-    /// Build the diff from the decoded call and the file snapshot.
+    /// Build a numbered preview from the host's snapshot. When it cannot be
+    /// reconstructed, show the requested fragments without guessing locations.
     pub(crate) fn from_call(source: Option<&str>, arguments: &EditArgs) -> Option<Self> {
-        if let Some(source) = source {
-            let mut after = source.to_owned();
-            for edit in arguments.edits.iter().flatten() {
-                if let (Some(search), Some(replace)) =
-                    (edit.search.as_deref(), edit.replace.as_deref())
-                {
-                    after = after.replacen(search, replace, 1);
-                }
-            }
-            if arguments.edits.is_none()
-                && let (Some(old), Some(new)) = (
-                    arguments.old_string.as_deref(),
-                    arguments.new_string.as_deref(),
-                )
-            {
-                after = after.replacen(old, new, 1);
-            }
-            if after != source {
-                return Self::bounded(Self::between(source, &after).lines);
-            }
+        if let Some(lines) = source.and_then(|text| source::preview(text, arguments, MAX_LINES + 1))
+        {
+            return Self::bounded(lines);
         }
         let mut lines = Vec::new();
-        for edit in arguments.edits.iter().flatten() {
-            if let Some(old) = edit.search.as_deref() {
-                lines.extend(old.lines().map(|line| Line {
-                    kind: LineKind::Removed,
-                    text: line.to_owned(),
-                }));
+        for (old, new, _) in arguments.replacements() {
+            let (Some(old), Some(new)) = (old, new) else {
+                continue;
+            };
+            if old == new {
+                continue;
             }
-            if let Some(new) = edit.replace.as_deref() {
-                lines.extend(new.lines().map(|line| Line {
-                    kind: LineKind::Added,
-                    text: line.to_owned(),
-                }));
+            if !lines.is_empty() {
+                lines.push(Line::marker("... next replacement ..."));
             }
-        }
-        if lines.is_empty() {
-            if let Some(old) = arguments.old_string.as_deref() {
-                lines.extend(old.lines().map(|line| Line {
-                    kind: LineKind::Removed,
-                    text: line.to_owned(),
-                }));
+            for (text, kind) in [(old, LineKind::Removed), (new, LineKind::Added)] {
+                lines.extend(
+                    text.lines()
+                        .take((MAX_LINES + 1).saturating_sub(lines.len()))
+                        .map(|line| Line::numbered(kind, line, None, None)),
+                );
             }
-            if let Some(new) = arguments.new_string.as_deref() {
-                lines.extend(new.lines().map(|line| Line {
-                    kind: LineKind::Added,
-                    text: line.to_owned(),
-                }));
+            if lines.len() > MAX_LINES {
+                break;
             }
         }
         Self::bounded(lines)
@@ -154,57 +179,9 @@ impl Diff {
         }
         if lines.len() > MAX_LINES {
             lines.truncate(MAX_LINES - 1);
-            lines.push(Line {
-                kind: LineKind::Context,
-                text: "... diff truncated".to_owned(),
-            });
+            lines.push(Line::marker("... diff truncated"));
         }
         Some(Self { lines })
-    }
-
-    /// The changed lines and their surroundings.
-    fn between(before: &str, after: &str) -> Self {
-        let before: Vec<&str> = before.lines().collect();
-        let after: Vec<&str> = after.lines().collect();
-        let mut prefix = 0usize;
-        while prefix < before.len() && prefix < after.len() && before[prefix] == after[prefix] {
-            prefix += 1;
-        }
-        let mut suffix = 0usize;
-        while suffix < before.len() - prefix
-            && suffix < after.len() - prefix
-            && before[before.len() - 1 - suffix] == after[after.len() - 1 - suffix]
-        {
-            suffix += 1;
-        }
-        let context_before = prefix.saturating_sub(CONTEXT);
-        let mut lines = Vec::new();
-        for line in &before[context_before..prefix] {
-            lines.push(Line {
-                kind: LineKind::Context,
-                text: (*line).to_owned(),
-            });
-        }
-        for line in &before[prefix..before.len() - suffix] {
-            lines.push(Line {
-                kind: LineKind::Removed,
-                text: (*line).to_owned(),
-            });
-        }
-        for line in &after[prefix..after.len() - suffix] {
-            lines.push(Line {
-                kind: LineKind::Added,
-                text: (*line).to_owned(),
-            });
-        }
-        let tail_start = before.len() - suffix;
-        for line in &before[tail_start..(tail_start + CONTEXT).min(before.len())] {
-            lines.push(Line {
-                kind: LineKind::Context,
-                text: (*line).to_owned(),
-            });
-        }
-        Self { lines }
     }
 
     /// Rows needed inside the code box for a layout.
@@ -239,6 +216,15 @@ impl Diff {
                 rows
             }
         }
+    }
+
+    pub(crate) fn number_width(&self) -> usize {
+        self.lines
+            .iter()
+            .flat_map(|line| [line.old_number, line.new_number])
+            .flatten()
+            .max()
+            .map_or(0, |n| n.ilog10() as usize + 1)
     }
 
     /// The count shown in the box title.

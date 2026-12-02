@@ -29,26 +29,40 @@ pub(in crate::app) fn drain_plan_review(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &mut UiModel,
 ) {
-    let Some((question, action)) = tree
-        .find_mut::<ui::PlanOverlay>("plan_overlay")
-        .and_then(ui::PlanOverlay::take_action)
-    else {
+    let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") else {
         return;
     };
-    if let (Some(commands), Some(session)) = (commands.as_ref(), model.session().key.clone()) {
-        let answer = match &action {
-            ui::PlanReviewAction::Accept => crate::answer::QuestionAnswer::approve(),
-            ui::PlanReviewAction::Decline => crate::answer::QuestionAnswer::reject(),
-            ui::PlanReviewAction::Feedback(text) => text.clone().into_answer(),
-        };
-        let _ = commands.try_send(UiCommand::AnswerQuestion {
-            session,
-            question,
-            answer,
+    let Some((question, action)) = overlay.pending_review() else {
+        return;
+    };
+    let answer = match action {
+        ui::PlanReviewAction::Accept => crate::answer::QuestionAnswer::approve(),
+        ui::PlanReviewAction::Decline => crate::answer::QuestionAnswer::reject(),
+        ui::PlanReviewAction::Feedback(text) => text.into_answer(),
+    };
+    let sent = commands
+        .as_ref()
+        .zip(model.session().key.clone())
+        .is_some_and(|(commands, session)| {
+            commands
+                .try_send(UiCommand::AnswerQuestion {
+                    session,
+                    question,
+                    answer,
+                })
+                .is_ok()
         });
+    if sent {
+        overlay.close();
+        model.session_mut().question = None;
+    } else {
+        overlay.retry_review();
+        super::super::event_fold::toast(
+            tree,
+            "Could not queue plan review; try again",
+            ui::Tone::Warn,
+        );
     }
-    model.session_mut().question = None;
-    ui::sync_views(tree, model);
 }
 
 /// Ship the answer the ask-user overlay just committed, if any.

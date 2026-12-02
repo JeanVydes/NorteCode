@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use terminalui::Theme;
 use terminalui::components::chrome::{Border, BorderSet, Chrome, Padding, Radius, draw_box};
+use unicode_width::UnicodeWidthStr;
 
 use super::document::{self, DocumentState};
 use super::{Mode, PlanOverlay};
@@ -18,8 +19,8 @@ impl PlanOverlay {
         let Some(plan) = &self.plan else {
             return;
         };
-        self.area = area;
-        let inner = draw_box(buf, dialog(area), &self.animated_chrome(theme), theme);
+        self.area = dialog(area);
+        let inner = draw_box(buf, self.area, &self.animated_chrome(theme), theme);
         let title = if self.question.is_some() {
             format!(" {} ", crate::ui::copy::PLAN_REVIEW)
         } else {
@@ -44,7 +45,7 @@ impl PlanOverlay {
                 inner,
                 theme,
                 layout.footer,
-                review,
+                self.mode,
                 self.selected,
                 &mut self.buttons,
             );
@@ -63,8 +64,8 @@ impl PlanOverlay {
     }
 
     fn paint_list(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        self.area = area;
-        let inner = draw_box(buf, dialog(area), &self.animated_chrome(theme), theme);
+        self.area = dialog(area);
+        let inner = draw_box(buf, self.area, &self.animated_chrome(theme), theme);
         paint_title(buf, inner, theme, " Plans ");
         if inner.height < 4 || inner.width < 4 {
             return;
@@ -206,40 +207,41 @@ fn paint_header(
     );
 }
 
-fn button_label(index: usize) -> &'static str {
-    match index {
-        0 => "accept",
-        1 => "decline",
-        _ => crate::ui::copy::FEEDBACK,
-    }
-}
-
 fn paint_buttons(
     buf: &mut Buffer,
     inner: Rect,
     theme: &Theme,
     y: u16,
-    review: bool,
+    mode: Mode,
     selected: usize,
     buttons: &mut Vec<(Rect, usize)>,
 ) {
     buttons.clear();
+    if y >= inner.bottom() {
+        return;
+    }
+    let labels = match mode {
+        Mode::Respond => ["accept", "decline", crate::ui::copy::FEEDBACK].as_slice(),
+        Mode::Feedback => ["send feedback", "back"].as_slice(),
+    };
     let mut x = inner.x + 1;
-    for index in 0..3 {
-        let label = button_label(index);
-        let width = u16::try_from(label.chars().count() + 2).unwrap_or(0);
-        let rect = Rect {
+    for (index, label) in labels.iter().enumerate() {
+        let width = u16::try_from(label.width() + 2).unwrap_or(u16::MAX);
+        if width > inner.right().saturating_sub(x).saturating_sub(1) {
+            break;
+        }
+        let rect = Rect::new(x, y, width, 1);
+        buf.set_stringn(
             x,
             y,
-            width,
-            height: 1,
-        };
-        buf.set_stringn(
-            rect.x,
-            rect.y,
             format!(" {label} "),
             usize::from(width),
-            button_style(theme, index, review, selected),
+            button_style(
+                theme,
+                index,
+                true,
+                if mode == Mode::Feedback { 0 } else { selected },
+            ),
         );
         buttons.push((rect, index));
         x = x.saturating_add(width).saturating_add(2);
@@ -267,9 +269,32 @@ fn paint_controls(
     mode: Mode,
     response: &str,
 ) {
-    let y = footer_top + 1;
+    let y = footer_top.saturating_add(1);
+    if y >= inner.bottom() {
+        return;
+    }
     let text = if mode == Mode::Feedback {
-        format!("{response}_")
+        let width = usize::from(inner.width.saturating_sub(3));
+        let mut used = 0;
+        let preview: Vec<_> = response
+            .chars()
+            .rev()
+            .map(|ch| {
+                if ch == '\n' {
+                    '↵'
+                } else if ch == '\t' {
+                    ' '
+                } else {
+                    ch
+                }
+            })
+            .take_while(|&ch| {
+                used += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                used <= width
+            })
+            .collect();
+        let tail: String = preview.into_iter().rev().collect();
+        format!("{tail}_")
     } else if review {
         "←/→ select, Enter confirm, a/d/f, j/k scroll".to_owned()
     } else {
@@ -287,7 +312,7 @@ fn paint_controls(
         usize::from(inner.width.saturating_sub(2)),
         Style::default().fg(color),
     );
-    if mode == Mode::Feedback {
+    if mode == Mode::Feedback && y + 1 < inner.bottom() {
         buf.set_stringn(
             inner.x + 1,
             y + 1,

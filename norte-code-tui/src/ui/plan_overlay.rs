@@ -2,7 +2,9 @@
 
 use std::any::Any;
 
-use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use serde::Serialize;
@@ -130,11 +132,19 @@ impl PlanOverlay {
     }
 
     /// Take the review answer and close the overlay.
+    #[cfg(test)]
     pub(crate) fn take_action(&mut self) -> Option<(String, PlanReviewAction)> {
-        let action = self.pending_action.take()?;
-        let question = self.question.clone()?;
+        let (question, action) = self.pending_review()?;
         self.close();
         Some((question, action))
+    }
+
+    pub(crate) fn pending_review(&self) -> Option<(String, PlanReviewAction)> {
+        Some((self.question.clone()?, self.pending_action.clone()?))
+    }
+
+    pub(crate) fn retry_review(&mut self) {
+        self.pending_action = None;
     }
 
     /// Close the overlay.
@@ -155,8 +165,6 @@ impl PlanOverlay {
 
     fn answer(&mut self, action: PlanReviewAction) {
         self.pending_action = Some(action);
-        self.mode = Mode::Respond;
-        self.response.clear();
     }
 
     fn activate(&mut self, index: usize) {
@@ -164,7 +172,10 @@ impl PlanOverlay {
         match index {
             0 => self.answer(PlanReviewAction::Accept),
             1 => self.answer(PlanReviewAction::Decline),
-            _ => self.mode = Mode::Feedback,
+            _ => {
+                self.mode = Mode::Feedback;
+                self.buttons.clear();
+            }
         }
     }
 
@@ -184,8 +195,13 @@ impl PlanOverlay {
     }
 
     fn scroll_document(&mut self, rows: i16) {
-        let next = i32::from(self.scroll) + i32::from(rows);
-        self.scroll = u16::try_from(next.max(0)).unwrap_or(u16::MAX);
+        let max = self
+            .doc
+            .lines
+            .len()
+            .saturating_sub(usize::from(self.body.height));
+        let next = usize::from(self.scroll).saturating_add_signed(isize::from(rows));
+        self.scroll = u16::try_from(next.min(max)).unwrap_or(u16::MAX);
     }
 
     fn scroll_to(&mut self, top: bool, lines: usize) {
@@ -197,11 +213,19 @@ impl PlanOverlay {
     fn handle_mouse(&mut self, mouse: MouseEvent) -> Outcome {
         if self.plan.is_none() && self.plans.is_some() {
             return match mouse.kind {
-                MouseEventKind::ScrollUp => {
+                MouseEventKind::ScrollUp
+                    if self
+                        .list_body
+                        .contains(Position::new(mouse.column, mouse.row)) =>
+                {
                     self.list_move(-3);
                     Outcome::Consumed
                 }
-                MouseEventKind::ScrollDown => {
+                MouseEventKind::ScrollDown
+                    if self
+                        .list_body
+                        .contains(Position::new(mouse.column, mouse.row)) =>
+                {
                     self.list_move(3);
                     Outcome::Consumed
                 }
@@ -229,9 +253,7 @@ impl PlanOverlay {
                 self.scroll_document(3);
                 Outcome::Consumed
             }
-            MouseEventKind::Down(MouseButton::Left) if self.mode == Mode::Respond => {
-                self.handle_click(mouse)
-            }
+            MouseEventKind::Down(MouseButton::Left) => self.handle_click(mouse),
             _ => Outcome::Ignored,
         }
     }
@@ -240,11 +262,25 @@ impl PlanOverlay {
         if let Some(index) = self.button_at(mouse.column, mouse.row)
             && self.question.is_some()
         {
-            self.activate(index);
+            if self.mode == Mode::Feedback {
+                if index == 0 {
+                    self.submit_feedback();
+                } else {
+                    self.leave_feedback();
+                }
+            } else {
+                self.activate(index);
+            }
             return Outcome::Consumed;
         }
-        let row = usize::from(mouse.row.saturating_sub(self.body.y));
-        let column = usize::from(mouse.column.saturating_sub(self.body.x + 6));
+        if !self.body.contains(Position::new(mouse.column, mouse.row))
+            || mouse.column < self.body.x + 7
+            || mouse.column >= self.body.right().saturating_sub(2)
+        {
+            return Outcome::Ignored;
+        }
+        let row = usize::from(mouse.row - self.body.y);
+        let column = usize::from(mouse.column - self.body.x - 7);
         let doc_row = row.saturating_add(usize::from(self.scroll));
         if let Some(url) = self.doc.link_at(doc_row, column) {
             open_link(url);
@@ -284,16 +320,43 @@ impl PlanOverlay {
     }
 
     fn handle_feedback_key(&mut self, key: &KeyEvent) -> Outcome {
+        let editing = matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT);
         match key.code {
-            KeyCode::Esc => self.mode = Mode::Respond,
+            KeyCode::Esc => self.leave_feedback(),
             KeyCode::Backspace => {
                 self.response.pop();
             }
             KeyCode::Enter => self.submit_feedback(),
-            KeyCode::Char(character) => self.response.push(character),
+            KeyCode::Up => self.scroll_document(-1),
+            KeyCode::Down => self.scroll_document(1),
+            KeyCode::PageUp => self.scroll_page(false),
+            KeyCode::PageDown => self.scroll_page(true),
+            KeyCode::Char(character) if editing && !character.is_control() => {
+                self.append_feedback(&character.to_string());
+            }
             _ => return Outcome::Ignored,
         }
         Outcome::Consumed
+    }
+
+    fn leave_feedback(&mut self) {
+        self.mode = Mode::Respond;
+        self.buttons.clear();
+    }
+
+    fn append_feedback(&mut self, text: &str) {
+        let available =
+            crate::review_feedback::MAX_CHARS.saturating_sub(self.response.chars().count());
+        self.response.extend(
+            text.chars()
+                .filter(|ch| !ch.is_control() || *ch == '\n' || *ch == '\t')
+                .take(available),
+        );
+    }
+
+    fn scroll_page(&mut self, down: bool) {
+        let rows = i16::try_from(self.body.height.saturating_sub(1).max(1)).unwrap_or(i16::MAX);
+        self.scroll_document(if down { rows } else { -rows });
     }
 
     fn handle_review_key(&mut self, key: &KeyEvent) -> Outcome {
@@ -314,11 +377,15 @@ impl PlanOverlay {
                 self.scroll_document(1);
                 Outcome::Consumed
             }
-            KeyCode::PageUp | KeyCode::Char('g') => {
+            KeyCode::PageUp | KeyCode::PageDown => {
+                self.scroll_page(key.code == KeyCode::PageDown);
+                Outcome::Consumed
+            }
+            KeyCode::Home | KeyCode::Char('g') => {
                 self.scroll_to(true, self.doc.lines.len());
                 Outcome::Consumed
             }
-            KeyCode::PageDown | KeyCode::Char('G') => {
+            KeyCode::End | KeyCode::Char('G') => {
                 self.scroll_to(false, self.doc.lines.len());
                 Outcome::Consumed
             }
@@ -400,15 +467,17 @@ impl View for PlanOverlay {
         }
         match event {
             InputEvent::Paste(text) if self.mode == Mode::Feedback => {
-                self.response.push_str(text);
+                self.append_feedback(text);
                 Outcome::Consumed
             }
             InputEvent::Mouse(mouse)
                 if self.area.contains(Position::new(mouse.column, mouse.row)) =>
             {
-                self.handle_mouse(*mouse)
+                let _ = self.handle_mouse(*mouse);
+                Outcome::Consumed
             }
-            InputEvent::Key(key) => self.handle_key(key),
+            InputEvent::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
+            InputEvent::Key(_) | InputEvent::Mouse(_) | InputEvent::Paste(_) => Outcome::Consumed,
             _ => Outcome::Ignored,
         }
     }

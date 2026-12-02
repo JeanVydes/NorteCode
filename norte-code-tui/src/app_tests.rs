@@ -1941,3 +1941,81 @@ fn enter_confirms_delete_and_closes_the_overlay() {
         "confirm must close the delete overlay and return focus"
     );
 }
+
+#[test]
+fn plan_feedback_accepts_each_press_once_and_does_not_leak_to_chat() {
+    use crossterm::event::KeyEventKind::{Press, Release, Repeat};
+    let mut model = model_with_active_turn();
+    let mut tree = rendered_tree(&model, 26);
+    fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
+    ui::sync_views(&mut tree, &model);
+    let (tx, mut rx) = mpsc::channel(4);
+    let mut commands = Some(tx);
+    for (code, kind) in [
+        (KeyCode::Char('f'), Press),
+        (KeyCode::Char('f'), Release),
+        (KeyCode::Char('1'), Press),
+        (KeyCode::Char('1'), Repeat),
+        (KeyCode::Char('1'), Release),
+        (KeyCode::Char('1'), Press),
+        (KeyCode::Enter, Press),
+        (KeyCode::Enter, Release),
+    ] {
+        handle_key(
+            &mut tree,
+            KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind),
+            &mut commands,
+            &mut None,
+            &mut model,
+            None,
+        );
+    }
+    assert!(
+        matches!(rx.try_recv(), Ok(UiCommand::AnswerQuestion { answer, .. }) if answer.as_str() == "11")
+    );
+    assert!(rx.try_recv().is_err());
+    assert_eq!(model.tab, Tab::Chat);
+}
+
+#[test]
+fn clicking_plan_buttons_queues_one_answer_without_an_extra_keypress() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    for (label, expected) in [
+        (" accept ", crate::answer::QuestionAnswer::approve()),
+        (" decline ", crate::answer::QuestionAnswer::reject()),
+    ] {
+        let mut model = model_with_active_turn();
+        let mut tree = rendered_tree(&model, 26);
+        fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
+        ui::sync_views(&mut tree, &model);
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut commands = Some(tx);
+        let area = Rect::new(0, 0, 80, 26);
+        let mut buf = Buffer::empty(area);
+        tree.render(area, &mut buf, &Theme::default());
+        let (column, row) = (0..area.height)
+            .find_map(|y| {
+                let text: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                let x = text.find(label)?;
+                Some((u16::try_from(text[..x].chars().count()).unwrap() + 1, y))
+            })
+            .expect("rendered button");
+        super::input::handle_plan_mouse(
+            &mut tree,
+            &mut commands,
+            &mut model,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(UiCommand::AnswerQuestion { answer, .. }) if answer == expected)
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(model.session().question.is_none());
+    }
+}

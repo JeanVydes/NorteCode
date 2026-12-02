@@ -171,18 +171,17 @@ impl NorteCodeRaepHost {
             state.session_owners.clone()
         };
         let now = now_millis();
-        // Every agent has its own service over the same directory, so each of
-        // them lists every session: flat-mapping them showed one session twice
-        // — once per agent — and the sidebar carried a phantom copy of each.
-        // A session belongs to exactly one key, so it is listed once.
-        let mut seen = std::collections::BTreeSet::new();
+        // Services restore from the same directory, but only the session's
+        // owner receives subsequent mutations. Ignore other services' copies.
         let mut live = Vec::new();
-        for service in self.services.values() {
-            for info in service.list_live_sessions().await {
-                if seen.insert(info.session.as_str().to_owned()) {
-                    live.push(info);
-                }
-            }
+        for (agent_id, service) in &self.services {
+            live.extend(
+                service
+                    .list_live_sessions()
+                    .await
+                    .into_iter()
+                    .filter(|info| self.session_owner(info.session.as_str()) == *agent_id),
+            );
         }
         by_recent_first(&mut live);
         live.into_iter()
@@ -246,10 +245,6 @@ impl NorteCodeRaepHost {
             .map_or(created_at, |value| value.timestamp_millis());
         let turn_count = info.turn_count.unwrap_or(0);
         let agent_id = self.session_owner(&info.session.to_string());
-        let spec = self
-            .services
-            .values()
-            .find_map(|service| service.session_spec(&info.session));
         payload(norte_code_wire::SessionSummary {
             session_id: info.session.as_str().to_owned(),
             title: info.title.clone(),
@@ -267,14 +262,14 @@ impl NorteCodeRaepHost {
                 norte_code_wire::SessionStatus::Active
             },
             agent: Some(norte_code_wire::AgentRef {
-                id: agent_id.clone(),
+                id: agent_id,
                 version: self.config.server_version.clone(),
             }),
-            model: spec.as_ref().map(|spec| norte_code_wire::AgentRef {
-                id: spec.model.clone(),
+            model: info.model.clone().map(|id| norte_code_wire::AgentRef {
+                id,
                 version: String::new(),
             }),
-            provider: spec.as_ref().map(|spec| spec.provider.clone()),
+            provider: info.provider.clone(),
             reasoning: info.reasoning.clone(),
             parent_session_id: info.parent.as_ref().map(ToString::to_string),
             created_at: Some(created_at),

@@ -316,7 +316,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     } else if plugin_list_open {
         5
     } else if plan_open {
-        3
+        PLAN_OVERLAY_LAYER
     } else if host_open {
         4
     } else if question_open {
@@ -343,7 +343,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
             overlay.close();
         }
     }
-    if question_open {
+    if visible == 2 {
         // Questions are modal: keep focus on the answer surface even after
         // unrelated view synchronization.
         tree.focus("question_prompt");
@@ -353,7 +353,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
             6 => "artifacts_overlay",
             5 => "plugin_list_overlay",
             4 => "host_overlay",
-            3 => "plan_overlay",
+            PLAN_OVERLAY_LAYER => "plan_overlay",
             2 => "question_prompt",
             1 => tree
                 .find::<key_prompt::KeyPrompt>("key_prompt")
@@ -364,6 +364,8 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
         tree.focus(focus);
     }
 }
+
+pub(crate) const PLAN_OVERLAY_LAYER: usize = 3;
 
 fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats::SharedUsage) {
     let active = model
