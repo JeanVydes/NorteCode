@@ -241,6 +241,23 @@ impl Service {
             warnings,
         })
     }
+    pub(super) fn missing_model_error_for_session(
+        &self,
+        key: &norte_code_wire::SessionKey,
+    ) -> ServiceError {
+        let config = self.profile_for_session(key);
+        if let (Some(provider), Some(model)) = (
+            config.default_provider.as_deref(),
+            config.default_model.as_deref(),
+        ) {
+            return self
+                .default_spec_for(&config, &self.catalog(), provider, model)
+                .err()
+                .unwrap_or(ServiceError::NoModelConfigured);
+        }
+        ServiceError::NoModelConfigured
+    }
+
     /// Resolves a provider and a model the way a run does.
     ///
     /// [`ModelSpec::from_catalog`] only knows the catalogue, and a configured
@@ -284,7 +301,7 @@ impl Service {
         // else. A provider is in `providers.json` or it is unknown, and a model
         // is in `models.json` or it is unknown.
         if provider.trim().is_empty() || model.trim().is_empty() {
-            return Err(ServiceError::Unsupported("no model is configured"));
+            return Err(ServiceError::NoModelConfigured);
         }
         // The file catalogue first, the plugin catalogue second. A plugin
         // offers pairs that no file carries, and a resolve that skipped it

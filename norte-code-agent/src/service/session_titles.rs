@@ -126,7 +126,7 @@ impl Service {
         let (_, spec, _) = self.require_record(key)?;
         let spec = spec
             .filter(|spec| !spec.model.trim().is_empty())
-            .ok_or(ServiceError::Unsupported("no model is configured"))?;
+            .ok_or(ServiceError::NoModelConfigured)?;
         let engine = self.engine_with_budget_and_model(
             &spec,
             Some(key),

@@ -14,6 +14,11 @@ pub enum ServiceError {
     /// The catalogue could not be loaded or written.
     #[error(transparent)]
     Catalog(#[from] norte_code_protocol::catalog::CatalogError),
+    /// No provider/model pair is available for this session.
+    #[error(
+        "no model is configured; choose one from the Models page or create a session with `/new`"
+    )]
+    NoModelConfigured,
     /// The provider is not one of the four this build knows.
     #[error("unknown provider `{0}`")]
     UnknownProvider(String),

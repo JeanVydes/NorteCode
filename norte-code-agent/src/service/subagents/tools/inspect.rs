@@ -153,7 +153,10 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
         Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
     };
     let Some(spec) = spec else {
-        return ToolOutput::error("inspect_agent: child has no model");
+        return ToolOutput::error(format!(
+            "inspect_agent: {}",
+            service.missing_model_error_for_session(child)
+        ));
     };
     let engine = match service.engine(&spec, Some(child)) {
         Ok(engine) => engine,
@@ -198,7 +201,10 @@ async fn inspect_transcript(
         Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
     };
     let Some(spec) = spec else {
-        return ToolOutput::error("inspect_agent: child has no model");
+        return ToolOutput::error(format!(
+            "inspect_agent: {}",
+            service.missing_model_error_for_session(child)
+        ));
     };
     let engine = match service.engine(&spec, Some(child)) {
         Ok(engine) => engine,

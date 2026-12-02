@@ -242,7 +242,7 @@ impl Service {
             .map(|registration| registration.token.clone())
             .unwrap_or_default();
         let (old, spec, _) = self.require_record(key)?;
-        let spec = spec.ok_or(ServiceError::Unsupported("no model is configured"))?;
+        let spec = spec.ok_or(ServiceError::NoModelConfigured)?;
         let engine = self.engine(&spec, Some(key))?;
         let state = engine.session(old).await?;
         if state.phase != crate::runtime::Phase::Idle {

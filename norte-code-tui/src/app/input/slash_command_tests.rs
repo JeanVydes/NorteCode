@@ -5,7 +5,7 @@ use norte_code_wire::{
     SessionSummary,
 };
 
-use super::{SlashCommand, SlashCommandError, parse, suggestions};
+use super::{SlashCommand, SlashCommandError, is_path_input, parse, suggestions};
 
 fn completions(
     input: &str,
@@ -41,6 +41,14 @@ fn double_slash_is_not_a_command_or_completion() {
         Vec::<crate::ui::CommandSuggestion>::new()
     );
     assert!(parse("//comment", None, &[], &[], &[]).is_err());
+}
+
+#[test]
+fn slash_paths_are_regular_message_input() {
+    assert!(is_path_input("/algo/"));
+    assert!(is_path_input("/home/jean/project"));
+    assert!(!is_path_input("/compact"));
+    assert!(!is_path_input("/open /home/jean/project"));
 }
 
 #[test]

@@ -668,7 +668,7 @@ impl Service {
             }
         }
         let (new_nid, new_spec, _) = self.require_record(key)?;
-        let new_spec = new_spec.ok_or(ServiceError::Unsupported("no model is configured"))?;
+        let new_spec = new_spec.ok_or(ServiceError::NoModelConfigured)?;
         if new_nid == current_nid {
             return Ok(None);
         }

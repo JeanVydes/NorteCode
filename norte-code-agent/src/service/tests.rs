@@ -15,7 +15,7 @@ use super::workspace::{PathKind, check_path_kind, transform_path};
 use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
-use norte_code_protocol::sqlite::InMemoryDirectory;
+use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
@@ -2193,6 +2193,117 @@ async fn a_failed_turn_leaves_the_session_able_to_switch_models() {
     let (_, spec, _) = service.require_record(&key).expect("record");
     let spec = spec.expect("spec");
     assert_eq!(spec.model, "other");
+}
+
+#[tokio::test]
+async fn a_reopened_session_with_an_unavailable_model_remains_selectable() {
+    let (service, store) = persistent_service_with_config(config(), scripted_model()).await;
+    let created = drain(
+        &service,
+        ClientRequestKind::CreateSession {
+            title: Some("recoverable".to_owned()),
+        },
+    )
+    .await;
+    let key = created[0].session.clone().expect("session");
+    let mut saved = store
+        .sessions()
+        .await
+        .expect("stored sessions")
+        .into_iter()
+        .find(|session| session.key == key.as_str())
+        .expect("stored session row");
+    saved.provider = "missing-provider".to_owned();
+    saved.model = "missing-model".to_owned();
+    store
+        .save_session(&saved)
+        .await
+        .expect("update stored model");
+
+    let model = scripted_model();
+    let reopened = Service::with_directory(
+        config(),
+        catalog(),
+        Some(spec("scripted")),
+        Arc::new(ScriptedFactory { model }),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        "system",
+    )
+    .await
+    .expect("service reopens despite missing catalogue entry");
+    let reopened = Arc::new(reopened);
+    assert!(
+        reopened
+            .sessions()
+            .iter()
+            .any(|session| session.session == key)
+    );
+    assert!(
+        reopened
+            .require_record(&key)
+            .expect("session record")
+            .1
+            .is_none()
+    );
+
+    let changed = drain(
+        &reopened,
+        ClientRequestKind::SetModel {
+            session: key.clone(),
+            provider: "test".to_owned(),
+            model: "scripted".to_owned(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        changed[0].kind,
+        ServerEventKind::ModelChanged { .. }
+    ));
+    assert_eq!(
+        reopened
+            .require_record(&key)
+            .expect("session record")
+            .1
+            .expect("selected model")
+            .model,
+        "scripted"
+    );
+}
+
+#[tokio::test]
+async fn missing_model_errors_reveal_invalid_configured_provider_or_model() {
+    let mut provider_config = config();
+    provider_config.default_provider = Some("missing-provider".to_owned());
+    provider_config.default_model = Some("missing-model".to_owned());
+    let (provider_service, _) =
+        persistent_service_with_config(provider_config, scripted_model()).await;
+    let key = norte_code_wire::SessionKey::new("unconfigured-session");
+    assert!(matches!(
+        provider_service.missing_model_error_for_session(&key),
+        ServiceError::UnknownProvider(provider) if provider == "missing-provider"
+    ));
+
+    let mut model_config = config();
+    model_config.default_provider = Some("test".to_owned());
+    model_config.default_model = Some("missing-model".to_owned());
+    let (model_service, _) = persistent_service_with_config(model_config, scripted_model()).await;
+    assert!(matches!(
+        model_service.missing_model_error_for_session(&key),
+        ServiceError::UnknownModel { provider, model }
+            if provider == "test" && model == "missing-model"
+    ));
+}
+
+#[tokio::test]
+async fn missing_model_errors_explain_an_unconfigured_default() {
+    let (service, _) = persistent_service_with_config(config(), scripted_model()).await;
+    let key = norte_code_wire::SessionKey::new("unconfigured-session");
+    assert_eq!(
+        service.missing_model_error_for_session(&key).to_string(),
+        "no model is configured; choose one from the Models page or create a session with `/new`"
+    );
 }
 
 #[tokio::test]

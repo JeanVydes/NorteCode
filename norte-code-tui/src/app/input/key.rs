@@ -389,7 +389,10 @@ fn send_current_prompt(
             )
         })
         .unwrap_or_default();
-    if raw_prompt.starts_with('/') && !raw_prompt.starts_with("//") {
+    if raw_prompt.starts_with('/')
+        && !raw_prompt.starts_with("//")
+        && !super::slash_command::is_path_input(&raw_prompt)
+    {
         execute_slash_command(tree, commands.as_ref(), model, &raw_prompt, &parts);
         sync_slash_suggestions(tree, model);
         return;

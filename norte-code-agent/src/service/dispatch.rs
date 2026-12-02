@@ -666,7 +666,7 @@ impl Service {
         // now, while there is still time to refuse.
         let spec = spec
             .filter(|spec| !spec.model.trim().is_empty())
-            .ok_or(ServiceError::Unsupported("no model is configured"))?;
+            .ok_or(ServiceError::NoModelConfigured)?;
         if let Some((_, message)) = unsupported_attachment(&spec.capabilities, &attachments) {
             return Err(ServiceError::Norte(norte::Error::InvalidInput(message)));
         }

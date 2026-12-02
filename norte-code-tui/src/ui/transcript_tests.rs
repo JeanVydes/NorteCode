@@ -206,6 +206,28 @@ fn consecutive_retry_lines_update_the_same_item() {
 }
 
 #[test]
+fn collapsed_thinking_preview_renders_markdown_formatting() {
+    use ratatui::style::Modifier;
+
+    let mut transcript = Transcript::new();
+    transcript.push_reasoning_text("**bold thought** and *emphasis*");
+    let area = Rect::new(0, 0, 60, 4);
+    let mut tree = terminalui::Tree::new(terminalui::node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &terminalui::Theme::default());
+
+    let rendered = buffer_text(&buffer, area);
+    assert!(rendered.contains("bold thought"), "{rendered}");
+    assert!(!rendered.contains("**"), "{rendered}");
+    let bold_cell = buffer
+        .content()
+        .iter()
+        .find(|cell| cell.symbol() == "b")
+        .expect("bold text cell");
+    assert!(bold_cell.style().add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
 fn expanded_thinking_blocks_render_markdown_formatting() {
     use ratatui::style::Modifier;
 

@@ -242,6 +242,13 @@ impl std::fmt::Display for SlashCommandError {
     }
 }
 
+pub(super) fn is_path_input(input: &str) -> bool {
+    input
+        .split_ascii_whitespace()
+        .next()
+        .is_some_and(|token| token.starts_with('/') && token[1..].contains('/'))
+}
+
 pub(super) fn parse(
     input: &str,
     reasoning: Option<&ReasoningInfo>,

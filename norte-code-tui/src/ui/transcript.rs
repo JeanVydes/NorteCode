@@ -3036,23 +3036,45 @@ fn paint_reasoning(
         if area.y >= clip {
             return;
         }
-        let line_count = wrap(text, usize::from(area.width)).len();
-        let first_line: String = text
-            .split_whitespace()
-            .take(8)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let budget = usize::from(area.width.saturating_sub(2));
-        let label = format!("▸ ◌ thought · {line_count} lines · {first_line}");
+        let line_count = doc.map_or_else(
+            || wrap(text, usize::from(area.width)).len(),
+            |doc| doc.lines.len(),
+        );
+        let label = format!("▸ ◌ thought · {line_count} lines · ");
+        let label_width = u16::try_from(label.width()).unwrap_or(u16::MAX);
         buf.set_stringn(
             area.x + 2,
             area.y,
             &label,
-            budget,
+            usize::from(area.width.saturating_sub(2)),
             Style::default()
                 .fg(theme.muted)
                 .add_modifier(Modifier::ITALIC),
         );
+        let preview = Rect::new(
+            area.x + 2 + label_width,
+            area.y,
+            area.width.saturating_sub(label_width + 2),
+            1,
+        );
+        if doc.is_some() {
+            paint_doc(buf, preview, doc, clip);
+        } else {
+            let preview_text: String = text
+                .split_whitespace()
+                .take(8)
+                .collect::<Vec<_>>()
+                .join(" ");
+            buf.set_stringn(
+                preview.x,
+                preview.y,
+                &preview_text,
+                usize::from(preview.width),
+                Style::default()
+                    .fg(theme.muted)
+                    .add_modifier(Modifier::ITALIC),
+            );
+        }
         return;
     }
     let header = "▾ ◌ thought";

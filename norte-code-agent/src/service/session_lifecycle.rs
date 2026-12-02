@@ -12,48 +12,40 @@ impl Service {
     /// left behind.
     pub(super) async fn load_sessions(&self) -> Result<(), ServiceError> {
         let stored = self.directory.sessions().await?;
-        let stored_count = stored.len();
         let catalog = self.catalog();
         let mut records = Vec::with_capacity(stored.len());
         let mut repaired = Vec::new();
-        let mut skipped_unavailable_models = 0usize;
         for entry in stored {
             let key = SessionKey::new(entry.key.clone());
             self.plans
                 .ensure_session_folder(&key)
                 .await
                 .map_err(ServiceError::Plan)?;
-            let spec =
-                // A session saved on a provider the catalogue does not list has
-                // to reopen on it: going straight to the catalogue dropped every
-                // such session onto the default model, so a `exa` session came
-                // back as whatever the config's default was.
-                match self.default_spec_for(
-                    &self.lock_config(),
-                    &catalog,
-                    &entry.provider,
-                    &entry.model,
-                ) {
-                    Ok(spec) => spec,
-                    Err(error) => {
-                        skipped_unavailable_models += 1;
-                        tracing::trace!(
-                            session = %entry.key,
-                            provider = %entry.provider,
-                            model = %entry.model,
-                            %error,
-                            "stored session model is unavailable; skipping"
-                        );
-                        continue;
-                    }
-                };
+            let spec = match self.default_spec_for(
+                &self.lock_config(),
+                &catalog,
+                &entry.provider,
+                &entry.model,
+            ) {
+                Ok(spec) => Some(spec),
+                Err(error) => {
+                    tracing::warn!(
+                        session = %entry.key,
+                        provider = %entry.provider,
+                        model = %entry.model,
+                        %error,
+                        "stored session model is unavailable; opening without a model"
+                    );
+                    None
+                }
+            };
             let (phase, needs_repair) = self.read_phase(&entry).await;
             self.approval_rules.load_session(
                 entry.north,
                 &entry.denied_tools,
                 &entry.allowed_tools,
             );
-            let mut record = record_from(entry, Some(spec), phase);
+            let mut record = record_from(entry, spec, phase);
             // The stored stats never recorded a last-activity moment before
             // that existed, so `activity_at_ms` is None for every session
             // resumed from one of those rows. The north store keeps the
@@ -78,13 +70,6 @@ impl Service {
             for (key, record) in records {
                 sessions.insert(key, record);
             }
-        }
-        if skipped_unavailable_models > 0 {
-            tracing::warn!(
-                skipped = skipped_unavailable_models,
-                total = stored_count,
-                "stored sessions were skipped because their models are unavailable"
-            );
         }
         for key in &repaired {
             self.persist(key).await?;

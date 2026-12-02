@@ -106,6 +106,7 @@ pub(crate) async fn run_session_message(
         service.children.set_running(&parent, child);
     }
     let mut failed = false;
+    let mut failure_details = Vec::new();
     let mut cancellation_requested = false;
     let cancel_wait: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
         match cancel {
@@ -128,7 +129,13 @@ pub(crate) async fn run_session_message(
         };
         match next {
             Next::Event(event) => {
-                failed |= matches!(event.kind, ServerEventKind::Error { .. });
+                let Some(detail) = turn_error_detail(&event.kind) else {
+                    continue;
+                };
+                failed = true;
+                if !failure_details.contains(&detail) {
+                    failure_details.push(detail);
+                }
             }
             Next::End => break,
             Next::Cancel => {
@@ -137,15 +144,8 @@ pub(crate) async fn run_session_message(
             }
         }
     }
-    let text = match service.session_history(child).await {
-        Ok(history) => history
-            .into_iter()
-            .skip(history_len)
-            .rev()
-            .find_map(|(role, kind, text)| {
-                (role == MessageRole::Assistant && kind == ReplayedKind::Text).then_some(text)
-            })
-            .unwrap_or_default(),
+    let text = match assistant_response_since(service, child, history_len).await {
+        Ok(text) => text,
         Err(error) => {
             return SubagentOutcome {
                 text: format!("could not read child history: {error}"),
@@ -155,19 +155,69 @@ pub(crate) async fn run_session_message(
             };
         }
     };
+    let no_assistant_response = text.is_empty();
+    let text = format_child_turn_result(&text, &failure_details, cancellation_requested);
     SubagentOutcome {
-        is_error: failed || cancellation_requested || text.is_empty(),
-        text: if text.is_empty() && cancellation_requested {
-            "child turn cancelled".to_owned()
-        } else if text.is_empty() {
-            "child turn finished without an assistant message".to_owned()
-        } else {
-            text
-        },
+        is_error: failed || cancellation_requested || no_assistant_response,
+        text,
         child: Some(child.clone()),
         output_schema_valid: None,
     }
 }
+
+async fn assistant_response_since(
+    service: &Service,
+    child: &SessionKey,
+    history_len: usize,
+) -> Result<String, crate::ServiceError> {
+    Ok(service
+        .session_history(child)
+        .await?
+        .into_iter()
+        .skip(history_len)
+        .rev()
+        .find_map(|(role, kind, text)| {
+            (role == MessageRole::Assistant && kind == ReplayedKind::Text).then_some(text)
+        })
+        .unwrap_or_default())
+}
+
+fn turn_error_detail(kind: &ServerEventKind) -> Option<String> {
+    match kind {
+        ServerEventKind::Error { code, message } => Some(format!("{code}: {message}")),
+        _ => None,
+    }
+}
+
+fn format_child_turn_result(
+    assistant_text: &str,
+    failure_details: &[String],
+    cancellation_requested: bool,
+) -> String {
+    if !failure_details.is_empty() {
+        let errors = failure_details.join("\n");
+        return if assistant_text.is_empty() {
+            format!("child turn failed:\n{errors}")
+        } else {
+            format!("child turn failed:\n{errors}\n\nPartial child response:\n{assistant_text}")
+        };
+    }
+    if cancellation_requested {
+        return if assistant_text.is_empty() {
+            "child turn cancelled".to_owned()
+        } else {
+            format!("child turn cancelled\n\nPartial child response:\n{assistant_text}")
+        };
+    }
+    if assistant_text.is_empty() {
+        return "child turn finished without an assistant message".to_owned();
+    }
+    assistant_text.to_owned()
+}
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;
 
 fn history_error(child: &SessionKey, error: &impl std::fmt::Display) -> SubagentOutcome {
     SubagentOutcome {

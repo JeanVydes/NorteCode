@@ -212,7 +212,7 @@ impl ModelFactory for VendorModels {
     ) -> Result<Arc<dyn Model>, ServiceError> {
         let key = spec.api_key.expose().to_owned();
         if spec.provider.trim().is_empty() || spec.model.trim().is_empty() {
-            return Err(ServiceError::Unsupported("no model is configured"));
+            return Err(ServiceError::NoModelConfigured);
         }
         let provider = ProviderId::new(spec.provider.clone())?;
         let model_id = ModelId::new(spec.model.clone())?;

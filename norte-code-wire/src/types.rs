@@ -892,6 +892,22 @@ pub enum ErrorCode {
     Unsupported,
 }
 
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
+            Self::Capability => "capability",
+            Self::Budget => "budget",
+            Self::Provider => "provider",
+            Self::Internal => "internal",
+            Self::ReplayUnavailable => "replay_unavailable",
+            Self::Unsupported => "unsupported",
+        })
+    }
+}
+
 #[cfg(test)]
 mod child_state_tests {
     use super::{ChildState, ChildStateReason};

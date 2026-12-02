@@ -41,14 +41,14 @@ impl Service {
             let (nid, spec, _) = self.require_record(&key)?;
             let spec = spec
                 .filter(|s| !s.model.trim().is_empty())
-                .ok_or(ServiceError::Unsupported("no model is configured"))?;
+                .ok_or_else(|| self.missing_model_error_for_session(&key))?;
             (key, nid, spec)
         } else {
             let key = self.create_session(None).await?;
             let (nid, spec, _) = self.require_record(&key)?;
             let spec = spec
                 .filter(|s| !s.model.trim().is_empty())
-                .ok_or(ServiceError::Unsupported("no model is configured"))?;
+                .ok_or_else(|| self.missing_model_error_for_session(&key))?;
             (key, nid, spec)
         };
         // A session has one durable turn owner. Without this gate, two
@@ -67,7 +67,7 @@ impl Service {
                 leading.push(changed);
                 let (new_nid, new_spec, _) = self.require_record(&key)?;
                 let new_spec =
-                    new_spec.ok_or(ServiceError::Unsupported("no model is configured"))?;
+                    new_spec.ok_or_else(|| self.missing_model_error_for_session(&key))?;
                 nid = new_nid;
                 spec = new_spec;
             }
@@ -89,7 +89,7 @@ impl Service {
                 leading.extend(events);
                 let (new_nid, new_spec, _) = self.require_record(&key)?;
                 let new_spec =
-                    new_spec.ok_or(ServiceError::Unsupported("no model is configured"))?;
+                    new_spec.ok_or_else(|| self.missing_model_error_for_session(&key))?;
                 nid = new_nid;
                 spec = new_spec;
             }
