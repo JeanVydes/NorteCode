@@ -18,6 +18,14 @@ fn question(options: Vec<&str>, multiple: bool) -> PendingQuestion {
 }
 
 #[test]
+fn wrap_text_wraps_at_terminal_width_and_breaks_long_unicode_words() {
+    use super::wrap_text;
+
+    assert_eq!(wrap_text("a wide prompt", 6), vec!["a wide", "prompt"]);
+    assert_eq!(wrap_text("界界界", 4), vec!["界界", "界"]);
+}
+
+#[test]
 fn commit_with_single_option_uses_the_selected_row() {
     let mut prompt = QuestionPrompt::new();
     prompt.begin(question(vec!["sleep", "uptime"], false));

@@ -5,7 +5,7 @@ fn defaults_match_the_old_client_behavior() {
     let config = CliRuntimeConfig::default();
     config.validate().expect("defaults");
     assert_eq!(config.service_lifecycle.tokio_workers, 4);
-    assert_eq!(config.service_lifecycle.startup_wait_ms, 20_000);
+    assert_eq!(config.service_lifecycle.startup_wait_ms, 60_000);
     assert_eq!(config.reconnect.retry_base_ms, 400);
     assert_eq!(config.reconnect.retry_max_ms, 5_000);
     assert_eq!(config.retention.transcript_max_items, 1_000);

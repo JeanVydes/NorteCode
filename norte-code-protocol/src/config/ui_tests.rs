@@ -112,7 +112,7 @@ fn the_style_names_round_trip() {
 }
 
 #[test]
-fn disabled_tools_are_read_from_the_file() {
+fn tool_selection_is_read_from_the_file() {
     // The field as a person writes it, and the two cases that matter: the
     // list is read, and a file that does not mention it keeps every tool
     // rather than failing to load.
@@ -122,10 +122,11 @@ fn disabled_tools_are_read_from_the_file() {
     let path = dir.join("config.json");
     std::fs::write(
         &path,
-        r#"{"version":1,"tools":{"disabled":["shell","todo"]}}"#,
+        r#"{"version":1,"tools":{"enabled":["read"],"disabled":["shell","todo"]}}"#,
     )
     .expect("write");
     let loaded = Config::load(Some(&path), None).expect("load");
+    assert_eq!(loaded.config.tools.enabled, ["read"]);
     assert_eq!(
         loaded.config.tools.disabled,
         vec!["shell".to_owned(), "todo".to_owned()],
@@ -133,6 +134,7 @@ fn disabled_tools_are_read_from_the_file() {
     );
     std::fs::write(&path, r#"{"version":1}"#).expect("write");
     let loaded = Config::load(Some(&path), None).expect("load");
+    assert_eq!(loaded.config.tools.enabled, [] as [String; 0]);
     assert!(
         loaded.config.tools.disabled.is_empty(),
         "a file that does not mention it withholds nothing: {:?}",

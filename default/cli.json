@@ -14,7 +14,7 @@
   },
   "service_lifecycle": {
     "tokio_workers": 4,
-    "startup_wait_ms": 20000,
+    "startup_wait_ms": 60000,
     "startup_poll_ms": 150,
     "stop_wait_ms": 10000,
     "stop_poll_ms": 100,

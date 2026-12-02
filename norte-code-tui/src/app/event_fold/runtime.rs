@@ -34,11 +34,11 @@ pub(in crate::app) fn fold_runtime_event(
         return;
     }
     if let ServerEventKind::PlanList { plans } = kind {
-        model.plans.clone_from(plans);
+        model.session_mut().plans.clone_from(plans);
         return;
     }
     if let ServerEventKind::JobList { jobs } = kind {
-        model.jobs = jobs.iter().map(job_summary).collect();
+        model.session_mut().jobs = jobs.iter().map(job_summary).collect();
         return;
     }
     if let ServerEventKind::JobStarted {
@@ -63,6 +63,19 @@ pub(in crate::app) fn fold_runtime_event(
     }
     if let ServerEventKind::RequestReconstructed { usage, .. } = kind {
         fold_request_usage(usage, model);
+        return;
+    }
+    if let ServerEventKind::ModelChanged {
+        provider,
+        model: model_id,
+    } = kind
+    {
+        model.session_mut().model = Some(norte_code_wire::AgentRef {
+            id: model_id.clone(),
+            version: String::new(),
+        });
+        model.session_mut().provider = Some(provider.clone());
+        model.session_mut().pending_model = None;
         return;
     }
     if let ServerEventKind::CompactionStarted { reason } = kind {

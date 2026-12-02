@@ -9,16 +9,15 @@ repository's [`CONFIG.md`](https://github.com/JeanVydes/NorteCode/blob/main/CONF
 
 1. User file: `$XDG_CONFIG_HOME/norte-code/service.json`,
    `~/.config/norte-code/service.json` or `%APPDATA%\norte-code\service.json`.
-2. Project overlay: `.norte-code/service.json` in the workspace or nearest parent.
+2. Project overlay: `<workspace>/.norte-code/service.json` in the service working directory.
 
 The overlay wins key by key (deep merge; arrays and scalars replace).
-`version` must be `1`. Unknown keys
-are reported as warnings, not applied. Validation errors name the field.
+`version` must be `1`. Unknown keys are not applied. Validation errors name the field.
 
 ### CLI configuration
 
 The CLI reads only `cli.json`, from the corresponding platform config
-directory or `.norte-code/cli.json`. Use `--cli-config PATH` to select it.
+directory. The CLI and TUI do not load a project `cli.json` overlay.
 Its service settings are:
 
 | Key | Type | Default | Meaning |
@@ -28,7 +27,10 @@ Its service settings are:
 | `service_auth` | string or null | null | Raw bearer token, without the `Bearer` prefix. |
 | `agent_id` | string | `norte-code` | Agent identifier sent during RAEP attachment. |
 | `verbosity` | `low`, `medium` or `high` | `medium` | Output detail for the terminal client. |
-| `queue_mode` | `reject`, `queue` or `interrupt` | `queue` | What a message typed while a turn runs does. |
+| `queue_mode` | `reject`, `queue` or `interrupt` | `queue` | Legacy setting; the TUI uses `ui.send_mode`. |
+| `norte_code_skill` | boolean | `true` | Install the managed skill; false removes it. |
+| `service` | object | absent | TUI-only `url` (required) and `token` (string or null); overrides flat URL/token for the TUI. |
+| `ui` | object | see below | TUI-specific preferences. |
 | `service_lifecycle` | object | see below | Tokio workers and local service timings. |
 | `reconnect` | object | see below | Client reconnect backoff. |
 | `retention` | object | see below | Transcript and console retention. |
@@ -40,7 +42,7 @@ Question and review prompt text has no character limit setting.
 | `service_lifecycle` key | Default | Meaning |
 | --- | --- | --- |
 | `tokio_workers` | `4` | Worker threads for a local service. `NORTE_CODE_TOKIO_WORKERS` wins when set. |
-| `startup_wait_ms` | `20000` | Time to wait for readiness. |
+| `startup_wait_ms` | `60000` | Time to wait for readiness. |
 | `startup_poll_ms` | `150` | Readiness check interval. |
 | `stop_wait_ms` | `10000` | Time to wait for graceful stop. |
 | `stop_poll_ms` | `100` | Process check interval while stopping. |
@@ -69,13 +71,15 @@ Question and review prompt text has no character limit setting.
 | `agents` | array | one agent | Named agent definitions. |
 | `raep_limits` | object | see below | Service host capacity and retention. |
 
-Each agent has a unique required `name`; `description`, `origin_url` and
+Each agent has a unique nonempty `name` (schema default `norte-code`); `description`, `origin_url` and
 `author` are optional metadata. The RAEP server exposes all named agents, and
 `cli.json.agent_id` selects the agent used by the CLI.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `subagent` | string or null | null | Default child agent; it must also be in `delegates`. |
+| `version` | integer | `1` | Must be `1`. |
+| `default_provider`, `default_model` | string or null | null | Set both to a catalogue pair, or neither. |
+| `default_subagent_delegation` | string or null | null | Default child agent; must also be in `delegates`. `subagent` is a legacy alias. |
 | `delegates` | array of agent ids | `[]` | Child profiles this agent may spawn. |
 | `compaction` | object | see below | Automatic compaction. |
 | `retry` | object | see below | Transient retry policy. |
@@ -83,15 +87,16 @@ Each agent has a unique required `name`; `description`, `origin_url` and
 | `delegation` | object | see below | Child session bounds. |
 | `mcp_limits` | object | see below | Shared MCP request timeout. |
 | `reasoning` | object | `{"default":"auto"}` | Default reasoning setting. |
-| `system_prompt` | string or null | null | Base prompt replacement; `AGENTS.md` is appended after it. |
+| `system_prompt` | string or null | null | Base prompt replacement. Direct sessions append workspace context; a delegated profile override is used verbatim. |
 | `approvals` | object | empty lists | Global allow/deny rules. |
 | `max_iterations` | integer or null | null | Model iterations per turn. |
 | `extensions` | object | `{}` | Vendor request fields. |
-| `ui` | object | see below | Legacy server-side UI defaults retained for compatibility. |
 | `cost` | object | `{"show":true}` | Cost display. |
 | `budgets` | object | all null | Message, session, daily limits. |
 | `tools` | object | see below | Web fetch, output cap and sandbox. |
 | `skills` | object | see below | Skill discovery and scripts. |
+| `mcpServers` | object | `{}` | Named MCP servers, with per-server tool allow and deny lists. |
+| `plugins` | object | `{}` | Per-plugin `allow_user_messages` (boolean, false by default). |
 
 Session titles are not configured: an untitled session is named by a one-shot
 internal model request on its first user message. A title chosen by the user is
@@ -181,25 +186,37 @@ allow permits it, and an unconfigured tool follows the host default. The
 `approvals.allow` and `approvals.deny` lists are global; `/allow` and `/deny`
 edit session rules, or global rules when followed by `global`.
 
-## `ui`
+## `ui` (TUI only)
 
-What the client shows, as opposed to what the engine does.
+| Field | Type and default | Effect |
+| --- | --- | --- |
+| `theme` | string or null | Built-in or custom theme name. |
+| `themes` | array | Custom themes; inspect existing entries before editing. |
+| `rail_position` | `left`, `right`, `top`, `bottom`, `hide` | Position or hide the session rail. |
+| `debug` | boolean, false | Show performance overlay. |
+| `show_tool_output` | boolean, false | Default expansion of tool details and shell output; individual calls can be toggled. |
+| `tool_verbosity` | boolean, false | Group reasoning and tool activity into expandable blocks. |
+| `chart_density` | integer 2 through 6, default 4 | Chart glyph density. |
+| `chart_contrast` | number 0.25 through 4.0, default 1.0 | Chart glyph contrast; rounded to quarter steps. |
+| `chart_dot_size` | `small`, `medium`, `large`; default `medium` | Halftone dot glyph size. |
+| `reasoning` | `auto`, `low`, `medium`, `high` | Default reasoning selection. |
+| `send_mode` | `steer`, `queue`, `interrupt`, `reject` | Behavior when sending during a turn. |
+| `diff_mode` | `unified`, `split` | Edit diff layout. |
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `verbosity` | string | `medium` | `low` (answer alone), `medium` (also tools and thinking), `high` (also arguments and results). |
-| `queue_mode` | string | `queue` | `reject` (refuse while busy), `queue` (steer into the running turn), `interrupt` (cancel the turn, then steer). |
-| `diff_style` | `unified`, `split` | `unified` | How an `edit` diff is drawn. |
+Built-in themes are `dark` (default), `bye_retina`, `bone`, and `amoled`.
+Custom themes have a `name`, an optional built-in `base` (default `dark`),
+and an optional `palette` with color overrides given as `#RRGGBB` (the `#`
+is optional). Palette keys: `background`, `foreground`, `primary`, `secondary`,
+`muted`, `accent`, `destructive`, `success`, `warning`, `border`, `ring`, and
+`border_set`. Invalid color overrides leave the base color unchanged.
 
-`--verbose` overrides `ui.verbosity` for one run. `diff_style` is the same
-diff in two shapes: `unified` (patch, fits narrow terminals) and `split`
-(before/after side by side, shows changes inside a line).
+The old top-level `charts` settings are distinct from `ui.chart_*`.
 
 ## Delegation
 
-Each agent may set `subagent` to its default child profile and `delegates` to
+Each agent may set `default_subagent_delegation` to its default child profile and `delegates` to
 the list of configured agent names it is allowed to spawn. An empty
-`delegates` list disables delegation; a configured `subagent` must also appear
+`delegates` list disables delegation; a configured default child must also appear
 in `delegates`. `spawn_agent.agent_id` may select another profile from that
 allow-list. The selected profile supplies the child's model, system prompt
 and disabled-tool policy. The allow-list is observable at runtime: the error
@@ -254,7 +271,12 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 | --- | --- | --- |
 | `web_fetch` | `false` | Register `web_fetch`. |
 | `auto_turn_on_job_end` | `false` | Start a turn when a detached shell or subagent finishes. |
-| `disabled` | `[]` | Tools a new session does not get, by model name; frozen at creation. |
+| `enabled` | `[]` | Tool allowlist by exact callable name; empty keeps otherwise available tools eligible. |
+| `disabled` | `[]` | Tool denylist; always overrides `enabled`. |
+| `plugin_messages.enabled` | `false` | Permit plugin user messages when `plugins.<id>.allow_user_messages` is also true. |
+| `plugin_messages.max_messages_per_turn` | `2` | Maximum plugin messages per turn. |
+| `plugin_messages.max_bytes` | `1048576` | Maximum bytes per plugin message. |
+| `plugin_messages.allow_media` | `false` | Permit plugin messages containing media. |
 | `command_max_model_bytes` | `131072` | Bytes of each `shell` stream that reach the model; range `1024` to `1048576`. |
 | `ask_user_timeout_ms` | `600000` | How long `ask_user` waits for an answer. |
 | `verbose_tool_output_chars` | `4000` | Longest tool output shown by the verbose renderer. |
@@ -271,6 +293,24 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 | `confinement.sandbox.network` | `false` | Allow network in the sandbox. |
 | `confinement.sandbox.writable` | `[]` | Extra writable roots. |
 
+With `"enabled": []` (or no `enabled` key), all otherwise available tools
+are eligible. When the list is nonempty, only tools whose exact callable names
+appear in it are eligible. `disabled` always wins. For example:
+
+```json
+{"tools": {"enabled": ["read"], "disabled": []}}
+```
+
+This exposes only `read`. Set `"disabled": ["read"]` in that same example
+and no tools are exposed. Use the names shown to the model, including
+`mcp__<server>__<tool>` for MCP tools and the declared name for plugin tools.
+A name in `enabled` does not activate a tool that is otherwise unavailable
+(for example, `web_fetch` still requires `tools.web_fetch: true`). Tool approval
+rules cannot bring a filtered-out tool back. These lists are captured at
+session creation and retained across service restarts and forks. A delegated
+session also inherits its parent's restrictions: nonempty allowlists intersect,
+and deny lists combine.
+
 `read_limits` applies to `read` only. `write` and `edit` keep their built-in
 limits.
 
@@ -282,7 +322,7 @@ limits.
 | `paths` | `[]` | Extra roots after the user root. |
 | `interop` | `true` | Read `.agents/skills` roots. |
 | `allow_scripts` | `false` | Register `skill_script`; outside the command sandbox. |
-| `honor_allowed_tools` | `false` | Let a skill pre-approve calls. |
+| `honor_allowed_tools` | `false` | Accepted but not enforced. |
 | `max_skills` | `128` | Maximum valid skills. |
 | `limits.max_skill_file_bytes` | `1048576` | Largest `SKILL.md` accepted. |
 | `limits.max_body_bytes` | `65536` | Largest body returned by `skill`. |

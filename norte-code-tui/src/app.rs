@@ -19,6 +19,70 @@ use crate::theme::{CustomTheme, ThemeCatalog};
 use crate::ui;
 use crate::ui_model::{SessionAttachmentState, TurnState, UiModel};
 
+/// Save the conversation being left and bring in the one being entered.
+///
+/// The focused session is the one now on screen; `left` is the session that
+/// was on screen a moment ago. Its transcript and draft are parked in the
+/// workspace so the reader finds them again on the way back.
+pub(crate) fn swap_session_workspace(
+    tree: &mut terminalui::Tree,
+    model: &mut UiModel,
+    left: Option<&norte_code_wire::SessionKey>,
+) {
+    let items = tree
+        .find_mut::<ui::Transcript>("stream")
+        .map(ui::Transcript::take_items)
+        .unwrap_or_default();
+    let (draft, cursor) = tree
+        .find_mut::<ui::Composer>("composer")
+        .map(|composer| (composer.draft(), composer.cursor()))
+        .unwrap_or_default();
+    let snapshot = crate::session_workspace::SessionSnapshot {
+        items,
+        draft: Some(draft),
+        cursor,
+    };
+    if let Some(left) = left {
+        model.workspace.put(left, snapshot);
+    } else {
+        model.workspace.put_draft(snapshot);
+    }
+
+    let saved = model
+        .registry
+        .focused()
+        .cloned()
+        .and_then(|session| model.workspace.take(&session))
+        .or_else(|| {
+            model
+                .registry
+                .focused()
+                .is_none()
+                .then(|| model.workspace.take_draft())
+                .flatten()
+        });
+    if let Some(saved) = saved {
+        if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
+            transcript.restore(saved.items);
+        }
+        if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+            match saved.draft {
+                Some(draft) => composer.restore(draft, saved.cursor),
+                None => composer.clear(),
+            }
+        }
+        return;
+    }
+    // A session seen for the first time starts empty; its history arrives from
+    // the host as soon as its stream primes.
+    if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
+        transcript.clear_all();
+    }
+    if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+        composer.clear();
+    }
+}
+
 mod chrome;
 mod drain;
 mod event_fold;
@@ -205,11 +269,11 @@ fn attach_client(
             };
             model.service_url.clone_from(&loaded.service.url);
             let (commands, events) = start(loaded.clone());
-            model.attachment = SessionAttachmentState::Connecting;
+            model.session_mut().attachment = SessionAttachmentState::Connecting;
             (Some(loaded), Some(commands), Some(events))
         }
         Err(error) => {
-            model.attachment = SessionAttachmentState::Failed {
+            model.session_mut().attachment = SessionAttachmentState::Failed {
                 reason: format!("{error}"),
             };
             (None, None, None)
@@ -313,7 +377,7 @@ fn poll_timeout(
 
 /// Whether anything on screen moves on its own.
 fn animating(tree: &terminalui::Tree, model: &UiModel) -> bool {
-    model.turn != TurnState::Idle
+    model.session().turn != TurnState::Idle
         || tree
             .find::<ui::ClearDataOverlay>("clear_data_overlay")
             .is_some_and(ui::ClearDataOverlay::is_open)

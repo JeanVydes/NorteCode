@@ -29,3 +29,29 @@ fn telemetry_rankings_focused(tree: &terminalui::Tree) -> bool {
     tree.find::<ui::TelemetryPage>("telemetry")
         .is_some_and(ui::TelemetryPage::is_leaderboard_focused)
 }
+
+/// Move to the next or previous open session, keeping every one of them.
+pub(in crate::app) fn cycle_session(
+    tree: &mut terminalui::Tree,
+    model: &mut UiModel,
+    forward: bool,
+) {
+    let open = model.registry.ordered();
+    if open.len() < 2 {
+        return;
+    }
+    let current = model
+        .registry
+        .focused()
+        .and_then(|focused| open.iter().position(|key| *key == focused));
+    let next = match (current, forward) {
+        (Some(index), true) => (index + 1) % open.len(),
+        (Some(index), false) => (index + open.len() - 1) % open.len(),
+        (None, _) => 0,
+    };
+    let target = open[next].clone();
+    let leaving = model.registry.focused().cloned();
+    model.focus_session(&target);
+    super::super::swap_session_workspace(tree, model, leaving.as_ref());
+    ui::sync_views(tree, model);
+}

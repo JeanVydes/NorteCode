@@ -17,15 +17,15 @@ pub(in crate::app) fn fold_turn_event(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
     if let ServerEventKind::TurnStarted { .. } = kind {
-        model.turn = TurnState::Connecting;
+        model.session_mut().turn = TurnState::Connecting;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.start_thinking();
         }
         return;
     }
     if let ServerEventKind::InputAccepted { turn_id, .. } = kind {
-        model.turn = TurnState::Connecting;
-        model.active_turn = Some(crate::ui_model::ActiveTurn {
+        model.session_mut().turn = TurnState::Connecting;
+        model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
             id: turn_id.clone(),
         });
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
@@ -34,7 +34,7 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::TurnPhase { phase, .. } = kind {
-        model.turn = match phase {
+        model.session_mut().turn = match phase {
             norte_code_wire::TurnPhaseName::Queued
             | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Connecting,
             norte_code_wire::TurnPhaseName::ExecutingTool => TurnState::Streaming,
@@ -43,9 +43,9 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::QuestionAnswered { .. } = kind {
-        model.question = None;
-        if model.turn == TurnState::AwaitingAnswer {
-            model.turn = TurnState::Connecting;
+        model.session_mut().question = None;
+        if model.session().turn == TurnState::AwaitingAnswer {
+            model.session_mut().turn = TurnState::Connecting;
         }
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.start_thinking();
@@ -149,7 +149,7 @@ fn fold_tool_finished(
         );
         stream.start_thinking();
     }
-    model.turn = TurnState::Thinking;
+    model.session_mut().turn = TurnState::Thinking;
     if completion.tool == "plan"
         && !completion.is_error
         && let Some(commands) = commands.as_ref()
@@ -167,7 +167,7 @@ fn fold_tool_started(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {
-    model.turn = TurnState::Streaming;
+    model.session_mut().turn = TurnState::Streaming;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         let edit =
             arguments.and_then(|value| serde_json::from_value::<EditArgs>(value.clone()).ok());
@@ -226,15 +226,15 @@ fn fold_tool_started(
 fn fold_delta(delta: &norte_code_wire::Delta, tree: &mut terminalui::Tree, model: &mut UiModel) {
     match delta {
         norte_code_wire::Delta::Text { text, .. } => {
-            model.turn = TurnState::Streaming;
+            model.session_mut().turn = TurnState::Streaming;
             if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
                 stream.stop_thinking();
-                stream.push_assistant_text(text, model.active_turn.as_ref());
+                stream.push_assistant_text(text, model.session().active_turn.as_ref());
             }
         }
         norte_code_wire::Delta::Reasoning { text, .. } => {
-            if model.turn != TurnState::Streaming {
-                model.turn = TurnState::Thinking;
+            if model.session().turn != TurnState::Streaming {
+                model.session_mut().turn = TurnState::Thinking;
             }
             if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
                 stream.push_reasoning_text(text);
@@ -252,9 +252,9 @@ fn finish_turn(
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
-    model.turn = TurnState::Idle;
-    model.active_turn = None;
-    model.question = None;
+    model.session_mut().turn = TurnState::Idle;
+    model.session_mut().active_turn = None;
+    model.session_mut().question = None;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();
         stream.complete_running_tools();

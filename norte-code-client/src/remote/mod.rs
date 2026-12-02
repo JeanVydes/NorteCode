@@ -129,7 +129,8 @@ impl RemoteClient {
         Ok(Self {
             http: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(10))
-                .read_timeout(std::time::Duration::from_secs(60))
+                // Leave reads unbounded: session event streams are long-lived
+                // and must survive idle periods without server events.
                 .build()
                 .map_err(|error| ClientError::new(format!("HTTP client: {error}")))?,
             base_url: base_url.into().trim_end_matches('/').to_owned(),

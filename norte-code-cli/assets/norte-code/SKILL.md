@@ -7,11 +7,11 @@ description: Use and configure Norte Code, including its service, providers, mod
 
 Use `norte --help` and `norte service <command> --help` to inspect supported commands and options. `norte` opens the TUI, restarting the local service in the current directory if no other TUI is open. `norte tui` attaches without restarting it. The last TUI normally stops the local service on exit. `norte service up`, `down`, `restart`, `status`, `logs`, `doctor`, `config`, and `catalog` manage or inspect the service. Use `norte service providers`, `mcps`, and `plugins` with `--help` for their operations.
 
-Before modifying a configuration, read `references/service-catalog.md` for service, agent, provider and model configuration, `references/configuration.md` for field tables and constraints, and `references/tui.md` for TUI preferences and documented corrections. Inspect the existing file first and preserve unrelated fields.
+Before modifying a configuration, read `references/service-catalog.md` for service, agent, provider and model configuration, `references/configuration.md` for field tables and constraints, and `references/tui.md` for TUI preferences. Inspect the existing file first and preserve unrelated fields.
 
 Configuration paths use `$XDG_CONFIG_HOME/norte-code` when set, otherwise `~/.config/norte-code`:
 
-- `service.json`: service settings and `agents`, including each agent's `mcpServers`, `skills`, and delegation profiles. The service also loads `<workspace>/.norte-code/service.json` as an overlay. Inspect the current structure before editing.
+- `service.json`: service settings and `agents`, including each agent's `mcpServers`, `skills`, and delegation profiles. The service also loads `<workspace>/.norte-code/service.json` as an overlay. Inspect the current structure before editing. `tools.enabled` optionally limits the registry to named tools; `tools.disabled` always takes precedence. Use a new session to verify restrictions.
 - `cli.json`: CLI connection and lifecycle settings; the TUI reads its `ui` preferences here. `norte_code_skill` controls this bundled skill on CLI startup. The TUI uses `service.url` and `service.token` when that block exists; otherwise it uses `service_url` and `service_auth`.
 - `providers.json` and `models.json`: provider wires and model catalog. Prefer the service provider commands or API when available; inspect their schema before editing. Plugin-contributed entries are owned by their plugins.
 - `secrets.json`: stored provider credentials. Prefer the appropriate key management interface; never print secret values. Environment variables named in the provider catalog take precedence.

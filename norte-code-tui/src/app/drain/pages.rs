@@ -39,7 +39,8 @@ pub(in crate::app) fn drain_sessions_actions(
             }
             ui::SessionsAction::Delete { session } => {
                 let own = model
-                    .active
+                    .session()
+                    .key
                     .as_ref()
                     .is_some_and(|active| active.as_str() == session.as_str());
                 if own {
@@ -216,7 +217,7 @@ pub(in crate::app) fn drain_config_actions(
                 }
                 Setting::Debug => {
                     model.preferences.debug = model.preferences.debug.next();
-                    model.debug_overlay_override = None;
+                    model.session_mut().debug_override = None;
                 }
                 Setting::ShowToolOutput => {
                     model.preferences.show_tool_output = !model.preferences.show_tool_output;

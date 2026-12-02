@@ -241,6 +241,29 @@ impl Composer {
         self.apply_draft(position, None);
     }
 
+    /// Put plain text into the draft, bypassing the input widget.
+    #[cfg(test)]
+    pub(crate) fn insert_draft_text_for_test(&mut self, text: &str) {
+        let position = self.draft.replace_range(0, self.draft.len(), text);
+        self.apply_draft(position, None);
+    }
+
+    /// The draft and caret, for saving a session's conversation.
+    pub(crate) fn draft(&self) -> Draft {
+        self.draft.clone()
+    }
+
+    /// Where the caret sits in the draft.
+    pub(crate) fn cursor(&self) -> usize {
+        self.input.state.cursor
+    }
+
+    /// Put a saved draft back, chips and caret included.
+    pub(crate) fn restore(&mut self, draft: Draft, cursor: usize) {
+        self.draft = draft;
+        self.apply_draft(cursor, None);
+    }
+
     /// Replace the text; used to clear after sending.
     pub(crate) fn clear(&mut self) {
         self.draft.clear();
@@ -647,8 +670,7 @@ impl Composer {
                 && let Some(chip) = self.draft.chip(span.id)
             {
                 let color = match chip.kind() {
-                    ChipKind::Text => theme.accent,
-                    ChipKind::Image => Color::LightMagenta,
+                    ChipKind::Text | ChipKind::Image => theme.accent,
                     ChipKind::File => Color::LightBlue,
                     ChipKind::Audio => Color::LightGreen,
                     ChipKind::Video => Color::LightYellow,

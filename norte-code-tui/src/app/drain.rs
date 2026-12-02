@@ -23,7 +23,7 @@ pub(in crate::app) fn drain_message_actions(
         return;
     };
     let actions = stream.take_message_actions();
-    let Some(session) = model.active.clone() else {
+    let Some(session) = model.session().key.clone() else {
         return;
     };
     for action in actions {
@@ -75,7 +75,7 @@ pub(in crate::app) fn drain_composer_actions(
                     push_attachment_notice(tree, &error.into());
                     continue;
                 }
-                if let Some(session) = model.active.clone() {
+                if let Some(session) = model.session().key.clone() {
                     if let Some(commands) = commands.as_ref() {
                         let _ = commands.try_send(UiCommand::Upload {
                             session,

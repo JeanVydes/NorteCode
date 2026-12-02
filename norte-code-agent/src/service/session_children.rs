@@ -20,7 +20,7 @@ impl Service {
         &self,
         metadata: ChildSessionMetadata,
         spec: ModelSpec,
-        disabled_tools: Vec<String>,
+        tool_selection: super::ToolSelection,
         budget: Arc<Mutex<BudgetBook>>,
     ) -> Result<SessionKey, ServiceError> {
         let _tree_guard = self.session_tree_lock.lock().await;
@@ -40,7 +40,7 @@ impl Service {
                 title,
                 &system_prompt,
                 Some(spec.clone()),
-                disabled_tools.clone(),
+                tool_selection,
                 Some(agent_profile.clone()),
             )
             .await?;

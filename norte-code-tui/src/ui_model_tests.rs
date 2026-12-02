@@ -25,11 +25,11 @@ fn info(provider: &str, name: &str, max_context: Option<u64>) -> ModelInfo {
 #[test]
 fn the_model_window_fills_in_for_a_fresh_session() {
     let mut model = UiModel::detached();
-    model.active_model = Some(AgentRef {
+    model.session_mut().model = Some(AgentRef {
         id: "big".to_owned(),
         version: String::new(),
     });
-    model.active_provider = Some("nvidia".to_owned());
+    model.session_mut().provider = Some("nvidia".to_owned());
     model.models = vec![
         info("openrouter", "big", Some(1_000)),
         info("nvidia", "big", Some(128_000)),
@@ -42,11 +42,11 @@ fn the_model_window_fills_in_for_a_fresh_session() {
 #[test]
 fn reported_stats_win_over_the_model_window() {
     let mut model = UiModel::detached();
-    model.context = ContextUsage {
+    model.session_mut().context = ContextUsage {
         used: 40,
         window: Some(200),
     };
-    model.active_model = Some(AgentRef {
+    model.session_mut().model = Some(AgentRef {
         id: "big".to_owned(),
         version: String::new(),
     });
@@ -79,23 +79,24 @@ fn selector_labels_round_trip_through_the_enums() {
 #[test]
 fn thinking_mode_uses_the_session_override_and_pending_draft_setting() {
     let mut model = UiModel::detached();
-    model.pending_new_session_reasoning = Some(norte_code_wire::Reasoning::Budget { tokens: 4096 });
+    model.session_mut().pending_reasoning =
+        Some(norte_code_wire::Reasoning::Budget { tokens: 4096 });
     assert_eq!(model.thinking_mode(), "budget 4096");
 
-    model.active = Some(norte_code_wire::SessionKey::new("session-1"));
-    model.active_reasoning = Some(norte_code_wire::Reasoning::Effort {
+    model.focus_session(&norte_code_wire::SessionKey::new("session-1"));
+    model.session_mut().reasoning = Some(norte_code_wire::Reasoning::Effort {
         effort: "xhigh".to_owned(),
     });
     assert_eq!(model.thinking_mode(), "xhigh");
 
-    model.active_reasoning = None;
+    model.session_mut().reasoning = None;
     assert_eq!(model.thinking_mode(), "auto");
 }
 
 #[test]
 fn an_unknown_model_leaves_the_window_unknown() {
     let mut model = UiModel::detached();
-    model.active_model = Some(AgentRef {
+    model.session_mut().model = Some(AgentRef {
         id: "missing".to_owned(),
         version: String::new(),
     });

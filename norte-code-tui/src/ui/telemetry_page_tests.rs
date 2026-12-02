@@ -142,6 +142,63 @@ fn key(code: KeyCode) -> InputEvent {
 }
 
 #[test]
+fn arrows_move_sessions_vertically_and_requests_horizontally() {
+    let mut telemetry_page = TelemetryPage::new();
+    set_report(
+        &mut telemetry_page,
+        TelemetryReport {
+            records: vec![
+                TelemetryRecord {
+                    id: "req-a-new".to_owned(),
+                    session: "session-a".to_owned(),
+                    started_at: "2026-11-19T10:00:00Z".to_owned(),
+                    ..TelemetryRecord::default()
+                },
+                TelemetryRecord {
+                    id: "req-a-old".to_owned(),
+                    session: "session-a".to_owned(),
+                    started_at: "2026-11-19T09:00:00Z".to_owned(),
+                    ..TelemetryRecord::default()
+                },
+                TelemetryRecord {
+                    id: "req-b".to_owned(),
+                    session: "session-b".to_owned(),
+                    started_at: "2026-11-19T08:00:00Z".to_owned(),
+                    ..TelemetryRecord::default()
+                },
+            ],
+            ..TelemetryReport::default()
+        },
+    );
+    telemetry_page.toggle_focus();
+    let mut tree = Tree::new(terminalui::node("telemetry", telemetry_page));
+    assert!(tree.focus("telemetry"));
+
+    tree.handle_event(&key(KeyCode::Down));
+    assert_eq!(page(&tree).selected_session_index(), 1);
+    tree.handle_event(&key(KeyCode::Right));
+    let selected_page = page(&tree);
+    assert_eq!(
+        selected_page.view,
+        super::telemetry_page::TelemetryView::Requests
+    );
+    let table = selected_page.children[4]
+        .view
+        .as_any_ref()
+        .downcast_ref::<Table>()
+        .expect("request table");
+    assert_eq!(table.state.selected, 1);
+
+    tree.handle_event(&key(KeyCode::Up));
+    let selected_page = page(&tree);
+    assert_eq!(selected_page.selected_session_index(), 0);
+    assert_eq!(
+        selected_page.view,
+        super::telemetry_page::TelemetryView::Sessions
+    );
+}
+
+#[test]
 fn tab_cycles_charts_sessions_requests_and_rankings() {
     let (mut tree, _, _) = chart_tree();
     assert_eq!(

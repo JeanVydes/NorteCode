@@ -6,7 +6,7 @@ fn keyboard_protocol_is_enabled_and_disabled_on_the_alternate_screen() {
     enter_screen(&mut bytes).unwrap();
     let enter = String::from_utf8(bytes).unwrap();
     let alternate = enter.find("\x1b[?1049h").unwrap();
-    let keyboard = enter.find("\x1b[>11u").unwrap();
+    let keyboard = enter.find("\x1b[>15u").unwrap();
     assert!(
         alternate < keyboard,
         "keyboard flags must be pushed after switching screens"

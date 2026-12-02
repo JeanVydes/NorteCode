@@ -247,6 +247,23 @@ fn kill_pid(pid: i32, signal: i32) {
         .status();
 }
 
+fn stop_service_process(pid: i32, lifecycle: &ServiceLifecycleConfig) {
+    if !pid_alive(pid) || !is_service_process(pid) {
+        return;
+    }
+
+    kill_pid(pid, 15);
+    let deadline = Instant::now() + Duration::from_millis(lifecycle.stop_wait_ms);
+    let poll_interval = Duration::from_millis(lifecycle.stop_poll_ms);
+    while pid_alive(pid) && Instant::now() < deadline {
+        thread::sleep(poll_interval);
+    }
+    if pid_alive(pid) && is_service_process(pid) {
+        kill_pid(pid, 9);
+        thread::sleep(Duration::from_millis(lifecycle.kill_settle_ms));
+    }
+}
+
 /// Runs the RAEP server in this process. Used by the `service serve`
 /// subcommand — the daemon is launched by `service up` as a fresh
 /// session via this path.
@@ -333,6 +350,7 @@ pub(crate) fn up() -> Result<(), String> {
     let _ = std::io::stdout().flush();
 
     if !ready {
+        stop_service_process(pid as i32, lifecycle);
         if read_pidfile() == Some(pid as i32) {
             let _ = fs::remove_file(pidfile_path());
         }
@@ -374,16 +392,7 @@ pub(crate) fn down() -> Result<(), String> {
         return Err("service is up but no PID could be found — kill it manually".to_owned());
     };
 
-    kill_pid(pid, 15); // SIGTERM
-    let deadline = Instant::now() + Duration::from_millis(lifecycle.stop_wait_ms);
-    let poll_interval = Duration::from_millis(lifecycle.stop_poll_ms);
-    while pid_alive(pid) && Instant::now() < deadline {
-        thread::sleep(poll_interval);
-    }
-    if pid_alive(pid) {
-        kill_pid(pid, 9); // SIGKILL
-        thread::sleep(Duration::from_millis(lifecycle.kill_settle_ms));
-    }
+    stop_service_process(pid, lifecycle);
     let _ = fs::remove_file(pidfile_path());
     println!("  {} service down", output::ok("✓"));
     Ok(())

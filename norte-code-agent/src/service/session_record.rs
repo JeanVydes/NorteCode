@@ -127,7 +127,7 @@ pub(super) struct SessionRecord {
     /// is made, kept across a resume, and never consulted against the file
     /// again: a tool enabled then and disabled now stays with the session that
     /// already had it.
-    pub(super) disabled_tools: Vec<String>,
+    pub(super) tool_selection: super::ToolSelection,
     /// Tools this session refuses without asking again.
     pub(super) denied_tools: Vec<String>,
     /// Tools this session allows without asking again.
@@ -222,7 +222,7 @@ pub(super) fn record_from(
         cache_read_tokens: stats.cache_read_tokens,
         cache_write_tokens: stats.cache_write_tokens,
         budget: stats.budget,
-        disabled_tools: stats.disabled_tools,
+        tool_selection: stats.tool_selection,
         denied_tools: entry.denied_tools,
         allowed_tools: entry.allowed_tools,
         compacted_from: entry.compacted_from,

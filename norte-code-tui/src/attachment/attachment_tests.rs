@@ -11,7 +11,7 @@ fn model() -> UiModel {
     let mut info = ServerInfo::default();
     info.capabilities.push("uploads".to_owned());
     model.server_info = Some(info);
-    model.active_model = Some(AgentRef {
+    model.session_mut().model = Some(AgentRef {
         id: "vision".to_owned(),
         version: String::new(),
     });
@@ -34,7 +34,7 @@ fn model() -> UiModel {
 #[test]
 fn an_unknown_model_is_refused() {
     let mut model = model();
-    model.active_model = None;
+    model.session_mut().model = None;
     assert_eq!(
         validate(&model, &MimeType::png()).unwrap_err(),
         AttachmentError::ModelUnknown

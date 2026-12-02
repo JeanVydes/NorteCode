@@ -7,6 +7,7 @@
 //! retry; a stream that keeps dying gives up after a few attempts instead
 //! of retrying forever.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,13 @@ use serde::Serialize;
 /// Events the connection reports to the interface.
 #[derive(Clone, Debug)]
 pub(crate) enum ClientEvent {
+    /// Something that happened to one particular session.
+    Session {
+        /// The session it is about.
+        target: SessionKey,
+        /// What happened.
+        event: Box<ClientEvent>,
+    },
     /// The attach completed and the stream is open.
     Attached {
         /// The session the interface is now attached to.
@@ -50,6 +58,15 @@ pub(crate) enum ClientEvent {
     Reconnected,
     /// A server event arrived.
     Server(Box<norte_code_wire::ServerEvent>),
+    /// A model selection was persisted for one session.
+    ModelSelection {
+        /// Session whose model changed.
+        session: SessionKey,
+        /// Provider id.
+        provider: String,
+        /// Model id.
+        model: String,
+    },
     /// The session list changed.
     Sessions(Vec<SessionSummary>),
     /// The service cleared its operational data.
@@ -149,6 +166,21 @@ pub(crate) enum ClientEvent {
     },
 }
 
+/// Events that belong to one session travel wrapped, so a multi-stream
+/// client can route them without guessing which session they came from.
+impl ClientEvent {
+    /// Stamp this event with the session it belongs to.
+    pub(crate) fn for_session(self, target: &SessionKey) -> Self {
+        match self {
+            Self::Session { .. } => self,
+            other => Self::Session {
+                target: target.clone(),
+                event: Box::new(other),
+            },
+        }
+    }
+}
+
 /// Provider and model selected for a session that has not been created yet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NewSessionModel {
@@ -216,7 +248,7 @@ pub(crate) enum UiCommand {
     FetchArtifacts(SessionKey),
     /// Refetch only the plans and jobs shown in the rail.
     RefreshRail,
-    WatchPluginWidgets(Option<crate::plugin_widgets::Scope>),
+    WatchPluginWidgets(crate::plugin_widgets::WatchSet),
     /// Answer the question the turn is parked on.
     AnswerQuestion {
         /// The session the question belongs to.
@@ -585,11 +617,16 @@ async fn fetch_views(api: &Arc<RestClient>, session: &str, events: &Sender<Clien
     if let Ok(models) = models {
         let _ = events.send(ClientEvent::Models(models)).await;
     }
+    let target = SessionKey::new(session);
     if let Ok(plans) = plans {
-        let _ = events.send(ClientEvent::Plans(plans)).await;
+        let _ = events
+            .send(ClientEvent::Plans(plans).for_session(&target))
+            .await;
     }
     if let Ok(jobs) = jobs {
-        let _ = events.send(ClientEvent::Jobs(jobs)).await;
+        let _ = events
+            .send(ClientEvent::Jobs(jobs).for_session(&target))
+            .await;
     }
     if let Ok(report) = telemetry_global {
         let _ = events.send(ClientEvent::Telemetry(Arc::new(report))).await;
@@ -748,7 +785,8 @@ async fn connection(
     let command_client = Arc::clone(&client);
     let command_api = Arc::clone(&api);
     let command_events = events.clone();
-    let (rail_selection, rail_requests) = tokio::sync::watch::channel(None);
+    let (rail_selection, rail_requests) =
+        tokio::sync::watch::channel::<crate::plugin_widgets::WatchSet>(Vec::new());
     let rail_task = tokio::spawn(crate::plugin_widgets::follow(
         Arc::clone(&api),
         rail_requests,
@@ -786,49 +824,66 @@ async fn connection(
             }
         }
     });
-    let mut active_session: Option<SessionKey> = None;
-    let mut pending = None;
+    // Every session the user opened keeps its own stream. Opening another
+    // session adds a stream instead of replacing the current one, so a
+    // conversation working in the background keeps working.
+    let mut hub = crate::connection_hub::ConnectionHub::default();
+    let mut focused: Option<SessionKey>;
+    let mut pending_by_session: HashMap<SessionKey, PendingMessage> = HashMap::new();
     loop {
-        let outcome = if let Some(session) = active_session.as_ref() {
-            stream_loop(
-                &client,
-                &api,
-                &mut outcome_rx,
-                &events,
-                session,
-                &reconnect,
-                &mut pending,
-            )
-            .await
-        } else if let Some(outcome) = outcome_rx.recv().await {
-            outcome
-        } else {
-            StreamOutcome::Retry
+        let Some(outcome) = outcome_rx.recv().await else {
+            break;
         };
         match outcome {
             StreamOutcome::Retry => break,
             StreamOutcome::Switch(summary) => {
-                active_session = Some(attach_shared(&client, &events, summary, false).await);
-                let _ = session_tx.send(active_session.clone());
+                focused = Some(attach_shared(&client, &events, summary, false).await);
+                if let Some(session) = focused.as_ref() {
+                    let api = Arc::clone(&api);
+                    let events = events.clone();
+                    let session = session.clone();
+                    tokio::spawn(async move {
+                        // Background-session events are not folded into their
+                        // parked transcript. Reconcile it on every explicit
+                        // focus, without blocking other session requests.
+                        fetch_history(&api, session.as_str(), &events).await;
+                    });
+                }
+                let _ = session_tx.send(focused.clone());
             }
             StreamOutcome::SwitchWithMessage(summary, message) => {
-                active_session = Some(attach_shared(&client, &events, summary, true).await);
-                pending = Some(message);
-                let _ = session_tx.send(active_session.clone());
+                let session = attach_shared(&client, &events, summary, true).await;
+                pending_by_session.insert(session.clone(), message);
+                focused = Some(session);
+                let _ = session_tx.send(focused.clone());
             }
             StreamOutcome::Cleared => {
-                active_session = None;
-                pending = None;
+                hub.shutdown();
+                focused = None;
+                pending_by_session.clear();
                 let _ = session_tx.send(None);
                 let _ = events.send(ClientEvent::DataCleared).await;
                 let _ = events.send(ClientEvent::Sessions(Vec::new())).await;
             }
             StreamOutcome::Draft(model) => {
-                active_session = None;
-                pending = None;
+                focused = None;
                 let _ = session_tx.send(None);
                 let _ = events.send(ClientEvent::DraftStarted { model }).await;
             }
+        }
+        // Mount a stream for the focused session when it lacks one. The stream
+        // outlives the focus: moving to another tab leaves it running.
+        if let Some(session) = focused.clone() {
+            let client = Arc::clone(&client);
+            let api = Arc::clone(&api);
+            let stream_events = events.clone();
+            let pending = pending_by_session.remove(&session);
+            hub.mount(&session, events.clone(), move |target, _| {
+                Box::pin(async move {
+                    run_session_stream(target, client, api, stream_events, reconnect, pending)
+                        .await;
+                })
+            });
         }
     }
     command_task.abort();
@@ -1092,15 +1147,21 @@ async fn attach_shared(
 
 /// Fetch the session's history; best effort, failure is reported.
 async fn fetch_history(api: &Arc<RestClient>, session: &str, events: &Sender<ClientEvent>) {
+    let target = SessionKey::new(session);
     match api.history(session).await {
         Ok(items) => {
-            let _ = events.send(ClientEvent::History(items)).await;
+            let _ = events
+                .send(ClientEvent::History(items).for_session(&target))
+                .await;
         }
         Err(error) => {
             let _ = events
-                .send(ClientEvent::HistoryFailed {
-                    reason: ClientError::history(error),
-                })
+                .send(
+                    ClientEvent::HistoryFailed {
+                        reason: ClientError::history(error),
+                    }
+                    .for_session(&target),
+                )
                 .await;
         }
     }
@@ -1198,7 +1259,9 @@ async fn stream_loop(
         match client.open_events(session.as_str()).await {
             Ok(mut stream) => {
                 if announced {
-                    let _ = events.send(ClientEvent::Reconnected).await;
+                    let _ = events
+                        .send(ClientEvent::Reconnected.for_session(session))
+                        .await;
                 }
                 if !primed {
                     // A new session has no history; keep its optimistic first
@@ -1217,6 +1280,7 @@ async fn stream_loop(
                     &mut stream,
                     outcomes,
                     events,
+                    session,
                     Some((api, session, &mut recovery)),
                 ))
                 .await
@@ -1237,9 +1301,12 @@ async fn stream_loop(
                 }
                 if attempt >= reconnect.give_up_attempts && !announced {
                     let _ = events
-                        .send(ClientEvent::Detached {
-                            reason: ClientError::unstable_stream(),
-                        })
+                        .send(
+                            ClientEvent::Detached {
+                                reason: ClientError::unstable_stream(),
+                            }
+                            .for_session(session),
+                        )
                         .await;
                     announced = true;
                 }
@@ -1248,15 +1315,59 @@ async fn stream_loop(
                 attempt = attempt.saturating_add(1);
                 if attempt >= reconnect.give_up_attempts && !announced {
                     let _ = events
-                        .send(ClientEvent::Detached {
-                            reason: ClientError::lost_stream(error),
-                        })
+                        .send(
+                            ClientEvent::Detached {
+                                reason: ClientError::lost_stream(error),
+                            }
+                            .for_session(session),
+                        )
                         .await;
                     announced = true;
                 }
             }
         }
         tokio::time::sleep(retry_delay(reconnect, attempt)).await;
+    }
+}
+
+/// Drive one session's stream for as long as that session is open.
+///
+/// Each session gets its own task and its own reconnect schedule, so a stream
+/// that dies, or that the server refuses because it is out of connections, only
+/// affects that one tab.
+async fn run_session_stream(
+    session: SessionKey,
+    client: Arc<RemoteClient>,
+    api: Arc<RestClient>,
+    events: Sender<ClientEvent>,
+    reconnect: ReconnectConfig,
+    pending: Option<PendingMessage>,
+) {
+    let (outcome_tx, mut outcome_rx) = mpsc::channel(8);
+    // Nothing drives per-session switch outcomes yet; keep the sender alive so
+    // the stream is not torn down by a closed channel.
+    let _keepalive = outcome_tx;
+    let mut pending = pending;
+    loop {
+        let outcome = stream_loop(
+            &client,
+            &api,
+            &mut outcome_rx,
+            &events,
+            &session,
+            &reconnect,
+            &mut pending,
+        )
+        .await;
+        if events.is_closed() {
+            return;
+        }
+        if matches!(outcome, StreamOutcome::Retry) {
+            continue;
+        }
+        // A switch inside a per-session stream means the host moved this tab;
+        // the focused loop takes it from here.
+        return;
     }
 }
 
@@ -1268,8 +1379,23 @@ async fn set_model_and_refresh(
     provider: &str,
     model: &str,
 ) {
-    let _ = api
+    if let Err(error) = api
         .set_session_model(session.as_str(), provider, model)
+        .await
+    {
+        let _ = events
+            .send(ClientEvent::SendFailed {
+                reason: ClientError::set_model(error),
+            })
+            .await;
+        return;
+    }
+    let _ = events
+        .send(ClientEvent::ModelSelection {
+            session: session.clone(),
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        })
         .await;
     if let Ok(models) = api.models().await {
         let _ = events.send(ClientEvent::Models(models)).await;
@@ -1532,6 +1658,7 @@ async fn drive_stream(
     stream: &mut EventStream,
     outcomes: &mut Receiver<StreamOutcome>,
     events: &Sender<ClientEvent>,
+    target: &SessionKey,
     mut recovery: Option<(&Arc<RestClient>, &SessionKey, &mut StreamRecovery)>,
 ) -> StreamOutcome {
     loop {
@@ -1552,7 +1679,9 @@ async fn drive_stream(
                         let terminal = matches!(event.kind,
                             norte_code_wire::ServerEventKind::TurnFinished { .. }
                             | norte_code_wire::ServerEventKind::TurnStopped { .. });
-                        let _ = events.send(ClientEvent::Server(Box::new(event))).await;
+                        let _ = events
+                            .send(ClientEvent::Server(Box::new(event)).for_session(target))
+                            .await;
                         if let Some((api, session, state)) = recovery.as_mut() {
                             if started { state.turn_running = true; }
                             if terminal { state.turn_running = false; }

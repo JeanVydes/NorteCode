@@ -502,6 +502,24 @@ impl Transcript {
     }
 
     /// Forget everything and pin the view to the bottom.
+    /// Lift the blocks off screen so they can be saved for this session.
+    ///
+    /// The blocks are moved, not copied: a tool block may own a live console
+    /// view that cannot be duplicated. The caller puts them back with
+    /// [`Transcript::restore`] when the session returns.
+    pub(crate) fn take_items(&mut self) -> Vec<Item> {
+        std::mem::take(&mut self.items)
+    }
+
+    /// Put a saved conversation back, keeping the reader at its tail.
+    pub(crate) fn restore(&mut self, items: Vec<Item>) {
+        self.items = items;
+        self.thinking = None;
+        self.streaming = None;
+        self.follow_tail = true;
+        self.dirty = true;
+    }
+
     pub(crate) fn clear_all(&mut self) {
         self.items.clear();
         self.thinking = None;
@@ -673,15 +691,16 @@ impl Transcript {
                             meta: meta.clone(),
                         },
                     );
-                    if self.tool_preferences.grouped_activity {
-                        self.thinking = Some(Duration::ZERO);
-                    }
+                    self.thinking = Some(Duration::ZERO);
                 }
                 if self.tool_preferences.grouped_activity {
                     push_activity_entry(&mut self.items, item, true);
                     self.thinking = if running { Some(Duration::ZERO) } else { None };
                 } else {
                     self.close_activity();
+                    if running {
+                        self.thinking = Some(Duration::ZERO);
+                    }
                     self.items.push(item);
                 }
                 self.dirty = true;
@@ -975,9 +994,9 @@ impl Transcript {
                     .unwrap_or(u16::MAX)
                     .saturating_add(BLOCK_GAP)
             }
-            Item::Reasoning { text, expanded } => {
+            Item::Reasoning { expanded, .. } => {
                 if *expanded {
-                    u16::try_from(wrap(text, width).len() + 1)
+                    u16::try_from(doc_lines.unwrap_or(1) + 1)
                         .unwrap_or(u16::MAX)
                         .saturating_add(BLOCK_GAP)
                 } else {
@@ -1050,6 +1069,11 @@ impl Transcript {
                 Item::Assistant { text, .. } => {
                     Some(super::markdown::Markdown::render(text, width, &theme))
                 }
+                Item::Reasoning { text, .. } => Some(super::markdown::Markdown::render(
+                    text,
+                    u16::try_from(cells.saturating_sub(2)).unwrap_or(u16::MAX),
+                    &theme,
+                )),
                 _ => None,
             })
             .collect();
@@ -1195,7 +1219,7 @@ impl Transcript {
                 state: *state,
                 meta: if *expanded { None } else { meta.as_deref() },
                 expanded: *expanded,
-                frame: paint.thinking.map_or(0, |elapsed| {
+                frame: paint.thinking.or(paint.streaming).map_or(0, |elapsed| {
                     usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
                 }),
             },
@@ -1334,7 +1358,7 @@ impl Transcript {
                 paint_notice(buf, rect, text, *tone, paint.clip, theme);
             }
             Item::Reasoning { text, expanded } => {
-                paint_reasoning(buf, rect, text, *expanded, paint.clip, theme);
+                paint_reasoning(buf, rect, text, *expanded, paint.doc, paint.clip, theme);
             }
         }
     }
@@ -1724,11 +1748,16 @@ impl Transcript {
             .take(*item)
             .fold(0u16, |total, height| total.saturating_add(*height));
         let line = usize::from(content_row.saturating_sub(top));
+        let item_data = self.items.get(*item)?;
+        if matches!(item_data, Item::Reasoning { .. }) && line == 0 {
+            return None;
+        }
         let doc = self.docs.get(*item)?.as_ref()?;
-        let text_x = match self.items.get(*item) {
-            Some(Item::User { .. }) => self.area.x + 2,
+        let text_x = match item_data {
+            Item::User { .. } | Item::Reasoning { .. } => self.area.x + 2,
             _ => self.area.x + 1,
         };
+        let line = line.saturating_sub(usize::from(matches!(item_data, Item::Reasoning { .. })));
         let local = usize::from(column.saturating_sub(text_x));
         doc.link_at(line, local)
     }
@@ -1903,6 +1932,7 @@ impl Transcript {
                 height: scratch_height,
             };
             let mut scratch = Buffer::empty(scratch_area);
+            scratch.set_style(scratch_area, Style::default().bg(theme.background));
             let mut scratch_paint = paint;
             scratch_paint.clip = scratch_height;
             Self::paint_item(
@@ -2242,6 +2272,7 @@ impl View for Transcript {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
+        buf.set_style(area, Style::default().bg(theme.background));
         let _ = cx.is_focused();
         self.view_height = area.height;
         self.origin_y = area.y;
@@ -2927,6 +2958,7 @@ fn paint_reasoning(
     area: Rect,
     text: &str,
     expanded: bool,
+    doc: Option<&super::markdown::Markdown>,
     clip: u16,
     theme: &Theme,
 ) {
@@ -2963,22 +2995,13 @@ fn paint_reasoning(
             .fg(theme.muted)
             .add_modifier(Modifier::ITALIC),
     );
-    let lines = wrap(text, usize::from(area.width));
-    for (row, line) in lines.iter().enumerate() {
-        let y = area.y + 1 + u16::try_from(row).unwrap_or(u16::MAX);
-        if y >= clip {
-            break;
-        }
-        buf.set_stringn(
-            area.x + 2,
-            y,
-            line,
-            line.chars().count(),
-            Style::default()
-                .fg(theme.muted)
-                .add_modifier(Modifier::ITALIC),
-        );
-    }
+    let body = Rect::new(
+        area.x + 2,
+        area.y + 1,
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(1),
+    );
+    paint_doc(buf, body, doc, clip);
 }
 
 fn paint_thinking(buf: &mut Buffer, area: Rect, elapsed: Duration, theme: &Theme) {

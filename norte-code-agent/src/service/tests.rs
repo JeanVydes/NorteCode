@@ -9080,6 +9080,77 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
 }
 
 #[tokio::test]
+async fn an_allowlist_filters_the_registry_and_deny_wins() {
+    let mut config = config();
+    config.tools.enabled = vec!["read".to_owned(), "web_fetch".to_owned()];
+    let service = service_with(config);
+    service.set_plugin_tools(vec![plugin_echo()]);
+    let read_only = service.start_session(None).await.expect("session");
+    let names = |key| {
+        service
+            .tools(Some(key))
+            .expect("registry")
+            .specs()
+            .iter()
+            .map(|spec| spec.name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&read_only), ["read"], "web_fetch is still opt-in");
+    let mut config = service.config();
+    config.tools.disabled.push("read".to_owned());
+    service.replace_config(config);
+    let denied = service.start_session(None).await.expect("session");
+    assert!(
+        names(&denied).is_empty(),
+        "deny does not enable other tools"
+    );
+    assert_eq!(names(&read_only), ["read"]);
+}
+
+#[tokio::test]
+async fn delegated_tool_allowlists_intersect_without_falling_back_to_all() {
+    let mut config = config();
+    config.tools.enabled = vec!["read".to_owned(), "spawn_agent".to_owned()];
+    config.delegates = vec!["explorer".to_owned(), "coder".to_owned()];
+    let mut explorer = config.clone();
+    explorer.name = "explorer".to_owned();
+    explorer.tools.enabled = vec!["read".to_owned()];
+    let mut coder = config.clone();
+    coder.name = "coder".to_owned();
+    coder.tools.enabled = vec!["write".to_owned()];
+    let service =
+        service_with(config.clone()).with_agent_profiles(std::collections::BTreeMap::from([
+            (config.name.clone(), config),
+            (explorer.name.clone(), explorer),
+            (coder.name.clone(), coder),
+        ]));
+    let parent = service.start_session(None).await.expect("session");
+    let explorer = service
+        .subagent_settings(&parent, Some("explorer"))
+        .await
+        .expect("explorer");
+    assert!(explorer.tool_selection.allows("read"));
+    assert!(!explorer.tool_selection.allows("spawn_agent"));
+    let coder = service
+        .subagent_settings(&parent, Some("coder"))
+        .await
+        .expect("coder");
+    let stats = super::session_stats::StoredStats {
+        tool_selection: coder.tool_selection,
+        ..Default::default()
+    };
+    let bytes = serde_json::to_vec(&stats).expect("save");
+    let restored: super::session_stats::StoredStats =
+        serde_json::from_slice(&bytes).expect("restore");
+    assert!(!restored.tool_selection.allows("read"));
+    assert!(!restored.tool_selection.allows("write"));
+    let legacy: super::session_stats::StoredStats =
+        serde_json::from_str(r#"{"disabled_tools":["write"]}"#).expect("read old stats");
+    assert!(legacy.tool_selection.allows("read"));
+    assert!(!legacy.tool_selection.allows("write"));
+}
+
+#[tokio::test]
 async fn a_withheld_tool_is_not_registered_at_all() {
     // Not registered means not in the schema the model is shown and not in the
     // registry a call is looked up in: the model cannot name it, and a call
@@ -9690,7 +9761,7 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
                 cancel: Arc::new(norte::Cancellation::new()),
             },
             settings.model,
-            settings.disabled_tools,
+            settings.tool_selection,
             settings.budget,
         )
         .await
@@ -9773,7 +9844,7 @@ async fn deleting_a_session_deletes_all_descendant_sessions() {
                 cancel: Arc::new(norte::Cancellation::new()),
             },
             settings.model,
-            settings.disabled_tools,
+            settings.tool_selection,
             settings.budget,
         )
         .await
@@ -9971,7 +10042,7 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
                 cancel: Arc::new(norte::Cancellation::new()),
             },
             settings.model,
-            settings.disabled_tools,
+            settings.tool_selection,
             settings.budget,
         )
         .await

@@ -33,7 +33,7 @@ pub(in crate::app) fn fold_history_failure(
 
 /// The attach notice, pushed along with the replayed history.
 fn push_attach_notice(tree: &mut terminalui::Tree, model: &crate::ui_model::UiModel) {
-    let Some(title) = model.attached_title.clone() else {
+    let Some(title) = model.session().title.clone() else {
         return;
     };
     super::notice(tree, format!("attached to {title}"), ui::Tone::Neutral);

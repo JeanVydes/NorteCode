@@ -20,6 +20,14 @@ use super::{Service, ServiceError};
 /// figure is recomputed from the history the model will actually see, so a
 /// compaction lowers it while the sums keep growing.
 impl Service {
+    /// Reconstructs persisted session statistics for a client that has just reattached.
+    pub async fn resume_session_stats(&self, key: &SessionKey) -> Option<ServerEvent> {
+        let (nid, spec, _) = self.require_record(key).ok()?;
+        let spec = spec?;
+        let engine = self.engine(&spec, Some(key)).ok()?;
+        self.resume_stats(0, key, &engine, nid, &spec).await
+    }
+
     pub(super) async fn resume_stats(
         &self,
         request_id: u64,

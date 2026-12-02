@@ -3,6 +3,68 @@
 use crate::ui;
 use crate::ui_model::UiModel;
 
+/// Apply a click on the strip of open sessions.
+///
+/// Focusing a tab brings that session forward without disturbing the others;
+/// closing one forgets its state. Closing the focused session falls back to
+/// whatever session is still open.
+pub(in crate::app) fn drain_session_tabs(tree: &mut terminalui::Tree, model: &mut UiModel) {
+    let Some(action) = tree
+        .find_mut::<ui::SessionTabs>("session_tabs")
+        .and_then(ui::SessionTabs::take_action)
+    else {
+        return;
+    };
+    let is_draft = |id: &str| id == crate::ui_model::DRAFT_TAB_ID;
+    match action {
+        ui::SessionTabsAction::Focus(id) if is_draft(&id) => {
+            if let Some(leaving) = model.registry.focused().cloned() {
+                model.unfocus_session();
+                super::super::swap_session_workspace(tree, model, Some(&leaving));
+            }
+        }
+        ui::SessionTabsAction::Close(id) if is_draft(&id) => {
+            if let Some(next) = model.registry.ordered().first().map(|key| (*key).clone()) {
+                model.focus_session(&next);
+                super::super::swap_session_workspace(tree, model, None);
+            } else {
+                model.unfocus_session();
+                if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
+                    transcript.clear_all();
+                }
+                if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+                    composer.clear_all();
+                }
+            }
+        }
+        ui::SessionTabsAction::Focus(id) => {
+            let target = norte_code_wire::SessionKey::new(id);
+            let leaving = model.registry.focused().cloned();
+            model.focus_session(&target);
+            super::super::swap_session_workspace(tree, model, leaving.as_ref());
+        }
+        ui::SessionTabsAction::Close(id) => {
+            let key = norte_code_wire::SessionKey::new(id);
+            let was_focused = model.registry.focused() == Some(&key);
+            model.forget_session(&key);
+            model.workspace.forget(&key);
+            if was_focused {
+                let next = model.registry.ordered().first().map(|key| (*key).clone());
+                if let Some(next) = next {
+                    model.focus_session(&next);
+                    super::super::swap_session_workspace(tree, model, None);
+                } else if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
+                    transcript.clear_all();
+                    if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+                        composer.clear();
+                    }
+                }
+            }
+        }
+    }
+    ui::sync_views(tree, model);
+}
+
 /// Apply a tab the header reported as clicked.
 pub(in crate::app) fn drain_tab_request(tree: &mut terminalui::Tree, model: &mut UiModel) {
     if let Some(header) = tree.find_mut::<ui::Header>("header")

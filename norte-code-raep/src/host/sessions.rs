@@ -728,6 +728,9 @@ impl NorteCodeRaepHost {
         output.push(attached);
         output.push(state);
         output.extend(override_frames);
+        if let Some(stats) = service.resume_session_stats(&session_key).await {
+            output.push(self.emit_event(&session_id, stats).await?);
+        }
         Ok(output)
     }
 }

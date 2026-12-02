@@ -135,6 +135,14 @@ fn append_tool_policy(fields: &mut Vec<Field>, profile: &norte_code_wire::AgentP
         enabled(profile.tools.allow_indefinite_shell),
     ));
     fields.push(Field::new(
+        "tool allowlist",
+        if profile.tools.enabled.is_empty() {
+            "unrestricted".to_owned()
+        } else {
+            list_or_none(&profile.tools.enabled)
+        },
+    ));
+    fields.push(Field::new(
         "disabled tools",
         list_or_none(&profile.tools.disabled),
     ));

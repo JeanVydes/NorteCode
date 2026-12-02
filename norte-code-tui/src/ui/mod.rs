@@ -62,6 +62,7 @@ mod rail;
 mod rail_tests;
 mod scroll_drag;
 mod session_detail;
+mod session_tabs;
 mod sessions_page;
 mod settings_layout;
 mod settings_page;
@@ -76,6 +77,7 @@ mod toast_host;
 #[cfg(test)]
 #[path = "toast_host_tests.rs"]
 mod toast_host_tests;
+mod todo_overlay;
 mod transcript;
 mod welcome;
 
@@ -103,10 +105,12 @@ pub(crate) use plugin_list_overlay::PluginListOverlay;
 pub(crate) use plugins_page::PluginsAction;
 pub(crate) use question_prompt::QuestionPrompt;
 pub(crate) use rail::{Rail, RailPosition};
+pub(crate) use session_tabs::{SessionTabs, SessionTabsAction};
 pub(crate) use sessions_page::{SessionsAction, SessionsPage};
 pub(crate) use settings_page::SettingsPage;
 pub(crate) use telemetry_page::TelemetryPage;
 pub(crate) use toast_host::ToastHost;
+pub(crate) use todo_overlay::TodoOverlay;
 pub(crate) use transcript::{Item, MessageAction, Tone, ToolState, Transcript, parse_turn};
 
 use crate::ui_model::{Tab, UiModel};
@@ -171,10 +175,11 @@ pub(crate) fn build_tree_with_retention(model: &UiModel, retention: RetentionCon
                 node(
                     "header",
                     header::Header::new(
-                        model.turn,
+                        model.session().turn,
                         crate::theme::theme_name(&model.preferences.theme).to_string(),
                     ),
                 ),
+                node("session_tabs", session_tabs::SessionTabs::new()),
                 middle,
                 node(
                     "composer",
@@ -248,6 +253,7 @@ pub(crate) fn build_tree_with_retention(model: &UiModel, retention: RetentionCon
 ///
 /// The key prompt and the ask-user prompt each replace the whole frame while
 /// they are open; the frame returns when they close.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(pane) = tree.find_mut::<Pane>("middle") {
         pane.set_visible(model.tab.index());
@@ -265,10 +271,21 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(header) = tree.find_mut::<Header>("header") {
         header.tab = model.tab;
     }
+    let tabs = model.open_session_tabs();
+    if let Some(strip) = tree.find_mut::<SessionTabs>("session_tabs") {
+        let current = model.registry.focused().map_or_else(
+            || crate::ui_model::DRAFT_TAB_ID.to_owned(),
+            |key| key.as_str().to_owned(),
+        );
+        strip.set_tabs(tabs, Some(current));
+    }
+    if let Some(frame) = tree.find_mut::<app_frame::AppFrame>("frame") {
+        frame.set_show_session_tabs(true);
+    }
     let prompt_open = tree
         .find::<key_prompt::KeyPrompt>("key_prompt")
         .is_some_and(key_prompt::KeyPrompt::is_open);
-    let question_open = model.question.is_some();
+    let question_open = model.session().question.is_some();
     let plan_open = tree
         .find::<plan_overlay::PlanOverlay>("plan_overlay")
         .is_some_and(plan_overlay::PlanOverlay::is_open);
@@ -286,10 +303,15 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     let artifacts_open = tree
         .find_mut::<ArtifactsOverlay>("artifacts_overlay")
         .is_some_and(|overlay| {
-            overlay.sync_session(model.active.as_ref());
+            overlay.sync_session(model.session().key.as_ref());
             overlay.is_open()
         });
-    let visible = if artifacts_open {
+    let todo_open = tree
+        .find::<TodoOverlay>("todo_overlay")
+        .is_some_and(TodoOverlay::is_open);
+    let visible = if todo_open {
+        7
+    } else if artifacts_open {
         6
     } else if plugin_list_open {
         5
@@ -314,15 +336,20 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(overlay) = tree.find_mut::<question_prompt::QuestionPrompt>("question_prompt") {
         let open = overlay.is_open();
         if question_open && !open {
-            if let Some(question) = model.question.clone() {
+            if let Some(question) = model.session().question.clone() {
                 overlay.begin(question);
             }
         } else if !question_open && open {
             overlay.close();
         }
     }
-    if overlay_changed {
+    if question_open {
+        // Questions are modal: keep focus on the answer surface even after
+        // unrelated view synchronization.
+        tree.focus("question_prompt");
+    } else if overlay_changed {
         let focus = match visible {
+            7 => "todo_overlay",
             6 => "artifacts_overlay",
             5 => "plugin_list_overlay",
             4 => "host_overlay",
@@ -339,7 +366,11 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
 }
 
 fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats::SharedUsage) {
-    let active = model.active.as_ref().map(|key| key.as_str().to_string());
+    let active = model
+        .session()
+        .key
+        .as_ref()
+        .map(|key| key.as_str().to_string());
     if let Some(page) = tree.find_mut::<sessions_page::SessionsPage>("sessions") {
         page.set_data(model.sessions.clone(), active, usage);
     }
@@ -467,6 +498,7 @@ fn modal_root(frame: terminalui::Node) -> terminalui::Node {
             node("host_overlay", host_overlay::HostOverlay::default()),
             node("plugin_list_overlay", PluginListOverlay::default()),
             node("artifacts_overlay", ArtifactsOverlay::default()),
+            node("todo_overlay", TodoOverlay::default()),
         ]),
     )
 }

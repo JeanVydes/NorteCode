@@ -245,6 +245,30 @@ fn clipboard_image_needs_a_model_gate_before_a_chip() {
 }
 
 #[test]
+fn an_image_chip_uses_the_active_theme_accent() {
+    use crate::attachment::{AttachmentKind, AttachmentSource, MimeType, PreparedAttachment};
+    use ratatui::style::Color;
+
+    let accent = Color::Rgb(17, 201, 143);
+    let theme = Theme {
+        accent,
+        ..Theme::default()
+    };
+    let mut composer = Composer::new(&theme, Arc::new(FakeClipboard::default()));
+    composer.insert_pending(PreparedAttachment {
+        cursor: 0,
+        kind: AttachmentKind::Image,
+        mime: MimeType::png(),
+        source: AttachmentSource::Image(vec![1, 2, 3]),
+    });
+    let area = Rect::new(0, 0, 40, 6);
+    let mut buf = Buffer::empty(area);
+    composer.paint_chips(area, &mut buf, &theme);
+
+    assert!(buf.content.iter().any(|cell| cell.bg == accent));
+}
+
+#[test]
 fn unsupported_mime_produces_only_a_notice() {
     let clipboard = Arc::new(FakeClipboard::with(ClipboardContent::Image(
         ClipboardImage {

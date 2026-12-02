@@ -80,7 +80,16 @@ fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let artifacts_open = tree
         .find::<ui::ArtifactsOverlay>("artifacts_overlay")
         .is_some_and(ui::ArtifactsOverlay::is_open);
-    question_open || prompt_open || plan_open || host_open || plugin_list_open || artifacts_open
+    let todos_open = tree
+        .find::<ui::TodoOverlay>("todo_overlay")
+        .is_some_and(ui::TodoOverlay::is_open);
+    question_open
+        || prompt_open
+        || plan_open
+        || host_open
+        || plugin_list_open
+        || artifacts_open
+        || todos_open
 }
 
 fn keep_chat_focus(
@@ -108,17 +117,103 @@ fn reconnect(
     model: &mut UiModel,
     config: Option<&ClientConfig>,
 ) {
-    if let SessionAttachmentState::Failed { .. } = model.attachment {
+    if let SessionAttachmentState::Failed { .. } = model.session().attachment {
         if let Some(cfg) = config {
             let (commands_tx, events_rx) = start(cfg.clone());
             *commands = Some(commands_tx);
             *events = Some(events_rx);
-            model.attachment = SessionAttachmentState::Connecting;
+            model.session_mut().attachment = SessionAttachmentState::Connecting;
         }
     } else if let Some(commands) = commands.as_ref() {
         let _ = commands.try_send(UiCommand::Refresh);
         let _ = commands.try_send(UiCommand::RefreshViews);
     }
+}
+
+fn pass_to_tree(
+    tree: &mut terminalui::Tree,
+    key: crossterm::event::KeyEvent,
+    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+    events: &mut Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
+    model: &mut UiModel,
+    config: Option<&ClientConfig>,
+) -> bool {
+    if overlay_owns_enter(tree) && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+        // Modal prompts own focus; never let Tab escape to the chat composer.
+        return false;
+    }
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
+            if keep_chat_focus(tree, model, key) =>
+        {
+            return false;
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+            let copied = tree
+                .find_mut::<ui::Composer>("composer")
+                .is_some_and(ui::Composer::copy_selection);
+            return !copied;
+        }
+        (KeyModifiers::NONE, KeyCode::Tab) if model.tab.is_list_tab() => {
+            toggle_list_focus(tree, model.tab);
+            return false;
+        }
+        (KeyModifiers::ALT, KeyCode::Char(']')) => {
+            super::navigation::cycle_session(tree, model, true);
+            return false;
+        }
+        (KeyModifiers::ALT, KeyCode::Char('[')) => {
+            super::navigation::cycle_session(tree, model, false);
+            return false;
+        }
+        (KeyModifiers::CONTROL, KeyCode::Tab) => {
+            switch_tab(tree, model, model.tab.next());
+            return false;
+        }
+        (KeyModifiers::CONTROL | KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::BackTab) => {
+            switch_tab(tree, model, model.tab.previous());
+            return false;
+        }
+        (KeyModifiers::NONE, KeyCode::PageUp) if !overlay_owns_enter(tree) => {
+            scroll_page(tree, model.tab, -6);
+            return false;
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) if !overlay_owns_enter(tree) => {
+            scroll_page(tree, model.tab, 6);
+            return false;
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
+            reconnect(commands, events, model, config);
+            return false;
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
+            cycle_theme(tree, model);
+            return false;
+        }
+        (KeyModifiers::NONE | KeyModifiers::CONTROL, KeyCode::Enter) => {
+            // Plain Enter sends from Chat; Shift+Enter is left to the tree
+            // and lands as a newline in the composer.
+            if !overlay_owns_enter(tree) && model.tab == Tab::Chat {
+                send_current_prompt(tree, commands, model);
+                return false;
+            }
+            // Other tabs let Enter fall through to the page's own handler.
+        }
+        (KeyModifiers::CONTROL | KeyModifiers::ALT, KeyCode::Char(digit)) => {
+            if let Some(tab) = Tab::from_digit(digit) {
+                switch_tab(tree, model, tab);
+                return false;
+            }
+        }
+        (KeyModifiers::NONE, KeyCode::Char(digit)) if digit_switches_tab(tree, model) => {
+            if let Some(tab) = Tab::from_digit(digit) {
+                switch_tab(tree, model, tab);
+                return false;
+            }
+        }
+        _ => {}
+    }
+    true
 }
 
 /// Handle one key press; returns `true` when the loop quits.
@@ -130,7 +225,6 @@ pub(in crate::app) fn handle_key(
     model: &mut UiModel,
     config: Option<&ClientConfig>,
 ) -> bool {
-    let mut pass_to_tree = true;
     if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('q') {
         return true;
     }
@@ -156,76 +250,16 @@ pub(in crate::app) fn handle_key(
     {
         return false;
     }
-    match (key.modifiers, key.code) {
-        (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
-            if keep_chat_focus(tree, model, key) =>
-        {
-            return false;
-        }
-        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
-            let copied = tree
-                .find_mut::<ui::Composer>("composer")
-                .is_some_and(ui::Composer::copy_selection);
-            pass_to_tree = !copied;
-        }
-        (KeyModifiers::NONE, KeyCode::Tab) if model.tab.is_list_tab() => {
-            toggle_list_focus(tree, model.tab);
-            pass_to_tree = false;
-        }
-        (KeyModifiers::CONTROL, KeyCode::Tab) => {
-            switch_tab(tree, model, model.tab.next());
-            pass_to_tree = false;
-        }
-        (KeyModifiers::CONTROL | KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::BackTab) => {
-            switch_tab(tree, model, model.tab.previous());
-            pass_to_tree = false;
-        }
-        (KeyModifiers::NONE, KeyCode::PageUp) if !overlay_owns_enter(tree) => {
-            scroll_page(tree, model.tab, -6);
-            pass_to_tree = false;
-        }
-        (KeyModifiers::NONE, KeyCode::PageDown) if !overlay_owns_enter(tree) => {
-            scroll_page(tree, model.tab, 6);
-            pass_to_tree = false;
-        }
-        (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
-            reconnect(commands, events, model, config);
-            pass_to_tree = false;
-        }
-        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
-            cycle_theme(tree, model);
-            pass_to_tree = false;
-        }
-        (KeyModifiers::NONE | KeyModifiers::CONTROL, KeyCode::Enter) => {
-            // Plain Enter sends from Chat; Shift+Enter is left to the tree
-            // and lands as a newline in the composer.
-            if !overlay_owns_enter(tree) && model.tab == Tab::Chat {
-                send_current_prompt(tree, commands, model);
-                pass_to_tree = false;
-            }
-            // Other tabs let Enter fall through to the page's own handler.
-        }
-        (KeyModifiers::CONTROL | KeyModifiers::ALT, KeyCode::Char(digit)) => {
-            if let Some(tab) = Tab::from_digit(digit) {
-                switch_tab(tree, model, tab);
-                pass_to_tree = false;
-            }
-        }
-        (KeyModifiers::NONE, KeyCode::Char(digit)) if digit_switches_tab(tree, model) => {
-            if let Some(tab) = Tab::from_digit(digit) {
-                switch_tab(tree, model, tab);
-                pass_to_tree = false;
-            }
-        }
-        _ => {}
+    if !pass_to_tree(tree, key, commands, events, model, config) {
+        settle_input(tree, commands, model);
+        sync_slash_suggestions(tree, model);
+        return false;
     }
     let cancel_on_escape = key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE;
-    if pass_to_tree {
-        let input = terminalui::InputEvent::from(Event::Key(key));
-        let outcome = tree.handle_event(&input);
-        if cancel_on_escape && outcome.is_ignored() && model.turn != TurnState::Idle {
-            let _ = cancel_active_turn(tree, commands, model);
-        }
+    let input = terminalui::InputEvent::from(Event::Key(key));
+    let outcome = tree.handle_event(&input);
+    if cancel_on_escape && outcome.is_ignored() && model.session().turn != TurnState::Idle {
+        let _ = cancel_active_turn(tree, commands, model);
     }
     settle_input(tree, commands, model);
     sync_slash_suggestions(tree, model);
@@ -288,7 +322,15 @@ pub(in crate::app) fn set_model(
     provider: &str,
     model_id: &str,
 ) {
-    if let Some(session) = model.active.clone() {
+    if let Some(session) = model.session().key.clone() {
+        // Update the visible selection immediately; the host's session-list
+        // refresh can arrive later (or fail independently).
+        model.session_mut().model = Some(norte_code_wire::AgentRef {
+            id: model_id.to_owned(),
+            version: String::new(),
+        });
+        model.session_mut().provider = Some(provider.to_owned());
+        model.session_mut().pending_model = None;
         if let Some(commands) = commands.as_ref() {
             let _ = commands.try_send(UiCommand::SetModel {
                 session,
@@ -297,12 +339,12 @@ pub(in crate::app) fn set_model(
             });
         }
     } else {
-        model.pending_new_session_model = Some(crate::client::NewSessionModel {
+        model.session_mut().pending_model = Some(crate::client::NewSessionModel {
             provider: provider.to_owned(),
             model: model_id.to_owned(),
         });
-        ui::update_models(tree, model);
     }
+    ui::update_models(tree, model);
 }
 
 /// Ask for the provider's key, remembering what to do once saved.
@@ -346,7 +388,7 @@ fn send_current_prompt(
         return;
     }
     if !matches!(
-        model.attachment,
+        model.session().attachment,
         SessionAttachmentState::Attached | SessionAttachmentState::Ready
     ) {
         notice(
@@ -356,7 +398,7 @@ fn send_current_prompt(
         );
         return;
     }
-    if model.active.is_some() && !model.active_session_has_model() {
+    if model.session().key.is_some() && !model.active_session_has_model() {
         notice(
             tree,
             "no model selected; message not sent (3 Models, Enter to choose)".into(),
@@ -373,6 +415,7 @@ fn send_current_prompt(
         stream.push(ui::Item::User {
             text: display_prompt,
             turn: model
+                .session()
                 .active_turn
                 .as_ref()
                 .and_then(|turn| crate::ui::parse_turn(Some(&turn.id))),
@@ -387,13 +430,13 @@ fn send_current_prompt(
     if let Some(commands) = commands.as_ref() {
         let queue_mode = model.preferences.send_mode.label();
         let _ = commands.try_send(UiCommand::Send {
-            session: model.active.clone(),
+            session: model.session().key.clone(),
             text: prompt,
             parts,
             attachments,
             queue_mode: queue_mode.to_string(),
-            new_session_model: model.pending_new_session_model.clone(),
-            new_session_reasoning: model.pending_new_session_reasoning.clone(),
+            new_session_model: model.session().pending_model.clone(),
+            new_session_reasoning: model.session().pending_reasoning.clone(),
         });
     }
     if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
@@ -407,28 +450,28 @@ fn cancel_active_turn(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &mut UiModel,
 ) -> bool {
-    let Some(active) = model.active_turn.take() else {
+    let Some(active) = model.session_mut().active_turn.take() else {
         notice(
             tree,
             "a turn seems to be running but its id is unknown; cannot cancel".to_string(),
             ui::Tone::Warn,
         );
-        model.turn = TurnState::Idle;
+        model.session_mut().turn = TurnState::Idle;
         return false;
     };
     let Some(commands) = commands.as_ref() else {
-        model.active_turn = Some(active);
+        model.session_mut().active_turn = Some(active);
         return false;
     };
-    let Some(session) = model.active.clone() else {
-        model.active_turn = Some(active);
+    let Some(session) = model.session().key.clone() else {
+        model.session_mut().active_turn = Some(active);
         return false;
     };
     let _ = commands.try_send(UiCommand::CancelTurn {
         session,
         turn_id: active.id,
     });
-    model.turn = TurnState::Idle;
+    model.session_mut().turn = TurnState::Idle;
     toast(tree, "turn cancelled", ui::Tone::Neutral);
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();

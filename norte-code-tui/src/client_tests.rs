@@ -68,10 +68,10 @@ async fn stream_events_flow_while_a_command_is_still_running() {
     let (outcome_tx, mut outcome_rx) = mpsc::channel(8);
     let (events_tx, mut events_rx) = mpsc::channel(32);
 
-    let pump =
-        tokio::spawn(
-            async move { drive_stream(&mut stream, &mut outcome_rx, &events_tx, None).await },
-        );
+    let target = norte_code_wire::SessionKey::new("session-1");
+    let pump = tokio::spawn(async move {
+        drive_stream(&mut stream, &mut outcome_rx, &events_tx, &target, None).await
+    });
 
     for turn in 1..=3 {
         stream_tx
@@ -85,7 +85,10 @@ async fn stream_events_flow_while_a_command_is_still_running() {
         let received = tokio::time::timeout(Duration::from_secs(1), events_rx.recv())
             .await
             .expect("event forwarded without waiting for the command");
-        assert!(matches!(received, Some(ClientEvent::Server(_))));
+        assert!(matches!(
+            received,
+            Some(ClientEvent::Session { ref event, .. }) if matches!(**event, ClientEvent::Server(_))
+        ));
         forwarded += 1;
     }
     assert_eq!(forwarded, 3, "all stream events must be forwarded promptly");

@@ -206,6 +206,30 @@ fn consecutive_retry_lines_update_the_same_item() {
 }
 
 #[test]
+fn expanded_thinking_blocks_render_markdown_formatting() {
+    use ratatui::style::Modifier;
+
+    let mut transcript = Transcript::new();
+    transcript.push_reasoning_text("# Plan\n\n**bold thought** and *emphasis*");
+    assert!(transcript.toggle_reasoning_at(0));
+    let area = Rect::new(0, 0, 60, 12);
+    let mut tree = terminalui::Tree::new(terminalui::node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &terminalui::Theme::default());
+
+    let rendered = buffer_text(&buffer, area);
+    assert!(rendered.contains("Plan"), "{rendered}");
+    assert!(rendered.contains("bold thought"), "{rendered}");
+    assert!(!rendered.contains("**"), "{rendered}");
+    let bold_cell = buffer
+        .content()
+        .iter()
+        .find(|cell| cell.symbol() == "b")
+        .expect("bold text cell");
+    assert!(bold_cell.style().add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
 fn reasoning_blocks_toggle_with_clicks() {
     let mut transcript = Transcript::new();
     transcript.push_reasoning_text("alpha beta gamma delta");
@@ -1096,6 +1120,105 @@ fn user_and_model_text_use_the_active_theme_foreground() {
 }
 
 #[test]
+fn a_shell_tool_spinner_advances_while_the_call_is_running() {
+    use std::time::Duration;
+
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    transcript.push(Item::Tool {
+        call_id: "shell-1".to_owned(),
+        name: "shell".to_owned(),
+        target: None,
+        state: super::ToolState::Running,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: None,
+    });
+    let area = Rect::new(0, 0, 60, 8);
+    let mut tree = Tree::new(node("stream", transcript));
+    let theme = Theme::default();
+    let mut before = Buffer::empty(area);
+    tree.render(area, &mut before, &theme);
+    tree.tick(Duration::from_millis(200));
+    assert_eq!(
+        tree.find::<Transcript>("stream").unwrap().thinking,
+        Some(Duration::from_millis(200))
+    );
+    let mut after = Buffer::empty(area);
+    tree.render(area, &mut after, &theme);
+
+    assert_ne!(before[(2, 0)].symbol(), after[(2, 0)].symbol());
+}
+
+#[test]
+fn a_scrolled_partial_diff_matches_the_same_rows_in_the_full_render() {
+    use crate::diff::{Diff, DiffMode, Line, LineKind};
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    transcript.set_diff_mode(DiffMode::Unified);
+    transcript.push(Item::Notice {
+        text: "prior transcript item".to_owned(),
+        tone: Tone::Neutral,
+    });
+    transcript.push(Item::Tool {
+        call_id: "edit-1".to_owned(),
+        name: "edit".to_owned(),
+        target: Some("src/example.rs".to_owned()),
+        state: super::ToolState::Done,
+        expanded: true,
+        meta: None,
+        diff: Some(Diff {
+            lines: (0..30)
+                .map(|index| Line {
+                    kind: if index % 2 == 0 {
+                        LineKind::Removed
+                    } else {
+                        LineKind::Added
+                    },
+                    text: format!("visible_code_row_{index:02}"),
+                })
+                .collect(),
+        }),
+        output: None,
+        error: None,
+        console: None,
+    });
+
+    let theme = Theme::default();
+    let full_area = Rect::new(0, 0, 80, 64);
+    let mut tree = Tree::new(node("stream", transcript));
+    let mut full = Buffer::empty(full_area);
+    tree.render(full_area, &mut full, &theme);
+
+    let viewport = Rect::new(0, 0, 80, 8);
+    let offset = 10;
+    let stream = tree.find_mut::<Transcript>("stream").expect("stream");
+    stream.follow_tail = false;
+    stream.first_visible = offset;
+    let mut partial = Buffer::empty(viewport);
+    tree.render(viewport, &mut partial, &theme);
+
+    for row in 0..viewport.height {
+        for column in 2..viewport.width - 1 {
+            let expected = &full[(column, offset + row)];
+            let actual = &partial[(column, row)];
+            assert_eq!(
+                actual.symbol(),
+                expected.symbol(),
+                "symbol at ({column}, {row})"
+            );
+            assert_eq!(actual.fg, expected.fg, "foreground at ({column}, {row})");
+            assert_eq!(actual.bg, expected.bg, "background at ({column}, {row})");
+        }
+    }
+}
+
+#[test]
 fn scrolling_into_a_long_item_shows_its_middle_rows_once() {
     use terminalui::{Theme, Tree, node};
 
@@ -1114,7 +1237,10 @@ fn scrolling_into_a_long_item_shows_its_middle_rows_once() {
     });
 
     let area = Rect::new(0, 0, 60, 8);
-    let theme = Theme::default();
+    let theme = Theme {
+        background: ratatui::style::Color::Rgb(13, 17, 23),
+        ..Theme::default()
+    };
     let mut tree = Tree::new(node("stream", transcript));
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &theme);
@@ -1126,6 +1252,11 @@ fn scrolling_into_a_long_item_shows_its_middle_rows_once() {
     }
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &theme);
+    assert_eq!(
+        buf[(2, 0)].bg,
+        theme.background,
+        "scrolled scratch rendering must preserve the selected theme background"
+    );
     let lines: Vec<String> = (0..area.height)
         .map(|y| {
             (0..area.width)

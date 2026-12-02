@@ -14,7 +14,7 @@ use super::Service;
 pub(super) struct SubagentSettings {
     pub(super) agent_id: String,
     pub(super) model: ModelSpec,
-    pub(super) disabled_tools: Vec<String>,
+    pub(super) tool_selection: super::ToolSelection,
     pub(super) budget: Arc<Mutex<BudgetBook>>,
     pub(super) system_prompt: String,
 }
@@ -40,7 +40,7 @@ impl Service {
             }
             _ => parent_spec,
         };
-        let disabled_tools = self.child_disabled_tools(parent, &target_config);
+        let tool_selection = self.child_tool_selection(parent, &target_config);
         let budget = self.budget_book(parent).await?;
         let system_prompt = target_config
             .system_prompt
@@ -48,7 +48,7 @@ impl Service {
         Ok(SubagentSettings {
             agent_id,
             model: spec,
-            disabled_tools,
+            tool_selection,
             budget,
             system_prompt,
         })
@@ -99,29 +99,22 @@ impl Service {
         Ok((parent_profile, agent_id, target_config))
     }
 
-    fn child_disabled_tools(&self, parent: &SessionKey, target_config: &Config) -> Vec<String> {
-        let parent_disabled = self
-            .lock_sessions()
-            .get(parent)
-            .map(|record| record.disabled_tools.clone())
-            .unwrap_or_default();
-        let mut disabled = parent_disabled;
-        disabled.extend(target_config.tools.disabled.iter().cloned());
-        disabled.extend(["ask_user".to_owned()]);
-        // Nesting is bounded by the depth check in `spawn_agent` and, for the
-        // internal `subagent` tool, by not registering it on a child at all:
-        // a child keeps `spawn_agent` (which enforces the depth) but never
-        // the internal name, so the two spellings cannot drift apart at the
-        // limit. The child's depth is always one past its parent's, so a
-        // child (depth >= 1) never sees `subagent`.
-        disabled.extend(["subagent".to_owned()]);
+    fn child_tool_selection(
+        &self,
+        parent: &SessionKey,
+        target_config: &Config,
+    ) -> super::ToolSelection {
+        let mut selection = self.tool_selection_for(Some(parent));
+        selection.restrict(&target_config.tools);
+        selection.disable("ask_user");
+        // A child never sees the internal `subagent` name. `spawn_agent`
+        // checks delegation depth itself; keep the existing registry limit too.
+        selection.disable("subagent");
         let max_depth = u32::try_from(self.delegation_limits().max_depth).unwrap_or(u32::MAX);
         if self.depth_of(parent) >= max_depth {
-            disabled.extend(["spawn_agent".to_owned()]);
+            selection.disable("spawn_agent");
         }
-        disabled.sort();
-        disabled.dedup();
-        disabled
+        selection
     }
 
     /// The parent profile's `delegates` list, resolved the same way

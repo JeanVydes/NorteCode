@@ -71,7 +71,7 @@ fn model_selection_tree() -> (UiModel, Tree) {
 
     let mut model = UiModel::detached();
     model.tab = Tab::Models;
-    model.attachment = SessionAttachmentState::Ready;
+    model.session_mut().attachment = SessionAttachmentState::Ready;
     model.models = vec![crate::test_support::model_info("codex", "gpt-6-luna")];
     let mut tree = ui::build_tree(&model);
     ui::sync_views(&mut tree, &model);
@@ -98,11 +98,11 @@ fn escape() -> KeyEvent {
 
 fn model_with_active_turn() -> UiModel {
     let mut model = UiModel::detached();
-    model.turn = TurnState::Thinking;
-    model.active_turn = Some(ActiveTurn {
+    model.focus_session(&SessionKey::new("session_1"));
+    model.session_mut().turn = TurnState::Thinking;
+    model.session_mut().active_turn = Some(ActiveTurn {
         id: "turn_1".to_owned(),
     });
-    model.active = Some(SessionKey::new("session_1"));
     model
 }
 
@@ -132,7 +132,7 @@ fn image_event() -> ClientEvent {
 fn a_session_renamed_event_updates_the_list_and_attached_title() {
     let key = SessionKey::new("session_1");
     let mut model = UiModel::detached();
-    model.active = Some(key.clone());
+    model.focus_session(&key);
     model.sessions = vec![norte_code_wire::SessionSummary {
         session_id: key.to_string(),
         ..Default::default()
@@ -158,14 +158,14 @@ fn a_session_renamed_event_updates_the_list_and_attached_title() {
         model.sessions[0].title.as_deref(),
         Some("Login redirect fix")
     );
-    assert_eq!(model.attached_title.as_deref(), Some("Login redirect fix"));
+    assert_eq!(model.session().title.as_deref(), Some("Login redirect fix"));
 }
 
 #[test]
 fn a_session_renamed_event_reaches_the_rail() {
     let key = SessionKey::new("session_1");
     let mut model = UiModel::detached();
-    model.active = Some(key.clone());
+    model.focus_session(&key);
     let mut tree = ui::build_tree(&model);
     let mut commands = None;
 
@@ -244,8 +244,8 @@ fn escape_cancels_the_active_turn_and_keeps_the_tui_open() {
         &mut model,
         None
     ));
-    assert_eq!(model.turn, TurnState::Idle);
-    assert!(model.active_turn.is_none());
+    assert_eq!(model.session().turn, TurnState::Idle);
+    assert!(model.session().active_turn.is_none());
     assert!(
         matches!(commands_rx.try_recv(), Ok(UiCommand::CancelTurn { turn_id, .. }) if turn_id == "turn_1")
     );
@@ -284,7 +284,7 @@ fn an_invalid_slash_command_stays_in_the_composer_and_is_not_sent() {
 fn double_slash_is_sent_as_an_ordinary_message() {
     let mut model = UiModel::detached();
     model.tab = Tab::Chat;
-    model.attachment = SessionAttachmentState::Ready;
+    model.session_mut().attachment = SessionAttachmentState::Ready;
     let mut tree = ui::build_tree(&model);
     let (sender, mut receiver) = mpsc::channel(4);
     let mut commands = Some(sender);
@@ -369,6 +369,147 @@ fn new_command_defers_the_selected_model_until_first_message() {
 }
 
 #[test]
+fn selecting_a_model_for_an_open_session_updates_the_rail_and_selector_immediately() {
+    let key = SessionKey::new("session_model");
+    let mut model = UiModel::detached();
+    model.tab = Tab::Models;
+    model.focus_session(&key);
+    model.session_mut().model = Some(norte_code_wire::AgentRef {
+        id: "old-model".to_owned(),
+        version: String::new(),
+    });
+    model.session_mut().provider = Some("codex".to_owned());
+    model.models = vec![crate::test_support::model_info("codex", "new-model")];
+    let mut tree = ui::build_tree(&model);
+    let (sender, mut receiver) = mpsc::channel(4);
+    let mut commands = Some(sender);
+
+    super::input::set_selected_model(&mut tree, &mut commands, &mut model, "codex", "new-model");
+    sync_chrome(&mut tree, &model);
+    // A stale list refresh must not clear the optimistic selected model.
+    let (events_tx, events_rx) = mpsc::channel(2);
+    events_tx
+        .try_send(ClientEvent::Sessions(vec![
+            norte_code_wire::SessionSummary {
+                session_id: key.to_string(),
+                model: Some(norte_code_wire::AgentRef {
+                    id: "old-model".to_owned(),
+                    version: String::new(),
+                }),
+                provider: Some("codex".to_owned()),
+                ..Default::default()
+            },
+        ]))
+        .expect("stale sessions event");
+    let mut events = Some(events_rx);
+    super::event_fold::drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+    sync_chrome(&mut tree, &model);
+
+    assert_eq!(
+        model.effective_model_selection(),
+        Some(("codex", "new-model"))
+    );
+    let rail = tree.find::<ui::Rail>("rail").expect("rail");
+    assert_eq!(rail.provider.as_deref(), Some("codex"));
+    assert_eq!(rail.model.as_deref(), Some("new-model"));
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(UiCommand::SetModel { session, provider, model })
+            if session == key && provider == "codex" && model == "new-model"
+    ));
+}
+
+#[test]
+fn ask_user_question_owns_focus_and_tab_cannot_escape_it() {
+    let mut model = UiModel::detached();
+    model.tab = Tab::Chat;
+    model.session_mut().question = Some(crate::ui_model::PendingQuestion {
+        question: "q1".to_owned(),
+        prompt: "A question that needs an answer".to_owned(),
+        options: vec!["yes".to_owned(), "no".to_owned()],
+        multiple: false,
+    });
+    let mut tree = ui::build_tree(&model);
+    ui::sync_views(&mut tree, &model);
+    assert_eq!(tree.focused_id(), Some("question_prompt"));
+
+    handle_key(
+        &mut tree,
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+        &mut None,
+        &mut None,
+        &mut model,
+        None,
+    );
+
+    assert_eq!(tree.focused_id(), Some("question_prompt"));
+}
+
+#[test]
+fn starting_a_draft_preserves_the_open_session() {
+    let key = SessionKey::new("session_before_draft");
+    let mut model = UiModel::detached();
+    model.focus_session(&key);
+    model.session_mut().model = Some(norte_code_wire::AgentRef {
+        id: "existing-model".to_owned(),
+        version: String::new(),
+    });
+    model.session_mut().provider = Some("codex".to_owned());
+    let mut tree = ui::build_tree(&model);
+    tree.find_mut::<ui::Transcript>("stream")
+        .expect("transcript")
+        .push(ui::Item::Notice {
+            text: "saved session transcript marker".to_owned(),
+            tone: ui::Tone::Neutral,
+        });
+    let (sender, receiver) = mpsc::channel(2);
+    sender
+        .try_send(ClientEvent::DraftStarted {
+            model: Some(crate::client::NewSessionModel {
+                provider: "codex".to_owned(),
+                model: "new-model".to_owned(),
+            }),
+        })
+        .expect("draft event");
+    let mut events = Some(receiver);
+    let mut commands = None;
+
+    drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+
+    assert_eq!(model.session().key, None);
+    assert_eq!(
+        model
+            .session()
+            .pending_model
+            .as_ref()
+            .map(|selection| selection.model.as_str()),
+        Some("new-model")
+    );
+    let previous = model.session_state_of(&key).expect("preserved session");
+    assert_eq!(previous.key.as_ref(), Some(&key));
+    assert_eq!(
+        previous.model.as_ref().map(|agent| agent.id.as_str()),
+        Some("existing-model")
+    );
+    assert_eq!(
+        model.open_session_tabs().first().map(|tab| tab.id.as_str()),
+        Some(crate::ui_model::DRAFT_TAB_ID)
+    );
+
+    model.focus_session(&key);
+    super::swap_session_workspace(&mut tree, &mut model, None);
+    let rendered = crate::test_support::rendered_in(
+        &mut tree,
+        ratatui::layout::Rect::new(0, 0, 100, 30),
+        &Theme::default(),
+    );
+    assert!(
+        rendered.contains("saved session transcript marker"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn models_tab_selection_without_a_session_applies_to_the_next_message() {
     let (mut model, mut tree) = model_selection_tree();
     let (sender, mut receiver) = mpsc::channel(4);
@@ -378,7 +519,7 @@ fn models_tab_selection_without_a_session_applies_to_the_next_message() {
     }
 
     assert_eq!(
-        model.pending_new_session_model,
+        model.session().pending_model,
         Some(crate::client::NewSessionModel {
             provider: "codex".to_owned(),
             model: "gpt-6-luna".to_owned(),
@@ -627,7 +768,7 @@ fn reasoning_before_the_first_session_uses_the_default_agents_model() {
         Some(("openrouter", "deepseek-v4"))
     );
     assert_eq!(
-        model.pending_new_session_reasoning,
+        model.session().pending_reasoning,
         Some(norte_code_wire::Reasoning::Effort {
             effort: "high".to_owned()
         })
@@ -694,10 +835,10 @@ fn debug_command_is_a_runtime_toggle_and_does_not_change_preferences() {
 fn attaching_a_new_session_keeps_the_optimistic_first_message() {
     let mut model = UiModel::detached();
     model.tab = Tab::Chat;
-    model.active_turn = Some(ActiveTurn {
+    model.session_mut().active_turn = Some(ActiveTurn {
         id: "old-turn".to_owned(),
     });
-    model.turn = TurnState::Streaming;
+    model.session_mut().turn = TurnState::Streaming;
     let mut tree = ui::build_tree(&model);
     tree.find_mut::<ui::Transcript>("stream")
         .expect("transcript")
@@ -726,8 +867,17 @@ fn attaching_a_new_session_keeps_the_optimistic_first_message() {
     let painted = painted_text(&mut tree, &model);
     assert!(painted.contains("first message"));
     assert_eq!(painted.matches("thinking").count(), 1, "{painted}");
-    assert_eq!(model.turn, TurnState::Idle);
-    assert!(model.active_turn.is_none());
+    assert_eq!(model.session().turn, TurnState::Idle);
+    assert!(model.session().active_turn.is_none());
+    assert_eq!(model.session().attachment, SessionAttachmentState::Attached);
+    assert_eq!(
+        model
+            .session()
+            .key
+            .as_ref()
+            .map(norte_code_wire::SessionKey::as_str),
+        Some("new-session")
+    );
 }
 
 #[test]
@@ -793,8 +943,8 @@ fn escape_closing_an_overlay_does_not_cancel_the_turn() {
         None
     ));
     assert!(commands_rx.try_recv().is_err());
-    assert_eq!(model.turn, TurnState::Thinking);
-    assert!(model.active_turn.is_some());
+    assert_eq!(model.session().turn, TurnState::Thinking);
+    assert!(model.session().active_turn.is_some());
     assert!(
         !tree
             .find::<ui::KeyPrompt>("key_prompt")
@@ -819,8 +969,8 @@ fn ctrl_q_quits_without_cancelling_the_turn() {
         None
     ));
     assert!(commands_rx.try_recv().is_err());
-    assert_eq!(model.turn, TurnState::Thinking);
-    assert!(model.active_turn.is_some());
+    assert_eq!(model.session().turn, TurnState::Thinking);
+    assert!(model.session().active_turn.is_some());
 }
 
 #[test]
@@ -888,9 +1038,9 @@ fn a_started_job_appears_in_the_rail_model() {
 
     fold(&event, &mut tree, &mut model, &mut commands);
 
-    assert_eq!(model.jobs.len(), 1);
-    assert_eq!(model.jobs[0].job_id, "job_1");
-    assert_eq!(model.jobs[0].command, "echo hello");
+    assert_eq!(model.session().jobs.len(), 1);
+    assert_eq!(model.session().jobs[0].job_id, "job_1");
+    assert_eq!(model.session().jobs[0].command, "echo hello");
 }
 
 #[test]
@@ -913,9 +1063,9 @@ fn a_session_todos_event_updates_the_rail_model() {
 
     fold(&event, &mut tree, &mut model, &mut commands);
 
-    assert_eq!(model.todos.len(), 1);
-    assert_eq!(model.todos[0].content, "write tests");
-    assert_eq!(model.todos[0].status, TodoStatus::InProgress);
+    assert_eq!(model.session().todos.len(), 1);
+    assert_eq!(model.session().todos[0].content, "write tests");
+    assert_eq!(model.session().todos[0].status, TodoStatus::InProgress);
 }
 
 #[test]
@@ -1125,7 +1275,7 @@ fn closing_rename_returns_focus_to_the_sessions_page() {
 #[test]
 fn background_jobs_are_not_shown_in_the_rail() {
     let mut model = UiModel::detached();
-    model.jobs = vec![norte_code_wire::JobSummary {
+    model.session_mut().jobs = vec![norte_code_wire::JobSummary {
         job_id: "job_1".to_owned(),
         command: "echo hello".to_owned(),
         ..Default::default()
@@ -1150,7 +1300,10 @@ fn background_jobs_are_not_shown_in_the_rail() {
 fn plans_command_opens_the_selected_plan_and_returns_to_the_list() {
     let mut model = UiModel::detached();
     for index in 0..4 {
-        model.plans.push(plan(&format!("plan_{index}")));
+        model
+            .session_mut()
+            .plans
+            .push(plan(&format!("plan_{index}")));
     }
     let mut tree = rendered_tree(&model, 24);
 
@@ -1403,12 +1556,15 @@ fn plan_review_asked() -> norte_code_wire::ServerEvent {
 fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
     let mut model = model_with_active_turn();
     for index in 0..4 {
-        model.plans.push(plan(&format!("plan_{index}")));
+        model
+            .session_mut()
+            .plans
+            .push(plan(&format!("plan_{index}")));
     }
     let mut tree = rendered_tree(&model, 24);
     tree.find_mut::<ui::PlanOverlay>("plan_overlay")
         .unwrap()
-        .open(model.plans[3].clone());
+        .open(model.session().plans[3].clone());
     ui::sync_views(&mut tree, &model);
     assert!(
         tree.find::<ui::PlanOverlay>("plan_overlay")
@@ -1428,8 +1584,8 @@ fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
     ));
     let queued = commands_rx.try_recv();
     assert!(queued.is_err(), "queued command: {queued:?}");
-    assert_eq!(model.turn, TurnState::Thinking);
-    assert!(model.active_turn.is_some());
+    assert_eq!(model.session().turn, TurnState::Thinking);
+    assert!(model.session().active_turn.is_some());
     assert!(
         !tree
             .find::<ui::PlanOverlay>("plan_overlay")
@@ -1516,7 +1672,7 @@ fn accepting_a_plan_review_answers_the_pending_question() {
         }
         other => panic!("queued command: {other:?}"),
     }
-    assert!(model.question.is_none());
+    assert!(model.session().question.is_none());
     assert!(
         !tree
             .find::<ui::PlanOverlay>("plan_overlay")
@@ -1562,7 +1718,7 @@ fn feedback_on_a_plan_review_sends_the_written_text() {
         }
         other => panic!("queued command: {other:?}"),
     }
-    assert!(model.question.is_none());
+    assert!(model.session().question.is_none());
 }
 
 #[test]

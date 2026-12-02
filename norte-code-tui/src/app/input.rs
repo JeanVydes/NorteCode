@@ -4,6 +4,12 @@
 mod key;
 #[path = "input/modals.rs"]
 mod modals;
+#[cfg(test)]
+#[path = "input/mouse_session_tabs_tests.rs"]
+mod mouse_session_tabs_tests;
+#[cfg(test)]
+#[path = "input/multisession_tests.rs"]
+mod multisession_tests;
 #[path = "input/navigation.rs"]
 mod navigation;
 #[path = "input/palette.rs"]
@@ -14,15 +20,21 @@ mod preferences;
 mod selectors;
 #[path = "input/slash_actions.rs"]
 mod slash_actions;
+#[cfg(test)]
+#[path = "input/slash_actions_tests.rs"]
+mod slash_actions_tests;
 #[path = "input/slash_command.rs"]
 mod slash_command;
 #[path = "input/slash_suggestions.rs"]
 mod slash_suggestions;
 
+#[cfg(test)]
+pub(in crate::app) use key::set_model as set_selected_model;
+
 use std::io;
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, Event};
 
 use crate::client::{ClientEvent, UiCommand};
 use crate::config::ClientConfig;
@@ -38,7 +50,7 @@ use super::{InputKind, PollOutcome};
 use key::drain_key_prompt;
 use modals::{drain_plan_review, drain_question_answer};
 use palette::drain_palette;
-use selectors::drain_tab_request;
+use selectors::{drain_session_tabs, drain_tab_request};
 
 pub(in crate::app) use key::{apply_key_intent, handle_key, open_key_prompt, set_model};
 pub(in crate::app) use modals::drain_plan_requests;
@@ -58,7 +70,7 @@ pub(in crate::app) fn poll_event(
     }
     let previous = model.preferences.clone();
     let outcome = match event::read()? {
-        Event::Key(key) if key.kind == KeyEventKind::Press => {
+        Event::Key(key) => {
             let quit = handle_key(tree, key, commands, events, model, config);
             Ok(if quit {
                 PollOutcome::Quit
@@ -80,6 +92,9 @@ pub(in crate::app) fn poll_event(
             let input = terminalui::InputEvent::from(Event::Mouse(mouse));
             let _ = tree.handle_event(&input);
             drain_tab_request(tree, model);
+            // The strip of open sessions answers clicks, and it sits in the
+            // frame rather than in a page, so it is drained here.
+            drain_session_tabs(tree, model);
             drain_models_actions(tree, commands, model);
             drain_plugins_actions(tree, commands);
             drain_message_actions(tree, commands, model);
@@ -90,6 +105,7 @@ pub(in crate::app) fn poll_event(
                 ui::refresh_views(tree, model);
             }
             drain_sessions_actions(tree, commands, model);
+            drain_todo_overlay(tree);
             ui::sync_views(tree, model);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
@@ -171,7 +187,20 @@ pub(in crate::app) fn settle_input(
         ui::refresh_views(tree, model);
     }
     drain_tab_request(tree, model);
+    drain_todo_overlay(tree);
+    drain_session_tabs(tree, model);
     ui::sync_views(tree, model);
+}
+
+fn drain_todo_overlay(tree: &mut terminalui::Tree) {
+    let todos = tree
+        .find_mut::<ui::Rail>("rail")
+        .and_then(ui::Rail::take_todos_request);
+    if let Some(todos) = todos
+        && let Some(overlay) = tree.find_mut::<ui::TodoOverlay>("todo_overlay")
+    {
+        overlay.open(todos);
+    }
 }
 
 fn clear_overlay_open(tree: &terminalui::Tree) -> bool {

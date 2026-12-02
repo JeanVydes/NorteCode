@@ -176,7 +176,7 @@ impl SubagentRunner for SubagentRunnerImpl {
                     cancel: Arc::clone(&cancel),
                 },
                 settings.model,
-                settings.disabled_tools,
+                settings.tool_selection,
                 settings.budget,
             )
             .await

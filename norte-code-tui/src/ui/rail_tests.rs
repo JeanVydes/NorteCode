@@ -12,7 +12,7 @@ use crate::ui_model::UiModel;
 
 fn rail_text(usage: ContextUsage) -> String {
     let mut model = UiModel::detached();
-    model.context = usage;
+    model.session_mut().context = usage;
     let theme = model.preferences.catalog.theme(&model.preferences.theme);
     let mut tree = build_tree(&model);
     let area = Rect::new(0, 0, 100, 40);
@@ -111,7 +111,7 @@ fn the_rail_has_no_compact_button() {
 #[test]
 fn arriving_plans_are_visible_and_keep_their_click_rows() {
     let mut model = UiModel::detached();
-    model.plans = vec![norte_code_wire::PlanSummary {
+    model.session_mut().plans = vec![norte_code_wire::PlanSummary {
         id: "plan-1".to_owned(),
         title: Some("A plan".to_owned()),
         ..Default::default()
@@ -120,7 +120,7 @@ fn arriving_plans_are_visible_and_keep_their_click_rows() {
     let mut tree = build_tree(&model);
     tree.find_mut::<Rail>("rail")
         .expect("rail in tree")
-        .set_plans(model.plans.clone());
+        .set_plans(model.session().plans.clone());
     let area = Rect::new(0, 0, 100, 20);
 
     let mut buf = Buffer::empty(area);
@@ -143,11 +143,49 @@ fn arriving_plans_are_visible_and_keep_their_click_rows() {
 }
 
 #[test]
+fn clicking_the_todos_section_requests_the_full_overlay() {
+    use norte_code_wire::{TodoInfo, TodoStatus};
+
+    let mut model = UiModel::detached();
+    model.session_mut().todos = vec![TodoInfo {
+        content: "finish feature".to_owned(),
+        status: TodoStatus::InProgress,
+    }];
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
+    let mut tree = build_tree(&model);
+    tree.find_mut::<Rail>("rail")
+        .expect("rail")
+        .set_todos(model.session().todos.clone());
+    let area = Rect::new(0, 0, 100, 24);
+    let mut buf = Buffer::empty(area);
+    tree.render(area, &mut buf, &theme);
+    let text = painted_text(&buf, area);
+    let row = u16::try_from(
+        text.lines()
+            .position(|line| line.contains("TODOS"))
+            .expect("TODOS heading"),
+    )
+    .expect("row fits");
+
+    let _ = tree.handle_event(&mouse(
+        MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        6,
+        row,
+    ));
+    assert!(
+        tree.find_mut::<Rail>("rail")
+            .expect("rail")
+            .take_todos_request()
+            .is_some()
+    );
+}
+
+#[test]
 fn the_rail_shows_todos_with_their_statuses() {
     use norte_code_wire::{TodoInfo, TodoStatus};
 
     let mut model = UiModel::detached();
-    model.todos = vec![
+    model.session_mut().todos = vec![
         TodoInfo {
             content: "first step".to_owned(),
             status: TodoStatus::Completed,
@@ -165,7 +203,7 @@ fn the_rail_shows_todos_with_their_statuses() {
     let mut tree = build_tree(&model);
     tree.find_mut::<Rail>("rail")
         .expect("rail in tree")
-        .set_todos(model.todos.clone());
+        .set_todos(model.session().todos.clone());
     let area = Rect::new(0, 0, 100, 24);
 
     let mut buf = Buffer::empty(area);

@@ -11,7 +11,12 @@ pub(in crate::app) fn drain_plan_requests(tree: &mut terminalui::Tree, model: &U
     else {
         return;
     };
-    if let Some(plan) = model.plans.iter().find(|plan| plan.id == id).cloned()
+    if let Some(plan) = model
+        .session()
+        .plans
+        .iter()
+        .find(|plan| plan.id == id)
+        .cloned()
         && let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay")
     {
         overlay.open(plan);
@@ -30,7 +35,7 @@ pub(in crate::app) fn drain_plan_review(
     else {
         return;
     };
-    if let (Some(commands), Some(session)) = (commands.as_ref(), model.active.clone()) {
+    if let (Some(commands), Some(session)) = (commands.as_ref(), model.session().key.clone()) {
         let answer = match &action {
             ui::PlanReviewAction::Accept => crate::answer::QuestionAnswer::approve(),
             ui::PlanReviewAction::Decline => crate::answer::QuestionAnswer::reject(),
@@ -42,7 +47,7 @@ pub(in crate::app) fn drain_plan_review(
             answer,
         });
     }
-    model.question = None;
+    model.session_mut().question = None;
     ui::sync_views(tree, model);
 }
 
@@ -58,13 +63,13 @@ pub(in crate::app) fn drain_question_answer(
     let Some((question_id, answer)) = prompt.take_pending_answer() else {
         return;
     };
-    if let (Some(commands), Some(session)) = (commands.as_ref(), model.active.clone()) {
+    if let (Some(commands), Some(session)) = (commands.as_ref(), model.session().key.clone()) {
         let _ = commands.try_send(UiCommand::AnswerQuestion {
             session,
             question: question_id,
             answer,
         });
     }
-    model.question = None;
+    model.session_mut().question = None;
     ui::sync_views(tree, model);
 }

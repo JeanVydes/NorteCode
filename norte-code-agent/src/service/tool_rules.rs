@@ -50,13 +50,13 @@ impl Service {
     pub(super) fn register_tool<A>(
         &self,
         tools: &mut ToolRegistry,
-        disabled: &[String],
+        selection: &ToolSelection,
         declaration: ToolDeclaration<A>,
     ) -> Result<(), ServiceError>
     where
         A: ToolArgs + serde::de::DeserializeOwned + std::fmt::Debug + 'static,
     {
-        if withheld(disabled, declaration.name) {
+        if !selection.allows(declaration.name) {
             return Ok(());
         }
         let name = declaration.name;
@@ -100,21 +100,20 @@ impl Service {
             fields,
         }
     }
-    /// The tools withheld from a session.
-    ///
-    /// A session that exists answers with the list it was made with, which is
-    /// what keeps its prompt prefix stable. One that does not exist yet: the
-    /// engine a session is created through, before there is a record to freeze
-    ///: answers with the configuration, which is the list that is about to be
-    /// frozen into it.
-    pub(super) fn disabled_for(&self, session: Option<&SessionKey>) -> Vec<String> {
+    /// Existing sessions keep their selection so their tool prefix does not
+    /// change on configuration reload. New sessions use the current profile.
+    pub(super) fn tool_selection_for(&self, session: Option<&SessionKey>) -> ToolSelection {
         session
             .and_then(|key| {
                 self.lock_sessions()
                     .get(key)
-                    .map(|record| record.disabled_tools.clone())
+                    .map(|record| record.tool_selection.clone())
             })
-            .unwrap_or_else(|| self.configured_disabled_tools())
+            .unwrap_or_else(|| self.configured_tool_selection())
+    }
+
+    pub(super) fn configured_tool_selection(&self) -> ToolSelection {
+        ToolSelection::from(&self.config().tools)
     }
 }
 
@@ -149,7 +148,7 @@ impl Service {
     pub(super) fn register_shell(
         &self,
         tools: &mut ToolRegistry,
-        disabled: &[String],
+        selection: &ToolSelection,
     ) -> Result<(), ServiceError> {
         let environment = ToolEnvironment::from_process();
         let env = environment.variables();
@@ -202,10 +201,10 @@ impl Service {
             Arc::clone(&self.detaches),
             Arc::clone(&self.job_host),
         );
-        self.register_tool(tools, disabled, command)?;
+        self.register_tool(tools, selection, command)?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             ManageJobs::new(Arc::clone(&self.jobs)).into_declaration(),
         )?;
         Ok(())
@@ -216,7 +215,7 @@ impl Service {
     pub(super) fn register_delegator_tools(
         &self,
         tools: &mut ToolRegistry,
-        disabled: &[String],
+        selection: &ToolSelection,
     ) -> Result<(), ServiceError> {
         use subagents::{
             AskDelegator, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
@@ -224,32 +223,32 @@ impl Service {
         let children = Arc::clone(&self.children);
         self.register_tool(
             tools,
-            disabled,
+            selection,
             InspectAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             MessageAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             StopAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             WaitAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             ListAgents::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,
-            disabled,
+            selection,
             AskDelegator::new(Arc::clone(&self.job_host)).into_declaration(),
         )?;
         Ok(())
@@ -266,7 +265,7 @@ impl Service {
     /// already taken.
     #[allow(clippy::too_many_lines)]
     pub fn tools(&self, session: Option<&SessionKey>) -> Result<ToolRegistry, ServiceError> {
-        let disabled = self.disabled_for(session);
+        let selection = self.tool_selection_for(session);
         let mut tools = ToolRegistry::new();
         let read_limits = self.config().tools.read_limits;
         let read = ReadTool::new().with_limits(ReadLimits {
@@ -276,28 +275,28 @@ impl Service {
             max_matches: read_limits.max_matches,
             max_line_width: read_limits.max_line_width,
         });
-        self.register_tool(&mut tools, &disabled, read.into_declaration())?;
-        self.register_tool(&mut tools, &disabled, WriteTool::new().into_declaration())?;
-        self.register_tool(&mut tools, &disabled, EditTool::new().into_declaration())?;
+        self.register_tool(&mut tools, &selection, read.into_declaration())?;
+        self.register_tool(&mut tools, &selection, WriteTool::new().into_declaration())?;
+        self.register_tool(&mut tools, &selection, EditTool::new().into_declaration())?;
         self.register_tool(
             &mut tools,
-            &disabled,
+            &selection,
             PlanTool::new(Arc::clone(&self.plans), Arc::clone(&self.questions)).into_declaration(),
         )?;
-        self.register_shell(&mut tools, &disabled)?;
+        self.register_shell(&mut tools, &selection)?;
         self.register_tool(
             &mut tools,
-            &disabled,
+            &selection,
             GrepTool::new(&self.workspace_root).into_declaration(),
         )?;
         self.register_tool(
             &mut tools,
-            &disabled,
+            &selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
         )?;
         self.register_tool(
             &mut tools,
-            &disabled,
+            &selection,
             AskUserTool::new(Arc::clone(&self.questions)).into_declaration(),
         )?;
         let runner: Arc<dyn SubagentRunner> = self
@@ -317,15 +316,15 @@ impl Service {
         );
         self.register_tool(
             &mut tools,
-            &disabled,
+            &selection,
             subagent.into_delegation_declaration(),
         )?;
-        self.register_delegator_tools(&mut tools, &disabled)?;
+        self.register_delegator_tools(&mut tools, &selection)?;
 
         if self.config().tools.web_fetch {
             self.register_tool(
                 &mut tools,
-                &disabled,
+                &selection,
                 WebFetchTool::new().into_declaration(),
             )?;
         }
@@ -335,18 +334,18 @@ impl Service {
             let skills = self.skills();
             self.register_tool(
                 &mut tools,
-                &disabled,
+                &selection,
                 SkillTool::new(Arc::clone(&skills)).into_declaration(),
             )?;
             self.register_tool(
                 &mut tools,
-                &disabled,
+                &selection,
                 SkillResourceTool::new(Arc::clone(&skills)).into_declaration(),
             )?;
             if self.config().skills.allow_scripts {
                 self.register_tool(
                     &mut tools,
-                    &disabled,
+                    &selection,
                     SkillScriptTool::new(
                         Arc::clone(&skills),
                         SkillScriptConfig::for_limits(self.workspace_root.clone(), limits),
@@ -367,7 +366,7 @@ impl Service {
             // An MCP tool is named by its server: `server__tool`: and the
             // configuration disables it by that same name, so one list covers
             // the host's tools and the servers' alike.
-            if withheld(&disabled, tool.name()) {
+            if !selection.allows(tool.name()) {
                 continue;
             }
             tools.register(tool)?;
@@ -388,7 +387,7 @@ impl Service {
             .clone();
         let policy = PluginMessagePolicy::new(&self.config());
         for tool in plugin_tools {
-            if withheld(&disabled, tool.name()) {
+            if !selection.allows(tool.name()) {
                 continue;
             }
             let plugin_id = PluginId::new(

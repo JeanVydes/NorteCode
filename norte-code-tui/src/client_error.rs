@@ -46,6 +46,8 @@ pub(crate) enum ClientError {
     AnswerQuestion(String),
     /// Compacting a session.
     Compact(String),
+    /// Changing a session's model setting.
+    SetModel(String),
     /// Changing a session's reasoning setting.
     SetReasoning(String),
     /// Forking a session.
@@ -152,6 +154,11 @@ impl ClientError {
         Self::Compact(format!("compact refused: {error}"))
     }
 
+    /// The host refused a model setting.
+    pub(crate) fn set_model(error: impl fmt::Display) -> Self {
+        Self::SetModel(format!("model setting refused: {error}"))
+    }
+
     /// The host refused a reasoning setting.
     pub(crate) fn set_reasoning(error: impl fmt::Display) -> Self {
         Self::SetReasoning(format!("reasoning setting refused: {error}"))
@@ -214,6 +221,7 @@ impl fmt::Display for ClientError {
             | Self::Upload(message)
             | Self::AnswerQuestion(message)
             | Self::Compact(message)
+            | Self::SetModel(message)
             | Self::SetReasoning(message)
             | Self::Fork(message)
             | Self::Rewind(message)

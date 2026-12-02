@@ -60,12 +60,13 @@ pub(in crate::app) fn fold(
         | ServerEventKind::JobFinished { .. }
         | ServerEventKind::SessionStats { .. }
         | ServerEventKind::RequestReconstructed { .. }
+        | ServerEventKind::ModelChanged { .. }
         | ServerEventKind::CompactionStarted { .. }
         | ServerEventKind::CompactionFinished { .. }) => {
             fold_runtime_event(kind, tree, model);
         }
         ServerEventKind::SessionTodos { todos } => {
-            model.todos.clone_from(todos);
+            model.session_mut().todos.clone_from(todos);
         }
         ServerEventKind::SessionRenamed { title } => {
             fold_session_renamed(event.session.as_ref(), title, model);
@@ -79,7 +80,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::BudgetWarning { .. }
         | ServerEventKind::QuestionAsked { .. }
         | ServerEventKind::ModelQueued { .. }
-        | ServerEventKind::ModelChanged { .. }
         | ServerEventKind::RetryScheduled { .. }
         | ServerEventKind::RetryStarted { .. }
         | ServerEventKind::ReasoningDowngraded { .. }
@@ -134,8 +134,8 @@ fn fold_session_renamed(
             summary.title = Some(title.to_owned());
         }
     }
-    if model.active.as_ref() == Some(session) {
-        model.attached_title = Some(title.to_owned());
+    if model.session().key.as_ref() == Some(session) {
+        model.session_mut().title = Some(title.to_owned());
     }
 }
 

@@ -109,7 +109,7 @@ fn fold_model_changed(
     provider: &str,
     new_model: &str,
 ) -> bool {
-    if let Some(active) = model.active.as_ref()
+    if let Some(active) = model.session().key.clone()
         && let Some(summary) = model
             .sessions
             .iter_mut()
@@ -121,8 +121,8 @@ fn fold_model_changed(
             version: String::new(),
         });
     }
-    model.active_provider = Some(provider.to_owned());
-    model.active_model = Some(norte_code_wire::AgentRef {
+    model.session_mut().provider = Some(provider.to_owned());
+    model.session_mut().model = Some(norte_code_wire::AgentRef {
         id: new_model.to_owned(),
         version: String::new(),
     });
@@ -142,8 +142,8 @@ fn fold_question_event(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {
-    model.turn = TurnState::AwaitingAnswer;
-    model.question = Some(crate::ui_model::PendingQuestion {
+    model.session_mut().turn = TurnState::AwaitingAnswer;
+    model.session_mut().question = Some(crate::ui_model::PendingQuestion {
         question: question.to_owned(),
         prompt: prompt.to_owned(),
         options: options.to_vec(),
@@ -174,7 +174,7 @@ fn stop_with_notice(
     text: String,
     tone: ui::Tone,
 ) -> bool {
-    model.turn = TurnState::Idle;
+    model.session_mut().turn = TurnState::Idle;
     toast(tree, &text, tone);
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();

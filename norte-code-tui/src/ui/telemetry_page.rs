@@ -228,6 +228,11 @@ pub(crate) struct TelemetryPage {
 }
 
 impl TelemetryPage {
+    #[cfg(test)]
+    pub(crate) fn selected_session_index(&self) -> usize {
+        self.session_page() * SESSION_PAGE + self.selected_session
+    }
+
     /// A page with empty charts, filled by the host when data arrives.
     pub(crate) fn new() -> Self {
         Self {

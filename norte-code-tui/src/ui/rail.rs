@@ -114,6 +114,12 @@ pub(crate) struct Rail {
     plan_rows: Vec<(Rect, String)>,
     /// A plan the user clicked, waiting for the host to open it.
     pending_plan: Option<String>,
+    /// Whether the user clicked the TODO section.
+    #[serde(skip)]
+    pending_todos: Option<Vec<norte_code_wire::TodoInfo>>,
+    /// TODO section bounds in the rail's virtual content coordinates.
+    #[serde(skip)]
+    todo_area: Rect,
     /// Whether the next render should bring the plans section into view.
     reveal_plans: bool,
     /// Whether the next render should bring the todo section into view.
@@ -148,6 +154,8 @@ impl Rail {
             plugin_views: Vec::new(),
             plan_rows: Vec::new(),
             pending_plan: None,
+            pending_todos: None,
+            todo_area: Rect::new(0, 0, 0, 0),
             reveal_plans: false,
             reveal_todos: false,
             scroll: 0,
@@ -215,6 +223,10 @@ impl Rail {
 
     pub(crate) fn take_plan_request(&mut self) -> Option<String> {
         self.pending_plan.take()
+    }
+
+    pub(crate) fn take_todos_request(&mut self) -> Option<Vec<norte_code_wire::TodoInfo>> {
+        self.pending_todos.take()
     }
 
     /// Rows the whole rail would need without clipping.
@@ -321,13 +333,22 @@ impl Rail {
     }
 
     /// Paints a titled list of plain lines, clipped to the rail width.
-    fn paint_todos(&self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
+    fn paint_todos(&mut self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
         if self.todos.is_empty() || y + 1 >= inner.y + inner.height {
+            self.todo_area = Rect::new(0, 0, 0, 0);
             return y;
         }
         let dim = Style::default().fg(theme.muted).bg(theme.background);
-        buf.set_stringn(inner.x + 1, y, TODOS, 6, dim.add_modifier(Modifier::BOLD));
         let width = usize::from(inner.width.saturating_sub(3));
+        self.todo_area = Rect::new(
+            inner.x + 1,
+            y,
+            inner.width.saturating_sub(2),
+            u16::try_from(self.todos.len())
+                .unwrap_or(u16::MAX)
+                .saturating_add(1),
+        );
+        buf.set_stringn(inner.x + 1, y, TODOS, 6, dim.add_modifier(Modifier::BOLD));
         let mut row = y + 1;
         for todo in &self.todos {
             if row >= inner.y + inner.height {
@@ -538,6 +559,16 @@ impl View for Rail {
                 Outcome::Consumed
             }
             MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+                let todo_rect = Rect {
+                    x: self.inner.x + self.todo_area.x,
+                    y: self.inner.y + 1 + self.todo_area.y.saturating_sub(self.scroll),
+                    width: self.todo_area.width,
+                    height: self.todo_area.height,
+                };
+                if !self.todos.is_empty() && todo_rect.contains(point) {
+                    self.pending_todos = Some(self.todos.clone());
+                    return Outcome::Consumed;
+                }
                 for (rect, id) in &self.plan_rows {
                     if rect.contains(point) {
                         self.pending_plan = Some(id.clone());

@@ -230,7 +230,7 @@ impl Service {
                 pending_steers: record.pending_steers.clone(),
                 pending_provider: record.pending_provider.clone(),
                 pending_model: record.pending_model.clone(),
-                disabled_tools: record.disabled_tools.clone(),
+                tool_selection: record.tool_selection.clone(),
                 parent_client: record.parent_client.clone(),
                 parent_tool_call_id: record.parent_tool_call_id.clone(),
                 child_state: record.child_terminal,
@@ -288,7 +288,7 @@ impl Service {
             title,
             &self.system_prompt,
             spec,
-            self.configured_disabled_tools(),
+            self.configured_tool_selection(),
             Some(self.config().name),
         )
         .await

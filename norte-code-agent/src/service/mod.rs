@@ -57,6 +57,8 @@ mod subagent_runner;
 mod subagent_views;
 mod subagents;
 mod tool_rules;
+mod tool_selection;
+use tool_selection::ToolSelection;
 mod tooling;
 mod turn_context;
 mod turn_events;
@@ -231,14 +233,6 @@ pub struct ChildSessionSummary {
 /// It is the protocol's own closed set, so the runner and the event stream
 /// cannot disagree about what a child is doing.
 pub type ChildSessionState = norte_code_wire::ChildState;
-
-/// Whether a name is in a session's withheld list.
-///
-/// The comparison is exact: a name is what the model calls a tool, and a prefix
-/// that matched: `read` for `read_file`: would take away a tool nobody named.
-fn withheld(disabled: &[String], name: &str) -> bool {
-    disabled.iter().any(|entry| entry == name)
-}
 
 impl Service {
     pub(super) fn profile_for_session(&self, key: &SessionKey) -> Config {

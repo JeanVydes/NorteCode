@@ -424,22 +424,41 @@ impl View for QuestionPrompt {
 }
 
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+    let width = width.max(1);
     let mut lines = Vec::new();
     let mut line = String::new();
+    let mut line_width = 0;
     for word in text.split_whitespace() {
-        if line.len() + word.len() + 1 > width && !line.is_empty() {
+        let mut piece = String::new();
+        let mut piece_width = 0;
+        for character in word.chars() {
+            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+            if piece_width + character_width > width && !piece.is_empty() {
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                    line_width = 0;
+                }
+                lines.push(std::mem::take(&mut piece));
+                piece_width = 0;
+            }
+            piece.push(character);
+            piece_width += character_width;
+        }
+        if !line.is_empty() && line_width + 1 + piece_width > width {
             lines.push(std::mem::take(&mut line));
+            line_width = 0;
         }
         if !line.is_empty() {
             line.push(' ');
+            line_width += 1;
         }
-        line.push_str(word);
+        line.push_str(&piece);
+        line_width += UnicodeWidthStr::width(piece.as_str());
     }
-    if !line.is_empty() {
+    if !line.is_empty() || lines.is_empty() {
         lines.push(line);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }

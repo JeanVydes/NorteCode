@@ -19,20 +19,21 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         host.sync(model);
     }
     if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-        overlay.sync_plans(&model.plans);
+        overlay.sync_plans(&model.session().plans);
     }
     if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
-        transcript.set_sessionless(model.active.is_none());
+        transcript.set_sessionless(model.session().key.is_none());
     }
     let jobs = model
+        .session()
         .jobs
         .iter()
         .filter(|job| job.status.is_running())
         .count();
     let theme_name = crate::theme::theme_name(&model.preferences.theme);
     if let Some(header) = tree.find_mut::<ui::Header>("header") {
-        if header.turn != model.turn {
-            header.turn = model.turn;
+        if header.turn != model.session().turn {
+            header.turn = model.session().turn;
         }
         if header.theme_name != theme_name {
             theme_name.clone_into(&mut header.theme_name);
@@ -45,21 +46,22 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         }
     }
     if let Some(rail) = tree.find_mut::<ui::Rail>("rail") {
-        if rail.attachment != model.attachment {
-            rail.attachment = model.attachment.clone();
+        if rail.attachment != model.session().attachment {
+            rail.attachment = model.session().attachment.clone();
         }
         let session = model
-            .active
+            .session()
+            .key
             .as_ref()
             .map(norte_code_wire::SessionKey::as_str);
         if rail.session.as_deref() != session {
             rail.set_session(session.map(str::to_owned));
         }
-        if rail.title != model.attached_title {
-            rail.set_title(model.attached_title.clone());
+        if rail.title != model.session().title {
+            rail.set_title(model.session().title.clone());
         }
-        if rail.is_subagent != model.active_is_subagent {
-            rail.is_subagent = model.active_is_subagent;
+        if rail.is_subagent != model.session().is_subagent {
+            rail.is_subagent = model.session().is_subagent;
         }
         let selection = model.effective_model_selection();
         let model_id = selection.map(|(_, model)| model);
@@ -79,13 +81,14 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if rail.context() != context {
             rail.set_context(context);
         }
-        if rail.plans() != model.plans.as_slice() {
-            rail.set_plans(model.plans.clone());
+        if rail.plans() != model.session().plans.as_slice() {
+            rail.set_plans(model.session().plans.clone());
         }
-        if rail.todos() != model.todos.as_slice() {
-            rail.set_todos(model.todos.clone());
+        if rail.todos() != model.session().todos.as_slice() {
+            rail.set_todos(model.session().todos.clone());
         }
         let views = model
+            .session()
             .plugin_rail
             .as_ref()
             .filter(|(selection, _)| model.plugin_widget_scope().as_ref() == Some(selection))

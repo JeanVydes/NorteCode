@@ -62,6 +62,9 @@ pub struct ToolsConfig {
     /// message happens to arrive. Off by default: it spends tokens without
     /// being asked.
     pub auto_turn_on_job_end: bool,
+    /// Exact tool names a new session may get. Empty leaves all otherwise
+    /// available tools eligible; `disabled` always takes precedence.
+    pub enabled: Vec<String>,
     /// Tools a new session does not get, by the name the model would call them.
     ///
     /// A tool named here is never registered: it is not in the schema the model
@@ -91,6 +94,7 @@ impl Default for ToolsConfig {
             confinement: ConfinementConfig::default(),
             plugin_messages: PluginMessagesConfig::default(),
             auto_turn_on_job_end: false,
+            enabled: Vec::new(),
             disabled: Vec::new(),
         }
     }

@@ -8,7 +8,7 @@ use crate::diff::DiffMode;
 use crate::theme::{ThemeCatalog, ThemeChoice, ThemeKind};
 use crate::ui::RailPosition;
 use norte_code_wire::SessionSummary;
-use norte_code_wire::plugin_widgets::{PluginSelection, WidgetUpdate};
+use norte_code_wire::plugin_widgets::PluginSelection;
 
 /// Where the active turn is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -228,48 +228,31 @@ pub(crate) struct ActiveTurn {
     pub(crate) id: String,
 }
 
-/// The one big piece of state the interface reads from.
+/// The tab id used for the session that has not been created yet.
+pub(crate) const DRAFT_TAB_ID: &str = "draft";
+
+/// The state the interface reads from.
+///
+/// Only what is shared by every conversation lives here. Anything that
+/// describes one conversation sits in [`SessionScopedState`], because the
+/// interface is meant to hold more than one.
 pub(crate) struct UiModel {
+    /// The preferences kept across sessions.
     pub(crate) preferences: Preferences,
-    pub(crate) attachment: SessionAttachmentState,
-    pub(crate) turn: TurnState,
-    /// The turn the host is running, when known; cleared on turn end.
-    pub(crate) active_turn: Option<ActiveTurn>,
+    /// The state of every session, and which one is focused.
+    pub(crate) registry: crate::session_registry::SessionRegistry,
+    /// Each session's conversation, so switching tabs keeps the draft.
+    pub(crate) workspace: crate::session_workspace::SessionWorkspace,
+    /// The sessions the host listed.
     pub(crate) sessions: Vec<SessionSummary>,
-    /// The session the interface is attached to; set on attach.
-    pub(crate) active: Option<norte_code_wire::SessionKey>,
-    /// Whether the attached session has a parent session.
-    pub(crate) active_is_subagent: bool,
-    /// Model selection to apply when this draft creates its first session.
-    pub(crate) pending_new_session_model: Option<crate::client::NewSessionModel>,
-    /// Reasoning selection to apply when this draft creates its first session.
-    pub(crate) pending_new_session_reasoning: Option<norte_code_wire::Reasoning>,
-    /// The reasoning override the host reports for the attached session.
-    pub(crate) active_reasoning: Option<norte_code_wire::Reasoning>,
-    /// A session-local debug toggle; never written to the preferences file.
-    pub(crate) debug_overlay_override: Option<DebugOverlayMode>,
     /// The model catalogue of the attached server.
     pub(crate) models: Vec<norte_code_wire::ModelInfo>,
-    /// The attachment's plans.
-    pub(crate) plans: Vec<norte_code_wire::PlanSummary>,
-    /// The attached session's task list.
-    pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
-    /// Background jobs of the attached session.
-    pub(crate) jobs: Vec<norte_code_wire::JobSummary>,
     /// Fleet telemetry shared with the views.
     pub(crate) telemetry: Option<crate::shared_telemetry::SharedTelemetry>,
     /// Session rollups computed once for each telemetry report.
     pub(crate) telemetry_usage: crate::session_stats::SharedUsage,
     /// Installed plugins.
     pub(crate) plugins: Vec<norte_code_client::PluginSummary>,
-    /// Rail sections tied to the effective selection at request time.
-    pub(crate) plugin_rail: Option<(crate::plugin_widgets::Scope, Vec<WidgetUpdate>)>,
-    /// The model the host reports for the attached session, when known.
-    pub(crate) active_model: Option<norte_code_wire::AgentRef>,
-    /// The provider the host reports for the attached session, when known.
-    pub(crate) active_provider: Option<String>,
-    /// The question the model is parked on, when one is open.
-    pub(crate) question: Option<PendingQuestion>,
     /// The catalogue detail for the HOST view.
     pub(crate) catalog: Option<norte_code_client::CatalogDetail>,
     /// The agents the server reported.
@@ -284,14 +267,10 @@ pub(crate) struct UiModel {
     pub(crate) quota: Option<norte_code_wire::QuotaReport>,
     /// The configured service URL, shown as the host address.
     pub(crate) service_url: String,
-    /// How full the session's context window is.
-    pub(crate) context: ContextUsage,
     /// The fleet-wide cost total, when the providers report one.
     pub(crate) cost: Option<norte_code_client::CostReport>,
     /// Which tab is showing.
     pub(crate) tab: Tab,
-    /// The title of the session the stream is attached to, for the attach notice.
-    pub(crate) attached_title: Option<String>,
     /// A plugin operation in flight, when one is.
     pub(crate) plugin_job: Option<PluginJob>,
 }
@@ -414,7 +393,7 @@ impl UiModel {
     /// The context to show: reported usage, with the window filled from the
     /// active model when the host never sent session stats.
     pub(crate) fn effective_context(&self) -> ContextUsage {
-        let mut usage = self.context;
+        let mut usage = self.session().context;
         if usage.window.is_none() {
             usage.window = self
                 .active_model_info()
@@ -435,16 +414,16 @@ impl UiModel {
 
     /// The effective reasoning label to show in the rail.
     pub(crate) fn thinking_mode(&self) -> String {
-        let reasoning = self.active_reasoning.as_ref().or_else(|| {
-            if self.active.is_none() {
-                self.pending_new_session_reasoning.as_ref()
+        let reasoning = self.session().reasoning.as_ref().or_else(|| {
+            if self.session().key.is_none() {
+                self.session().pending_reasoning.as_ref()
             } else {
                 None
             }
         });
         reasoning.map_or_else(
             || {
-                if self.active.is_some() {
+                if self.session().key.is_some() {
                     "auto".to_owned()
                 } else {
                     self.preferences.reasoning.label().to_owned()
@@ -460,45 +439,95 @@ impl UiModel {
     }
 
     pub(crate) fn effective_debug_overlay(&self) -> DebugOverlayMode {
-        self.debug_overlay_override
+        self.session()
+            .debug_override
             .unwrap_or(self.preferences.debug)
     }
 
-    pub(crate) fn plugin_widget_scope(&self) -> Option<crate::plugin_widgets::Scope> {
-        if self.tab != Tab::Chat
-            || self.preferences.rail_position == RailPosition::Hide
-            || !matches!(
-                self.attachment,
-                SessionAttachmentState::Ready | SessionAttachmentState::Attached
-            )
-        {
+    /// Which session's widgets should be polled right now.
+    ///
+    /// The focused session is polled, and so is any session that is working:
+    /// those are the rails a reader can be looking at. A session that is only
+    /// waiting keeps its last snapshot and resumes when it is focused again.
+    pub(crate) fn plugin_watch_set(&self) -> crate::plugin_widgets::WatchSet {
+        self.registry
+            .ordered()
+            .into_iter()
+            .map(|key| {
+                let focused = self.registry.focused() == Some(key);
+                let working = self
+                    .registry
+                    .state(key)
+                    .is_some_and(|state| state.turn != TurnState::Idle);
+                crate::plugin_widgets::Watch {
+                    session: key.clone(),
+                    scope: (focused || working).then(|| self.scope_for(key)).flatten(),
+                }
+            })
+            .collect()
+    }
+
+    /// The widget scope of one particular session, when it has one.
+    fn scope_for(&self, key: &norte_code_wire::SessionKey) -> Option<crate::plugin_widgets::Scope> {
+        if self.tab != Tab::Chat || self.preferences.rail_position == RailPosition::Hide {
             return None;
         }
-        let (provider, model) = self.effective_model_selection().unzip();
-        let widgets: Vec<_> = self
-            .plugins
-            .iter()
-            .filter(|plugin| plugin.loaded && plugin.enabled)
-            .flat_map(|plugin| plugin.widgets.iter().map(|widget| widget.key.clone()))
-            .collect();
+        let state = self.registry.state(key)?;
+        if !matches!(
+            state.attachment,
+            SessionAttachmentState::Ready | SessionAttachmentState::Attached
+        ) {
+            return None;
+        }
+        let widgets = self.watched_widgets();
         if widgets.is_empty() {
             return None;
         }
+        let provider = state
+            .provider
+            .clone()
+            .or_else(|| {
+                state.model.as_ref().and_then(|model| {
+                    self.models
+                        .iter()
+                        .find(|info| info.model == model.id)
+                        .map(|info| info.provider.clone())
+                })
+            })
+            .or_else(|| {
+                self.default_agent_model()
+                    .map(|(provider, _)| provider.to_owned())
+            });
         Some(crate::plugin_widgets::Scope {
             selection: PluginSelection {
-                session: self.active.clone(),
-                provider: provider.map(str::to_owned),
-                model: model.map(str::to_owned),
+                session: Some(key.clone()),
+                provider,
+                model: state.model.as_ref().map(|model| model.id.clone()),
             },
             widgets,
         })
     }
 
+    /// Every widget key declared by a loaded, enabled plugin.
+    fn watched_widgets(&self) -> Vec<norte_code_wire::plugin_widgets::WidgetKey> {
+        self.plugins
+            .iter()
+            .filter(|plugin| plugin.loaded && plugin.enabled)
+            .flat_map(|plugin| plugin.widgets.iter().map(|widget| widget.key.clone()))
+            .collect()
+    }
+
+    /// The widget scope of whatever session is on screen.
+    pub(crate) fn plugin_widget_scope(&self) -> Option<crate::plugin_widgets::Scope> {
+        self.registry.focused().and_then(|key| self.scope_for(key))
+    }
+
     /// The provider and model for the active session or the next draft.
     pub(crate) fn effective_model_selection(&self) -> Option<(&str, &str)> {
-        if let Some(model) = self.active_model.as_ref() {
+        if let Some(model) = self.session().model.as_ref() {
             let provider = self
-                .active_provider
+                .session()
+                .provider
                 .as_deref()
                 .or_else(|| {
                     self.models
@@ -509,7 +538,7 @@ impl UiModel {
                 .or_else(|| self.default_agent_model().map(|(provider, _)| provider))?;
             return Some((provider, &model.id));
         }
-        if let Some(selection) = self.pending_new_session_model.as_ref() {
+        if let Some(selection) = self.session().pending_model.as_ref() {
             return Some((&selection.provider, &selection.model));
         }
         self.default_agent_model()
@@ -525,6 +554,82 @@ impl UiModel {
             agent.provider.as_ref()?.id.as_str(),
             agent.model.as_ref()?.id.as_str(),
         ))
+    }
+
+    /// The focused session's state, or a detached one when nothing is focused.
+    ///
+    /// Callers that only care about the conversation on screen read this. The
+    /// registry behind it keeps every other session intact.
+    pub(crate) fn session(&self) -> &crate::session_state::SessionScopedState {
+        self.registry.focused_state()
+    }
+
+    /// The focused session's state, creating its slot when it is missing.
+    pub(crate) fn session_mut(&mut self) -> &mut crate::session_state::SessionScopedState {
+        self.registry.focused_state_mut_or_insert()
+    }
+
+    /// Point the interface at a session, creating its state if it is new.
+    pub(crate) fn focus_session(&mut self, session: &norte_code_wire::SessionKey) {
+        self.registry.focus(session);
+        self.registry.state_mut(session).key = Some(session.clone());
+    }
+    /// Point the interface at no session, keeping every session's state.
+    pub(crate) fn unfocus_session(&mut self) {
+        self.registry.unfocus();
+    }
+
+    /// The state of one session, focused or not.
+    #[cfg(test)]
+    pub(crate) fn session_state_of(
+        &self,
+        session: &norte_code_wire::SessionKey,
+    ) -> Option<&crate::session_state::SessionScopedState> {
+        self.registry.state(session)
+    }
+
+    /// Forget a session and its state.
+    pub(crate) fn forget_session(&mut self, session: &norte_code_wire::SessionKey) {
+        self.registry.forget(session);
+    }
+
+    /// One tab per open session, in a stable order.
+    ///
+    /// With nothing open there is still a tab: a draft. The strip is part of
+    /// the furniture, so the reader can see where conversations will appear
+    /// and always has something to click.
+    pub(crate) fn open_session_tabs(&self) -> Vec<crate::session_tab::SessionTab> {
+        let mut tabs = self
+            .registry
+            .ordered()
+            .into_iter()
+            .map(|key| {
+                let state = self.registry.state(key);
+                let turn = state.map_or(TurnState::Idle, |state| state.turn);
+                let waiting =
+                    state.is_some_and(|state| state.question.is_some() || !state.plans.is_empty());
+                crate::session_tab::SessionTab::new(
+                    key.as_str().to_owned(),
+                    state.and_then(|state| state.title.clone()),
+                    crate::session_tab::TabStatus::of(turn, waiting),
+                )
+            })
+            .collect::<Vec<_>>();
+        if self.registry.focused().is_none() {
+            let title = self.session().pending_model.as_ref().map_or_else(
+                || "New session".to_owned(),
+                |selection| format!("New · {}", selection.model),
+            );
+            tabs.insert(
+                0,
+                crate::session_tab::SessionTab::new(
+                    DRAFT_TAB_ID.to_owned(),
+                    Some(title),
+                    crate::session_tab::TabStatus::of(self.session().turn, false),
+                ),
+            );
+        }
+        tabs
     }
 
     /// The environment variables the catalogue names for a provider.
@@ -543,7 +648,7 @@ impl UiModel {
 
     /// Whether the attached session has a model configured.
     pub(crate) fn active_session_has_model(&self) -> bool {
-        if let Some(active) = self.active.as_ref()
+        if let Some(active) = self.session().key.as_ref()
             && let Some(found) = self
                 .sessions
                 .iter()
@@ -551,9 +656,8 @@ impl UiModel {
         {
             return found.model.is_some();
         }
-        self.active_model.is_some()
+        self.session().model.is_some()
     }
-
     /// A fresh model for a client that never attached yet.
     pub(crate) fn detached() -> Self {
         Self {
@@ -571,24 +675,13 @@ impl UiModel {
                 chart_contrast: 4,
                 chart_dot_size: 1,
             },
-            attachment: SessionAttachmentState::Disconnected,
-            turn: TurnState::Idle,
-            active_turn: None,
+            registry: crate::session_registry::SessionRegistry::default(),
+            workspace: crate::session_workspace::SessionWorkspace::default(),
             sessions: Vec::new(),
-            active: None,
-            active_is_subagent: false,
-            pending_new_session_model: None,
-            pending_new_session_reasoning: None,
-            active_reasoning: None,
-            debug_overlay_override: None,
             models: Vec::new(),
-            plans: Vec::new(),
-            todos: Vec::new(),
-            jobs: Vec::new(),
             telemetry: None,
             telemetry_usage: crate::session_stats::SharedUsage::default(),
             plugins: Vec::new(),
-            plugin_rail: None,
             catalog: None,
             agents: Vec::new(),
             server_info: None,
@@ -596,13 +689,8 @@ impl UiModel {
             readiness: None,
             quota: None,
             service_url: String::new(),
-            context: ContextUsage::default(),
             cost: None,
-            active_model: None,
-            active_provider: None,
-            question: None,
             tab: Tab::Chat,
-            attached_title: None,
             plugin_job: None,
         }
     }

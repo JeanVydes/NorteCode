@@ -274,6 +274,7 @@ pub(crate) fn agent_profile_summary(
             allow_indefinite_shell: shell.allow_indefinite,
             shell_default_timeout_ms: shell.default_timeout_ms,
             shell_max_timeout_ms: shell.max_timeout_ms,
+            enabled: tools.enabled.clone(),
             disabled: tools.disabled.clone(),
         },
         approvals: norte_code_wire::AgentApprovalSummary {

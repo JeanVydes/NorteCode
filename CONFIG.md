@@ -7,14 +7,13 @@ providers and models.
 
 1. `$XDG_CONFIG_HOME/norte-code/service.json`, else
    `~/.config/norte-code/service.json`, else `%APPDATA%\norte-code\service.json`.
-2. `.norte-code/service.json` in the workspace or the nearest parent directory
-   that has one. The project overlay wins key by key over the user file.
+2. `<workspace>/.norte-code/service.json` in the service working directory. The project overlay wins key by key over the user file.
 
 **Client settings** are `cli.json`, read only by `norte-code`:
 
-1. `$XDG_CONFIG_HOME/norte-code/cli.json`, else
-   `~/.config/norte-code/cli.json`, else `%APPDATA%\norte-code\cli.json`.
-2. `.norte-code/cli.json` in the workspace or nearest parent directory.
+The CLI and TUI read `$XDG_CONFIG_HOME/norte-code/cli.json`, else
+`~/.config/norte-code/cli.json`, else `%APPDATA%\norte-code\cli.json`.
+They do not load a project `cli.json` overlay.
 
 The client never reads `service.json`, `providers.json` or `models.json`; the
 server owns execution, configuration and catalogue discovery.
@@ -23,11 +22,11 @@ server owns execution, configuration and catalogue discovery.
 `providers.json` and `models.json`. They are written empty when missing, never
 fetched, and never overwritten once they exist.
 
-Both settings files are merged deeply: JSON objects are merged key by key, so a
+The service settings are merged deeply: JSON objects are merged key by key, so a
 project overlay can override one nested field without dropping its siblings.
 Arrays and scalars replace the user value. Missing keys keep their defaults.
-Unknown keys are kept out of the typed config and reported as
-``warning: unknown config key `path` ``. Every field is optional unless stated
+Unknown keys do not take effect. The standalone agent and CLI config loaders
+can collect unknown-key warnings; the service envelope and TUI do not report them. Every field is optional unless stated
 otherwise.
 
 `version` must be `1`. A value that fails validation stops startup with an error
@@ -35,7 +34,7 @@ that names the field; it is never silently replaced. The catalogue files are
 validated the same way, and a missing or malformed one names the file to fill in
 or fix.
 
-## Complete example
+## Example
 
 ```json
 {
@@ -80,6 +79,8 @@ or fix.
     "cost": { "show": true },
     "budgets": {},
     "tools": {
+      "enabled": [],
+      "disabled": [],
       "ask_user_timeout_ms": 600000,
       "verbose_tool_output_chars": 4000,
       "read_limits": {
@@ -129,26 +130,40 @@ or fix.
 | `version` | integer | `1` | Schema revision; must be `1`. |
 | `default_agent` | string | `"norte-code"` | Agent selected for new attachments. |
 | `agents` | array | one default agent | Named server-owned agent definitions. |
+| `raep_limits` | object | see below | Service host capacity and retention limits. |
+
+Without an `agents` key, the loader accepts a single-agent object at the root;
+its `name` also becomes `default_agent`. `raep_limits` remains service-wide.
+When `agents` is present it must be nonempty and `default_agent` must name an
+entry. The bundled `default/service.json` is the initial file on disk; it can
+set values different from the schema defaults below (such as extra profiles).
+
+| Agent key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `version` | integer | `1` | Must be `1`. |
+| `name` | nonempty string | `"norte-code"` | Unique agent ID. |
+| `description`, `origin_url`, `author` | string or null | `null` | Profile metadata. |
+| `default_provider`, `default_model` | string or null | `null` | Set together to an available catalogue pair; do not split a model ID on slashes. |
+| `delegates` | array of agent IDs | `[]` | Unique configured profiles this agent may spawn; empty disables delegation. |
+| `default_subagent_delegation` | string or null | `null` | Default child profile; when set it must appear in `delegates`. `subagent` is a legacy alias. When unset, unnamed delegation targets the parent profile and still requires that profile in `delegates`. |
 | `compaction` | object | see below | Automatic context compaction. |
 | `retry` | object | see below | Bounded retries for transient provider failures. |
 | `provider_http` | object per agent | see below | Transport policy for provider requests. |
 | `delegation` | object per agent | see below | Bounds for child sessions. |
 | `mcp_limits` | object per agent | see below | Shared MCP request timeout. |
-| `raep_limits` | object | see below | Service host capacity and retention limits. |
 | `reasoning` | object | see below | Default reasoning setting. |
-| `system_prompt` | string or `null` | `null` | Replaces the built-in base prompt. `AGENTS.md` is appended after it. |
+| `system_prompt` | string or `null` | `null` | Replaces the built-in base prompt; null uses the built-in prompt. Direct sessions add workspace context after it. Delegated sessions use the target profile override verbatim when set. |
 | `approvals` | object | `{"allow":[],"deny":[]}` | Tool-wide rules that outlive a session. |
-| `max_iterations` | integer or `null` | `null` | Model iterations per turn; `null` is unlimited. |
+| `max_iterations` | integer `>= 1` or `null` | `null` | Model iterations per turn; `null` is unlimited. |
 | `extensions` | object | `{}` | Vendor request fields keyed `<wire-family>:<dotted.path>`. |
 | `cost` | object | `{"show":true}` | Whether to display reported cost. |
 | `budgets` | object | all `null` | Optional message, session and daily limits. |
 | `tools` | object | see below | Tool switches and confinement. |
 | `skills` | object | see below | Agent Skills discovery and execution. |
+| `plugins` | object | `{}` | Per-plugin permissions; see `tools.plugin_messages` below. |
 | `mcpServers` | object | `{}` | MCP servers whose tools the agent may call. |
 
-Every object in `agents` has a required unique `name`; `description`,
-`origin_url` and `author` are optional metadata. The remaining fields in an
-agent are the operational settings shown below. Providers and models live in
+Providers and models live in
 `providers.json` and `models.json`; an agent only names its default pair. The
 configuration never overrides a model's capabilities — the catalogue is the
 only authority on what a model accepts. The RAEP server exposes every named
@@ -200,7 +215,7 @@ that endpoint. The accepted values depend on the wire.
 | `google` | None |
 
 `openai` is the chat completions surface every compatible vendor speaks;
-`responses` is Responses, `anthropic` is Messages, and `google` is `generateContent`. The credential header
+`responses` is the OpenAI Responses API, `anthropic` is Messages, and `google` is `generateContent`. The credential header
 follows from the schema unless a wire names one — `bearer` is
 `Authorization: Bearer`, `x_api_key` is `x-api-key`, `x_goog_api_key` is
 `x-goog-api-key`, and `disabled` sends none. A key is not written in this file.
@@ -211,7 +226,7 @@ when the key is still missing opens a masked prompt and saves what you type to
 `secrets.json`. Keys are held in the client's redacted `ApiKey` type and never
 enter a model event, a log or a child process.
 
-When a provider serves several wires, `--wire` picks one; otherwise the order is
+When a provider serves several wires and no explicit override is supplied, the order is
 `openai`, then `anthropic`, `google`, then `responses`.
 
 ## `models.json`
@@ -289,7 +304,7 @@ what the provider said a request cost and derives nothing from a list price.
 | `enabled` | boolean | `true` | Whether automatic compaction may run. |
 | `threshold` | number in `(0,1]` | `0.90` | Fraction of the model context that triggers a summary. |
 | `trigger` | `"idle"` or `"eager"` | `"idle"` | `idle` compacts at a turn boundary; `eager` compacts at the first safe request boundary inside a turn. |
-| `keep_recent` | integer | `6` | Recent messages copied verbatim into the new session. |
+| `keep_recent` | integer `>= 1` | `6` | Recent messages copied verbatim into the new session. |
 
 Eager compaction never splits a tool call from its result, and runs at most once
 per turn. `/compact` triggers the same path on demand. A failed summary leaves
@@ -320,7 +335,7 @@ This block is per agent and applies to every provider adapter used by it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `connect_max_retries` | integer `0..=10` | `3` | Attempts made while establishing a connection. |
+| `connect_max_retries` | integer `0..=10` | `4` | Attempts made while establishing a connection. |
 | `connect_timeout_ms` | integer `1..=60000` | `10000` | Deadline for one connection attempt. |
 | `request_timeout_ms` | integer `1..=3600000` | `120000` | Deadline for the whole request. Must not be shorter than `connect_timeout_ms`. |
 | `stream_idle_timeout_ms` | integer `1..=3600000` | `300000` | Time a stream may send no bytes before it is treated as stuck. |
@@ -438,7 +453,10 @@ The CLI-only file contains:
 | `service_type` | `"local"` or `"remote"` | `"local"` | Local enables lifecycle commands; remote rejects start/stop/restart. |
 | `service_auth` | string or `null` | `null` | Raw bearer token. Leave `null` for an unauthenticated local service. |
 | `agent_id` | string | `"norte-code"` | Agent identifier sent during RAEP attachment. |
-| `verbosity` | `"low"`, `"medium"` or `"high"` | `"medium"` | `low` shows the answer alone, `medium` also shows that tools run and that the model is thinking, `high` adds reasoning, tool arguments and results. `--verbose` overrides it for one run. |
+| `service.url` | string | see below | TUI-only connection URL; required if `service` is present. |
+| `service.token` | string or `null` | `null` | TUI-only bearer token. |
+| `ui` | object | see below | TUI preferences. |
+| `verbosity` | `"low"`, `"medium"` or `"high"` | `"medium"` | `low` shows the answer alone, `medium` also shows that tools run and that the model is thinking, `high` adds reasoning, tool arguments and results. Legacy CLI setting; TUI display settings are under `ui`. |
 | `queue_mode` | `"reject"`, `"queue"` or `"interrupt"` | `"queue"` | What a message typed while a turn runs does. `queue` steers it into the running turn, `interrupt` cancels that turn first. |
 | `diff_style` | `"unified"` or `"split"` | `"unified"` | How an `edit` call is drawn: a patch (`-`/`+`) or two columns before/after. |
 | `charts.contrast` | integer `0..=100` | `75` | Strength of the halftone dot ramp. |
@@ -454,7 +472,7 @@ Liveness and readiness probe timeouts stay fixed and are not configurable.
 | `service_lifecycle` key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tokio_workers` | integer `1..=1024` | `4` | Worker threads for a service started by this CLI. `NORTE_CODE_TOKIO_WORKERS` wins when set. The CLI clamps the result to available CPUs. |
-| `startup_wait_ms` | integer `> 0` | `20000` | Time to wait for the local service to report ready. |
+| `startup_wait_ms` | integer `> 0` | `60000` | Time to wait for the local service to report ready. |
 | `startup_poll_ms` | integer `> 0` | `150` | Interval between readiness checks. Must not exceed `startup_wait_ms`. |
 | `stop_wait_ms` | integer `> 0` | `10000` | Time to wait for a graceful stop. |
 | `stop_poll_ms` | integer `> 0` | `100` | Interval between process checks while stopping. Must not exceed `stop_wait_ms`. |
@@ -477,13 +495,49 @@ Liveness and readiness probe timeouts stay fixed and are not configurable.
 The attachment size stays at 16 MiB and has no setting. Question and review
 prompt text has no character limit setting.
 
+
+If `service` is present, the TUI uses its URL and token instead of the flat
+keys. CLI lifecycle commands still use the flat `service_*` keys.
+
+### `ui` (TUI only)
+
+| Field | Type and default | Effect |
+| --- | --- | --- |
+| `theme` | string or null | Built-in or custom theme name. |
+| `themes` | array | Custom themes; inspect existing entries before editing. |
+| `rail_position` | `left`, `right`, `top`, `bottom`, `hide` | Position or hide the session rail. |
+| `debug` | boolean, false | Show performance overlay. |
+| `show_tool_output` | boolean, false | Default expansion of tool details and shell output; individual calls can be toggled. |
+| `tool_verbosity` | boolean, false | Group reasoning and tool activity into expandable blocks. |
+| `chart_density` | integer 2 through 6, default 4 | Chart glyph density. |
+| `chart_contrast` | number 0.25 through 4.0, default 1.0 | Chart glyph contrast; rounded to quarter steps. |
+| `chart_dot_size` | `small`, `medium`, `large`; default `medium` | Halftone dot glyph size. |
+| `reasoning` | `auto`, `low`, `medium`, `high` | Default reasoning selection. |
+| `send_mode` | `steer`, `queue`, `interrupt`, `reject` | Behavior when sending during a turn. |
+| `diff_mode` | `unified`, `split` | Edit diff layout. |
+
+Built-in themes are `dark` (default), `bye_retina`, `bone`, and `amoled`.
+Custom themes have a `name`, an optional built-in `base` (default `dark`),
+and an optional `palette` with color overrides given as `#RRGGBB` (the `#`
+is optional). Palette keys: `background`, `foreground`, `primary`, `secondary`,
+`muted`, `accent`, `destructive`, `success`, `warning`, `border`, `ring`, and
+`border_set`. Invalid color overrides leave the base color unchanged.
+
+The old top-level `charts` settings are distinct from `ui.chart_*`.
+
 ## `tools`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `web_fetch` | boolean | `false` | Register the `web_fetch` tool. |
-| `disabled` | array of strings | `[]` | Tools a new session does not get, by the name the model calls them. A tool named here is not registered at all: no schema, no request, no entry in the registry. Read when a session is created and kept for its life, because the declarations are part of the prompt prefix; editing the file changes what the next session gets. |
-| `command_max_model_bytes` | integer `1024..=1048576` | `131072` | Bytes of each `command` stream and summary that reach the model. The tool still captures up to its own larger ceiling; this bounds the text the model sees, eliding the middle with a marker. |
+| `enabled` | array of strings | `[]` | Tool allowlist, by exact callable name. Empty keeps all otherwise available tools eligible. |
+| `disabled` | array of strings | `[]` | Tools omitted entirely from the schema and registry; always overrides `enabled`. |
+| `auto_turn_on_job_end` | boolean | `false` | Start a turn when a detached job ends and the session is idle. Otherwise the report waits for the next turn. |
+| `plugin_messages.enabled` | boolean | `false` | Allow plugin effects that inject user-role messages, subject to the per-plugin policy. |
+| `plugin_messages.max_messages_per_turn` | nonnegative integer | `2` | Maximum plugin messages per turn. |
+| `plugin_messages.max_bytes` | nonnegative integer | `1048576` | Maximum text and inline media bytes per plugin message. |
+| `plugin_messages.allow_media` | boolean | `false` | Permit media parts in such messages. |
+| `command_max_model_bytes` | integer `1024..=1048576` | `131072` | Bytes of each `shell` stream and summary that reach the model. The tool still captures up to its own larger ceiling; this bounds the text the model sees, eliding the middle with a marker. |
 | `ask_user_timeout_ms` | integer `1000..=86400000` | `600000` | How long `ask_user` waits for a client answer. |
 | `verbose_tool_output_chars` | integer `1..=100000` | `4000` | Longest tool output the verbose client renderer shows. |
 | `read_limits.max_file_bytes` | integer `> 0` | `16777216` | Largest file the `read` tool opens. |
@@ -494,10 +548,36 @@ prompt text has no character limit setting.
 | `shell_limits.allow_indefinite` | boolean | `true` | Whether a `shell` call asking for `timeout_ms: 0` runs without a bound. Off, the default bound is applied instead. Detached jobs use the same setting. |
 | `shell_limits.default_timeout_ms` | integer `1..=86400000` | `120000` | Bound applied when a `shell` call asks for none, or asks for zero while indefinite runs are off. |
 | `shell_limits.max_timeout_ms` | integer `1..=86400000` | `600000` | Ceiling for a `shell` call's requested bound. A larger request is clamped to it. |
-| `confinement.workspace_only` | boolean | `true` | Confine tool paths to the workspace. Off, `read`, `write`, `edit`, `glob`, `list_dir`, `grep` and `command`'s `cwd` may name any path. A special file such as a FIFO is refused either way. |
-| `confinement.sandbox.enabled` | boolean | `false` | Run `command` inside bubblewrap (Linux) or `sandbox-exec` (macOS). |
+| `confinement.workspace_only` | boolean | `true` | Confine tool paths to the workspace. Off, `read`, `write`, `edit`, `grep` and `shell`'s `cwd` may name any path. A special file such as a FIFO is refused either way. |
+| `confinement.sandbox.enabled` | boolean | `false` | Run `shell` inside bubblewrap (Linux) or `sandbox-exec` (macOS). |
 | `confinement.sandbox.network` | boolean | `false` | Allow network access inside the sandbox. |
 | `confinement.sandbox.writable` | array of paths | `[]` | Extra writable directories besides the workspace. Relative paths resolve against the workspace; missing paths are ignored. |
+
+With `"enabled": []` (or no `enabled` key), all otherwise available tools
+are eligible. When the list is nonempty, only tools whose exact callable names
+appear in it are eligible. `disabled` always wins. For example:
+
+```json
+{"tools": {"enabled": ["read"], "disabled": []}}
+```
+
+This exposes only `read`. Set `"disabled": ["read"]` in that same example
+and no tools are exposed. Use the names shown to the model, including
+`mcp__<server>__<tool>` for MCP tools and the declared name for plugin tools.
+A name in `enabled` does not activate a tool that is otherwise unavailable
+(for example, `web_fetch` still requires `tools.web_fetch: true`). Tool approval
+rules cannot bring a filtered-out tool back. These lists are captured at
+session creation and retained across service restarts and forks. A delegated
+session also inherits its parent's restrictions: nonempty allowlists intersect,
+and deny lists combine.
+
+`plugins.<plugin-id>.allow_user_messages` is a boolean (default `false`). Both
+this flag for the named plugin and `tools.plugin_messages.enabled` must be true
+for that plugin to inject a user-role message. These permissions do not enable
+a tool filtered by `tools.enabled` or `tools.disabled`.
+
+`tools.shell_limits.default_timeout_ms` may not exceed `max_timeout_ms`.
+`confinement.sandbox.writable` must not contain empty paths.
 
 `read_limits` applies to the `read` tool only. `write` and `edit` keep their own
 built-in limits.
@@ -507,8 +587,7 @@ read-only, `/tmp` is a private tmpfs and the process tree gets new namespaces.
 On macOS the seatbelt profile keeps reads, denies writes outside the workspace,
 the extras and the temporary roots, and denies the network unless enabled. A
 missing platform binary fails closed; there is no unsandboxed fallback.
-`--sandbox`, `--no-sandbox` and `--sandbox-network on|off` override the sandbox
-for one run or resume. The two halves of `confinement` are separate: the
+The two halves of `confinement` are separate: the
 workspace gate is a check on a tool's arguments and the sandbox is an operating
 system isolation of one child process.
 
@@ -569,18 +648,17 @@ server keeps its own namespace and a per-tool approval rule still names one tool
 
 A local child gets only the variables listed in its `env` and the `PATH`: the
 ambient environment is cleared. A server that cannot start is reported and
-skipped; `--debug` prints the servers that connected and the ones that did not,
-with the reason.
+skipped; `norte service logs` shows connection errors.
 
 ## `skills`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | Discover skills and register their tools. |
+| `enabled` | boolean | `true` | Discover skills and make skill tools eligible. |
 | `paths` | array of paths | `[]` | Extra discovery roots, after the user root. |
 | `interop` | boolean | `true` | Also read `.agents/skills` interoperability roots. |
 | `allow_scripts` | boolean | `false` | Register `skill_script`. Scripts are not covered by the command sandbox. |
-| `honor_allowed_tools` | boolean | `false` | Let a skill's `allowed-tools` pre-approve calls. |
+| `honor_allowed_tools` | boolean | `false` | Accepted but not enforced; does not grant permissions. |
 | `max_skills` | integer `>= 1` | `128` | Maximum number of valid skills kept. |
 | `limits.max_skill_file_bytes` | integer `> 0` | `1048576` | Largest `SKILL.md` accepted. |
 | `limits.max_body_bytes` | integer `> 0` | `65536` | Largest body returned by `skill`. Must not exceed `max_skill_file_bytes`. |
@@ -593,16 +671,14 @@ with the reason.
 | `limits.max_script_timeout_ms` | integer `> 0` | `600000` | Longest timeout a script call may ask for. Must be at least the default. |
 
 Skills are owned by the service. Changes to these keys take effect after
-`norte-code service restart`; `/refresh` only rereads the client's `cli.json`.
+`norte service restart`; `/refresh` only rereads the client's `cli.json`.
 
 ## `extensions`
 
 Keys are `<wire-family>:<dotted.path>`, for example `openai.chat:provider` or
 `anthropic.messages:metadata.user_id`. The value is JSON and is passed through
 to the matching wire only; a dotted path is applied inside the body, and a path
-that collides with a field the adapter set is a typed error. `--extension
-KEY=JSON` adds one for a single run. `--debug` lists the configured keys, never
-their secret values.
+that collides with a field the adapter set is a typed error.
 
 Sampling controls the neutral request carries (`temperature`, `top_p`, `top_k`,
 `min_p`, `top_a`, `frequency_penalty`, `presence_penalty`, `repetition_penalty`,

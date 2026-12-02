@@ -1,6 +1,6 @@
 //! Slash-command execution and composer completion handling.
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::client::UiCommand;
 use crate::ui;
@@ -100,7 +100,7 @@ pub(super) fn execute_slash_command(
         return;
     }
     if reasoning_update.is_some() {
-        model.active_reasoning = reasoning_update;
+        model.session_mut().reasoning = reasoning_update;
     }
     clear_command_draft(tree, input);
     if compact_operation {
@@ -188,7 +188,7 @@ fn execute_local_slash_command(
     }
     if matches!(command, SlashCommand::Plans) {
         if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-            overlay.open_list(model.plans.clone());
+            overlay.open_list(model.session().plans.clone());
         }
         clear_command_draft(tree, input);
         ui::sync_views(tree, model);
@@ -214,9 +214,9 @@ fn execute_local_slash_command(
         return true;
     }
     let message = match command {
-        SlashCommand::SetReasoning(reasoning) if model.active.is_none() => {
-            model.pending_new_session_reasoning = Some(reasoning.clone());
-            model.active_reasoning = None;
+        SlashCommand::SetReasoning(reasoning) if model.session().key.is_none() => {
+            model.session_mut().pending_reasoning = Some(reasoning.clone());
+            model.session_mut().reasoning = None;
             Some("reasoning set for the next session".to_owned())
         }
         SlashCommand::SetQueueMode(mode) => {
@@ -225,7 +225,7 @@ fn execute_local_slash_command(
         }
         SlashCommand::ToggleDebug => {
             let mode = model.effective_debug_overlay().next();
-            model.debug_overlay_override = Some(mode);
+            model.session_mut().debug_override = Some(mode);
             Some(format!("debug overlay {}", mode.label()))
         }
         _ => None,
@@ -250,8 +250,8 @@ fn open_artifacts(
     let Some(overlay) = tree.find_mut::<ui::ArtifactsOverlay>("artifacts_overlay") else {
         return;
     };
-    overlay.open(model.active.clone());
-    if let Some(session) = &model.active {
+    overlay.open(model.session().key.clone());
+    if let Some(session) = &model.session().key {
         let result = commands
             .ok_or_else(|| "The service is disconnected.".to_owned())
             .and_then(|commands| {
@@ -329,7 +329,7 @@ fn active_command_session(
     tree: &mut terminalui::Tree,
     model: &UiModel,
 ) -> Option<norte_code_wire::SessionKey> {
-    let session = model.active.clone();
+    let session = model.session().key.clone();
     if session.is_none() {
         notice(
             tree,
@@ -378,7 +378,10 @@ pub(super) fn handle_slash_suggestion_key(
     key: crossterm::event::KeyEvent,
     model: &UiModel,
 ) -> bool {
-    if model.tab != Tab::Chat || key.modifiers != KeyModifiers::NONE {
+    if model.tab != Tab::Chat
+        || key.modifiers != KeyModifiers::NONE
+        || key.kind == KeyEventKind::Release
+    {
         return false;
     }
     if !tree

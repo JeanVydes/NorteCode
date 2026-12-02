@@ -17,7 +17,7 @@ The user `cli.json` contains a `ui` object. Settings changes persist here. Other
 | `send_mode` | `steer`, `queue`, `interrupt`, `reject` | Behavior when sending during a turn. |
 | `diff_mode` | `unified`, `split` | Edit diff layout. |
 
-The reference `configuration.md` describes the broader schema, but its introduction incorrectly states that the running server searches parent directories for project configuration and that the TUI loads project `cli.json`. The server reads `<workspace>/.norte-code/service.json` only. Its JSON object overlays the global service config; arrays replace the global array. The `charts` block described in that reference is distinct from the TUI's `ui.chart_*` values.
+The server reads `<workspace>/.norte-code/service.json` only. Its JSON object overlays the global service config; arrays replace the global array. The top-level `charts` block is distinct from `ui.chart_*`. See the `ui` section of `references/configuration.md` for custom theme and color values.
 
 Connection has two shapes: `service_url` and `service_auth` for the CLI and, optionally, `service.url` and `service.token` for the TUI. When the nested `service` exists, the TUI uses it. Keep both consistent when editing them. The fields `norte_code_skill`, `service_lifecycle`, `reconnect`, and `retention` are top-level, not inside `ui`. `norte_code_skill: false` removes the managed skill the next time the CLI runs.
 

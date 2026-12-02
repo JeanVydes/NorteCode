@@ -258,10 +258,11 @@ impl View for TelemetryPage {
         &mut self.children
     }
     fn focusable(&self) -> bool {
-        false
+        true
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
+        let _ = cx.is_focused();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -275,8 +276,9 @@ impl View for TelemetryPage {
                 "Tab view · wheel/↑↓ charts · [ ] interval · d density · c contrast · v size · g glyphs"
             }
             TelemetryView::Leaderboards => "Tab view · 1-8 metric · ←→ type · j/k rows",
-            TelemetryView::Sessions => "Tab view · j/k sessions · [ ] interval",
-            TelemetryView::Requests => "Tab view · j/k requests · [ ] interval",
+            TelemetryView::Sessions | TelemetryView::Requests => {
+                "Tab view · ↑↓ sessions · ←→ requests · [ ] interval"
+            }
         };
         let hint_width = u16::try_from(UnicodeWidthStr::width(hint)).unwrap_or(u16::MAX);
         let show_hint = area.width > hint_width.saturating_add(10);
@@ -358,31 +360,30 @@ impl View for TelemetryPage {
                     self.cycle_interval(false);
                     return Outcome::Consumed;
                 }
-                KeyCode::Char('j') | KeyCode::Down
+                KeyCode::Up | KeyCode::Char('k')
                     if self.view != TelemetryView::Charts
                         && self.view != TelemetryView::Leaderboards =>
                 {
-                    if self.view == TelemetryView::Sessions {
-                        let current = self.session_page() * SESSION_PAGE + self.selected_session;
-                        let next = (current + 1).min(self.sessions.len().saturating_sub(1));
-                        self.select_session(next);
-                    } else {
-                        self.move_request(1);
-                        self.sync_detail();
-                    }
+                    let current = self.session_page() * SESSION_PAGE + self.selected_session;
+                    self.select_session(current.saturating_sub(1));
                     return Outcome::Consumed;
                 }
-                KeyCode::Char('k') | KeyCode::Up
+                KeyCode::Down | KeyCode::Char('j')
                     if self.view != TelemetryView::Charts
                         && self.view != TelemetryView::Leaderboards =>
                 {
-                    if self.view == TelemetryView::Sessions {
-                        let current = self.session_page() * SESSION_PAGE + self.selected_session;
-                        self.select_session(current.saturating_sub(1));
-                    } else {
-                        self.move_request(-1);
-                        self.sync_detail();
-                    }
+                    let current = self.session_page() * SESSION_PAGE + self.selected_session;
+                    let next = (current + 1).min(self.sessions.len().saturating_sub(1));
+                    self.select_session(next);
+                    return Outcome::Consumed;
+                }
+                KeyCode::Left | KeyCode::Right
+                    if self.view != TelemetryView::Charts
+                        && self.view != TelemetryView::Leaderboards =>
+                {
+                    let delta = if key.code == KeyCode::Left { -1 } else { 1 };
+                    self.move_request(delta);
+                    self.sync_detail();
                     return Outcome::Consumed;
                 }
                 _ => {}

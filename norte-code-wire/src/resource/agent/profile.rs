@@ -161,6 +161,9 @@ pub struct AgentToolSummary {
     /// Maximum shell timeout.
     #[serde(default)]
     pub shell_max_timeout_ms: u64,
+    /// Exact names in the profile allowlist; empty leaves all eligible.
+    #[serde(default)]
+    pub enabled: Vec<String>,
     /// Tools omitted from the model's available tool set.
     #[serde(default)]
     pub disabled: Vec<String>,

@@ -9,7 +9,7 @@ use thiserror::Error;
 /// Default number of Tokio worker threads for the local service.
 pub const DEFAULT_TOKIO_WORKERS: usize = 4;
 /// Default time to wait for a local service to become ready.
-pub const DEFAULT_STARTUP_WAIT_MS: u64 = 20_000;
+pub const DEFAULT_STARTUP_WAIT_MS: u64 = 60_000;
 /// Default interval between readiness checks while starting.
 pub const DEFAULT_STARTUP_POLL_MS: u64 = 150;
 /// Default time to wait for a graceful shutdown.

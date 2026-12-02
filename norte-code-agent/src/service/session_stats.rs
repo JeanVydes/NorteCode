@@ -86,9 +86,9 @@ pub(super) struct StoredStats {
     /// The model id of the queued switch.
     #[serde(default)]
     pub(super) pending_model: Option<String>,
-    /// The tools the configuration withheld when this session was created.
-    #[serde(default)]
-    pub(super) disabled_tools: Vec<String>,
+    /// The tool selection frozen when this session was created.
+    #[serde(flatten)]
+    pub(super) tool_selection: super::ToolSelection,
     /// The parent session this one was spawned from.
     #[serde(default)]
     pub(super) parent_client: Option<SessionKey>,

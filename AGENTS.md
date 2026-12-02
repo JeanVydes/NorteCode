@@ -39,6 +39,9 @@ Rules that follow from this:
 - `norte-code-protocol` must stay client-agnostic: no slash-command parsing, no presentation, no plugin command surface. Those live in `norte-code-plugin-host`.
 - A client never decodes RAEP payloads or spells a URL on its own. It uses `norte-code-client`: one decoder, one SSE reader and one `Endpoint` catalog, so a wire change cannot half-land and a path cannot be built twice.
 - A shape that crosses the wire lives in `norte-code-wire`. `norte-code-client` binds those shapes to methods and paths; it does not redefine them.
+- The interface holds more than one conversation at a time. Per-session state lives in `SessionRegistry`, keyed by `SessionKey`, never as a loose field on `UiModel`. Only what every conversation shares (preferences, catalogue, fleet telemetry, installed plugins) belongs to the model itself, and `model.session()` reads the focused one.
+- The interface never caps connections. The host decides how many streams it serves; a session that is refused reconnects on its own schedule and shows as disconnected without disturbing the others.
+- Anything that answers about one session travels wrapped in `ClientEvent::Session`, so a stream cannot deliver an event that the interface attributes to the wrong conversation.
 - Anything that needs a socket, a database, a clock or a filesystem does not belong in `norte-code-wire`.
 - When moving a type, move its pure methods too. A method that needs the engine becomes an extension trait in the engine-side crate.
 - A payload that the host serializes and a client deserializes is one struct with both derives, not two mirror definitions.

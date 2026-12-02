@@ -104,7 +104,7 @@ impl Service {
         title: Option<String>,
         system_prompt: &str,
         stored_spec: Option<ProviderModelSpec>,
-        disabled_tools: Vec<String>,
+        tool_selection: super::ToolSelection,
         agent_profile: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
         // A run with no configured model still needs an engine to create the
@@ -208,7 +208,7 @@ impl Service {
             // Frozen here, at the one moment the prefix is not yet cached: the
             // tool declarations are part of it, so the set a session starts
             // with is the set it keeps.
-            disabled_tools,
+            tool_selection,
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
             compacted_from: None,
@@ -249,7 +249,7 @@ impl Service {
             source,
             spec,
             agent_profile,
-            disabled_tools,
+            tool_selection,
             last_turn,
             boundaries,
             source_phase,
@@ -264,7 +264,7 @@ impl Service {
                 record.id,
                 record.spec.clone(),
                 record.agent_profile.clone(),
-                record.disabled_tools.clone(),
+                record.tool_selection.clone(),
                 record.last_turn,
                 record.turn_boundaries.clone(),
                 record.phase,
@@ -421,7 +421,7 @@ impl Service {
             // A fork copies the conversation, so it copies the tool set the
             // conversation was held in: a branch that quietly gained a tool the
             // source did not have would answer the same history differently.
-            disabled_tools,
+            tool_selection,
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
             // A fork is a new branch, not a compaction of the source.

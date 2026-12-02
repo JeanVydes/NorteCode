@@ -1,7 +1,10 @@
-//! The main frame: header, tab pane, optional composer and status strip.
+//! The main frame: header, page tabs, session tabs, content, composer, status.
 //!
 //! A custom view so the six composer rows go back to the tab pane outside Chat
 //! instead of staying reserved as an empty box.
+//!
+//! The session strip is its own band under the header, so an open conversation
+//! is always one click away no matter which page tab is showing.
 
 use std::any::Any;
 
@@ -10,18 +13,20 @@ use ratatui::layout::Rect;
 use serde::Serialize;
 use terminalui::{Context, InputEvent, Node, Outcome, Theme, View};
 
-/// The four bands of the main frame.
+/// The bands of the main frame.
 #[derive(Serialize)]
 pub(crate) struct AppFrame {
     show_chat_chrome: bool,
+    show_session_tabs: bool,
     children: Vec<Node>,
 }
 
 impl AppFrame {
-    /// Compose the frame from its four bands.
+    /// Compose the frame from its bands.
     pub(crate) fn new(children: Vec<Node>, show_chat_chrome: bool) -> Self {
         Self {
             show_chat_chrome,
+            show_session_tabs: false,
             children,
         }
     }
@@ -29,6 +34,11 @@ impl AppFrame {
     /// Show the composer and status bands only on the chat tab.
     pub(crate) fn set_show_chat_chrome(&mut self, show: bool) {
         self.show_chat_chrome = show;
+    }
+
+    /// Show the strip of open sessions only while any is open.
+    pub(crate) fn set_show_session_tabs(&mut self, show: bool) {
+        self.show_session_tabs = show;
     }
 }
 
@@ -50,8 +60,14 @@ impl View for AppFrame {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
+        buf.set_style(area, ratatui::style::Style::default().bg(theme.background));
         let composer_height = if self.show_chat_chrome { 6 } else { 0 };
         let header_height = 1u16.min(area.height);
+        let tabs_present = self.show_session_tabs && self.children.len() > 4;
+        let session_tabs_height = u16::from(tabs_present).min(
+            area.height
+                .saturating_sub(header_height + composer_height + 1),
+        );
         let status_height = if self.show_chat_chrome {
             1u16.min(area.height.saturating_sub(header_height + composer_height))
         } else {
@@ -59,7 +75,7 @@ impl View for AppFrame {
         };
         let middle_height = area
             .height
-            .saturating_sub(header_height + composer_height + status_height);
+            .saturating_sub(header_height + session_tabs_height + composer_height + status_height);
         let horizontal_inset = u16::from(area.width >= 60);
         let vertical_inset = u16::from(middle_height >= 12);
 
@@ -71,8 +87,16 @@ impl View for AppFrame {
                 height: header_height,
             },
             Rect {
+                x: area.x,
+                y: area.y.saturating_add(header_height),
+                width: area.width,
+                height: session_tabs_height,
+            },
+            Rect {
                 x: area.x.saturating_add(horizontal_inset),
-                y: area.y.saturating_add(header_height + vertical_inset),
+                y: area
+                    .y
+                    .saturating_add(header_height + session_tabs_height + vertical_inset),
                 width: area
                     .width
                     .saturating_sub(horizontal_inset.saturating_mul(2)),
@@ -80,7 +104,7 @@ impl View for AppFrame {
             },
             Rect {
                 x: area.x.saturating_add(horizontal_inset),
-                y: area.y + header_height + middle_height,
+                y: area.y + header_height + session_tabs_height + middle_height,
                 width: area
                     .width
                     .saturating_sub(horizontal_inset.saturating_mul(2)),
@@ -88,7 +112,7 @@ impl View for AppFrame {
             },
             Rect {
                 x: area.x.saturating_add(horizontal_inset),
-                y: area.y + header_height + middle_height + composer_height,
+                y: area.y + header_height + session_tabs_height + middle_height + composer_height,
                 width: area
                     .width
                     .saturating_sub(horizontal_inset.saturating_mul(2)),

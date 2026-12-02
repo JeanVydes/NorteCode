@@ -43,8 +43,11 @@ pub(in crate::app) fn fold_job_finished(
 }
 
 fn upsert_job(model: &mut UiModel, job: norte_code_wire::JobSummary) {
-    model.jobs.retain(|existing| existing.job_id != job.job_id);
-    model.jobs.insert(0, job);
+    model
+        .session_mut()
+        .jobs
+        .retain(|existing| existing.job_id != job.job_id);
+    model.session_mut().jobs.insert(0, job);
 }
 
 pub(in crate::app) fn job_summary(info: &norte_code_wire::JobInfo) -> norte_code_wire::JobSummary {
@@ -89,20 +92,17 @@ pub(in crate::app) fn fold_session_stats(
     context_window: Option<u64>,
     model: &mut UiModel,
 ) {
-    model.context = ContextUsage {
+    model.session_mut().context = ContextUsage {
         used: context_used,
         window: context_window,
     };
 }
 
 pub(in crate::app) fn fold_request_usage(usage: &norte_code_wire::Usage, model: &mut UiModel) {
-    let spent = usage
-        .input_tokens
-        .unwrap_or(0)
-        .saturating_add(usage.output_tokens.unwrap_or(0));
-    if spent > 0 {
-        model.context.used = spent;
-    }
+    let Some(input_tokens) = usage.input_tokens.filter(|tokens| *tokens > 0) else {
+        return;
+    };
+    model.session_mut().context.used = input_tokens;
 }
 
 pub(in crate::app) fn fold_compaction_started(
