@@ -159,11 +159,11 @@ fn pass_to_tree(
             return false;
         }
         (KeyModifiers::ALT, KeyCode::Char(']')) => {
-            super::navigation::cycle_session(tree, model, true);
+            super::navigation::cycle_session(tree, model, commands.as_ref(), true);
             return false;
         }
         (KeyModifiers::ALT, KeyCode::Char('[')) => {
-            super::navigation::cycle_session(tree, model, false);
+            super::navigation::cycle_session(tree, model, commands.as_ref(), false);
             return false;
         }
         (KeyModifiers::CONTROL, KeyCode::Tab) => {

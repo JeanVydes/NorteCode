@@ -28,6 +28,28 @@ pub(crate) fn model_with_two_sessions() -> (UiModel, Tree) {
 }
 
 #[test]
+fn switching_sessions_requests_fresh_history_for_the_session_entered() {
+    let (mut model, mut tree) = model_with_two_sessions();
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(4);
+    let mut commands = Some(sender);
+
+    handle_key(
+        &mut tree,
+        KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT),
+        &mut commands,
+        &mut None,
+        &mut model,
+        None,
+    );
+
+    assert_eq!(model.session().key.as_ref().unwrap().as_str(), "second");
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(crate::client::UiCommand::FetchHistory(session)) if session.as_str() == "second"
+    ));
+}
+
+#[test]
 fn cancelling_a_turn_names_the_focused_session() {
     let (mut model, mut tree) = model_with_two_sessions();
     model.focus_session(&SessionKey::new("second"));

@@ -246,6 +246,8 @@ pub(crate) enum UiCommand {
     RefreshPlugins,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
+    /// Refresh a parked transcript from durable history.
+    FetchHistory(SessionKey),
     /// Refetch only the plans and jobs shown in the rail.
     RefreshRail,
     WatchPluginWidgets(crate::plugin_widgets::WatchSet),
@@ -395,6 +397,8 @@ enum BackgroundOp {
     RefreshPlugins,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
+    /// Refresh a parked transcript from durable history.
+    FetchHistory(SessionKey),
     /// Run a plugin command away from the stream loop.
     Command {
         session: SessionKey,
@@ -427,6 +431,9 @@ fn spawn_host_op(kind: BackgroundOp, api: Arc<RestClient>, events: Sender<Client
                     .await
                     .map_err(|error| error.to_string());
                 let _ = events.send(ClientEvent::Artifacts(session, result)).await;
+            }
+            BackgroundOp::FetchHistory(session) => {
+                fetch_history(&api, session.as_str(), &events).await;
             }
             BackgroundOp::Command {
                 session,
@@ -1595,6 +1602,13 @@ async fn apply_command(
         UiCommand::FetchArtifacts(session) => {
             spawn_host_op(
                 BackgroundOp::FetchArtifacts(session),
+                Arc::clone(api),
+                events.clone(),
+            );
+        }
+        UiCommand::FetchHistory(session) => {
+            spawn_host_op(
+                BackgroundOp::FetchHistory(session),
                 Arc::clone(api),
                 events.clone(),
             );
