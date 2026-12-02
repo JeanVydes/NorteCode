@@ -13,13 +13,13 @@ use crate::palette::{Palette, PaletteConfig};
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeKind {
-    /// Dark background, the default.
+    /// Warm graphite, the default.
     Dark,
-    /// Blinding white, maximum contrast.
+    /// Soft white with restrained plum highlights.
     ByeRetina,
-    /// Warm bone pastel.
+    /// Warm paper with umber highlights.
     Bone,
-    /// True black, #000, for OLED panels.
+    /// True black for OLED panels, with neutral silver highlights.
     Amoled,
 }
 

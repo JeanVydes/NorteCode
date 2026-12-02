@@ -103,7 +103,7 @@ fn a_configured_theme_applies_its_colors_over_its_base() {
     assert_eq!(theme.accent, Color::Rgb(0, 170, 255));
     assert_eq!(theme.background, Color::Rgb(16, 24, 32));
     // The rest comes from the dark built-in palette.
-    assert_eq!(theme.muted, Color::Rgb(138, 145, 160));
+    assert_eq!(theme.muted, Color::Rgb(163, 157, 148));
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn an_invalid_base_falls_back_to_dark() {
             .expect("ui config");
     let catalog = catalog(&config);
     let theme = catalog.theme(&catalog.choose(Some("plain")));
-    assert_eq!(theme.background, Color::Rgb(22, 24, 29));
+    assert_eq!(theme.background, Color::Rgb(26, 25, 24));
 }
 
 #[test]
@@ -127,5 +127,5 @@ fn a_configured_theme_without_colors_keeps_its_base() {
         custom: vec![super::CustomTheme::from_config(config)],
     };
     let theme = catalog.theme(&ThemeChoice::Custom("copy".to_string()));
-    assert_eq!(theme.background, Color::Rgb(255, 255, 255));
+    assert_eq!(theme.background, Color::Rgb(247, 246, 245));
 }

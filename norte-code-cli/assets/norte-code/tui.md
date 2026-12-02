@@ -17,6 +17,10 @@ The user `cli.json` contains a `ui` object. Settings changes persist here. Other
 | `send_mode` | `steer`, `queue`, `interrupt`, `reject` | Behavior when sending during a turn. |
 | `diff_mode` | `unified`, `split` | Edit diff layout. |
 
+Built-in themes are `dark` (warm graphite and pearl, the default),
+`bye_retina` (soft white and muted plum), `bone` (warm paper and umber),
+and `amoled` (true black and silver).
+
 The server reads `<workspace>/.norte-code/service.json` only. Its JSON object overlays the global service config; arrays replace the global array. The top-level `charts` block is distinct from `ui.chart_*`. See the `ui` section of `references/configuration.md` for custom theme and color values.
 
 Connection has two shapes: `service_url` and `service_auth` for the CLI and, optionally, `service.url` and `service.token` for the TUI. When the nested `service` exists, the TUI uses it. Keep both consistent when editing them. The fields `norte_code_skill`, `service_lifecycle`, `reconnect`, and `retention` are top-level, not inside `ui`. `norte_code_skill: false` removes the managed skill the next time the CLI runs.

@@ -516,7 +516,9 @@ keys. CLI lifecycle commands still use the flat `service_*` keys.
 | `send_mode` | `steer`, `queue`, `interrupt`, `reject` | Behavior when sending during a turn. |
 | `diff_mode` | `unified`, `split` | Edit diff layout. |
 
-Built-in themes are `dark` (default), `bye_retina`, `bone`, and `amoled`.
+Built-in themes are `dark` (warm graphite and pearl, the default),
+`bye_retina` (soft white and muted plum), `bone` (warm paper and umber),
+and `amoled` (true black and silver).
 Custom themes have a `name`, an optional built-in `base` (default `dark`),
 and an optional `palette` with color overrides given as `#RRGGBB` (the `#`
 is optional). Palette keys: `background`, `foreground`, `primary`, `secondary`,

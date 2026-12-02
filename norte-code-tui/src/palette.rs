@@ -8,10 +8,6 @@ use ratatui::style::Color;
 use serde::Deserialize;
 use terminalui::Theme;
 
-const MAGENTA: Color = Color::Rgb(255, 47, 179);
-const MAGENTA_ON_LIGHT: Color = Color::Rgb(210, 20, 180);
-const MAGENTA_ON_BONE: Color = Color::Rgb(204, 51, 153);
-
 /// Color overrides as they appear in the UI config.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub(crate) struct PaletteConfig {
@@ -83,75 +79,75 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
-    /// The built-in dark palette.
+    /// Built-in graphite, with a soft pearl accent.
     pub(crate) fn dark() -> Self {
         Self {
-            background: Color::Rgb(22, 24, 29),
-            foreground: Color::Rgb(224, 227, 235),
-            primary: MAGENTA,
-            secondary: Color::Rgb(30, 33, 40),
-            muted: Color::Rgb(138, 145, 160),
-            accent: MAGENTA,
-            destructive: Color::Rgb(232, 108, 122),
-            success: Color::Rgb(126, 200, 154),
-            warning: Color::Rgb(230, 180, 105),
-            border: Color::Rgb(58, 62, 74),
-            ring: MAGENTA,
-            border_set: Color::Rgb(58, 62, 74),
+            background: Color::Rgb(26, 25, 24),
+            foreground: Color::Rgb(229, 225, 219),
+            primary: Color::Rgb(199, 194, 185),
+            secondary: Color::Rgb(36, 35, 33),
+            muted: Color::Rgb(163, 157, 148),
+            accent: Color::Rgb(211, 204, 192),
+            destructive: Color::Rgb(224, 157, 155),
+            success: Color::Rgb(156, 188, 158),
+            warning: Color::Rgb(208, 173, 147),
+            border: Color::Rgb(79, 75, 69),
+            ring: Color::Rgb(179, 172, 160),
+            border_set: Color::Rgb(79, 75, 69),
         }
     }
 
-    /// The built-in blinding white palette.
+    /// Built-in soft white, with a muted plum accent.
     pub(crate) fn bye_retina() -> Self {
         Self {
-            background: Color::Rgb(255, 255, 255),
-            foreground: Color::Rgb(14, 14, 14),
-            primary: MAGENTA_ON_LIGHT,
-            secondary: Color::Rgb(240, 240, 243),
-            muted: Color::Rgb(105, 105, 112),
-            accent: MAGENTA_ON_LIGHT,
-            destructive: Color::Rgb(214, 40, 60),
-            success: Color::Rgb(0, 140, 70),
-            warning: Color::Rgb(190, 110, 0),
-            border: Color::Rgb(220, 220, 226),
-            ring: MAGENTA_ON_LIGHT,
-            border_set: Color::Rgb(220, 220, 226),
+            background: Color::Rgb(247, 246, 245),
+            foreground: Color::Rgb(39, 36, 40),
+            primary: Color::Rgb(90, 77, 86),
+            secondary: Color::Rgb(237, 234, 233),
+            muted: Color::Rgb(101, 95, 100),
+            accent: Color::Rgb(81, 65, 78),
+            destructive: Color::Rgb(146, 62, 67),
+            success: Color::Rgb(56, 100, 72),
+            warning: Color::Rgb(121, 80, 57),
+            border: Color::Rgb(185, 177, 181),
+            ring: Color::Rgb(105, 91, 104),
+            border_set: Color::Rgb(185, 177, 181),
         }
     }
 
-    /// The built-in warm bone palette.
+    /// Built-in warm paper, with a subdued umber accent.
     pub(crate) fn bone() -> Self {
         Self {
-            background: Color::Rgb(247, 241, 231),
-            foreground: Color::Rgb(66, 57, 48),
-            primary: MAGENTA_ON_BONE,
-            secondary: Color::Rgb(235, 228, 217),
-            muted: Color::Rgb(145, 133, 120),
-            accent: MAGENTA_ON_BONE,
-            destructive: Color::Rgb(205, 95, 100),
-            success: Color::Rgb(92, 152, 108),
-            warning: Color::Rgb(188, 140, 64),
-            border: Color::Rgb(222, 212, 197),
-            ring: MAGENTA_ON_BONE,
-            border_set: Color::Rgb(222, 212, 197),
+            background: Color::Rgb(241, 235, 226),
+            foreground: Color::Rgb(48, 41, 36),
+            primary: Color::Rgb(89, 69, 59),
+            secondary: Color::Rgb(229, 220, 208),
+            muted: Color::Rgb(104, 91, 82),
+            accent: Color::Rgb(99, 75, 61),
+            destructive: Color::Rgb(136, 63, 65),
+            success: Color::Rgb(63, 96, 73),
+            warning: Color::Rgb(118, 81, 59),
+            border: Color::Rgb(183, 168, 154),
+            ring: Color::Rgb(119, 95, 78),
+            border_set: Color::Rgb(183, 168, 154),
         }
     }
 
-    /// The built-in OLED black palette.
+    /// Built-in OLED black, with a neutral silver accent.
     pub(crate) fn amoled() -> Self {
         Self {
             background: Color::Rgb(0, 0, 0),
-            foreground: Color::Rgb(245, 245, 245),
-            primary: MAGENTA,
-            secondary: Color::Rgb(14, 14, 14),
-            muted: Color::Rgb(158, 158, 158),
-            accent: MAGENTA,
-            destructive: Color::Rgb(232, 108, 122),
-            success: Color::Rgb(126, 200, 154),
-            warning: Color::Rgb(230, 180, 105),
-            border: Color::Rgb(42, 42, 42),
-            ring: MAGENTA,
-            border_set: Color::Rgb(42, 42, 42),
+            foreground: Color::Rgb(227, 227, 227),
+            primary: Color::Rgb(189, 189, 189),
+            secondary: Color::Rgb(17, 17, 17),
+            muted: Color::Rgb(154, 154, 154),
+            accent: Color::Rgb(203, 203, 203),
+            destructive: Color::Rgb(215, 142, 145),
+            success: Color::Rgb(145, 178, 155),
+            warning: Color::Rgb(196, 159, 138),
+            border: Color::Rgb(68, 68, 68),
+            ring: Color::Rgb(166, 166, 166),
+            border_set: Color::Rgb(68, 68, 68),
         }
     }
 

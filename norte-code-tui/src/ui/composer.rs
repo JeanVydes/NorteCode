@@ -636,7 +636,7 @@ impl Composer {
         theme: &Theme,
     ) {
         use crate::chip::ChipKind;
-        use ratatui::style::{Color, Modifier};
+        use ratatui::style::Modifier;
         let width = usize::from(area.width.saturating_sub(4)).max(1);
         let height = usize::from(area.height.saturating_sub(2));
         self.preview
@@ -671,9 +671,9 @@ impl Composer {
             {
                 let color = match chip.kind() {
                     ChipKind::Text | ChipKind::Image => theme.accent,
-                    ChipKind::File => Color::LightBlue,
-                    ChipKind::Audio => Color::LightGreen,
-                    ChipKind::Video => Color::LightYellow,
+                    ChipKind::File => theme.primary,
+                    ChipKind::Audio => theme.foreground,
+                    ChipKind::Video => theme.muted,
                 };
                 let x = area
                     .x
