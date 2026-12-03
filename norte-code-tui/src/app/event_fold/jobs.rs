@@ -102,7 +102,23 @@ pub(in crate::app) fn fold_request_usage(usage: &norte_code_wire::Usage, model: 
     let Some(input_tokens) = usage.input_tokens.filter(|tokens| *tokens > 0) else {
         return;
     };
-    model.session_mut().context.used = input_tokens;
+    let context = &mut model.session_mut().context;
+    context.used = input_tokens;
+    // The window may belong to a model the session no longer runs on: a
+    // stats event fixes it at attach time and a switch does not resend it.
+    // Keep it only while it can still hold what the request carried.
+    if context.window.is_some_and(|window| window < input_tokens) {
+        context.window = None;
+    }
+}
+
+/// Re-reads the context window from the model the session just switched to.
+///
+/// `ModelChanged` carries no window, and the one held came from the previous
+/// model's stats, so it is dropped rather than kept: [`UiModel::effective_context`]
+/// then fills it from the active model's catalogue entry.
+pub(in crate::app) fn fold_model_changed(model: &mut UiModel) {
+    model.session_mut().context.window = None;
 }
 
 pub(in crate::app) fn fold_compaction_started(
