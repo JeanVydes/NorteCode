@@ -346,6 +346,8 @@ pub(in crate::app) fn drain_server_events(
                 });
                 state.provider = Some(provider);
                 state.pending_model = None;
+                // The held window belonged to the previous model.
+                state.context.window = None;
                 changed = true;
             }
             Ok(ClientEvent::Sessions(sessions)) => {

@@ -556,19 +556,15 @@ pub(super) struct SpawnArgs {
 }
 
 /// What a child is doing, as the model reads it (RFC 8.2.7, `child_status`).
-pub(super) fn child_state_label(
-    phase: norte_code_wire::Phase,
-    running: bool,
-) -> norte_code_wire::ChildState {
+pub(super) fn child_state_label(phase: norte_code_wire::Phase) -> norte_code_wire::ChildState {
     use norte_code_wire::Phase;
     match phase {
-        Phase::Idle | _ if running => ChildState::Running,
-        Phase::Streaming => ChildState::Running,
         Phase::AwaitingTool => ChildState::AwaitingApproval,
-        Phase::Idle | _ => ChildState::Idle,
+        Phase::Idle => ChildState::Idle,
+        // Streaming, and any phase a later build adds, is a child at work.
+        _ => ChildState::Running,
     }
 }
-
 pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
     let summary: String = outcome.text.chars().take(2048).collect();
     let output = outcome

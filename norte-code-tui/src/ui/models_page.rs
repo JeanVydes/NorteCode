@@ -782,10 +782,6 @@ impl View for ModelsPage {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "models_page"
-    }
-
     fn children(&self) -> &[Node] {
         &self.children
     }
@@ -849,15 +845,15 @@ impl View for ModelsPage {
             table.state.selected = self.selected.min(rows.len().saturating_sub(1));
         }
         if let Some(child) = self.children.get_mut(TABLE_INDEX) {
-            child.view.render(table_rect, buf, cx, theme);
+            child.render(table_rect, buf, cx, theme);
         }
         if let Some(child) = self.children.get_mut(DETAIL_INDEX) {
-            child.view.render(detail_rect, buf, cx, theme);
+            child.render(detail_rect, buf, cx, theme);
         }
         if self.mode != Mode::Listing
             && let Some(dialog) = self.children.get_mut(DELETE_DIALOG_INDEX)
         {
-            dialog.view.render(area, buf, cx, theme);
+            dialog.render(area, buf, cx, theme);
         }
     }
 
@@ -886,7 +882,7 @@ impl View for ModelsPage {
                         else {
                             return Outcome::Ignored;
                         };
-                        let area = table.state.area;
+                        let area = self.children[TABLE_INDEX].area();
                         let body_top = area.y.saturating_add(2);
                         let row_width = area.width.saturating_sub(u16::from(
                             self.rows().len() > usize::from(area.height.saturating_sub(2)),

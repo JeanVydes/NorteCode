@@ -12,7 +12,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::ui::leaderboard_section::LeaderboardClick;
 
-use super::{CHART_ROWS, HEATMAP_ROWS, SESSION_PAGE, TelemetryPage, TelemetryView};
+use super::{
+    CHART_ROWS, HEATMAP_HERO_ROWS, HEATMAP_ROWS, SESSION_PAGE, TelemetryPage, TelemetryView,
+};
 
 impl TelemetryPage {
     pub(super) fn paint_lower(
@@ -122,7 +124,9 @@ impl TelemetryPage {
     fn paint_body(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
         match self.view {
             TelemetryView::Charts => {
-                let heatmap_height = HEATMAP_ROWS.min(area.height);
+                let heatmap_height = HEATMAP_ROWS
+                    .saturating_add(HEATMAP_HERO_ROWS)
+                    .min(area.height);
                 let chart_gap = u16::from(heatmap_height > 0 && area.height > heatmap_height);
                 self.paint_heatmap(
                     Rect {
@@ -247,9 +251,6 @@ impl View for TelemetryPage {
     }
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-    fn kind(&self) -> &'static str {
-        "telemetry_page"
     }
     fn children(&self) -> &[Node] {
         &self.children

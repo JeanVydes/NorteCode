@@ -3,7 +3,7 @@
 use norte_code_wire::ServerEventKind;
 
 use crate::client::UiCommand;
-use crate::diff::{Diff, EditArgs};
+use crate::diff::{EditArgs, preview};
 use crate::shell::ShellArgs;
 use crate::ui;
 use crate::ui_model::{TurnState, UiModel};
@@ -31,6 +31,10 @@ pub(in crate::app) fn fold_turn_event(
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.start_thinking();
         }
+        return;
+    }
+    if let ServerEventKind::TurnActive { turn } = kind {
+        resume_turn(tree, model, turn.clone());
         return;
     }
     if let ServerEventKind::TurnPhase { phase, .. } = kind {
@@ -192,7 +196,7 @@ fn fold_tool_started(
         } else {
             None
         };
-        let diff = edit.as_ref().and_then(|edit| Diff::from_call(source, edit));
+        let diff = edit.as_ref().and_then(|edit| preview(source, edit));
         let meta = diff.as_ref().map(|diff| {
             let (removed, added) = diff.counts();
             format!("+{added} −{removed}")
@@ -255,5 +259,35 @@ fn finish_turn(
     {
         let _ = commands.try_send(UiCommand::RefreshRail(session));
         let _ = commands.try_send(UiCommand::Refresh);
+    }
+}
+
+/// Restores the turn a client attached to while it was still running.
+///
+/// Without it a reopened session looked idle although the host kept working:
+/// the turn's id was unknown, so `Esc` could not cancel it. An attach that
+/// replays the turn's own events first has already set it, and the same id is
+/// not set twice.
+fn resume_turn(
+    tree: &mut terminalui::Tree,
+    model: &mut UiModel,
+    turn: norte_code_wire::ActiveTurnInfo,
+) {
+    let already = model
+        .session()
+        .active_turn
+        .as_ref()
+        .is_some_and(|active| active.id == turn.turn_id);
+    if !already {
+        model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn { id: turn.turn_id });
+    }
+    model.session_mut().turn = match turn.phase {
+        norte_code_wire::ActiveTurnPhase::Accepted
+        | norte_code_wire::ActiveTurnPhase::CallingProvider => TurnState::Connecting,
+        norte_code_wire::ActiveTurnPhase::ExecutingTool => TurnState::Streaming,
+        norte_code_wire::ActiveTurnPhase::AwaitingApproval => TurnState::AwaitingApproval,
+    };
+    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        stream.start_thinking();
     }
 }

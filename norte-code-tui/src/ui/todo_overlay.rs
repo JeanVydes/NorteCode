@@ -49,10 +49,6 @@ impl View for TodoOverlay {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "todo_overlay"
-    }
-
     fn children(&self) -> &[terminalui::Node] {
         &[]
     }

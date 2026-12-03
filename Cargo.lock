@@ -666,17 +666,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "erased-serde"
-version = "0.4.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e59b668157f32d3459d4bd634861a06ffa2503a461ca5f0916b9f0252605e66"
-dependencies = [
- "serde",
- "serde_core",
- "typeid",
-]
-
-[[package]]
 name = "errno"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1268,6 +1257,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -2840,7 +2838,7 @@ dependencies = [
 [[package]]
 name = "terminalui"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=8f913a7#8f913a70462860b636e63e65e3d7173ae1a3dd12"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
 dependencies = [
  "terminalui-animations",
  "terminalui-components",
@@ -2850,7 +2848,7 @@ dependencies = [
 [[package]]
 name = "terminalui-animations"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=8f913a7#8f913a70462860b636e63e65e3d7173ae1a3dd12"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
@@ -2861,11 +2859,12 @@ dependencies = [
 [[package]]
 name = "terminalui-components"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=8f913a7#8f913a70462860b636e63e65e3d7173ae1a3dd12"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
  "serde",
+ "serde_json",
  "terminalui-animations",
  "terminalui-core",
  "unicode-width 0.2.0",
@@ -2874,10 +2873,10 @@ dependencies = [
 [[package]]
 name = "terminalui-core"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=8f913a7#8f913a70462860b636e63e65e3d7173ae1a3dd12"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
 dependencies = [
  "crossterm 0.29.0",
- "erased-serde",
+ "inventory",
  "ratatui",
  "serde",
  "serde_json",
@@ -3190,12 +3189,6 @@ dependencies = [
  "sha1",
  "thiserror",
 ]
-
-[[package]]
-name = "typeid"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
 
 [[package]]
 name = "typenum"

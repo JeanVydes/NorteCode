@@ -44,9 +44,6 @@ impl View for OverlayFrame {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "overlay_frame"
-    }
     fn children(&self) -> &[Node] {
         &self.children
     }

@@ -5722,7 +5722,7 @@ async fn a_global_rule_is_persisted_and_applied() {
         .remember_global_rule("write", true)
         .expect("allow rule");
     assert!(!service.approval_rules.denies(session, "write"));
-    assert!(service.approval_rules.allows(session, "write"));
+    assert!(!service.approval_rules.denies(session, "write"));
     let loaded = Config::load(Some(&path), None).expect("config");
     assert_eq!(loaded.config.approvals.allow, ["write"]);
     assert!(
@@ -5772,7 +5772,7 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
         .set_approval_rule(Some(&key), "command", true, false)
         .await
         .expect("allow");
-    assert!(service.approval_rules.allows(nid, "command"));
+    assert!(!service.approval_rules.denies(nid, "command"));
     assert!(!service.approval_rules.denies(nid, "command"));
     {
         let records = service.lock_sessions();

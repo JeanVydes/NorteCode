@@ -22,7 +22,7 @@ use crate::session_stats::SharedUsage;
 use crate::shared_telemetry::SharedTelemetry;
 use crate::telemetry::ChartInterval;
 use crate::telemetry_series::Series;
-use crate::usage_calendar::{CALENDAR_WEEKS, UsageCalendar};
+use crate::usage_calendar::UsageCalendar;
 use chart_scroll::ChartScroll;
 
 #[path = "telemetry_chart_scroll.rs"]
@@ -51,6 +51,8 @@ pub(crate) const CHART_GAP: u16 = 2;
 pub(crate) const CHART_ROWS: u16 = CHART_SLOT * 9 + CHART_GAP * 8;
 /// Month labels plus the seven weekday rows of the usage heatmap.
 const HEATMAP_ROWS: u16 = 8;
+/// The all-time headline above the calendar.
+const HEATMAP_HERO_ROWS: u16 = 3;
 pub(crate) const LINE_AXIS_WIDTH: u16 = 9;
 const CHART_TITLES: [&str; 9] = [
     "cost · cumulative usd",
@@ -145,6 +147,45 @@ impl ChartGlyphs {
     }
 }
 
+/// All-record counters, independent of the per-session list's pagination.
+#[derive(Clone, Copy, Debug, Default)]
+struct TelemetryOverview {
+    requests: u64,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+}
+
+impl TelemetryOverview {
+    fn from_report(report: Option<&norte_code_wire::TelemetryReport>) -> Self {
+        let mut overview = Self::default();
+        if let Some(report) = report {
+            for record in &report.records {
+                overview.requests = overview.requests.saturating_add(1);
+                overview.input = overview
+                    .input
+                    .saturating_add(record.input_tokens.unwrap_or(0));
+                overview.output = overview
+                    .output
+                    .saturating_add(record.output_tokens.unwrap_or(0));
+                overview.cache_read = overview
+                    .cache_read
+                    .saturating_add(record.cache_read_tokens.unwrap_or(0));
+            }
+        }
+        overview
+    }
+
+    fn cache_rate(self) -> f64 {
+        if self.input == 0 {
+            return 0.0;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let rate = self.cache_read as f64 / self.input as f64 * 100.0;
+        rate.clamp(0.0, 100.0)
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct TelemetryPage {
     interval: ChartInterval,
@@ -216,6 +257,12 @@ pub(crate) struct TelemetryPage {
     heatmap_area: Rect,
     #[serde(skip)]
     heatmap_weeks: usize,
+    /// Tokens burned across the whole recorded history, shown in the hero.
+    #[serde(skip)]
+    historical_tokens: u64,
+    /// Aggregates for the calendar's side panel, across the whole report.
+    #[serde(skip)]
+    overview: TelemetryOverview,
     /// Pages the request table was last rebuilt for.
     last_session_page: usize,
     last_request_page: usize,
@@ -272,7 +319,9 @@ impl TelemetryPage {
             chart_page: Buffer::empty(Rect::new(0, 0, 0, CHART_ROWS)),
             usage_calendar: UsageCalendar::from_report(None, Utc::now().date_naive()),
             heatmap_area: Rect::default(),
-            heatmap_weeks: CALENDAR_WEEKS,
+            heatmap_weeks: 0,
+            historical_tokens: 0,
+            overview: TelemetryOverview::default(),
             last_session_page: 0,
             last_request_page: 0,
             last_request_row: 0,
@@ -348,6 +397,8 @@ impl TelemetryPage {
         self.usage = usage;
         self.usage_calendar =
             UsageCalendar::from_report(self.report.as_deref(), Utc::now().date_naive());
+        self.overview = TelemetryOverview::from_report(self.report.as_deref());
+        self.historical_tokens = self.overview.input.saturating_add(self.overview.output);
         let start = self.report.as_ref().map_or(0, |report| {
             report.records.len().saturating_sub(MAX_RECORD_WINDOW)
         });

@@ -5,7 +5,6 @@ use std::path::Path;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use terminalui::components::input::Input;
 use terminalui::{InputEvent, Theme, Tree, node};
 
 use super::key_prompt::{KeyPrompt, KeyPromptAction};
@@ -83,11 +82,12 @@ fn the_rendered_value_is_masked() {
     let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 24));
     tree.render(buffer.area, &mut buffer, &Theme::default());
 
-    let area = tree
-        .find::<Input>("key:input")
-        .expect("key input")
-        .state
-        .area;
+    let mut area = Rect::default();
+    tree.visit(|node| {
+        if node.id == "key:input" {
+            area = node.area();
+        }
+    });
     let visible: String = (area.x..area.x + area.width)
         .map(|x| {
             buffer

@@ -54,7 +54,7 @@ pub(crate) fn registered_child_state(
         return norte_code_wire::ChildState::Idle;
     }
     phase.map_or(norte_code_wire::ChildState::Running, |phase| {
-        child_state_label(phase, true)
+        child_state_label(phase)
     })
 }
 

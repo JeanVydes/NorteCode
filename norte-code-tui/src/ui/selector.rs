@@ -74,9 +74,6 @@ impl View for Selector {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "selector"
-    }
 
     fn measure(&self) -> Option<(u16, u16)> {
         Some((self.width(), 1))

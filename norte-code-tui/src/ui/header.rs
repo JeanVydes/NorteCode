@@ -9,7 +9,7 @@ use ratatui::style::{Modifier, Style};
 use serde::Serialize;
 
 use terminalui::components::spinner::Spinner;
-use terminalui::components::tabs::{Tab as TabView, Tabs, TabsStyle};
+use terminalui::components::tabs::{Tab as TabView, Tabs};
 use terminalui::{Context, InputEvent, Outcome, Theme, View, node};
 
 use crate::ui::copy::{CONNECTING, READY_TEXT, THEME_KEY, THINKING, WAITING, WORKING};
@@ -34,10 +34,7 @@ fn build_tabs(short: bool) -> Tabs {
             )
         })
         .collect();
-    Tabs::new(children).with_style(TabsStyle {
-        gap: Some(0),
-        ..TabsStyle::default()
-    })
+    Tabs::new(children)
 }
 
 fn job_count(count: usize) -> String {
@@ -139,7 +136,7 @@ impl Header {
         self.tabs.set_selected(self.tab.index());
         let x = area.x + 3;
         let width = available.saturating_sub(x);
-        let mut tab_cx = *cx;
+        let mut tab_cx = cx.clone();
         self.tabs
             .render(Rect::new(x, area.y, width, 1), buf, &mut tab_cx, theme);
     }
@@ -220,10 +217,6 @@ impl View for Header {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "header"
-    }
-
     fn measure(&self) -> Option<(u16, u16)> {
         Some((0, 1))
     }
@@ -254,7 +247,7 @@ impl View for Header {
 
     fn handle_event(&mut self, event: &InputEvent, cx: &mut Context) -> Outcome {
         let before = self.tabs.selected();
-        let mut tab_cx = *cx;
+        let mut tab_cx = cx.clone();
         let outcome = self.tabs.handle_event(event, &mut tab_cx);
         let after = self.tabs.selected();
         if before != after {

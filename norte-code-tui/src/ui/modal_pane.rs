@@ -49,9 +49,6 @@ impl View for ModalPane {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "modal_pane"
-    }
     fn children(&self) -> &[Node] {
         &self.children
     }
@@ -68,7 +65,7 @@ impl View for ModalPane {
         if self.visible != 0 {
             // The hidden page is painted with its own focus counter, so it does
             // not disturb focus traversal for the active modal.
-            let mut background_cx = *cx;
+            let mut background_cx = cx.clone();
             if let Some(background) = self.children.first_mut() {
                 background.view.render(area, buf, &mut background_cx, theme);
             }

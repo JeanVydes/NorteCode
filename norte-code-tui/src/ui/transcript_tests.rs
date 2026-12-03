@@ -788,18 +788,21 @@ fn split_diff_paints_both_sides_in_one_row() {
         border_set: Color::Reset,
     };
     let diff = crate::diff::Diff {
+        truncated: false,
         lines: vec![
             crate::diff::Line {
                 kind: crate::diff::LineKind::Removed,
                 text: "old".to_string(),
                 old_number: None,
                 new_number: None,
+                changed: Vec::new(),
             },
             crate::diff::Line {
                 kind: crate::diff::LineKind::Added,
                 text: "new".to_string(),
                 old_number: None,
                 new_number: None,
+                changed: Vec::new(),
             },
         ],
     };
@@ -1199,6 +1202,7 @@ fn a_scrolled_partial_diff_matches_the_same_rows_in_the_full_render() {
         expanded: true,
         meta: None,
         diff: Some(Diff {
+            truncated: false,
             lines: (0..30)
                 .map(|index| Line {
                     kind: if index % 2 == 0 {
@@ -1209,6 +1213,7 @@ fn a_scrolled_partial_diff_matches_the_same_rows_in_the_full_render() {
                     text: format!("visible_code_row_{index:02}"),
                     old_number: None,
                     new_number: None,
+                    changed: Vec::new(),
                 })
                 .collect(),
         }),

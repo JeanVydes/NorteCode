@@ -328,9 +328,7 @@ impl Service {
             if let Err(error) = self.directory.record_cost(&record).await {
                 tracing::warn!(session = %key, %error, "could not record request cost");
             }
-            let telemetry = stats
-                .pending
-                .pop_front()
+            let telemetry = take_for_message(&mut stats.pending, origin.usage.input_tokens)
                 .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, &origin.usage));
             let metrics = request_metrics(&telemetry);
             self.record_request(key, &telemetry).await;
@@ -368,6 +366,21 @@ impl Service {
         stats.billed = history.len();
         true
     }
+}
+
+/// Takes the telemetry row that belongs to a committed message.
+///
+/// The row is matched by the input tokens the message carried: the provider
+/// reports the prompt size on both, so a cancelled request that left no row
+/// no longer shifts every later message onto another request's numbers.
+fn take_for_message(
+    pending: &mut std::collections::VecDeque<norte_code_protocol::sqlite::RequestRecord>,
+    input_tokens: Option<u64>,
+) -> Option<norte_code_protocol::sqlite::RequestRecord> {
+    let position = pending
+        .iter()
+        .position(|record| record.input_tokens == input_tokens)?;
+    pending.remove(position)
 }
 
 fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {

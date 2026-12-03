@@ -49,6 +49,27 @@ enum CanonicalTurnState {
     Stopped,
 }
 
+/// Why a turn stopped, read from the reason the service reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TurnStop {
+    /// The person or a parent cancelled it.
+    Cancelled,
+    /// It ended for any other reason: a provider failure, a budget, a hook.
+    Failed,
+}
+
+impl TurnStop {
+    /// Reads the reason the service wrote. The cancellation reason is a wire
+    /// fact, spelled once in `norte_code_wire`.
+    pub(crate) fn of(reason: &str) -> Self {
+        if reason == norte_code_wire::TURN_CANCELLED_REASON {
+            Self::Cancelled
+        } else {
+            Self::Failed
+        }
+    }
+}
+
 /// The canonical `turn_state_changed` state block.
 #[derive(Debug, Serialize)]
 struct TurnStateChangedPayload {

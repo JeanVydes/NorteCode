@@ -67,10 +67,6 @@ impl View for CommandSuggestions {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "command_suggestions"
-    }
-
     fn render(&mut self, area: Rect, buf: &mut Buffer, _cx: &mut Context, theme: &Theme) {
         if self.values.is_empty() || area.width < 8 || area.height < 4 {
             return;

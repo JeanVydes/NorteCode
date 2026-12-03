@@ -96,9 +96,9 @@ impl NorteCodeRaepHost {
             .state
             .lock()
             .await
-            .attachment_modes
+            .attachments
             .get(&frame.session_id)
-            .is_some_and(|mode| *mode == AttachMode::Observer)
+            .is_some_and(|attachment| attachment.mode == AttachMode::Observer)
             && !observer_read_only_frame(&frame.kind)
             && !read_only
         {
@@ -220,8 +220,12 @@ impl NorteCodeRaepHost {
         session_id: &str,
         kind: ClientRequestKind,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        let stream = self
-            .service
+        let service = if session_id.is_empty() {
+            Arc::clone(&self.service)
+        } else {
+            self.service_for_session(session_id)?
+        };
+        let stream = service
             .submit(ClientRequest {
                 request_id: 0,
                 kind,

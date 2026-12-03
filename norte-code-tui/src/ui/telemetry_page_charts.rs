@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use terminalui::components::candlechart::{CandleChart, CandleChartStyle};
-use terminalui::components::linechart::{LineChart, LineChartStyle};
+use terminalui::components::candlechart::{CandleChart, CandleLabel};
+use terminalui::components::linechart::LineChart;
 use terminalui::components::piechart::{PieChart, PieSlice};
 use terminalui::components::presentation::{DotSize, StyleTuning};
 use terminalui::{Context, Theme, View};
@@ -205,11 +205,8 @@ impl TelemetryPage {
             .and_then(|node| node.view.as_any().downcast_mut::<CandleChart>())
         {
             let candle_labels = Arc::clone(&labels);
-            let candle_hover_labels = Arc::new(hover_labels.clone());
-            chart.set_x_label(move |index| candle_labels.get(index).cloned().unwrap_or_default());
-            chart.set_x_hover_label(move |index| {
-                candle_hover_labels.get(index).cloned().unwrap_or_default()
-            });
+            chart.set_x_label(CandleLabel::Values(candle_labels.as_ref().clone()));
+            chart.set_x_hover_label(CandleLabel::Values(hover_labels.clone()));
             chart.set_series(cost);
         }
         if let Some(chart) = self
@@ -443,18 +440,13 @@ impl TelemetryPage {
             ),
             _ => {}
         }
-        if layout.index == 0
-            && let Some(chart) = self
-                .children
-                .first_mut()
-                .and_then(|node| node.view.as_any().downcast_mut::<CandleChart>())
-        {
-            chart.state.area = Rect {
+        if layout.index == 0 {
+            self.chart_areas.push(Rect {
                 x: layout.area.x,
                 y: layout.area.y + body_y.saturating_sub(layout.offset),
                 width: layout.area.width,
                 height: CHART_SLOT - 1,
-            };
+            });
         }
         if layout.index > 0 && layout.index < 8 {
             paint_time_labels(
@@ -477,48 +469,18 @@ impl TelemetryPage {
     fn apply_chart_appearance(&mut self, theme: &Theme) {
         let presentation = self.chart_glyphs.render_style();
         let tuning = self.chart_tuning;
-        for (index, child) in self.children.iter_mut().take(3).enumerate() {
+        for child in self.children.iter_mut().take(3) {
             if let Some(chart) = child.view.as_any().downcast_mut::<CandleChart>() {
                 chart.presentation = presentation;
                 chart.tuning = tuning;
-                chart.style = CandleChartStyle {
-                    grid: Some(theme.border),
-                    label: Some(theme.muted),
-                    live: Some(theme.accent),
-                    ..CandleChartStyle::default()
-                };
             } else if let Some(chart) = child.view.as_any().downcast_mut::<LineChart>() {
                 chart.presentation = presentation;
                 chart.tuning = tuning;
-                let line = if index == 1 {
-                    theme.accent
-                } else {
-                    theme.success
-                };
-                chart.style = LineChartStyle {
-                    line: Some(line),
-                    grid: Some(theme.border),
-                    label: Some(theme.muted),
-                    latest: Some(line),
-                };
             }
         }
-        for (index, chart) in self.additional_charts.iter_mut().enumerate() {
-            let line = [
-                theme.accent,
-                theme.success,
-                theme.warning,
-                theme.destructive,
-                theme.primary,
-            ][index % 5];
+        for chart in &mut self.additional_charts {
             chart.presentation = presentation;
             chart.tuning = tuning;
-            chart.style = LineChartStyle {
-                line: Some(line),
-                grid: Some(theme.border),
-                label: Some(theme.muted),
-                latest: Some(line),
-            };
         }
         let slices = cost_slices(self.report.as_deref(), CostBreakdown::Provider, theme);
         self.provider_cost_chart.set_slices(slices);

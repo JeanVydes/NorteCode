@@ -297,14 +297,10 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(&path, actual_bind.to_string())?;
     }
     tracing::info!(address = %actual_bind, "RAEP server listening");
-    let server = axum::serve(listener, app);
-    tokio::select! {
-        result = server => result?,
-        () = shutdown_signal() => {}
-    }
+    let served = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    served.await?;
     Ok(())
 }
-
 async fn prepare_router() -> Result<axum::Router, Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
     tracing::info!(workspace = %workspace.display(), "starting RAEP service");

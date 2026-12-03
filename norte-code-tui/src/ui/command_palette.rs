@@ -117,10 +117,6 @@ impl View for CommandPalette {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "command_palette"
-    }
-
     fn focusable(&self) -> bool {
         self.palette.focusable()
     }

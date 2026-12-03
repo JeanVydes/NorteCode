@@ -100,10 +100,6 @@ impl View for DetailPanel {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "detail_panel"
-    }
-
     fn focusable(&self) -> bool {
         false
     }

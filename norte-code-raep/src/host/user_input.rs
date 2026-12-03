@@ -269,8 +269,7 @@ impl NorteCodeRaepHost {
             // that follows it must see the rewound history.
             let mut output_for_rewind: Option<Envelope<Value>> = None;
             if let Some(ref replaces_turn_id) = queued_turn.replaces_turn_id {
-                let rewound_turn_ids = self
-                    .service
+                let rewound_turn_ids = service
                     .rewind_session(
                         &SessionKey::new(frame.session_id.clone()),
                         replaces_turn_id,

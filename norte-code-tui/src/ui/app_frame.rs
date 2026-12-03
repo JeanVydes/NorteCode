@@ -49,9 +49,6 @@ impl View for AppFrame {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "app_frame"
-    }
     fn children(&self) -> &[Node] {
         &self.children
     }

@@ -449,10 +449,10 @@ fn cancel_active_turn(
     let Some(active) = model.session_mut().active_turn.take() else {
         notice(
             tree,
-            "a turn seems to be running but its id is unknown; cannot cancel".to_string(),
+            "a turn is running but its id is unknown; waiting for the host to report it"
+                .to_string(),
             ui::Tone::Warn,
         );
-        model.session_mut().turn = TurnState::Idle;
         return false;
     };
     let Some(commands) = commands.as_ref() else {

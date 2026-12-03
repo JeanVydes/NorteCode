@@ -116,6 +116,11 @@ fn fold_model_changed(
         id: new_model.to_owned(),
         version: String::new(),
     });
+    model.session_mut().pending_model = None;
+    // The window held came from the previous model's stats, and this event
+    // carries no new one: drop it so `effective_context` fills it from the
+    // active model's catalogue entry.
+    super::jobs::fold_model_changed(model);
     notice(
         tree,
         format!("model · {provider} · {new_model}"),

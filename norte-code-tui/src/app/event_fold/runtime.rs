@@ -6,7 +6,7 @@ use crate::ui_model::UiModel;
 
 use super::jobs::{
     fold_compaction_finished, fold_compaction_started, fold_job_finished, fold_job_started,
-    fold_model_changed, fold_request_usage, fold_session_stats, job_summary,
+    fold_request_usage, fold_session_stats, job_summary,
 };
 
 pub(in crate::app) fn fold_runtime_event(
@@ -63,20 +63,6 @@ pub(in crate::app) fn fold_runtime_event(
     }
     if let ServerEventKind::RequestReconstructed { usage, .. } = kind {
         fold_request_usage(usage, model);
-        return;
-    }
-    if let ServerEventKind::ModelChanged {
-        provider,
-        model: model_id,
-    } = kind
-    {
-        model.session_mut().model = Some(norte_code_wire::AgentRef {
-            id: model_id.clone(),
-            version: String::new(),
-        });
-        model.session_mut().provider = Some(provider.clone());
-        model.session_mut().pending_model = None;
-        fold_model_changed(model);
         return;
     }
     if let ServerEventKind::CompactionStarted { reason } = kind {

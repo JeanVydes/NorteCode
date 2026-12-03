@@ -90,9 +90,6 @@ pub(super) struct CancelRegistration {
 /// How long a cancelled turn has to close itself before the service closes it.
 pub(super) const CANCEL_CLOSE_GRACE: u64 = 3;
 
-/// The reason a cancelled turn reports when the service closes it.
-pub(super) const STOP_REASON_CANCELLED: &str = "cancelled";
-
 /// A role accepted when restoring portable history.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

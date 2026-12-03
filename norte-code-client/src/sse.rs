@@ -129,8 +129,10 @@ struct ReplayStatus {
 }
 
 #[derive(serde::Deserialize)]
-struct AttachmentReplay {
+struct AttachmentInfo {
     replay: ReplayStatus,
+    #[serde(default)]
+    active_turn: Option<norte_code_wire::ActiveTurnInfo>,
 }
 
 pub(crate) struct SseFrame {
@@ -169,9 +171,12 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         let seq = frame.seq;
         let attached = frame.kind
             == raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttached);
-        let replay_truncated = attached
-            && serde_json::from_value::<AttachmentReplay>(frame.payload.clone())
-                .is_ok_and(|attached| attached.replay.truncated);
+        let attached_payload = attached
+            .then(|| serde_json::from_value::<AttachmentInfo>(frame.payload.clone()).ok())
+            .flatten();
+        let replay_truncated = attached_payload
+            .as_ref()
+            .is_some_and(|attached| attached.replay.truncated);
         let event = if replay_truncated {
             Some(DecodedEvent {
                 event: ServerEvent {
@@ -215,6 +220,26 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
             #[cfg(feature = "native")]
             attached,
         });
+        if let Some(active) = attached_payload.and_then(|attached| attached.active_turn) {
+            events.push(SseFrame {
+                event: Some(DecodedEvent {
+                    event: ServerEvent {
+                        request_id: 0,
+                        session: (!frame.session_id.is_empty())
+                            .then(|| SessionKey::new(frame.session_id.clone())),
+                        kind: norte_code_wire::ServerEventKind::TurnActive { turn: active },
+                    },
+                    seq,
+                    turn_id: None,
+                    job_id: None,
+                    timestamp: frame.timestamp,
+                }),
+                #[cfg(feature = "native")]
+                seq,
+                #[cfg(feature = "native")]
+                attached: false,
+            });
+        }
     }
     buffer.drain(..consumed);
     cap_sse_buffer(buffer);

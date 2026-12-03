@@ -124,10 +124,6 @@ impl View for ChatLayout {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "chat"
-    }
-
     fn children(&self) -> &[Node] {
         &self.children
     }

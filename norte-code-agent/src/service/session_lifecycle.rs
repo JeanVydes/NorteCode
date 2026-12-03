@@ -72,6 +72,10 @@ impl Service {
             }
         }
         for key in &repaired {
+            tracing::warn!(
+                session = %key,
+                "a turn was interrupted by a host restart; the session is idle and can continue"
+            );
             self.persist(key).await?;
             if self.require_record(key)?.2 == ProtocolPhase::Idle
                 && let Err(error) = self.apply_pending_model(0, key).await

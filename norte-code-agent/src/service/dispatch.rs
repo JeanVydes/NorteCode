@@ -198,7 +198,7 @@ impl Service {
                 request_id,
                 None,
                 ServerEventKind::SessionList {
-                    sessions: self.list_live_sessions().await,
+                    sessions: self.list_sessions(),
                 },
             )),
             Kind::ForkSession {

@@ -138,6 +138,26 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             new_turn_id: (*new_turn_id).map(|turn| turn.to_string()),
             injected_into_turn_id: (*injected_into_turn_id).map(|turn| turn.to_string()),
         },
+        ServerEventKind::TurnActive { turn } => CanonicalEvent::TurnStateChanged {
+            turn: turn.turn_id.parse().ok(),
+            state: TurnStateChangedPayload {
+                state: match turn.phase {
+                    norte_code_wire::ActiveTurnPhase::Accepted
+                    | norte_code_wire::ActiveTurnPhase::CallingProvider => {
+                        CanonicalTurnState::CallingProvider
+                    }
+                    norte_code_wire::ActiveTurnPhase::ExecutingTool => {
+                        CanonicalTurnState::ExecutingTool
+                    }
+                    norte_code_wire::ActiveTurnPhase::AwaitingApproval => {
+                        CanonicalTurnState::AwaitingApproval
+                    }
+                },
+                phase: None,
+                committed: None,
+                reason: None,
+            },
+        },
         ServerEventKind::TurnPhase { turn, phase } => CanonicalEvent::TurnStateChanged {
             turn: Some(*turn),
             state: TurnStateChangedPayload {

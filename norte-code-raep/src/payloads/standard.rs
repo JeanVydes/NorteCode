@@ -143,16 +143,24 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             usage: None,
             error: None,
         })),
-        ServerEventKind::TurnStopped { reason } => Some(payload(TurnStateChanged {
-            state: TurnState::Failed,
-            stop_reason: Some(StopReason::Error),
-            usage: None,
-            error: Some(ErrorPayload {
-                code: "INTERNAL".to_owned(),
-                message: format!("turn stopped: {reason}"),
-                retryable: Some(false),
-                details: None,
-            }),
+        ServerEventKind::TurnStopped { reason } => Some(payload(match TurnStop::of(reason) {
+            TurnStop::Cancelled => TurnStateChanged {
+                state: TurnState::Cancelled,
+                stop_reason: Some(StopReason::Cancelled),
+                usage: None,
+                error: None,
+            },
+            TurnStop::Failed => TurnStateChanged {
+                state: TurnState::Failed,
+                stop_reason: Some(StopReason::Error),
+                usage: None,
+                error: Some(ErrorPayload {
+                    code: "INTERNAL".to_owned(),
+                    message: format!("turn stopped: {reason}"),
+                    retryable: Some(false),
+                    details: None,
+                }),
+            },
         })),
         ServerEventKind::JobList { jobs } => {
             let jobs = jobs

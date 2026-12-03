@@ -92,10 +92,6 @@ impl View for PluginListOverlay {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "plugin_list_overlay"
-    }
-
     fn focusable(&self) -> bool {
         self.open
     }

@@ -73,7 +73,13 @@ impl NorteCodeRaepHost {
                 .auth_principals
                 .get(token)
                 .cloned()
-                .unwrap_or_else(|| "default".to_owned()),
+                .unwrap_or_else(|| {
+                    tracing::warn!(
+                        "a bearer token matched the legacy auth token and is used as the \
+                         `default` principal; add it to NORTE_CODE_AUTH_USERS to name it"
+                    );
+                    "default".to_owned()
+                }),
         )
     }
     /// Returns the principal used for unauthenticated local operation.

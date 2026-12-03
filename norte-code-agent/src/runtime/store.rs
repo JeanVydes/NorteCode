@@ -1,6 +1,5 @@
-use crate::runtime::domain::commit::Commit;
-use crate::runtime::domain::node::Node;
-use crate::runtime::domain::session::Session;
+use crate::runtime::Node;
+use crate::runtime::{Commit, Session};
 use norte::domain::message::Message;
 use norte::error::Result;
 use norte::id::{BlobId, NodeId, SessionId};

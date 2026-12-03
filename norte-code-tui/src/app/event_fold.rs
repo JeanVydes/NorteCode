@@ -40,6 +40,7 @@ pub(in crate::app) fn fold(
     match &event.kind {
         kind @ (ServerEventKind::TurnStarted { .. }
         | ServerEventKind::InputAccepted { .. }
+        | ServerEventKind::TurnActive { .. }
         | ServerEventKind::TurnPhase { .. }
         | ServerEventKind::TurnFinished { .. }
         | ServerEventKind::TurnStopped { .. }) => {

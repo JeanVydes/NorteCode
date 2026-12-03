@@ -46,9 +46,6 @@ impl View for CommandDock {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "command_dock"
-    }
     fn tick(&mut self, delta: Duration, _: &mut Context) {
         if self.visible {
             self.elapsed = self.elapsed.saturating_add(delta);

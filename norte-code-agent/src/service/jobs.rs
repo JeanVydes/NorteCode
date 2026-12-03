@@ -35,6 +35,8 @@ use norte_code_wire::JobInfo;
 /// while nobody is looking at it.
 pub(super) const JOB_BUFFER_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_CONCURRENT_JOBS: usize = 8;
+/// How many finished jobs one registry keeps before the oldest are dropped.
+const MAX_RETAINED_JOBS: usize = 256;
 const DEFAULT_JOB_OUTPUT_RETENTION_S: u64 = 86_400;
 
 #[derive(Debug, thiserror::Error)]
@@ -430,7 +432,22 @@ impl JobRegistry {
     }
 
     fn jobs(&self) -> MutexGuard<'_, BTreeMap<String, Job>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        // Finished jobs are kept while their output can still be read, and
+        // the oldest are dropped past the cap: a long-lived session would
+        // otherwise hold every job it ever ran.
+        if jobs.values().filter(|job| job.terminal).count() > MAX_RETAINED_JOBS {
+            let mut terminal: Vec<(std::time::Instant, String)> = jobs
+                .iter()
+                .filter_map(|(id, job)| job.finished.map(|finished| (finished, id.clone())))
+                .collect();
+            terminal.sort();
+            let excess = jobs.values().filter(|job| job.terminal).count() - MAX_RETAINED_JOBS;
+            for (_, id) in terminal.into_iter().take(excess) {
+                jobs.remove(&id);
+            }
+        }
+        jobs
     }
 }
 

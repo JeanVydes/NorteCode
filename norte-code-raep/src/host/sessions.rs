@@ -177,8 +177,7 @@ impl NorteCodeRaepHost {
         for (agent_id, service) in &self.services {
             live.extend(
                 service
-                    .list_live_sessions()
-                    .await
+                    .list_sessions()
                     .into_iter()
                     .filter(|info| self.session_owner(info.session.as_str()) == *agent_id),
             );
@@ -424,9 +423,7 @@ impl NorteCodeRaepHost {
             for session in &session_ids {
                 let id = session.as_str();
                 state.session_owners.remove(id);
-                state.attached.remove(id);
-                state.attachment_ids.remove(id);
-                state.attachment_modes.remove(id);
+                state.attachments.remove(id);
             }
             state
                 .session_create_keys
@@ -563,7 +560,12 @@ impl NorteCodeRaepHost {
         // the new attachment takes over instead of leaving the client with a
         // 409 and no way forward. A named `takeover: false` is still
         // honoured as "do not displace anyone".
-        let already_attached = self.state.lock().await.attached.contains(&session_id);
+        let already_attached = self
+            .state
+            .lock()
+            .await
+            .attachments
+            .contains_key(&session_id);
         if already_attached && attach.takeover == Some(false) {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: another client is already attached to this session".to_owned(),
@@ -589,6 +591,10 @@ impl NorteCodeRaepHost {
             .touch_session(&SessionKey::new(session_id.clone()))
             .await
             .map_err(|error| HostError::Service(error.to_string()))?;
+        // A ghost record (its stored session is gone) would fail this attach
+        // later with an id nobody sent; it is cleared here, where a client is
+        // opening the session, and not on every list refresh.
+        service.prune_orphaned_sessions().await;
         // `agent_override` on attach (RFC 6/7): same fragment as in
         // `SESSION_CONFIGURE`. Applied through the same translation, after
         // the session is bound but before `SESSION_ATTACHED` is emitted.
@@ -604,13 +610,13 @@ impl NorteCodeRaepHost {
         let resumed = self.replay_last_seq(&session_id).await?.unwrap_or(0);
         {
             let mut state = self.state.lock().await;
-            state.attached.insert(session_id.clone());
-            state
-                .attachment_ids
-                .insert(session_id.clone(), frame.id.clone());
-            state
-                .attachment_modes
-                .insert(session_id.clone(), mode.clone());
+            state.attachments.insert(
+                session_id.clone(),
+                Attachment {
+                    id: frame.id.clone(),
+                    mode: mode.clone(),
+                },
+            );
             state
                 .client_capabilities
                 .insert(session_id.clone(), client_capabilities.clone());
@@ -646,6 +652,24 @@ impl NorteCodeRaepHost {
             ),
         };
         let last_seq = self.current_seq(&session_id).await;
+        let session_key = SessionKey::new(session_id.clone());
+        let active_turn = {
+            let book = &self.state.lock().await.turns;
+            let running = book.active(&session_id);
+            let active = running.is_some();
+            running
+                .or_else(|| book.reserved(&session_id))
+                .map(|turn_id| norte_code_wire::ActiveTurnInfo {
+                    turn_id: turn_id.to_string(),
+                    phase: match service.session_phase(&session_key) {
+                        norte_code_wire::Phase::AwaitingTool => {
+                            norte_code_wire::ActiveTurnPhase::AwaitingApproval
+                        }
+                        _ if active => norte_code_wire::ActiveTurnPhase::CallingProvider,
+                        _ => norte_code_wire::ActiveTurnPhase::Accepted,
+                    },
+                })
+        };
         let attached = self
             .emit(
                 &session_id,
@@ -666,10 +690,10 @@ impl NorteCodeRaepHost {
                         &SessionKey::new(session_id.clone()),
                         self.uploads_enabled(),
                     ),
+                    active_turn,
                 }),
             )
             .await?;
-        let session_key = SessionKey::new(session_id.clone());
         let imported_from = service.session_imported_from(&session_key);
         service
             .activate_imported_session(&session_key)

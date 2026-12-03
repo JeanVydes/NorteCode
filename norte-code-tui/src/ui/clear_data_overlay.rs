@@ -182,9 +182,6 @@ impl View for ClearDataOverlay {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "clear_data_overlay"
-    }
     fn tick(&mut self, delta: Duration, _: &mut Context) {
         if self.open {
             self.elapsed = self.elapsed.saturating_add(delta);

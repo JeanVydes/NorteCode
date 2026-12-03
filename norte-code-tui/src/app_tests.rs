@@ -252,6 +252,56 @@ fn escape_cancels_the_active_turn_and_keeps_the_tui_open() {
 }
 
 #[test]
+fn a_turn_active_event_restores_the_running_turn() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let mut model = UiModel::detached();
+    model.focus_session(&SessionKey::new("session_1"));
+    assert!(model.session().active_turn.is_none());
+    let event = ServerEvent {
+        request_id: 0,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::TurnActive {
+            turn: norte_code_wire::ActiveTurnInfo {
+                turn_id: "turn_9".to_owned(),
+                phase: norte_code_wire::ActiveTurnPhase::ExecutingTool,
+            },
+        },
+    };
+
+    fold(&event, &mut tree, &mut model, &mut None);
+
+    let active = model
+        .session()
+        .active_turn
+        .as_ref()
+        .expect("the turn is back");
+    assert_eq!(active.id, "turn_9");
+    assert_eq!(model.session().turn, TurnState::Streaming);
+}
+
+#[test]
+fn escape_without_a_turn_id_keeps_the_turn_running() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let (commands_tx, mut commands_rx) = mpsc::channel(4);
+    let mut commands = Some(commands_tx);
+    let mut model = UiModel::detached();
+    model.focus_session(&SessionKey::new("session_1"));
+    model.session_mut().turn = TurnState::Thinking;
+
+    handle_key(
+        &mut tree,
+        escape(),
+        &mut commands,
+        &mut None,
+        &mut model,
+        None,
+    );
+
+    assert_eq!(model.session().turn, TurnState::Thinking);
+    assert!(commands_rx.try_recv().is_err());
+}
+
+#[test]
 fn an_invalid_slash_command_stays_in_the_composer_and_is_not_sent() {
     let mut model = UiModel::detached();
     model.tab = Tab::Chat;
@@ -1023,6 +1073,53 @@ fn a_started_job_appears_in_the_rail_model() {
 }
 
 #[test]
+fn a_model_changed_event_refreshes_the_rail_window() {
+    use norte_code_wire::{AgentRef, ModelInfo};
+
+    let mut tree = ui::build_tree(&UiModel::detached());
+    let mut model = UiModel::detached();
+    let session = SessionKey::new("session_1");
+    model.focus_session(&session);
+    model.session_mut().context.used = 64_000;
+    model.session_mut().context.window = Some(272_000);
+    model.models = vec![ModelInfo {
+        provider: "nvidia".to_owned(),
+        model: "savant".to_owned(),
+        name: "savant".to_owned(),
+        description: None,
+        max_context: Some(4_000_000),
+        max_output: None,
+        tools: true,
+        input: Vec::new(),
+        output: Vec::new(),
+        reasoning: norte_code_wire::ReasoningInfo::default(),
+        deprecated: false,
+    }];
+    model.session_mut().model = Some(AgentRef {
+        id: "old".to_owned(),
+        version: String::new(),
+    });
+    let mut commands = None;
+    let event = norte_code_wire::ServerEvent {
+        request_id: 1,
+        session: Some(session),
+        kind: ServerEventKind::ModelChanged {
+            provider: "nvidia".to_owned(),
+            model: "savant".to_owned(),
+        },
+    };
+
+    fold(&event, &mut tree, &mut model, &mut commands);
+
+    assert_eq!(
+        model.session().model.as_ref().map(|m| m.id.as_str()),
+        Some("savant")
+    );
+    assert_eq!(model.effective_context().window, Some(4_000_000));
+    assert_eq!(model.effective_context().used, 64_000);
+}
+
+#[test]
 fn a_session_todos_event_updates_the_rail_model() {
     use norte_code_wire::{TodoInfo, TodoStatus};
 
@@ -1150,13 +1247,16 @@ fn plan(id: &str) -> norte_code_wire::PlanSummary {
 }
 
 fn press_button(tree: &mut Tree, id: &str) {
-    let button = tree
-        .find::<terminalui::components::button::Button>(id)
-        .unwrap_or_else(|| panic!("button {id}"));
+    let mut area = ratatui::layout::Rect::default();
+    tree.visit(|node| {
+        if node.id == id {
+            area = node.area();
+        }
+    });
     let click = InputEvent::Mouse(crossterm::event::MouseEvent {
         kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        column: button.state.area.x,
-        row: button.state.area.y,
+        column: area.x,
+        row: area.y,
         modifiers: crossterm::event::KeyModifiers::NONE,
     });
     let _ = tree.handle_event(&click);

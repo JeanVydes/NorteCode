@@ -7,7 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use serde::Serialize;
 
-use terminalui::components::kbd::{Kbd, KbdStyle};
+use terminalui::components::kbd::Kbd;
 use terminalui::{Context, InputEvent, Node, Outcome, Text, TextStyle, Theme, View, node};
 
 pub(crate) const READY: &str = "● ready";
@@ -105,12 +105,9 @@ pub(crate) fn key_source_label(source: ProviderKeySource, environment_keys: &[St
     }
 }
 
-fn hint_styles(theme: &Theme) -> (KbdStyle, TextStyle) {
+fn hint_styles(theme: &Theme) -> (TextStyle, TextStyle) {
     (
-        KbdStyle {
-            background: Some(theme.secondary),
-            foreground: Some(theme.muted),
-        },
+        TextStyle::default().fg(theme.muted),
         TextStyle::default().fg(theme.muted),
     )
 }
@@ -123,28 +120,26 @@ pub(crate) struct ShortcutHint {
 
 impl ShortcutHint {
     pub(crate) fn chat(theme: &Theme) -> Self {
-        let (cap, label) = hint_styles(theme);
+        let (_, label) = hint_styles(theme);
         let children = vec![
-            node("key_tabs", Kbd::new("Alt+0-9").with_style(cap.clone())),
+            node("key_tabs", Kbd::new("Alt+0-9")),
             node("label_tabs", Text::new(TAB_HINT).with_style(label)),
-            node("key_send", Kbd::new("↵").with_style(cap.clone())),
+            node("key_send", Kbd::new("↵")),
             node("label_send", Text::new(SEND).with_style(label)),
-            node("key_newline", Kbd::new("⇧↵ / ^J").with_style(cap.clone())),
+            node("key_newline", Kbd::new("⇧↵ / ^J")),
             node("label_newline", Text::new(NEWLINE).with_style(label)),
-            node("key_copy", Kbd::new("Ctrl+C").with_style(cap.clone())),
+            node("key_copy", Kbd::new("Ctrl+C")),
             node("label_copy", Text::new(COPY).with_style(label)),
-            node("key_quit", Kbd::new("Ctrl+Q").with_style(cap.clone())),
+            node("key_quit", Kbd::new("Ctrl+Q")),
             node("label_quit", Text::new(QUIT).with_style(label)),
         ];
         Self { children }
     }
 
     pub(crate) fn restyle(&mut self, theme: &Theme) {
-        let (cap, label) = hint_styles(theme);
+        let (_, label) = hint_styles(theme);
         for child in &mut self.children {
-            if let Some(kbd) = child.view.as_any().downcast_mut::<Kbd>() {
-                kbd.style = cap.clone();
-            } else if let Some(text) = child.view.as_any().downcast_mut::<Text>() {
+            if let Some(text) = child.view.as_any().downcast_mut::<Text>() {
                 text.set_style(label);
             }
         }
@@ -158,10 +153,6 @@ impl View for ShortcutHint {
 
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-
-    fn kind(&self) -> &'static str {
-        "shortcut_hint"
     }
 
     fn children(&self) -> &[Node] {

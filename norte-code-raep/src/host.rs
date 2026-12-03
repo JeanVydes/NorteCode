@@ -123,6 +123,10 @@ pub(crate) struct SessionAttachedPayload {
     /// The non-secret summary of the effective agent (RFC 7). This host
     /// only runs one configured agent, so it is that agent.
     agent: norte_code_wire::AgentSummary,
+    /// The turn still running for this session, so a client attaching
+    /// mid-turn restores it instead of showing an idle session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_turn: Option<norte_code_wire::ActiveTurnInfo>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -455,10 +459,8 @@ impl NorteCodeRaepHost {
 
     pub(crate) async fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
         let mut state = self.state.lock().await;
-        if state.attachment_ids.get(session) == Some(attachment) {
-            state.attachment_ids.remove(session);
-            state.attached.remove(session);
-            state.attachment_modes.remove(session);
+        if state.attachments.get(session).map(|held| &held.id) == Some(attachment) {
+            state.attachments.remove(session);
         }
     }
 

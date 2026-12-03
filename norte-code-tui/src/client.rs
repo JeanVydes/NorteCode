@@ -758,7 +758,8 @@ async fn connection(
             }
             StreamOutcome::CloseTab(session) => {
                 hub.unmount(&session).await;
-                client.forget_event_cursor(session.as_str());
+                // The cursor is kept: reopening the tab resumes the stream from
+                // the last seen sequence instead of starting blind mid-turn.
                 continue;
             }
             StreamOutcome::Cleared => {

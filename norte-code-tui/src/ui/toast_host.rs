@@ -43,10 +43,6 @@ impl View for ToastHost {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "toast_host"
-    }
-
     fn children(&self) -> &[Node] {
         &[]
     }

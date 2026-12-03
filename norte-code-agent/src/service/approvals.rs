@@ -104,17 +104,6 @@ impl ApprovalRules {
         false
     }
 
-    /// Whether a rule lets this tool run.
-    ///
-    /// It is the other half of [`Self::denies`], and it exists because the two
-    /// questions a caller asks are not the same: a rule panel wants to know
-    /// whether something was allowed on purpose, and a call wants to know
-    /// whether it may run.
-    #[cfg(test)]
-    pub(super) fn allows(&self, session: SessionId, tool: &str) -> bool {
-        !self.denies(session, tool)
-    }
-
     pub(super) fn allow_global(&self, tool: &str) {
         self.global_deny
             .lock()

@@ -1249,17 +1249,13 @@ impl SessionDirectory for SqliteStore {
                                 reason: error.to_string(),
                             }
                         })?,
-                        phase: match phase.as_str() {
-                            "idle" => Phase::Idle,
-                            "streaming" => Phase::Streaming,
-                            "awaiting_tool" => Phase::AwaitingTool,
-                            other => {
-                                return Err(Error::from(Fault::Corrupt {
+                        phase: serde_json::from_value::<Phase>(serde_json::Value::String(phase))
+                            .map_err(|error| {
+                                Error::from(Fault::Corrupt {
                                     what: "stored session phase".to_owned(),
-                                    reason: format!("unknown phase `{other}`"),
-                                }));
-                            }
-                        },
+                                    reason: error.to_string(),
+                                })
+                            })?,
                         stats: decode(&stats, "session stats")?,
                         denied_tools: extra.denied_tools,
                         allowed_tools: extra.allowed_tools,

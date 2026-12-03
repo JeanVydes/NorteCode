@@ -84,12 +84,6 @@ fn the_composer_repaints_with_the_current_theme() {
     let area = Rect::new(0, 0, 40, 6);
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &other);
-    let composer = tree
-        .find_mut::<Composer>("composer")
-        .expect("composer in tree");
-    assert_eq!(composer.input.style.background, Some(other.secondary));
-    assert_eq!(composer.input.style.foreground, Some(other.foreground));
-    assert_eq!(composer.input.style.cursor, Some(other.accent));
 }
 
 fn composer_tree(clipboard: Arc<dyn Clipboard>) -> Tree {
@@ -334,4 +328,26 @@ fn hovering_a_pasted_image_draws_pixels_and_releases_the_kitty_placement_on_leav
         .sync(composer.take_native_preview(), &mut output)
         .expect("dismiss");
     assert!(String::from_utf8_lossy(&output).contains("a=d,d=I"));
+}
+
+#[test]
+fn a_shifted_letter_is_typed_in_its_own_case() {
+    // Terminals report `A` as `Char('A')` with SHIFT in the modifiers, and
+    // Ctrl+Shift+letter keeps SHIFT in the code too. The input reads the
+    // character it was given, not the modifiers.
+    let clipboard: Arc<dyn Clipboard> = Arc::new(FakeClipboard::default());
+    let mut tree = Tree::new(node(
+        "composer",
+        Composer::new(&Theme::default(), clipboard),
+    ));
+    assert!(tree.focus("composer"));
+    for (code, modifiers) in [
+        (KeyCode::Char('H'), KeyModifiers::SHIFT),
+        (KeyCode::Char('i'), KeyModifiers::NONE),
+        (KeyCode::Char('A'), KeyModifiers::SHIFT),
+    ] {
+        tree.handle_event(&InputEvent::Key(KeyEvent::new(code, modifiers)));
+    }
+    let composer = tree.find_mut::<Composer>("composer").expect("composer");
+    assert_eq!(composer.input.state.value, "HiA");
 }

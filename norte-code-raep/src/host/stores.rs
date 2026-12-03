@@ -73,9 +73,10 @@ impl ArtifactStore for BlobArtifactStore {
 
 #[derive(Default)]
 pub(super) struct HostState {
-    pub(super) attached: HashSet<String>,
-    pub(super) attachment_ids: HashMap<String, FrameId>,
-    pub(super) attachment_modes: HashMap<String, AttachMode>,
+    /// One entry per attached session: the stream's id and how it attached.
+    /// A session is attached exactly when it has an entry, so "attached with
+    /// no id" cannot exist.
+    pub(super) attachments: super::bounded_map::BoundedMap<String, Attachment>,
     pub(super) sequences: super::bounded_map::BoundedMap<String, u64>,
     pub(super) idempotency: HashMap<(String, FrameId), CachedRequest>,
     pub(super) idempotency_order: VecDeque<(String, FrameId)>,
@@ -93,6 +94,13 @@ pub(super) struct HostState {
     pub(super) turn_request_fingerprints: HashMap<(String, TurnId), String>,
     pub(super) turn_request_frames: HashMap<(String, TurnId), Envelope<Value>>,
     pub(super) turn_request_order: VecDeque<(String, TurnId)>,
+}
+
+/// One attached session's stream.
+#[derive(Clone, Debug)]
+pub(super) struct Attachment {
+    pub(super) id: FrameId,
+    pub(super) mode: AttachMode,
 }
 
 #[derive(Clone)]

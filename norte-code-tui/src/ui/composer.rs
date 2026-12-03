@@ -12,10 +12,7 @@ use norte_code_wire::{UploadReceipt, UserInputPart};
 use ratatui::style::Style;
 use serde::Serialize;
 use terminalui::Node;
-use terminalui::components::chrome::{Border, BorderSet, Radius};
-use terminalui::components::cursor::{CursorMode, CursorShape, CursorStyle};
-use terminalui::components::input::{Input, InputStyle};
-use terminalui::components::scroll::ScrollbarStyle;
+use terminalui::components::input::Input;
 
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
@@ -108,36 +105,12 @@ pub(crate) struct Composer {
     clipboard: Arc<dyn Clipboard>,
 }
 
-/// The input chrome, rebuilt from the theme in use.
-fn input_style(theme: &Theme) -> InputStyle {
-    InputStyle {
-        border: Some(Border {
-            set: BorderSet::Rounded,
-            color: Some(theme.accent),
-            radius: Radius::Small,
-        }),
-        radius: Radius::Small,
-        background: Some(theme.secondary),
-        foreground: Some(theme.foreground),
-        placeholder: Some(theme.muted),
-        cursor: Some(theme.accent),
-        scrollbar: ScrollbarStyle::default(),
-        cursor_style: CursorStyle {
-            shape: CursorShape::Line,
-            mode: CursorMode::Pulse,
-            blink_ms: 530,
-            opacity: 1.0,
-            easing: terminalui::Easing::EaseInOutSine,
-        },
-    }
-}
-
 impl Composer {
     /// Creates a composer reading from the given theme and clipboard.
-    pub(crate) fn new(theme: &Theme, clipboard: Arc<dyn Clipboard>) -> Self {
+    pub(crate) fn new(_theme: &Theme, clipboard: Arc<dyn Clipboard>) -> Self {
         Self {
             preview: super::chip_preview::Preview::default(),
-            input: Input::new().multiline(true).with_style(input_style(theme)),
+            input: Input::new().multiline(true),
             draft: Draft::default(),
             history: History::default(),
             actions: Vec::new(),
@@ -493,9 +466,6 @@ impl Composer {
     }
 
     fn recall_older(&mut self) -> bool {
-        if self.input.state.disabled {
-            return false;
-        }
         if let Some(text) = self.history.older(self.input.value()) {
             self.set_text(&text);
             return true;
@@ -534,10 +504,6 @@ impl View for Composer {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "composer"
-    }
-
     fn children(&self) -> &[Node] {
         &[]
     }
@@ -557,7 +523,6 @@ impl View for Composer {
         cx: &mut Context,
         theme: &Theme,
     ) {
-        self.input.style = input_style(theme);
         if self.visible {
             self.input.render(area, buf, cx, theme);
             self.paint_chips(area, buf, theme);

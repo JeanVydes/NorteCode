@@ -70,7 +70,7 @@ impl Service {
             0,
             Some(key.clone()),
             ServerEventKind::TurnStopped {
-                reason: STOP_REASON_CANCELLED.to_owned(),
+                reason: norte_code_wire::TURN_CANCELLED_REASON.to_owned(),
             },
         ));
         self.emit_delegation(ServerEvent::new(

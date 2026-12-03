@@ -50,6 +50,7 @@ async fn websocket_session(
     );
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pong = tokio::time::Instant::now();
+    let mut live = host.subscribe();
     'connection: loop {
         tokio::select! {
             message = socket.recv() => {
@@ -77,7 +78,6 @@ async fn websocket_session(
                         StandardFrameType::SessionDetach | StandardFrameType::SessionClose
                     )
                 );
-                let mut live = host.subscribe();
                 let future = tokio::time::timeout(
                     host.command_timeout(),
                     host.handle_as(frame, Some(&principal)),
@@ -152,9 +152,27 @@ async fn websocket_session(
                                     }
                                 }
                                 Ok(_) => {}
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                    close_socket(&mut socket, 4008, "slow consumer; reconnect and resume").await;
-                                    break 'connection;
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
+                                    // The stream fell behind and dropped frames. Closing
+                                    // the socket punished every command that followed;
+                                    // a truncated-replay notice lets the client resume
+                                    // from its cursor instead.
+                                    let mut frame = Envelope::new(
+                                        FrameType::Standard(StandardFrameType::Error),
+                                        payload(raep_types::ErrorPayload {
+                                            code: "REPLAY_TRUNCATED".to_owned(),
+                                            message: format!(
+                                                "the websocket fell behind and dropped {lost} frames; resume from the last sequence number"
+                                            ),
+                                            retryable: Some(true),
+                                            details: None,
+                                        }),
+                                        crate::host::now_millis(),
+                                    );
+                                    frame.session_id.clone_from(&session_hint);
+                                    if send_frame(&mut socket, frame).await.is_err() {
+                                        break 'connection;
+                                    }
                                 }
                                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                                     break 'connection;

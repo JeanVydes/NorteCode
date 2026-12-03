@@ -207,9 +207,6 @@ impl View for ArtifactsOverlay {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "artifacts_overlay"
-    }
     fn focusable(&self) -> bool {
         self.open
     }

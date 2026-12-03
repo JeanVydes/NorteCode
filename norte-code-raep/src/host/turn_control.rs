@@ -13,7 +13,6 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
         let requested_turn = frame.turn_id.as_ref().ok_or_else(|| {
             HostError::InvalidFrame("CANCEL_TURN requires envelope.turn_id".to_owned())
         })?;
@@ -67,7 +66,7 @@ impl NorteCodeRaepHost {
             },
         };
         let events = self
-            .service
+            .service_for_session(&frame.session_id)?
             .submit(request)
             .await
             .map_err(|error| HostError::Service(error.to_string()))?;
@@ -118,9 +117,7 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let mut state = self.state.lock().await;
-        state.attached.remove(&frame.session_id);
-        state.attachment_ids.remove(&frame.session_id);
-        state.attachment_modes.remove(&frame.session_id);
+        state.attachments.remove(&frame.session_id);
         Ok(Vec::new())
     }
     pub(crate) async fn close(
@@ -158,9 +155,7 @@ impl NorteCodeRaepHost {
         );
         {
             let mut state = self.state.lock().await;
-            state.attached.remove(&frame.session_id);
-            state.attachment_ids.remove(&frame.session_id);
-            state.attachment_modes.remove(&frame.session_id);
+            state.attachments.remove(&frame.session_id);
         }
         self.remove_replay(&frame.session_id).await?;
         Ok(output)

@@ -45,6 +45,13 @@ impl Service {
             .get(session)
             .copied()
     }
+    /// The phase the session is in, as the host reports it.
+    #[must_use]
+    pub fn session_phase(&self, session: &SessionKey) -> norte_code_wire::Phase {
+        self.lock_sessions()
+            .get(session)
+            .map_or(norte_code_wire::Phase::Idle, |record| record.phase)
+    }
     /// How much of its model's context a session is using.
     ///
     /// The used part is what the last request carried: the whole

@@ -244,6 +244,19 @@ impl Service {
     /// a store error naming an id nobody sent, which is a ghost the client
     /// cannot clear. They are pruned here, once, and never listed again.
     pub async fn list_live_sessions(&self) -> Vec<SessionInfo> {
+        self.prune_orphaned_sessions().await;
+        self.list_sessions()
+    }
+
+    /// Drops the records whose stored session is gone.
+    ///
+    /// A record can outlive its stored session: a delete that removed the row
+    /// but not the in-memory record, or a database restored from an older copy.
+    /// Such a record lists fine and then fails on the first attach with a store
+    /// error naming an id nobody sent, which is a ghost the client cannot
+    /// clear. This runs when a client attaches or the host starts, never from a
+    /// list refresh.
+    pub async fn prune_orphaned_sessions(&self) {
         let records = {
             let sessions = self.lock_sessions();
             sessions
@@ -263,24 +276,25 @@ impl Service {
                 dead.push(key.clone());
             }
         }
-        if !dead.is_empty() {
-            {
-                let mut sessions = self.lock_sessions();
-                for key in &dead {
-                    sessions.remove(key);
-                }
-            }
+        if dead.is_empty() {
+            return;
+        }
+        {
+            let mut sessions = self.lock_sessions();
             for key in &dead {
-                tracing::warn!(session = %key, "dropped a session with no stored state");
-                if let Err(error) = self.directory.delete_session(key.as_str()).await {
-                    tracing::warn!(session = %key, %error, "could not drop the orphaned session row");
-                }
+                sessions.remove(key);
             }
         }
-        self.list_sessions()
+        for key in &dead {
+            tracing::warn!(session = %key, "dropped a session with no stored state");
+            if let Err(error) = self.directory.delete_session(key.as_str()).await {
+                tracing::warn!(session = %key, %error, "could not drop the orphaned session row");
+            }
+        }
     }
 
-    pub(super) fn list_sessions(&self) -> Vec<SessionInfo> {
+    /// Every session the service holds, as the wire describes it.
+    pub fn list_sessions(&self) -> Vec<SessionInfo> {
         self.lock_sessions()
             .iter()
             .map(|(key, record)| SessionInfo {

@@ -76,7 +76,7 @@ where
         self.entries.contains_key(key)
     }
 
-    #[cfg(test)]
+    /// Forgets a key and keeps the eviction order in step with the entries.
     pub(super) fn remove<Q>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,

@@ -11,7 +11,6 @@ use super::super::{
     MessageArgs, MessageDelivery, QueueMessageError, RwLock, Service, SharedChildren, answer,
     child_key, parent_key, phase_of, schedule_child_turn, service_of,
 };
-use crate::service::steering::Steered;
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
 
 const MAX_CHILD_MESSAGE_BYTES: usize = 262_144;
@@ -116,23 +115,19 @@ impl MessageAgent {
                 restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error("CHILD_NOT_ACTIVE: child is waiting for a tool decision");
             }
-            let nid = match service.require_record(&child) {
-                Ok((nid, _, _)) => nid,
-                Err(error) => {
-                    restore_pending_question(&service, &child, answered_question_id.as_deref())
-                        .await;
-                    return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}"));
-                }
-            };
-            service.steering.push(
-                nid,
-                Steered::new(
-                    uuid::Uuid::new_v4().to_string(),
+            if let Err(error) = service
+                .steer_input(
+                    0,
+                    &child,
+                    "",
                     format!("Message from delegator:\n{message}"),
                     Vec::new(),
-                    Vec::new(),
-                ),
-            );
+                )
+                .await
+            {
+                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+                return ToolOutput::error(format!("CHILD_NOT_ACTIVE: {error}"));
+            }
             return ToolOutput::text(answer(&AcceptedMessage {
                 accepted: true,
                 delivery: MessageDelivery::Steer,

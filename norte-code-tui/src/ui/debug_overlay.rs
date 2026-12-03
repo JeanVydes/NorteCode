@@ -134,9 +134,6 @@ impl View for DebugOverlay {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "debug_overlay"
-    }
     fn focusable(&self) -> bool {
         false
     }

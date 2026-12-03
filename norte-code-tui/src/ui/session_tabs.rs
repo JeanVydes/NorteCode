@@ -100,10 +100,6 @@ impl View for SessionTabs {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "session_tabs"
-    }
-
     fn measure(&self) -> Option<(u16, u16)> {
         Some((0, 1))
     }
@@ -134,7 +130,7 @@ impl View for SessionTabs {
 
             let (glyph, spinning) = Self::status_glyph(tab.status);
             if spinning {
-                let mut spinner_cx = *cx;
+                let mut spinner_cx = cx.clone();
                 self.spinner
                     .render(Rect::new(x, area.y, 1, 1), buf, &mut spinner_cx, theme);
             } else {
@@ -171,7 +167,7 @@ impl View for SessionTabs {
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        let mut spinner_cx = *cx;
+        let mut spinner_cx = cx.clone();
         self.spinner.tick(delta, &mut spinner_cx);
     }
 

@@ -64,7 +64,7 @@ impl RunEnd {
 pub(super) use norte_code_wire::ChildState;
 
 /// One delegation: a child session and what the parent knows about it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Child {
     /// The child session, by the key the service created for it.
     #[allow(clippy::struct_field_names)]
@@ -136,17 +136,7 @@ impl ChildRegistry {
     /// caller can emit the event that announces it.
     pub(super) fn register(&self, parent: SessionKey, child: Child) -> Child {
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        children.entry(parent).or_default().push(Child {
-            child: child.child.clone(),
-            tool_call_id: child.tool_call_id.clone(),
-            suspended: child.suspended,
-            held: child.held.clone(),
-            pending_messages: child.pending_messages.clone(),
-            turn_scoped: child.turn_scoped,
-            state: child.state,
-            cancel: child.cancel.clone(),
-            changed: Arc::clone(&child.changed),
-        });
+        children.entry(parent).or_default().push(child.clone());
         child
     }
 
@@ -156,40 +146,13 @@ impl ChildRegistry {
         children
             .get(parent)
             .and_then(|list| list.iter().find(|child| child.child == *id))
-            .map(|child| Child {
-                child: child.child.clone(),
-                tool_call_id: child.tool_call_id.clone(),
-                suspended: child.suspended,
-                held: child.held.clone(),
-                pending_messages: child.pending_messages.clone(),
-                turn_scoped: child.turn_scoped,
-                state: child.state,
-                cancel: child.cancel.clone(),
-                changed: Arc::clone(&child.changed),
-            })
+            .cloned()
     }
 
     /// Every child of `parent`, in spawn order.
     pub(super) fn of(&self, parent: &SessionKey) -> Vec<Child> {
         let children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        children
-            .get(parent)
-            .map(|list| {
-                list.iter()
-                    .map(|child| Child {
-                        child: child.child.clone(),
-                        tool_call_id: child.tool_call_id.clone(),
-                        suspended: child.suspended,
-                        held: child.held.clone(),
-                        pending_messages: child.pending_messages.clone(),
-                        turn_scoped: child.turn_scoped,
-                        state: child.state,
-                        cancel: child.cancel.clone(),
-                        changed: Arc::clone(&child.changed),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        children.get(parent).cloned().unwrap_or_default()
     }
 
     /// Suspends or releases the delegator of `child` under `parent`.

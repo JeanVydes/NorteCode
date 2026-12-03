@@ -74,9 +74,6 @@ impl View for HostOverlay {
     fn as_any_ref(&self) -> &dyn Any {
         self
     }
-    fn kind(&self) -> &'static str {
-        "host_overlay"
-    }
     fn focusable(&self) -> bool {
         self.open
     }

@@ -121,6 +121,9 @@ impl Service {
             system_prompt,
         )?;
         service.connect_mcp().await;
+        // A streaming phase a hard kill left behind is settled per session by
+        // `load_sessions`, which also reports it; this only clears rows with
+        // no in-memory record to settle them from.
         service.directory.repair_interrupted().await?;
         service.load_sessions().await?;
         service.effects.load().await?;

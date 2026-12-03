@@ -590,7 +590,7 @@ impl Transcript {
                     .or_else(|| command.map(str::to_owned));
                 let diff = edit
                     .as_ref()
-                    .and_then(|edit| crate::diff::Diff::from_call(None, edit));
+                    .and_then(|edit| crate::diff::preview(None, edit));
                 let console = if is_shell {
                     command.map(|command| {
                         Box::new(
@@ -1951,17 +1951,6 @@ impl Transcript {
                 cx,
                 &scratch_paint,
             );
-            if let Item::Tool {
-                console: Some(console),
-                ..
-            } = item
-            {
-                console.state.area = Rect {
-                    y: screen_y,
-                    height: visible,
-                    ..content
-                };
-            }
             Self::blit_visible_rows(&scratch, buf, content, screen_y, scrolled, visible);
         }
     }
@@ -2243,10 +2232,6 @@ impl View for Transcript {
 
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-
-    fn kind(&self) -> &'static str {
-        "transcript"
     }
 
     fn children(&self) -> &[terminalui::Node] {
@@ -2721,11 +2706,12 @@ fn paint_diff(
     let inner_x = area.x + 2;
     let inner_w = area.width.saturating_sub(4);
     match mode {
-        crate::diff::DiffMode::Unified => {
-            paint_diff_unified(buf, area, diff, inner_x, inner_w, clip, theme);
-        }
         crate::diff::DiffMode::Split => {
             paint_diff_split(buf, area, diff, inner_x, inner_w, clip, theme);
+        }
+        // Unified, and any layout a later build adds, reads best as one column.
+        _ => {
+            paint_diff_unified(buf, area, diff, inner_x, inner_w, clip, theme);
         }
     }
 }
@@ -2922,9 +2908,9 @@ fn line_number(number: Option<usize>, digits: usize) -> String {
 
 fn sign_and_color(kind: LineKind, theme: &Theme) -> (&'static str, ratatui::style::Color) {
     match kind {
-        LineKind::Context => (" ", theme.muted),
         LineKind::Removed => ("−", theme.destructive),
         LineKind::Added => ("+", theme.success),
+        _ => (" ", theme.muted),
     }
 }
 

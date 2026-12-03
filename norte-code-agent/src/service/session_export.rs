@@ -2,7 +2,6 @@
 
 use chrono::Utc;
 
-use norte_code_protocol::config::ProviderHttpConfig;
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey, SessionTitleSource};
 
 use crate::provider::ModelSpec as ProviderModelSpec;
@@ -107,63 +106,23 @@ impl Service {
         tool_selection: super::ToolSelection,
         agent_profile: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
-        // A run with no configured model still needs an engine to create the
-        // session, so the first catalogue model is borrowed for that alone. The
-        // session itself carries no spec (`None`): it is not a model the person
-        // chose, and a message sent on it is refused until one is.
-        let engine_spec = stored_spec.clone().unwrap_or_else(|| {
-            // Fallback for a session created without a configured model: borrow
-            // the first catalogue entry to build the engine, never to serve a
-            // request.
-            let catalog = self.catalog();
-            let provider = catalog
-                .providers()
-                .keys()
-                .next()
-                .cloned()
-                .unwrap_or_default();
-            let model = catalog
-                .models_of(&provider)
-                .next()
-                .map(|m| m.id.clone())
-                .unwrap_or_default();
-            // Best effort: resolve through the catalogue; if it fails the engine
-            // build below will surface the error.
-            self.default_spec_for(&self.lock_config(), &catalog, &provider, &model)
-                .unwrap_or_else(|_| ProviderModelSpec {
-                    quirks: std::collections::BTreeSet::new(),
-                    provider: provider.clone(),
-                    model: model.clone(),
-                    endpoint: String::new(),
-                    api_key: norte_code_protocol::config::ApiKey::new(String::new()),
-                    schema: norte_code_wire::catalog::WireSchema::OpenAI,
-                    auth: None,
-                    capabilities: norte_code_protocol::catalog::capabilities(
-                        &norte_code_wire::catalog::Model::default(),
-                        norte_code_wire::catalog::WireSchema::OpenAI,
-                    ),
-                    headers: std::collections::BTreeMap::new(),
-                    http: ProviderHttpConfig::default(),
-                })
-        });
         // A session can outlive the rest of the engine: it is nothing but a
-        // row and a system message. When no model is configured the borrowed
-        // spec cannot build an engine, so fall back to a direct store commit
-        // and there is no history appended.
-        let engine = self.engine(&engine_spec, None).ok();
-        let session = if let Some(engine) = &engine {
+        // row and a system message. With no model there is no engine to build
+        // one with, so the session is committed directly and carries no
+        // history until a model is chosen.
+        let session = if let Some(spec) = &stored_spec {
+            let engine = self.engine(spec, None)?;
             let session = engine.create().await?;
-            let _ = engine
+            engine
                 .append_history(
                     session.id,
                     vec![norte::Message::system(system_prompt.to_owned())],
                 )
-                .await;
+                .await?;
             session
         } else {
             let session = crate::runtime::Session::new();
-            let _ = self
-                .store
+            self.store
                 .commit(crate::runtime::Commit {
                     session_id: session.id,
                     expected_version: None,
@@ -173,8 +132,7 @@ impl Service {
                     turn: 0,
                     metadata: None,
                 })
-                .await;
-            session
+                .await?
         };
         let key = SessionKey::new(uuid::Uuid::new_v4().to_string());
         let owner = agent_profile.unwrap_or_else(|| self.config().name.clone());

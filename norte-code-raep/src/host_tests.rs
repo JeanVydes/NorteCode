@@ -612,8 +612,8 @@ async fn service_turn_events_keep_the_client_turn_id() {
         standard(StandardFrameType::ToolCallFinished)
     );
     assert_eq!(frames[4].payload["state"], "CALLING_PROVIDER");
-    assert_eq!(frames[5].payload["state"], "FAILED");
-    assert_eq!(frames[5].payload["stop_reason"], "error");
+    assert_eq!(frames[5].payload["state"], "CANCELLED");
+    assert_eq!(frames[5].payload["stop_reason"], "cancelled");
     assert!(
         frames[..6]
             .iter()
@@ -1815,6 +1815,71 @@ fn command_frame(
     );
     frame.session_id = session_id.to_owned();
     frame
+}
+
+#[tokio::test]
+async fn cancel_reaches_the_service_of_the_sessions_agent() {
+    use norte_code_protocol::{InMemoryStore, catalog::Catalog, config::Config};
+
+    let build = |name: &str| {
+        Arc::new(
+            Service::new(
+                Config {
+                    name: name.to_owned(),
+                    ..Config::default()
+                },
+                Arc::new(Catalog::default()),
+                None,
+                Arc::new(norte_code_agent::VendorModels),
+                Arc::new(InMemoryStore::new()),
+                Arc::new(norte::InMemoryBlobStore::new()),
+                "system",
+            )
+            .expect("service"),
+        )
+    };
+    let default_service = build("norte-code");
+    let other_service = build("other-agent");
+    let host = Arc::new(
+        NorteCodeRaepHost::with_agents(
+            HashMap::from([
+                ("norte-code".to_owned(), default_service),
+                ("other-agent".to_owned(), other_service),
+            ]),
+            HostConfig::default(),
+        )
+        .expect("host"),
+    );
+    let key = host
+        .service_for_agent("other-agent")
+        .expect("other service")
+        .start_session(None)
+        .await
+        .expect("session")
+        .to_string();
+    host.claim_session(&key, "tester").await.expect("claim");
+    let mut attach = Envelope::new(
+        standard(StandardFrameType::SessionAttach),
+        json!({"agent_id": "other-agent", "create_if_missing": false}),
+        1,
+    );
+    attach.session_id.clone_from(&key);
+    host.handle_as(attach, Some("tester"))
+        .await
+        .expect("attach");
+    let mut cancel = Envelope::new(standard(StandardFrameType::CancelTurn), json!({}), 2);
+    cancel.session_id.clone_from(&key);
+    cancel.turn_id = Some(raep_types::TurnId::new("turn_1").expect("turn id"));
+
+    let refused = host
+        .handle_as(cancel, Some("tester"))
+        .await
+        .expect_err("no turn is running");
+
+    assert!(
+        matches!(refused, HostError::TurnNotActive),
+        "the cancel was decided by the session's own service, got {refused:?}"
+    );
 }
 
 #[test]

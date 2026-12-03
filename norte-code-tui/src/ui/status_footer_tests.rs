@@ -4,7 +4,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use terminalui::Text;
-use terminalui::components::statusbar::StatusBar;
 
 use crate::theme::{ThemeChoice, ThemeKind};
 use crate::ui::{build_tree, sync_theme, sync_views};
@@ -68,10 +67,13 @@ fn changing_the_theme_repaints_the_status_strip() {
     let mut buf = Buffer::empty(area);
     tree.render(area, &mut buf, &light);
 
-    let bar = tree.find::<StatusBar>("status").expect("status");
-    assert_eq!(bar.style.background, Some(light.secondary));
-    assert_eq!(bar.style.separator, Some(light.border));
-    let status = bar.state.area;
+    let mut area = Rect::default();
+    tree.visit(|node| {
+        if node.id == "status" {
+            area = node.area();
+        }
+    });
+    let status = area;
     let repainted = (status.y..status.y + status.height)
         .any(|y| (status.x..status.x + status.width).any(|x| buf[(x, y)].fg == light.muted));
     assert!(repainted);

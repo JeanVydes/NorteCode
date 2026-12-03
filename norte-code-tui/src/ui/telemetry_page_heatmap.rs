@@ -2,14 +2,21 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use terminalui::Theme;
 
+use crate::context::human_count;
 use crate::usage_calendar::CALENDAR_WEEKS;
 
-use super::TelemetryPage;
+use super::{HEATMAP_HERO_ROWS, TelemetryPage};
 
 const LABEL_WIDTH: u16 = 3;
+/// The headline above the calendar.
+const HERO_LABEL: &str = "tokens burned · all time";
+const HERO_UNIT: &str = "tokens";
+/// Columns the calendar grid needs before a side card fits beside it.
+const SIDE_CARD_MIN_WIDTH: u16 = 16;
+const SIDE_CARD_GAP: u16 = 2;
 const WEEKDAY_LABELS: [(u16, &str); 3] = [(1, "Mon"), (3, "Wed"), (5, "Fri")];
 const LEGEND: [u8; 5] = [0, 1, 2, 3, 4];
 const LEGEND_WIDTH: u16 = 15;
@@ -25,6 +32,12 @@ impl TelemetryPage {
         self.heatmap_weeks
     }
 
+    /// Tokens the whole history burned, the number the hero shows.
+    #[cfg(test)]
+    pub(crate) fn historical_tokens(&self) -> u64 {
+        self.historical_tokens
+    }
+
     pub(super) fn paint_heatmap(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         self.heatmap_area = area;
         let Some(grid_width) = area.width.checked_sub(LABEL_WIDTH) else {
@@ -36,11 +49,141 @@ impl TelemetryPage {
             return;
         }
         buf.set_style(area, Style::default().bg(theme.background));
-        let grid_x = area.x + LABEL_WIDTH;
+        let hero = Rect {
+            height: HEATMAP_HERO_ROWS.min(area.height),
+            ..area
+        };
+        self.paint_hero(hero, buf, theme);
+        let calendar = Rect {
+            y: area.y.saturating_add(hero.height),
+            height: area.height.saturating_sub(hero.height),
+            ..area
+        };
+        if calendar.height == 0 {
+            return;
+        }
+        // The grid keeps the calendar's natural width; the rest of the row
+        // goes to the side card instead of empty space.
+        let natural = u16::try_from(CALENDAR_WEEKS)
+            .unwrap_or(u16::MAX)
+            .saturating_add(LABEL_WIDTH)
+            .saturating_add(LEGEND_WIDTH);
+        let side_width = area.width.saturating_sub(natural);
+        let show_side = side_width >= SIDE_CARD_MIN_WIDTH;
+        let grid_width = if show_side {
+            u16::try_from(CALENDAR_WEEKS).unwrap_or(u16::MAX)
+        } else {
+            calendar.width.saturating_sub(LABEL_WIDTH)
+        };
+        let weeks = usize::from(grid_width).min(CALENDAR_WEEKS);
+        self.heatmap_weeks = weeks;
+        if weeks == 0 {
+            return;
+        }
+        let grid_x = calendar.x + LABEL_WIDTH;
         let first_week = CALENDAR_WEEKS - weeks;
-        self.paint_heatmap_labels(area, grid_x, first_week, weeks, buf, theme);
-        self.paint_heatmap_cells(area, grid_x, first_week, weeks, buf, theme);
-        Self::paint_heatmap_legend(area, grid_x, weeks, buf, theme);
+        self.paint_heatmap_labels(calendar, grid_x, first_week, weeks, buf, theme);
+        self.paint_heatmap_cells(calendar, grid_x, first_week, weeks, buf, theme);
+        Self::paint_heatmap_legend(calendar, grid_x, weeks, buf, theme);
+        if show_side {
+            let card = Rect {
+                x: calendar
+                    .x
+                    .saturating_add(natural)
+                    .saturating_add(SIDE_CARD_GAP),
+                width: side_width.saturating_sub(SIDE_CARD_GAP),
+                ..calendar
+            };
+            self.paint_side_stats(card, buf, theme);
+        }
+    }
+
+    /// The headline above the calendar: one number, the tokens burned in the
+    /// whole recorded history.
+    fn paint_hero(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        if area.height == 0 || area.width < 10 {
+            return;
+        }
+        let label = Style::default().fg(theme.muted);
+        buf.set_stringn(
+            area.x + LABEL_WIDTH,
+            area.y,
+            HERO_LABEL,
+            usize::from(area.width.saturating_sub(LABEL_WIDTH)),
+            label,
+        );
+        let number_y = area.y + 1;
+        if number_y >= area.y + area.height {
+            return;
+        }
+        let number = grouped_tokens(self.historical_tokens);
+        let number_width = u16::try_from(number.chars().count()).unwrap_or(u16::MAX);
+        buf.set_stringn(
+            area.x + LABEL_WIDTH,
+            number_y,
+            &number,
+            usize::from(area.width.saturating_sub(LABEL_WIDTH)),
+            Style::default()
+                .fg(theme.primary)
+                .add_modifier(Modifier::BOLD),
+        );
+        let unit_x = area
+            .x
+            .saturating_add(LABEL_WIDTH)
+            .saturating_add(number_width)
+            .saturating_add(1);
+        if unit_x < area.x + area.width {
+            buf.set_stringn(unit_x, number_y, HERO_UNIT, 6, label);
+        }
+        if area.height > 2 {
+            let rule_width = area.width.saturating_sub(LABEL_WIDTH);
+            let rule = "─".repeat(usize::from(rule_width));
+            buf.set_stringn(
+                area.x + LABEL_WIDTH,
+                area.y + 2,
+                &rule,
+                usize::from(rule_width),
+                Style::default().fg(theme.border),
+            );
+        }
+    }
+
+    /// Fills the space the calendar leaves to its right with the report's
+    /// headline figures, each on its own label and value line.
+    fn paint_side_stats(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        if area.width < 14 || area.height == 0 {
+            return;
+        }
+        let totals = self.overview;
+        let rows = [
+            ("requests", totals.requests.to_string()),
+            ("input", format!("{} tok", human_count(totals.input))),
+            ("output", format!("{} tok", human_count(totals.output))),
+            ("cache", format!("{} tok", human_count(totals.cache_read))),
+            ("hit rate", format!("{:.0}%", totals.cache_rate())),
+        ];
+        let value_style = Style::default().fg(theme.foreground);
+        let label_style = Style::default().fg(theme.muted);
+        for (index, (label, value)) in rows.iter().enumerate() {
+            let y = area
+                .y
+                .saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
+            if y >= area.y + area.height {
+                break;
+            }
+            buf.set_stringn(area.x, y, label, usize::from(area.width), label_style);
+            let label_width = u16::try_from(label.len()).unwrap_or(u16::MAX);
+            let value_x = area.x.saturating_add(label_width).saturating_add(1);
+            if value_x < area.x + area.width {
+                buf.set_stringn(
+                    value_x,
+                    y,
+                    value,
+                    usize::from(area.x + area.width - value_x),
+                    value_style,
+                );
+            }
+        }
     }
 
     fn paint_heatmap_labels(
@@ -138,6 +281,18 @@ impl TelemetryPage {
         }
         buf.set_stringn(legend_x + 11, area.y, "more", 4, muted);
     }
+}
+
+pub(super) fn grouped_tokens(tokens: u64) -> String {
+    let digits = tokens.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 fn level_color(theme: &Theme, level: u8) -> Color {

@@ -78,6 +78,7 @@ mod toast_host;
 mod toast_host_tests;
 mod todo_overlay;
 mod transcript;
+mod view_kinds;
 mod welcome;
 
 use norte_code_client::config::RetentionConfig;
@@ -115,31 +116,42 @@ use crate::ui_model::{Tab, UiModel};
 
 use terminalui::{Text, TextStyle, Tree, node};
 
-use terminalui::components::statusbar::{StatusBar, StatusBarStyle};
+use terminalui::components::statusbar::StatusBar;
 
 use self::copy::{READY, ShortcutHint};
 
 /// The chat-only bottom strip: queue mode, hints and connection chip.
-fn status_bar_style(theme: &terminalui::Theme) -> StatusBarStyle {
-    StatusBarStyle {
-        background: Some(theme.secondary),
-        separator: Some(theme.border),
-    }
+fn status_bar_style(_theme: &terminalui::Theme) -> terminalui::Styles {
+    terminalui::Styles(vec![
+        terminalui::Style::Background(terminalui::ThemeColor::Secondary.into()),
+        terminalui::Style::SeparatorColor(terminalui::ThemeColor::Border.into()),
+        terminalui::Style::Padding {
+            horizontal: 0,
+            vertical: 0,
+        },
+        terminalui::Style::Border {
+            color: Some(terminalui::ThemeColor::Border.into()),
+            kind: terminalui::BorderKind::None,
+            radius: terminalui::CornerRadius::None,
+        },
+    ])
 }
 
 fn status_bar(_model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
-    node(
+    let mut bar = node(
         "status",
-        StatusBar::new()
-            .right(vec![
-                node("hint", ShortcutHint::chat(theme)),
-                node(
-                    "state",
-                    Text::new(READY).with_style(TextStyle::default().fg(theme.success).bold()),
-                ),
-            ])
-            .with_style(status_bar_style(theme)),
-    )
+        StatusBar::new().right(vec![
+            node("hint", ShortcutHint::chat(theme)),
+            node(
+                "state",
+                Text::new(READY).with_style(TextStyle::default().fg(theme.success).bold()),
+            ),
+        ]),
+    );
+    for style in status_bar_style(theme).0 {
+        bar.push_style(style);
+    }
+    bar
 }
 
 #[cfg(test)]
@@ -434,9 +446,7 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
     let theme = model.preferences.catalog.theme(&model.preferences.theme);
     tree.visit_mut(|node| match node.id.as_str() {
         "status" => {
-            if let Some(bar) = node.view.as_any().downcast_mut::<StatusBar>() {
-                bar.style = status_bar_style(&theme);
-            }
+            node.styles = status_bar_style(&theme);
         }
         "hint" => {
             if let Some(hint) = node.view.as_any().downcast_mut::<ShortcutHint>() {

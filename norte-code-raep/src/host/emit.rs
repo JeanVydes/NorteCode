@@ -150,7 +150,7 @@ impl NorteCodeRaepHost {
         Ok(frame)
     }
     pub(crate) async fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
-        if self.state.lock().await.attached.contains(session_id) {
+        if self.state.lock().await.attachments.contains_key(session_id) {
             Ok(())
         } else {
             Err(HostError::InvalidFrame(

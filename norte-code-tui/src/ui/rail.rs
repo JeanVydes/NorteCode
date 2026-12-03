@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use terminalui::components::badge::{Badge, BadgeVariant};
 use terminalui::components::chrome::{Chrome, Padding, draw_box};
-use terminalui::components::gauge::{Gauge, GaugeStyle};
+use terminalui::components::gauge::Gauge;
 use terminalui::components::stat::Stat;
 use terminalui::{Context, InputEvent, Node, Outcome, Theme, View, node};
 
@@ -135,10 +135,8 @@ pub(crate) struct Rail {
 impl Rail {
     /// Creates a rail for a never-attached session.
     pub(crate) fn detached() -> Self {
-        let gauge = Gauge::new(0.0).with_style(GaugeStyle {
-            warn_above: Some(compaction_threshold()),
-            ..GaugeStyle::default()
-        });
+        let mut gauge = node("context_gauge", Gauge::new(0.0));
+        gauge.set_style(terminalui::Style::WarningThreshold(compaction_threshold()));
         Self {
             attachment: SessionAttachmentState::Disconnected,
             session: None,
@@ -161,7 +159,7 @@ impl Rail {
             scroll: 0,
             area: Rect::new(0, 0, 0, 0),
             inner: Rect::new(0, 0, 0, 0),
-            children: vec![node("context_gauge", gauge)],
+            children: vec![gauge],
         }
     }
 
@@ -274,7 +272,7 @@ impl Rail {
         buf: &mut Buffer,
         cx: &mut Context,
         theme: &Theme,
-        viewport: &WidgetViewport,
+        _viewport: &WidgetViewport,
     ) -> u16 {
         let usage = self.context;
         let start = y + 1;
@@ -297,11 +295,13 @@ impl Rail {
         } else {
             format!("{COMPACT_AT} ?")
         };
-        let mut metric = Stat::new(compact, counts);
+        let mut metric_node = node("context_metric", Stat::new(compact, counts));
         if usage.over_limit() {
-            metric.style.value = Some(theme.warning);
+            metric_node.set_style(terminalui::Style::Value(
+                terminalui::ThemeColor::Warning.into(),
+            ));
         }
-        metric.render(
+        metric_node.render(
             Rect {
                 x: inner.x + 1,
                 y: start + 2,
@@ -324,10 +324,7 @@ impl Rail {
             if let Some(gauge) = node.view.as_any().downcast_mut::<Gauge>() {
                 gauge.value = usage.fraction();
             }
-            node.view.render(gauge_rect, buf, cx, theme);
-            if let Some(gauge) = node.view.as_any().downcast_mut::<Gauge>() {
-                gauge.state.area = Self::to_screen(gauge_rect, viewport);
-            }
+            node.render(gauge_rect, buf, cx, theme);
         }
         start + 4
     }
@@ -432,10 +429,6 @@ impl View for Rail {
 
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-
-    fn kind(&self) -> &'static str {
-        "rail"
     }
 
     fn measure(&self) -> Option<(u16, u16)> {

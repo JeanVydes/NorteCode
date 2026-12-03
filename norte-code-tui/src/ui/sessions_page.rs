@@ -725,7 +725,7 @@ impl SessionsPage {
                 if self.mode != Mode::Listing {
                     return Outcome::Ignored;
                 }
-                let mut pager_context = *cx;
+                let mut pager_context = cx.clone();
                 if self
                     .pager
                     .handle_event(&InputEvent::Mouse(mouse), &mut pager_context)
@@ -774,10 +774,6 @@ impl View for SessionsPage {
 
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-
-    fn kind(&self) -> &'static str {
-        "sessions_page"
     }
 
     fn tick(&mut self, delta: std::time::Duration, _cx: &mut Context) {
@@ -829,10 +825,7 @@ impl View for SessionsPage {
             height: 1,
         };
         if let Some(child) = self.children.get_mut(NEW_INDEX) {
-            child.view.render(button_rect, buf, cx, theme);
-            if let Some(button) = child.view.as_any().downcast_mut::<Button>() {
-                button.state.area = button_rect;
-            }
+            child.render(button_rect, buf, cx, theme);
         }
         if self.mode == Mode::Listing {
             self.paint_list(list_area, buf, theme);

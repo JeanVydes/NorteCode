@@ -25,7 +25,7 @@ const AGENT_CHILD: usize = 1;
 const PLUGIN_CHILD: usize = 2;
 
 #[derive(Serialize)]
-struct ReadOnlyTable(Table);
+pub(crate) struct ReadOnlyTable(Table);
 
 impl View for ReadOnlyTable {
     fn as_any(&mut self) -> &mut dyn Any {
@@ -33,9 +33,6 @@ impl View for ReadOnlyTable {
     }
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-    fn kind(&self) -> &'static str {
-        "read_only_table"
     }
     fn handle_event(&mut self, _event: &InputEvent, _cx: &mut Context) -> Outcome {
         Outcome::Ignored
@@ -1011,9 +1008,6 @@ impl View for SettingsPage {
     }
     fn as_any_ref(&self) -> &dyn Any {
         self
-    }
-    fn kind(&self) -> &'static str {
-        "settings_page"
     }
     fn children(&self) -> &[Node] {
         &self.children

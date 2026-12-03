@@ -222,10 +222,6 @@ impl View for KeyPrompt {
         self
     }
 
-    fn kind(&self) -> &'static str {
-        "key_prompt"
-    }
-
     fn children(&self) -> &[Node] {
         &self.children
     }
@@ -261,7 +257,7 @@ impl View for KeyPrompt {
         if input.state.value.is_empty() {
             return;
         }
-        let field = input.state.area;
+        let field = cx.area();
         for y in field.y..field.y + field.height {
             for x in field.x..field.x + field.width {
                 let Some(cell) = buf.cell_mut((x, y)) else {

@@ -721,6 +721,40 @@ pub enum HistoryItemKind {
     Refusal,
 }
 
+/// What a turn that is still running is doing, as an attaching client reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveTurnPhase {
+    /// Accepted, before the service reported its first event.
+    Accepted,
+    /// Waiting on the provider.
+    CallingProvider,
+    /// Running a tool call.
+    ExecutingTool,
+    /// Waiting for a person to approve a call.
+    AwaitingApproval,
+}
+
+/// A turn that was still running when a client attached.
+///
+/// The attach carries it so a client that starts blank knows the session is
+/// busy, can address the turn, and can offer to cancel it. Without it the
+/// stream looked idle while the host kept working.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveTurnInfo {
+    /// The turn id the client cancels with.
+    pub turn_id: String,
+    /// What it is doing.
+    pub phase: ActiveTurnPhase,
+}
+
+/// The reason a cancelled turn reports.
+///
+/// It is the one spelling of the cancellation reason: the service writes it
+/// into `TurnStopped` and hosts read it back to tell a cancel from a failure.
+pub const TURN_CANCELLED_REASON: &str = "cancelled";
+
 /// A turn's live phase, between its start and its terminal state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -783,6 +817,14 @@ pub enum ServerEventKind {
     TurnStarted {
         /// The turn number.
         turn: u64,
+    },
+    /// A turn was already running when the client attached.
+    ///
+    /// Sent right after the replay of an attach, so a client that reconnects
+    /// mid-turn restores the running turn instead of showing an idle session.
+    TurnActive {
+        /// The turn and what it is doing.
+        turn: ActiveTurnInfo,
     },
     /// The turn moved to a new live phase.
     ///
