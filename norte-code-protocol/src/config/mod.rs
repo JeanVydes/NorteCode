@@ -64,11 +64,10 @@ pub use read_limits::ReadLimitsConfig;
 pub use service::ServiceConfig;
 pub use skill_limits::SkillLimitsConfig;
 pub use tools::{
-    ConfinementConfig, DEFAULT_ASK_USER_TIMEOUT_MS, DEFAULT_COMMAND_MAX_MODEL_BYTES,
-    DEFAULT_PLUGIN_MESSAGE_MAX_BYTES, DEFAULT_PLUGIN_MESSAGES_PER_TURN,
-    DEFAULT_SHELL_DEFAULT_TIMEOUT_MS, DEFAULT_SHELL_MAX_TIMEOUT_MS,
-    DEFAULT_VERBOSE_TOOL_OUTPUT_CHARS, MAX_SHELL_TIMEOUT_MS, PluginMessagesConfig, SandboxConfig,
-    ShellLimitsConfig, SkillsConfig, ToolsConfig,
+    ConfinementConfig, DEFAULT_COMMAND_MAX_MODEL_BYTES, DEFAULT_PLUGIN_MESSAGE_MAX_BYTES,
+    DEFAULT_PLUGIN_MESSAGES_PER_TURN, DEFAULT_SHELL_DEFAULT_TIMEOUT_MS,
+    DEFAULT_SHELL_MAX_TIMEOUT_MS, DEFAULT_VERBOSE_TOOL_OUTPUT_CHARS, MAX_SHELL_TIMEOUT_MS,
+    PluginMessagesConfig, SandboxConfig, ShellLimitsConfig, SkillsConfig, ToolsConfig,
 };
 
 /// The only config schema revision this build understands.

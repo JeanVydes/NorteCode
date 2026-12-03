@@ -106,7 +106,6 @@ impl Service {
     ) -> super::ToolSelection {
         let mut selection = self.tool_selection_for(Some(parent));
         selection.restrict(&target_config.tools);
-        selection.disable("ask_user");
         // A child never sees the internal `subagent` name. `spawn_agent`
         // checks delegation depth itself; keep the existing registry limit too.
         selection.disable("subagent");

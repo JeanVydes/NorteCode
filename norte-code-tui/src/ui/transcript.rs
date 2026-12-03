@@ -501,23 +501,10 @@ impl Transcript {
         self.reset_render_cache();
     }
 
-    /// Forget everything and pin the view to the bottom.
-    /// Lift the blocks off screen so they can be saved for this session.
-    ///
-    /// The blocks are moved, not copied: a tool block may own a live console
-    /// view that cannot be duplicated. The caller puts them back with
-    /// [`Transcript::restore`] when the session returns.
-    pub(crate) fn take_items(&mut self) -> Vec<Item> {
-        std::mem::take(&mut self.items)
-    }
-
-    /// Put a saved conversation back, keeping the reader at its tail.
-    pub(crate) fn restore(&mut self, items: Vec<Item>) {
-        self.items = items;
-        self.thinking = None;
-        self.streaming = None;
-        self.follow_tail = true;
-        self.dirty = true;
+    pub(crate) fn take_view(&mut self) -> Self {
+        let mut empty = Self::with_retention(self.retention);
+        std::mem::swap(&mut empty, self);
+        empty
     }
 
     pub(crate) fn clear_all(&mut self) {

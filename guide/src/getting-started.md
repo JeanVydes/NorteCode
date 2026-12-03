@@ -125,7 +125,7 @@ tokens, cache, tools and latency. Neither leaves the machine.
 
 ## Where data lives
 
-Sessions, pending questions, plans, costs and telemetry live in SQLite under
+Sessions, plans, costs and telemetry live in SQLite under
 the platform data directory (normally
 `$XDG_DATA_HOME/norte-code/sessions.db` or
 `~/.local/share/norte-code/sessions.db`). Plans also live as Markdown under

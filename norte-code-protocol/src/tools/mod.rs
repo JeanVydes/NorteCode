@@ -1,6 +1,6 @@
 //! The tools that Norte does not ship.
 //!
-//! `glob` / `list_dir`, `grep`, `todo`, `ask_user`, `subagent` and the opt-in
+//! `glob` / `list_dir`, `grep`, `todo`, `subagent` and the opt-in
 //! `web_fetch`. Each tool has its own file; what they share — the output
 //! bounds, the escaping every tool result goes through, and the workspace
 //! walk — lives here.
@@ -12,15 +12,10 @@
 #![forbid(unsafe_code)]
 
 mod grep;
-mod question;
 mod todo;
 mod web_fetch;
 
 pub use grep::{GrepArgs, GrepTool};
-pub use question::{
-    AskUserArgs, AskUserTool, DurableQuestion, QUESTION_TIMEOUT, QuestionBroker, QuestionEvent,
-    QuestionStore,
-};
 pub use todo::{SubagentArgs, TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
 pub use web_fetch::{WebFetchArgs, WebFetchTool};
 

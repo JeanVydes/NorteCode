@@ -310,7 +310,7 @@ async fn reopens_the_same_database() {
 }
 
 #[tokio::test]
-async fn the_directory_round_trips_sessions_and_questions() {
+async fn the_directory_round_trips_sessions() {
     let store = SqliteStore::in_memory().expect("open");
     let session = StoredSession {
         key: "abc".to_owned(),
@@ -329,35 +329,6 @@ async fn the_directory_round_trips_sessions_and_questions() {
     };
     store.save_session(&session).await.expect("save");
     assert_eq!(store.sessions().await.expect("list"), vec![session.clone()]);
-
-    let question = StoredQuestion {
-        id: "q0".to_owned(),
-        session: session.north,
-        call_id: "call-1".to_owned(),
-        question: "Which file?".to_owned(),
-        options: vec!["src/lib.rs".to_owned(), "src/main.rs".to_owned()],
-        multiple: false,
-        answer: None,
-    };
-    store.save_question(&question).await.expect("question");
-    assert!(
-        store
-            .answer_question("call-1", "src/lib.rs")
-            .await
-            .expect("answer")
-    );
-    assert!(
-        !store
-            .answer_question("call-1", "again")
-            .await
-            .expect("answer")
-    );
-    let loaded = store
-        .question("call-1")
-        .await
-        .expect("load question")
-        .expect("present");
-    assert_eq!(loaded.answer.as_deref(), Some("src/lib.rs"));
 
     store.delete_session("abc").await.expect("delete");
     assert!(
@@ -406,10 +377,6 @@ fn rows_for(
         (
             "effects",
             count("SELECT count(*) FROM effects WHERE session = ?1", &north),
-        ),
-        (
-            "questions",
-            count("SELECT count(*) FROM questions WHERE session = ?1", &north),
         ),
     ]
 }
@@ -544,24 +511,12 @@ async fn seed_rows(store: &SqliteStore, key: &str, north: SessionId) {
     store
         .effect_started(north, CallId::new(), "write", "epoch")
         .expect("effect");
-    store
-        .save_question(&StoredQuestion {
-            id: format!("q-{key}"),
-            session: north,
-            call_id: format!("call-{key}"),
-            question: "which file?".to_owned(),
-            options: Vec::new(),
-            multiple: false,
-            answer: None,
-        })
-        .await
-        .expect("question");
 }
 
 #[tokio::test]
 async fn deleting_a_session_takes_every_row_it_left_behind() {
     // A delete that cleared only `logical_sessions` left the Norte session,
-    // its node tree and its cost, telemetry, effect and question rows
+    // its node tree and its cost, telemetry, and effect rows
     // behind: a session that vanished from the list but kept growing the
     // database. The key names the logical row, the id names the rest, and
     // both spellings live in the `session` column of different tables, so

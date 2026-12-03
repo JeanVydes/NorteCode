@@ -129,8 +129,8 @@ impl RemoteClient {
         Ok(Self {
             http: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(10))
-                // Leave reads unbounded: session event streams are long-lived
-                // and must survive idle periods without server events.
+                // RAEP sends a keepalive every 15s, including idle sessions.
+                .read_timeout(std::time::Duration::from_secs(45))
                 .build()
                 .map_err(|error| ClientError::new(format!("HTTP client: {error}")))?,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
@@ -330,6 +330,18 @@ impl RemoteClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session)
             .copied()
+    }
+
+    /// Discard the cursor of a session whose local event consumer was closed.
+    pub fn forget_event_cursor(&self, session: &str) {
+        self.session_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
+        self.recovery_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
     }
 
     /// Records a frame's sequence for its session, keeping the maximum seen.

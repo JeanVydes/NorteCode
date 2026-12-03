@@ -304,32 +304,17 @@ fn decodes_the_legacy_model_queued_extension() {
 }
 
 #[test]
-fn decodes_a_bare_extension_payload() {
-    // The host writes `norte_code.question_asked` with the event's standard
-    // shape and nothing else: no mirrored event, no canonical tag.
+fn ignores_retired_question_frames_in_replay() {
     let frame = frame(
         FrameType::Extension("norte_code.question_asked".to_owned()),
         "session-1",
-        serde_json::json!({
-            "turn_id": 4,
-            "question": "q-1",
-            "prompt": "Which color?",
-            "options": ["red", "blue"],
-            "multiple": false,
-        }),
+        serde_json::json!({"question":"q-1"}),
     );
-    let event = server_event_from_frame(&frame)
-        .expect("bare extension payload")
-        .expect("bare extension payload event");
-    assert!(matches!(
-        event.kind,
-        norte_code_wire::ServerEventKind::QuestionAsked {
-            turn: 4,
-            ref question,
-            ref options,
-            ..
-        } if question == "q-1" && options == &vec!["red".to_owned(), "blue".to_owned()]
-    ));
+    assert!(
+        server_event_from_frame(&frame)
+            .expect("retired extension")
+            .is_none()
+    );
 }
 
 #[test]

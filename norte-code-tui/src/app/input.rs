@@ -48,7 +48,6 @@ use super::drain::{
 use super::{InputKind, PollOutcome};
 
 use key::drain_key_prompt;
-use modals::{drain_plan_review, drain_question_answer};
 use palette::drain_palette;
 use selectors::{drain_session_tabs, drain_tab_request};
 
@@ -86,7 +85,7 @@ pub(in crate::app) fn poll_event(
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
         Event::Mouse(mouse) if plan_overlay_visible(tree) => {
-            handle_plan_mouse(tree, commands, model, mouse);
+            handle_plan_mouse(tree, model, mouse);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
         Event::Mouse(mouse) => {
@@ -98,7 +97,7 @@ pub(in crate::app) fn poll_event(
             drain_tab_request(tree, model);
             // The strip of open sessions answers clicks, and it sits in the
             // frame rather than in a page, so it is drained here.
-            drain_session_tabs(tree, model);
+            drain_session_tabs(tree, model, commands.as_ref());
             drain_models_actions(tree, commands, model);
             drain_plugins_actions(tree, commands);
             drain_message_actions(tree, commands, model);
@@ -143,14 +142,12 @@ fn plan_overlay_visible(tree: &terminalui::Tree) -> bool {
         .is_some_and(|root| root.visible() == ui::PLAN_OVERLAY_LAYER)
 }
 
-pub(in crate::app) fn handle_plan_mouse(
+fn handle_plan_mouse(
     tree: &mut terminalui::Tree,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &mut UiModel,
     mouse: crossterm::event::MouseEvent,
 ) {
     let _ = tree.handle_event(&terminalui::InputEvent::Mouse(mouse));
-    drain_plan_review(tree, commands, model);
     ui::sync_views(tree, model);
 }
 
@@ -181,8 +178,6 @@ pub(in crate::app) fn settle_input(
         prompt.drain();
     }
     drain_key_prompt(tree, commands.as_ref());
-    drain_plan_review(tree, commands, model);
-    drain_question_answer(tree, commands, model);
     drain_models_actions(tree, commands, model);
     drain_sessions_actions(tree, commands, model);
     let modal_focus = tree
@@ -208,7 +203,7 @@ pub(in crate::app) fn settle_input(
     }
     drain_tab_request(tree, model);
     drain_todo_overlay(tree);
-    drain_session_tabs(tree, model);
+    drain_session_tabs(tree, model, commands.as_ref());
     ui::sync_views(tree, model);
 }
 

@@ -9,9 +9,6 @@ use super::{ReadLimitsConfig, SkillLimitsConfig};
 /// Default cap on the bytes of each command stream that reach the model.
 pub const DEFAULT_COMMAND_MAX_MODEL_BYTES: usize = 128 * 1024;
 
-/// Default time `ask_user` waits for an answer.
-pub const DEFAULT_ASK_USER_TIMEOUT_MS: u64 = 600_000;
-
 /// Default length of a verbose tool result shown to the client.
 pub const DEFAULT_VERBOSE_TOOL_OUTPUT_CHARS: usize = 4_000;
 
@@ -39,8 +36,6 @@ pub struct ToolsConfig {
     /// The tool still captures up to its own larger ceiling; this bounds only
     /// the text the model sees, eliding the middle with a marker.
     pub command_max_model_bytes: usize,
-    /// How long `ask_user` waits for a client answer.
-    pub ask_user_timeout_ms: u64,
     /// Longest tool output the verbose client renderer shows.
     pub verbose_tool_output_chars: usize,
     /// Runtime bounds for shell calls, detached jobs included.
@@ -87,7 +82,6 @@ impl Default for ToolsConfig {
         Self {
             web_fetch: false,
             command_max_model_bytes: DEFAULT_COMMAND_MAX_MODEL_BYTES,
-            ask_user_timeout_ms: DEFAULT_ASK_USER_TIMEOUT_MS,
             verbose_tool_output_chars: DEFAULT_VERBOSE_TOOL_OUTPUT_CHARS,
             shell_limits: ShellLimitsConfig::default(),
             read_limits: ReadLimitsConfig::default(),

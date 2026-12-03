@@ -62,9 +62,6 @@ fn warn_about_unremovable_key(tree: &mut terminalui::Tree, model: &UiModel) -> b
 }
 
 fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
-    let question_open = tree
-        .find::<ui::QuestionPrompt>("question_prompt")
-        .is_some_and(ui::QuestionPrompt::is_open);
     let prompt_open = tree
         .find::<ui::KeyPrompt>("key_prompt")
         .is_some_and(ui::KeyPrompt::is_open);
@@ -83,13 +80,7 @@ fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let todos_open = tree
         .find::<ui::TodoOverlay>("todo_overlay")
         .is_some_and(ui::TodoOverlay::is_open);
-    question_open
-        || prompt_open
-        || plan_open
-        || host_open
-        || plugin_list_open
-        || artifacts_open
-        || todos_open
+    prompt_open || plan_open || host_open || plugin_list_open || artifacts_open || todos_open
 }
 
 fn keep_chat_focus(
@@ -117,7 +108,15 @@ fn reconnect(
     model: &mut UiModel,
     config: Option<&ClientConfig>,
 ) {
-    if let SessionAttachmentState::Failed { .. } = model.session().attachment {
+    if matches!(
+        model.session().attachment,
+        SessionAttachmentState::Failed { .. } | SessionAttachmentState::Connecting
+    ) && let Some(session) = model.session().key.clone()
+        && let Some(commands) = commands.as_ref()
+        && !commands.is_closed()
+    {
+        let _ = commands.try_send(UiCommand::RetrySessionStream(session));
+    } else if let SessionAttachmentState::Failed { .. } = model.session().attachment {
         if let Some(cfg) = config {
             let (commands_tx, events_rx) = start(cfg.clone());
             *commands = Some(commands_tx);
@@ -159,11 +158,11 @@ fn pass_to_tree(
             return false;
         }
         (KeyModifiers::ALT, KeyCode::Char(']')) => {
-            super::navigation::cycle_session(tree, model, commands.as_ref(), true);
+            super::navigation::cycle_session(tree, model, true);
             return false;
         }
         (KeyModifiers::ALT, KeyCode::Char('[')) => {
-            super::navigation::cycle_session(tree, model, commands.as_ref(), false);
+            super::navigation::cycle_session(tree, model, false);
             return false;
         }
         (KeyModifiers::CONTROL, KeyCode::Tab) => {
@@ -238,7 +237,6 @@ pub(in crate::app) fn handle_key(
     }
     if super::plan_overlay_visible(tree) {
         let _ = tree.handle_event(&terminalui::InputEvent::Key(key));
-        super::drain_plan_review(tree, commands, model);
         ui::sync_views(tree, model);
         return false;
     }

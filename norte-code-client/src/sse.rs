@@ -1,6 +1,4 @@
-#[cfg(feature = "native")]
-use norte_code_wire::ServerEvent;
-use norte_code_wire::{ErrorCode, SessionKey};
+use norte_code_wire::{ErrorCode, ServerEvent, SessionKey};
 
 use crate::decode::{DecodedEvent, decode_frame};
 
@@ -47,19 +45,14 @@ pub(crate) fn seq_step(previous: Option<u64>, seq: u64) -> SeqStep {
 ///
 /// Both `\n\n` and `\r\n\r\n` are boundaries; the earliest one wins.
 fn next_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    let lf = buffer
+    buffer
         .windows(2)
-        .position(|window| window == b"\n\n")
-        .map(|index| (index, 2));
-    let crlf = buffer
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .map(|index| (index, 4));
-    match (lf, crlf) {
-        (Some(lf), Some(crlf)) => Some(if lf.0 <= crlf.0 { lf } else { crlf }),
-        (Some(found), None) | (None, Some(found)) => Some(found),
-        (None, None) => None,
-    }
+        .enumerate()
+        .find_map(|(index, pair)| match pair {
+            b"\n\n" => Some((index, 2)),
+            b"\r\n" if buffer.get(index + 2..index + 4) == Some(b"\r\n") => Some((index, 4)),
+            _ => None,
+        })
 }
 
 /// The envelope fields this reader fills, with defaults for the ones the spec
@@ -140,18 +133,24 @@ struct AttachmentReplay {
     replay: ReplayStatus,
 }
 
-struct SseFrame {
-    event: Option<DecodedEvent>,
-    seq: Option<u64>,
+pub(crate) struct SseFrame {
+    pub(crate) event: Option<DecodedEvent>,
+    #[cfg(feature = "native")]
+    pub(crate) seq: Option<u64>,
+    #[cfg(feature = "native")]
+    pub(crate) attached: bool,
 }
 
-fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
-    cap_sse_buffer(buffer);
+pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
     let mut events = Vec::new();
-    while let Some((end, delimiter)) = next_boundary(buffer) {
-        let block: Vec<u8> = buffer.drain(..end).collect();
-        buffer.drain(..delimiter);
-        let Ok(block) = std::str::from_utf8(&block) else {
+    let mut consumed = 0;
+    while let Some((end, delimiter)) = next_boundary(&buffer[consumed..]) {
+        let block = &buffer[consumed..consumed + end];
+        consumed += end + delimiter;
+        if block.len() > MAX_SSE_BUFFER_BYTES {
+            continue;
+        }
+        let Ok(block) = std::str::from_utf8(block) else {
             continue;
         };
         let data = block
@@ -168,8 +167,9 @@ fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         };
         let frame = frame.into_envelope();
         let seq = frame.seq;
-        let replay_truncated = frame.kind
-            == raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttached)
+        let attached = frame.kind
+            == raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttached);
+        let replay_truncated = attached
             && serde_json::from_value::<AttachmentReplay>(frame.payload.clone())
                 .is_ok_and(|attached| attached.replay.truncated);
         let event = if replay_truncated {
@@ -208,8 +208,16 @@ fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                 }),
             }
         };
-        events.push(SseFrame { event, seq });
+        events.push(SseFrame {
+            event,
+            #[cfg(feature = "native")]
+            seq,
+            #[cfg(feature = "native")]
+            attached,
+        });
     }
+    buffer.drain(..consumed);
+    cap_sse_buffer(buffer);
     events
 }
 
@@ -217,7 +225,7 @@ fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
 ///
 /// Events after a terminal in the same flush must still reach the caller, so
 /// the drain never stops at one.
-#[cfg(feature = "native")]
+#[cfg(all(test, feature = "native"))]
 pub(crate) fn drain_sse_buffer(
     buffer: &mut Vec<u8>,
 ) -> Vec<(Option<ServerEvent>, bool, Option<u64>)> {

@@ -22,8 +22,8 @@ pub(crate) enum TurnState {
     Thinking,
     /// A turn is streaming in.
     Streaming,
-    /// A question is waiting for the user's answer.
-    AwaitingAnswer,
+    /// The host is waiting for an approval.
+    AwaitingApproval,
 }
 
 /// Where the connection to the raep server stands.
@@ -43,19 +43,6 @@ pub(crate) enum SessionAttachmentState {
         /// What went wrong, in words a person can act on.
         reason: String,
     },
-}
-
-/// A question from the model, waiting for an answer.
-#[derive(Clone)]
-pub(crate) struct PendingQuestion {
-    /// The host's id for the question.
-    pub(crate) question: String,
-    /// The question text.
-    pub(crate) prompt: String,
-    /// Closed choices, when the model offered them.
-    pub(crate) options: Vec<String>,
-    /// Whether more than one option may be chosen.
-    pub(crate) multiple: bool,
 }
 
 impl ReasoningLevel {
@@ -541,6 +528,9 @@ impl UiModel {
         if let Some(selection) = self.session().pending_model.as_ref() {
             return Some((&selection.provider, &selection.model));
         }
+        if self.session().key.is_some() {
+            return None;
+        }
         self.default_agent_model()
     }
 
@@ -606,12 +596,10 @@ impl UiModel {
             .map(|key| {
                 let state = self.registry.state(key);
                 let turn = state.map_or(TurnState::Idle, |state| state.turn);
-                let waiting =
-                    state.is_some_and(|state| state.question.is_some() || !state.plans.is_empty());
                 crate::session_tab::SessionTab::new(
                     key.as_str().to_owned(),
                     state.and_then(|state| state.title.clone()),
-                    crate::session_tab::TabStatus::of(turn, waiting),
+                    crate::session_tab::TabStatus::of(turn),
                 )
             })
             .collect::<Vec<_>>();
@@ -625,7 +613,7 @@ impl UiModel {
                 crate::session_tab::SessionTab::new(
                     DRAFT_TAB_ID.to_owned(),
                     Some(title),
-                    crate::session_tab::TabStatus::of(self.session().turn, false),
+                    crate::session_tab::TabStatus::of(self.session().turn),
                 ),
             );
         }
@@ -648,14 +636,9 @@ impl UiModel {
 
     /// Whether the attached session has a model configured.
     pub(crate) fn active_session_has_model(&self) -> bool {
-        if let Some(active) = self.session().key.as_ref()
-            && let Some(found) = self
-                .sessions
-                .iter()
-                .find(|candidate| candidate.session_id == active.as_str())
-        {
-            return found.model.is_some();
-        }
+        // The session list can lag behind an optimistic switch, including a
+        // model accepted as queued by the host. The focused session state is
+        // what the composer and rail are showing, so use it as the authority.
         self.session().model.is_some()
     }
     /// A fresh model for a client that never attached yet.

@@ -138,22 +138,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             new_turn_id: (*new_turn_id).map(|turn| turn.to_string()),
             injected_into_turn_id: (*injected_into_turn_id).map(|turn| turn.to_string()),
         },
-        ServerEventKind::QuestionAsked {
-            turn,
-            question,
-            prompt,
-            options,
-            multiple,
-        } => CanonicalEvent::QuestionAsked {
-            turn: *turn,
-            question,
-            prompt,
-            options,
-            multiple: *multiple,
-        },
-        ServerEventKind::QuestionAnswered { question } => CanonicalEvent::ApprovalResolved {
-            approval_id: question,
-        },
         ServerEventKind::TurnPhase { turn, phase } => CanonicalEvent::TurnStateChanged {
             turn: Some(*turn),
             state: TurnStateChangedPayload {
@@ -494,15 +478,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             delegator_suspended: *delegator_suspended,
             by: by.as_deref().unwrap_or(""),
             queued_messages: queued_messages.unwrap_or(0),
-        },
-        ServerEventKind::ChildAwaitingInput {
-            child_session_id,
-            question,
-            prompt,
-        } => CanonicalEvent::ChildAwaitingInput {
-            child_session_id,
-            question,
-            prompt,
         },
         ServerEventKind::MediaPartCompleted { turn, index, media } => {
             CanonicalEvent::MediaPartCompleted {

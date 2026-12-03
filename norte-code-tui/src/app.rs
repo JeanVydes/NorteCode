@@ -29,16 +29,15 @@ pub(crate) fn swap_session_workspace(
     model: &mut UiModel,
     left: Option<&norte_code_wire::SessionKey>,
 ) {
-    let items = tree
+    let transcript = tree
         .find_mut::<ui::Transcript>("stream")
-        .map(ui::Transcript::take_items)
-        .unwrap_or_default();
+        .map(|stream| terminalui::Tree::new(terminalui::node("stream", stream.take_view())));
     let (draft, cursor) = tree
         .find_mut::<ui::Composer>("composer")
         .map(|composer| (composer.draft(), composer.cursor()))
         .unwrap_or_default();
     let snapshot = crate::session_workspace::SessionSnapshot {
-        items,
+        transcript,
         draft: Some(draft),
         cursor,
     };
@@ -48,6 +47,13 @@ pub(crate) fn swap_session_workspace(
         model.workspace.put_draft(snapshot);
     }
 
+    restore_session_workspace(tree, model);
+}
+
+pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut UiModel) {
+    if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
+        overlay.close();
+    }
     let saved = model
         .registry
         .focused()
@@ -61,9 +67,11 @@ pub(crate) fn swap_session_workspace(
                 .then(|| model.workspace.take_draft())
                 .flatten()
         });
-    if let Some(saved) = saved {
-        if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
-            transcript.restore(saved.items);
+    if let Some(mut saved) = saved {
+        if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream")
+            && let Some(parked) = saved.transcript_tree().find_mut::<ui::Transcript>("stream")
+        {
+            std::mem::swap(transcript, parked);
         }
         if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
             match saved.draft {
@@ -199,7 +207,11 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
         )?;
         tick_tree(&mut tree, &mut metrics, now, &mut last_tick);
 
-        let timeout = poll_timeout(animating, redraw, &frame_limiter, now);
+        let timeout = if events.as_ref().is_some_and(|events| !events.is_empty()) {
+            Duration::ZERO
+        } else {
+            poll_timeout(animating, redraw, &frame_limiter, now)
+        };
         let poll_started = Instant::now();
         let outcome = poll_event(
             &mut tree,

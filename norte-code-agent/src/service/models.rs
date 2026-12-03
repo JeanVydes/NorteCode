@@ -711,6 +711,7 @@ impl Service {
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
             record.spec = Some(spec);
+            record.pending_provider = None;
             record.pending_model = None;
         }
         self.persist(key).await

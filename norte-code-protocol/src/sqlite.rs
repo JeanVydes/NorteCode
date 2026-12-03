@@ -2,7 +2,7 @@
 //!
 //! Implements Norte's durability contract with compare-and-swap on the session
 //! version and one transaction per commit, and adds Norte Code's own tables
-//! (logical sessions, pending questions, settings and blobs). It passes Norte's
+//! (logical sessions, settings and blobs). It passes Norte's
 //! `store_conformance` test suite.
 //!
 //! `SQLite` is synchronous, so every call runs on the blocking pool behind one
@@ -263,28 +263,6 @@ pub struct RequestRecord {
     pub retry_after_ms: Option<u64>,
 }
 
-/// A question a turn is parked on, durable across a restart.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredQuestion {
-    /// The question id shown to the client.
-    pub id: String,
-    /// The session that asked.
-    pub session: SessionId,
-    /// The tool call it belongs to, the durable key.
-    pub call_id: String,
-    /// What the model wants to know.
-    pub question: String,
-    /// Closed choices, when the model offered any.
-    #[serde(default)]
-    pub options: Vec<String>,
-    /// Whether more than one option may be chosen.
-    #[serde(default)]
-    pub multiple: bool,
-    /// The answer, once a human gave one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answer: Option<String>,
-}
-
 /// A tool call that started but never recorded finishing.
 ///
 /// At startup these are the calls a crash may have interrupted. A journaled
@@ -321,7 +299,7 @@ pub trait SessionDirectory: Send + Sync {
     /// Removes one session and everything the database holds for it.
     ///
     /// The key, the Norte session it names, its node tree, and the cost,
-    /// telemetry, effect and question rows written under either the
+    /// telemetry, and effect rows written under either the
     /// key or the session id. Missing keys are not an error. It is one
     /// transaction, because a delete that removes the key and leaves the rows
     /// behind is a database that grows a little with every session forgotten.
@@ -376,25 +354,6 @@ pub trait SessionDirectory: Send + Sync {
     ///
     /// Propagates a database failure.
     async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>>;
-    /// The durable question for a call, if one was recorded.
-    ///
-    /// # Errors
-    ///
-    /// Propagates a database failure.
-    async fn question(&self, call_id: &str) -> Result<Option<StoredQuestion>>;
-    /// Records a question a turn is waiting on.
-    ///
-    /// # Errors
-    ///
-    /// Propagates a database failure.
-    async fn save_question(&self, question: &StoredQuestion) -> Result<()>;
-    /// Records the answer to a question. Returns `false` when the answer was
-    /// already given, so a replayed answer is idempotent.
-    ///
-    /// # Errors
-    ///
-    /// Propagates a database failure.
-    async fn answer_question(&self, call_id: &str, answer: &str) -> Result<bool>;
     /// Records that a journaled tool is about to run.
     ///
     /// Synchronous because the engine calls it from the tool-metadata callback,
@@ -429,7 +388,6 @@ pub trait SessionDirectory: Send + Sync {
 #[derive(Debug, Default)]
 pub struct InMemoryDirectory {
     sessions: Mutex<BTreeMap<String, StoredSession>>,
-    questions: Mutex<BTreeMap<String, StoredQuestion>>,
     effects: Mutex<BTreeMap<(SessionId, CallId), EffectEntry>>,
     costs: Mutex<BTreeMap<(String, u64), CostRecord>>,
     requests: Mutex<BTreeMap<String, RequestRecord>>,
@@ -483,10 +441,6 @@ impl SessionDirectory for InMemoryDirectory {
 
     async fn clear_data(&self) -> Result<()> {
         self.sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.questions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
@@ -561,51 +515,6 @@ impl SessionDirectory for InMemoryDirectory {
             (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
         });
         Ok(records)
-    }
-
-    async fn question(&self, call_id: &str) -> Result<Option<StoredQuestion>> {
-        Ok(self
-            .questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(call_id)
-            .cloned())
-    }
-
-    async fn save_question(&self, question: &StoredQuestion) -> Result<()> {
-        let mut questions = self
-            .questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        questions
-            .entry(question.call_id.clone())
-            .and_modify(|stored| {
-                if stored.answer.is_none() {
-                    stored.answer.clone_from(&question.answer);
-                }
-                stored.id.clone_from(&question.id);
-                stored.session = question.session;
-                stored.question.clone_from(&question.question);
-                stored.options.clone_from(&question.options);
-                stored.multiple = question.multiple;
-            })
-            .or_insert_with(|| question.clone());
-        Ok(())
-    }
-
-    async fn answer_question(&self, call_id: &str, answer: &str) -> Result<bool> {
-        let mut questions = self
-            .questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(question) = questions.get_mut(call_id) else {
-            return Ok(false);
-        };
-        if question.answer.is_some() {
-            return Ok(false);
-        }
-        question.answer = Some(answer.to_owned());
-        Ok(true)
     }
 
     fn effect_started(
@@ -708,18 +617,6 @@ impl SqliteStore {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(assets::SCHEMA)?;
         connection.execute_batch(assets::MEDIA_VIEW)?;
-        ensure_column(
-            &connection,
-            "questions",
-            "options",
-            "TEXT NOT NULL DEFAULT '[]'",
-        )?;
-        ensure_column(
-            &connection,
-            "questions",
-            "multiple",
-            "INTEGER NOT NULL DEFAULT 0",
-        )?;
         ensure_column(&connection, "requests", "last_token_ms", "INTEGER")?;
         ensure_column(&connection, "requests", "first_text_ms", "INTEGER")?;
         ensure_column(&connection, "requests", "http_status", "INTEGER")?;
@@ -860,15 +757,6 @@ CREATE TABLE IF NOT EXISTS logical_sessions (
     phase      TEXT NOT NULL,
     stats      TEXT NOT NULL,
     data       TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS questions (
-    call_id  TEXT PRIMARY KEY,
-    id       TEXT NOT NULL,
-    session  TEXT NOT NULL,
-    question TEXT NOT NULL,
-    options  TEXT NOT NULL DEFAULT '[]',
-    multiple INTEGER NOT NULL DEFAULT 0,
-    answer   TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -1452,7 +1340,7 @@ impl SessionDirectory for SqliteStore {
         self.transact(|transaction| {
             transaction
                 .execute_batch(
-                    "DELETE FROM questions;
+                    "DROP TABLE IF EXISTS questions;
                      DELETE FROM effects;
                      DELETE FROM costs;
                      DELETE FROM requests;
@@ -1962,93 +1850,6 @@ impl SessionDirectory for SqliteStore {
                 })
             })
             .collect()
-    }
-
-    async fn question(&self, call_id: &str) -> Result<Option<StoredQuestion>> {
-        let call_id = call_id.to_owned();
-        let row: Option<(String, String, String, String, String, i64, Option<String>)> = self
-            .run(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT id, session, call_id, question, options, multiple, answer
-                         FROM questions WHERE call_id = ?1",
-                        params![call_id],
-                        |row| {
-                            Ok((
-                                row.get(0)?,
-                                row.get(1)?,
-                                row.get(2)?,
-                                row.get(3)?,
-                                row.get(4)?,
-                                row.get(5)?,
-                                row.get(6)?,
-                            ))
-                        },
-                    )
-                    .optional()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        row.map(
-            |(id, session, call_id, question, options, multiple, answer)| {
-                let session = session
-                    .parse::<SessionId>()
-                    .map_err(|error: Error| Error::Other(error.to_string()))?;
-                Ok::<_, Error>(StoredQuestion {
-                    id,
-                    session,
-                    call_id,
-                    question,
-                    options: decode(&options, "question options")?,
-                    multiple: multiple != 0,
-                    answer,
-                })
-            },
-        )
-        .transpose()
-    }
-
-    async fn save_question(&self, question: &StoredQuestion) -> Result<()> {
-        let question = question.clone();
-        self.run(move |connection| {
-            connection
-                .execute(
-                    "INSERT INTO questions
-                       (call_id, id, session, question, options, multiple, answer)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                     ON CONFLICT(call_id) DO UPDATE SET id = excluded.id,
-                       session = excluded.session, question = excluded.question,
-                       options = excluded.options, multiple = excluded.multiple,
-                       answer = COALESCE(questions.answer, excluded.answer)",
-                    params![
-                        question.call_id,
-                        question.id,
-                        question.session.to_string(),
-                        question.question,
-                        encode(&question.options, "question options")?,
-                        i64::from(question.multiple),
-                        question.answer,
-                    ],
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn answer_question(&self, call_id: &str, answer: &str) -> Result<bool> {
-        let call_id = call_id.to_owned();
-        let answer = answer.to_owned();
-        self.run(move |connection| {
-            let changed = connection
-                .execute(
-                    "UPDATE questions SET answer = ?2 WHERE call_id = ?1 AND answer IS NULL",
-                    params![call_id, answer],
-                )
-                .map_err(Fault::from)?;
-            Ok(changed > 0)
-        })
-        .await
     }
 
     fn effect_started(

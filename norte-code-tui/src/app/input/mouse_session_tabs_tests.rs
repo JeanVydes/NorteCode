@@ -45,7 +45,7 @@ fn clicking_the_close_button_of_the_draft_clears_the_draft() {
 
     // The strip is the row under the header. "● New session ×" ends at column 14.
     click(&mut tree, 14, 1);
-    drain_session_tabs(&mut tree, &mut model);
+    drain_session_tabs(&mut tree, &mut model, None);
 
     assert_eq!(
         composer_text(&tree),
@@ -63,7 +63,7 @@ fn clicking_the_title_does_not_discard_the_draft() {
         .insert_draft_text_for_test("kept");
 
     click(&mut tree, 4, 1);
-    drain_session_tabs(&mut tree, &mut model);
+    drain_session_tabs(&mut tree, &mut model, None);
 
     assert_eq!(composer_text(&tree), "kept");
 }
@@ -81,7 +81,7 @@ fn clicking_a_session_tab_brings_that_session_forward() {
     // Tabs are laid out left to right: "● Alpha ×" then a gap, then "● Beta ×".
     // Beta's label starts at column 11.
     click(&mut tree, 13, 1);
-    drain_session_tabs(&mut tree, &mut model);
+    drain_session_tabs(&mut tree, &mut model, None);
 
     assert_eq!(
         model.registry.focused().map(SessionKey::as_str),
@@ -99,7 +99,7 @@ fn closing_a_session_tab_forgets_it() {
     let mut tree = painted(&model);
     // One tab: "● Alpha ×" is 9 cells wide, so the close button is column 8.
     click(&mut tree, 8, 1);
-    drain_session_tabs(&mut tree, &mut model);
+    drain_session_tabs(&mut tree, &mut model, None);
 
     assert!(
         !model

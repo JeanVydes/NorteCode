@@ -1,11 +1,8 @@
 use super::*;
-use async_trait::async_trait;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::Arc;
 
-use norte::{FnExecutor, SessionId, ToolContext};
+use norte::FnExecutor;
 
 use super::web_fetch::{blocked_host, blocked_ip, parse_web_url};
 
@@ -91,132 +88,6 @@ async fn todo_replaces_the_list() {
     let text = format!("{:?}", output.parts);
     assert!(text.contains("1/2 done"));
     assert_eq!(state.list(None).len(), 2);
-}
-
-#[tokio::test]
-async fn a_question_is_answered_through_the_broker() {
-    let broker = Arc::new(QuestionBroker::new());
-    let mut events = broker.subscribe();
-    let asking = Arc::clone(&broker);
-    let task = tokio::spawn(async move {
-        asking
-            .ask(
-                &ToolContext::new(),
-                "Continue?".to_owned(),
-                vec!["Yes".to_owned(), "No".to_owned()],
-                false,
-            )
-            .await
-    });
-    let event = events.recv().await.expect("question event");
-    assert_eq!(event.question, "Continue?");
-    assert_eq!(event.options, ["Yes", "No"]);
-    assert!(!event.multiple);
-    assert!(broker.answer(None, &event.id, "yes".to_owned()).await);
-    let answer = task.await.expect("task").expect("answer");
-    assert_eq!(answer, "yes");
-}
-
-#[derive(Default)]
-struct MemoryQuestionStore {
-    questions: Mutex<BTreeMap<String, DurableQuestion>>,
-}
-
-#[async_trait]
-impl QuestionStore for MemoryQuestionStore {
-    async fn load(&self, call_id: &str) -> Option<DurableQuestion> {
-        self.questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(call_id)
-            .cloned()
-    }
-
-    async fn save(&self, question: &DurableQuestion) {
-        self.questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(question.call_id.clone(), question.clone());
-    }
-
-    async fn answer(&self, call_id: &str, answer: &str) -> bool {
-        let mut questions = self
-            .questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(question) = questions.get_mut(call_id) else {
-            return false;
-        };
-        if question.answer.is_some() {
-            return false;
-        }
-        question.answer = Some(answer.to_owned());
-        true
-    }
-}
-
-#[tokio::test]
-async fn a_stored_question_is_reasked_then_replayed_across_brokers() {
-    let store = Arc::new(MemoryQuestionStore::default());
-    let context = ToolContext::new()
-        .with_session(SessionId::new())
-        .with_call(norte::CallId::new());
-
-    let first = Arc::new(QuestionBroker::new().with_store(Arc::clone(&store) as _));
-    let mut events = first.subscribe();
-    let asking = Arc::clone(&first);
-    let task = tokio::spawn({
-        let context = context.clone();
-        async move {
-            asking
-                .ask(
-                    &context,
-                    "Continue?".to_owned(),
-                    vec!["Yes".to_owned(), "No".to_owned()],
-                    true,
-                )
-                .await
-        }
-    });
-    let asked = events.recv().await.expect("question event");
-    task.abort();
-
-    let second = Arc::new(QuestionBroker::new().with_store(Arc::clone(&store) as _));
-    let mut events = second.subscribe();
-    let asking = Arc::clone(&second);
-    let task = tokio::spawn({
-        let context = context.clone();
-        async move {
-            asking
-                .ask(
-                    &context,
-                    "Continue?".to_owned(),
-                    vec!["Yes".to_owned(), "No".to_owned()],
-                    true,
-                )
-                .await
-        }
-    });
-    let reasked = events.recv().await.expect("question event");
-    assert_eq!(reasked.id, asked.id);
-    assert_eq!(reasked.options, ["Yes", "No"]);
-    assert!(reasked.multiple);
-    assert!(
-        second
-            .answer(context.session, &reasked.id, "yes".to_owned())
-            .await
-    );
-    assert_eq!(task.await.expect("task").expect("answer"), "yes");
-
-    let third = Arc::new(QuestionBroker::new().with_store(store as _));
-    let answer = tokio::time::timeout(
-        Duration::from_secs(1),
-        third.ask(&context, "Continue?".to_owned(), Vec::new(), false),
-    )
-    .await
-    .expect("a replayed answer returns immediately")
-    .expect("answer");
-    assert_eq!(answer, "yes");
 }
 
 #[test]

@@ -239,12 +239,7 @@ pub(super) async fn commands(
     }
     let request_id = frame.id.clone();
     let request_session_id = frame.session_id.clone();
-    // A message starts a turn, and a turn can outlive the request that started
-    // it: a turn parked on `ask_user` does not end until a person answers, so
-    // waiting for it to finish made the client's own request time out while
-    // the turn was running perfectly well. `USER_INPUT` and `SEND_MESSAGE` are
-    // answered the moment the input is accepted; everything after that arrives
-    // on the event stream, which is where the client is already listening.
+    // Accept input immediately. The turn's output belongs on the event stream.
     let starts_a_turn = match &frame.kind {
         FrameType::Standard(StandardFrameType::UserInput) => true,
         FrameType::Extension(name) if name == crate::NorteCodeExtension::Command.as_str() => {

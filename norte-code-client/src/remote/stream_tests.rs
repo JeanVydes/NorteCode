@@ -1,52 +1,12 @@
 //! The live event queue stays bounded without dropping terminal events.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use norte_code_wire::{ServerEvent, ServerEventKind};
+use norte_code_wire::ServerEventKind;
 
 use super::super::mock_host;
-use super::{RemoteClient, queue_event};
-
-const MAX_PENDING_EVENTS: usize = 512;
-
-fn event(request_id: u64) -> ServerEvent {
-    ServerEvent {
-        request_id,
-        session: None,
-        kind: ServerEventKind::SessionCreated { title: None },
-    }
-}
-
-#[test]
-fn a_flooded_event_queue_keeps_every_event() {
-    let mut pending = VecDeque::new();
-    for id in 0..MAX_PENDING_EVENTS {
-        queue_event(&mut pending, event(id as u64), false);
-    }
-
-    queue_event(&mut pending, event(999), false);
-
-    assert_eq!(pending.len(), MAX_PENDING_EVENTS + 1);
-    assert_eq!(pending.front().expect("front").0.request_id, 0);
-    assert_eq!(pending.back().expect("back").0.request_id, 999);
-}
-
-#[test]
-fn a_terminal_event_is_kept_when_the_queue_is_full() {
-    let mut pending = VecDeque::new();
-    queue_event(&mut pending, event(0), true);
-    for id in 1..MAX_PENDING_EVENTS {
-        queue_event(&mut pending, event(id as u64), false);
-    }
-
-    queue_event(&mut pending, event(999), false);
-
-    assert_eq!(pending.len(), MAX_PENDING_EVENTS + 1);
-    let front = pending.front().expect("front");
-    assert!(front.1, "the terminal event is still first");
-}
+use super::RemoteClient;
 
 #[tokio::test]
 async fn a_finished_turn_keeps_the_event_stream_open() {
@@ -115,4 +75,61 @@ async fn an_unrecoverable_gap_is_reported_and_the_stream_can_continue() {
     ));
     assert!(replay.next().await.is_some());
     assert_eq!(client.last_seq("session-1"), Some(3));
+}
+
+#[tokio::test]
+async fn dropping_a_stream_does_not_acknowledge_its_undelivered_frames() {
+    let host = mock_host::start_with_gap().await;
+    let client = RemoteClient::new(host.base_url, None, None).expect("client");
+    let mut first = client
+        .open_events_of("session-1")
+        .await
+        .expect("first stream");
+    assert!(first.next().await.is_some());
+    assert!(first.next().await.is_none());
+
+    let mut replay = client
+        .open_events_of("session-1")
+        .await
+        .expect("replay stream");
+    assert!(replay.next().await.is_some());
+    drop(replay);
+    assert_eq!(client.last_seq("session-1"), Some(2));
+
+    let mut resumed = client
+        .open_events_of("session-1")
+        .await
+        .expect("resumed stream");
+    assert!(resumed.next().await.is_some());
+    assert_eq!(client.last_seq("session-1"), Some(3));
+}
+
+#[tokio::test]
+async fn a_restarted_host_can_stream_again_from_a_lower_sequence() {
+    let host = mock_host::start_with_sequence_reset().await;
+    let client = RemoteClient::new(host.base_url, None, None).expect("client");
+    let mut first = client
+        .open_events_of("session-1")
+        .await
+        .expect("first stream");
+    assert!(first.next().await.is_some());
+    drop(first);
+    assert_eq!(client.last_seq("session-1"), Some(10));
+
+    let mut next = client
+        .open_events_of("session-1")
+        .await
+        .expect("new stream");
+    assert!(matches!(
+        next.next().await.map(|event| event.kind),
+        Some(ServerEventKind::Error {
+            code: norte_code_wire::ErrorCode::ReplayUnavailable,
+            ..
+        })
+    ));
+    assert!(matches!(
+        next.next().await.map(|event| event.kind),
+        Some(ServerEventKind::Delta { .. })
+    ));
+    assert_eq!(client.last_seq("session-1"), Some(2));
 }

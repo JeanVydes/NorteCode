@@ -100,7 +100,7 @@ impl Header {
             TurnState::Connecting => CONNECTING,
             TurnState::Thinking => THINKING,
             TurnState::Streaming => WORKING,
-            TurnState::AwaitingAnswer => WAITING,
+            TurnState::AwaitingApproval => WAITING,
         }
     }
 
@@ -183,7 +183,7 @@ impl Header {
     fn paint_state(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let (dot, color) = match self.turn {
             TurnState::Idle => ("●", theme.success),
-            TurnState::Connecting | TurnState::AwaitingAnswer => ("●", theme.warning),
+            TurnState::Connecting | TurnState::AwaitingApproval => ("●", theme.warning),
             TurnState::Thinking | TurnState::Streaming => ("●", theme.accent),
         };
         let available_text = area.width.saturating_sub(3);

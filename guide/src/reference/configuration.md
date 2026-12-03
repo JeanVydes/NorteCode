@@ -278,7 +278,6 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 | `plugin_messages.max_bytes` | `1048576` | Maximum bytes per plugin message. |
 | `plugin_messages.allow_media` | `false` | Permit plugin messages containing media. |
 | `command_max_model_bytes` | `131072` | Bytes of each `shell` stream that reach the model; range `1024` to `1048576`. |
-| `ask_user_timeout_ms` | `600000` | How long `ask_user` waits for an answer. |
 | `verbose_tool_output_chars` | `4000` | Longest tool output shown by the verbose renderer. |
 | `read_limits.max_file_bytes` | `16777216` | Largest file `read` opens. |
 | `read_limits.max_output_bytes` | `65536` | Largest text `read` returns. |

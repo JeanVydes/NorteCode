@@ -55,7 +55,6 @@ mod plan_overlay;
 mod plugin_list_overlay;
 mod plugin_rail_view;
 mod plugins_page;
-mod question_prompt;
 mod rail;
 #[cfg(test)]
 #[path = "rail_tests.rs"]
@@ -100,10 +99,9 @@ pub(crate) use modal_pane::ModalPane;
 pub(crate) use key_prompt::{KeyIntent, KeyPrompt, KeyPromptAction};
 pub(crate) use key_status::invalidate_key;
 pub(crate) use models_page::{ModelsAction, ModelsData, ModelsPage, ProviderKeyStatus};
-pub(crate) use plan_overlay::{PLAN_REVIEW_PREFIX, PlanOverlay, PlanReviewAction};
+pub(crate) use plan_overlay::PlanOverlay;
 pub(crate) use plugin_list_overlay::PluginListOverlay;
 pub(crate) use plugins_page::PluginsAction;
-pub(crate) use question_prompt::QuestionPrompt;
 pub(crate) use rail::{Rail, RailPosition};
 pub(crate) use session_tabs::{SessionTabs, SessionTabsAction};
 pub(crate) use sessions_page::{SessionsAction, SessionsPage};
@@ -285,7 +283,6 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     let prompt_open = tree
         .find::<key_prompt::KeyPrompt>("key_prompt")
         .is_some_and(key_prompt::KeyPrompt::is_open);
-    let question_open = model.session().question.is_some();
     let plan_open = tree
         .find::<plan_overlay::PlanOverlay>("plan_overlay")
         .is_some_and(plan_overlay::PlanOverlay::is_open);
@@ -310,17 +307,15 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
         .find::<TodoOverlay>("todo_overlay")
         .is_some_and(TodoOverlay::is_open);
     let visible = if todo_open {
-        7
-    } else if artifacts_open {
         6
-    } else if plugin_list_open {
+    } else if artifacts_open {
         5
+    } else if plugin_list_open {
+        4
     } else if plan_open {
         PLAN_OVERLAY_LAYER
     } else if host_open {
-        4
-    } else if question_open {
-        2
+        3
     } else {
         usize::from(prompt_open)
     };
@@ -333,28 +328,13 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(root) = tree.find_mut::<modal_pane::ModalPane>("root") {
         root.set_visible(visible);
     }
-    if let Some(overlay) = tree.find_mut::<question_prompt::QuestionPrompt>("question_prompt") {
-        let open = overlay.is_open();
-        if question_open && !open {
-            if let Some(question) = model.session().question.clone() {
-                overlay.begin(question);
-            }
-        } else if !question_open && open {
-            overlay.close();
-        }
-    }
-    if visible == 2 {
-        // Questions are modal: keep focus on the answer surface even after
-        // unrelated view synchronization.
-        tree.focus("question_prompt");
-    } else if overlay_changed {
+    if overlay_changed {
         let focus = match visible {
-            7 => "todo_overlay",
-            6 => "artifacts_overlay",
-            5 => "plugin_list_overlay",
-            4 => "host_overlay",
+            6 => "todo_overlay",
+            5 => "artifacts_overlay",
+            4 => "plugin_list_overlay",
+            3 => "host_overlay",
             PLAN_OVERLAY_LAYER => "plan_overlay",
-            2 => "question_prompt",
             1 => tree
                 .find::<key_prompt::KeyPrompt>("key_prompt")
                 .and_then(key_prompt::KeyPrompt::focus_id)
@@ -365,7 +345,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
 }
 
-pub(crate) const PLAN_OVERLAY_LAYER: usize = 3;
+pub(crate) const PLAN_OVERLAY_LAYER: usize = 2;
 
 fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats::SharedUsage) {
     let active = model
@@ -495,7 +475,6 @@ fn modal_root(frame: terminalui::Node) -> terminalui::Node {
         modal_pane::ModalPane::new(vec![
             frame,
             node("key_prompt", key_prompt::KeyPrompt::new()),
-            node("question_prompt", question_prompt::QuestionPrompt::new()),
             node("plan_overlay", plan_overlay::PlanOverlay::default()),
             node("host_overlay", host_overlay::HostOverlay::default()),
             node("plugin_list_overlay", PluginListOverlay::default()),

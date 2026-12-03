@@ -14,9 +14,10 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use norte_code_wire::SessionKey;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::{Notify, mpsc::Sender};
 use tokio::task::JoinHandle;
 
 use crate::client::ClientEvent;
@@ -27,7 +28,12 @@ pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// Every stream the interface currently holds, keyed by session.
 #[derive(Default)]
 pub(crate) struct ConnectionHub {
-    streams: HashMap<SessionKey, JoinHandle<()>>,
+    streams: HashMap<SessionKey, SessionStream>,
+}
+
+struct SessionStream {
+    task: JoinHandle<()>,
+    retry: Arc<Notify>,
 }
 
 impl ConnectionHub {
@@ -37,17 +43,45 @@ impl ConnectionHub {
     /// returns the future that drives that stream for its whole life.
     pub(crate) fn mount<F>(&mut self, session: &SessionKey, events: Sender<ClientEvent>, open: F)
     where
-        F: FnOnce(SessionKey, Sender<ClientEvent>) -> BoxFuture,
+        F: FnOnce(SessionKey, Sender<ClientEvent>, Arc<Notify>) -> BoxFuture,
     {
+        if self
+            .streams
+            .get(session)
+            .is_some_and(|stream| stream.task.is_finished())
+        {
+            self.streams.remove(session);
+        }
         if let Entry::Vacant(entry) = self.streams.entry(session.clone()) {
             let target = entry.key().clone();
-            entry.insert(tokio::spawn(open(target, events)));
+            let retry = Arc::new(Notify::new());
+            let task = tokio::spawn(open(target, events, Arc::clone(&retry)));
+            entry.insert(SessionStream { task, retry });
         }
     }
+    pub(crate) fn retry(&self, session: &SessionKey) {
+        if let Some(stream) = self.streams.get(session) {
+            stream.retry.notify_one();
+        }
+    }
+
+    pub(crate) async fn unmount(&mut self, session: &SessionKey) {
+        if let Some(stream) = self.streams.remove(session) {
+            stream.task.abort();
+            let _ = stream.task.await;
+        }
+    }
+
     /// Stop every stream; used when the connection is torn down.
     pub(crate) fn shutdown(&mut self) {
-        for (_, task) in self.streams.drain() {
-            task.abort();
+        for (_, stream) in self.streams.drain() {
+            stream.task.abort();
         }
+    }
+}
+
+impl Drop for ConnectionHub {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

@@ -420,32 +420,6 @@ fn selecting_a_model_for_an_open_session_updates_the_rail_and_selector_immediate
 }
 
 #[test]
-fn ask_user_question_owns_focus_and_tab_cannot_escape_it() {
-    let mut model = UiModel::detached();
-    model.tab = Tab::Chat;
-    model.session_mut().question = Some(crate::ui_model::PendingQuestion {
-        question: "q1".to_owned(),
-        prompt: "A question that needs an answer".to_owned(),
-        options: vec!["yes".to_owned(), "no".to_owned()],
-        multiple: false,
-    });
-    let mut tree = ui::build_tree(&model);
-    ui::sync_views(&mut tree, &model);
-    assert_eq!(tree.focused_id(), Some("question_prompt"));
-
-    handle_key(
-        &mut tree,
-        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
-        &mut None,
-        &mut None,
-        &mut model,
-        None,
-    );
-
-    assert_eq!(tree.focused_id(), Some("question_prompt"));
-}
-
-#[test]
 fn starting_a_draft_preserves_the_open_session() {
     let key = SessionKey::new("session_before_draft");
     let mut model = UiModel::detached();
@@ -866,10 +840,13 @@ fn attaching_a_new_session_keeps_the_optimistic_first_message() {
 
     let painted = painted_text(&mut tree, &model);
     assert!(painted.contains("first message"));
-    assert_eq!(painted.matches("thinking").count(), 1, "{painted}");
+    assert_eq!(painted.matches("thinking 0s").count(), 1, "{painted}");
     assert_eq!(model.session().turn, TurnState::Idle);
     assert!(model.session().active_turn.is_none());
-    assert_eq!(model.session().attachment, SessionAttachmentState::Attached);
+    assert_eq!(
+        model.session().attachment,
+        SessionAttachmentState::Connecting
+    );
     assert_eq!(
         model
             .session()
@@ -1011,12 +988,14 @@ fn turn_finished() -> norte_code_wire::ServerEvent {
 fn turn_finish_refreshes_the_rail() {
     let mut tree = ui::build_tree(&UiModel::detached());
     let mut model = UiModel::detached();
+    let session = SessionKey::new("session_1");
+    model.focus_session(&session);
     let (commands_tx, mut commands_rx) = mpsc::channel(4);
     let mut commands = Some(commands_tx);
 
     fold(&turn_finished(), &mut tree, &mut model, &mut commands);
 
-    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail)));
+    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail(key)) if key == session));
 }
 
 #[test]
@@ -1538,20 +1517,6 @@ fn tool_finished(tool: &str, is_error: bool) -> norte_code_wire::ServerEvent {
     }
 }
 
-fn plan_review_asked() -> norte_code_wire::ServerEvent {
-    norte_code_wire::ServerEvent {
-        request_id: 1,
-        session: Some(SessionKey::new("session_1")),
-        kind: ServerEventKind::QuestionAsked {
-            turn: 1,
-            question: "q_1".to_owned(),
-            prompt: format!("{}# Plan\n\nDo the work", ui::PLAN_REVIEW_PREFIX),
-            options: vec!["Approve".to_owned(), "Reject".to_owned()],
-            multiple: false,
-        },
-    }
-}
-
 #[test]
 fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
     let mut model = model_with_active_turn();
@@ -1598,6 +1563,8 @@ fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
 fn a_finished_plan_tool_refreshes_the_rail_immediately() {
     let mut tree = ui::build_tree(&UiModel::detached());
     let mut model = UiModel::detached();
+    let session = SessionKey::new("session_1");
+    model.focus_session(&session);
     let (commands_tx, mut commands_rx) = mpsc::channel(4);
     let mut commands = Some(commands_tx);
 
@@ -1608,7 +1575,7 @@ fn a_finished_plan_tool_refreshes_the_rail_immediately() {
         &mut commands,
     );
 
-    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail)));
+    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail(key)) if key == session));
 }
 
 #[test]
@@ -1643,82 +1610,6 @@ fn an_unrelated_finished_tool_does_not_refresh_the_rail() {
     );
 
     assert!(commands_rx.try_recv().is_err());
-}
-
-#[test]
-fn accepting_a_plan_review_answers_the_pending_question() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = model_with_active_turn();
-    fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
-    ui::sync_views(&mut tree, &model);
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    handle_key(
-        &mut tree,
-        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
-        &mut commands,
-        &mut None,
-        &mut model,
-        None,
-    );
-
-    match commands_rx.try_recv() {
-        Ok(UiCommand::AnswerQuestion {
-            question, answer, ..
-        }) => {
-            assert_eq!(question, "q_1");
-            assert_eq!(answer, crate::answer::QuestionAnswer::approve());
-        }
-        other => panic!("queued command: {other:?}"),
-    }
-    assert!(model.session().question.is_none());
-    assert!(
-        !tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .expect("plan overlay")
-            .is_open()
-    );
-}
-
-#[test]
-fn feedback_on_a_plan_review_sends_the_written_text() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = model_with_active_turn();
-    fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
-    ui::sync_views(&mut tree, &model);
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    for key in [
-        KeyCode::Char('f'),
-        KeyCode::Char('n'),
-        KeyCode::Char('o'),
-        KeyCode::Enter,
-    ] {
-        handle_key(
-            &mut tree,
-            KeyEvent::new(key, KeyModifiers::NONE),
-            &mut commands,
-            &mut None,
-            &mut model,
-            None,
-        );
-    }
-
-    match commands_rx.try_recv() {
-        Ok(UiCommand::AnswerQuestion {
-            question, answer, ..
-        }) => {
-            assert_eq!(question, "q_1");
-            assert_eq!(
-                answer,
-                crate::answer::QuestionAnswer::new("no").expect("a typed answer")
-            );
-        }
-        other => panic!("queued command: {other:?}"),
-    }
-    assert!(model.session().question.is_none());
 }
 
 #[test]
@@ -1943,79 +1834,53 @@ fn enter_confirms_delete_and_closes_the_overlay() {
 }
 
 #[test]
-fn plan_feedback_accepts_each_press_once_and_does_not_leak_to_chat() {
-    use crossterm::event::KeyEventKind::{Press, Release, Repeat};
-    let mut model = model_with_active_turn();
-    let mut tree = rendered_tree(&model, 26);
-    fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
-    ui::sync_views(&mut tree, &model);
-    let (tx, mut rx) = mpsc::channel(4);
-    let mut commands = Some(tx);
-    for (code, kind) in [
-        (KeyCode::Char('f'), Press),
-        (KeyCode::Char('f'), Release),
-        (KeyCode::Char('1'), Press),
-        (KeyCode::Char('1'), Repeat),
-        (KeyCode::Char('1'), Release),
-        (KeyCode::Char('1'), Press),
-        (KeyCode::Enter, Press),
-        (KeyCode::Enter, Release),
-    ] {
-        handle_key(
-            &mut tree,
-            KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind),
-            &mut commands,
-            &mut None,
-            &mut model,
-            None,
-        );
-    }
-    assert!(
-        matches!(rx.try_recv(), Ok(UiCommand::AnswerQuestion { answer, .. }) if answer.as_str() == "11")
-    );
-    assert!(rx.try_recv().is_err());
-    assert_eq!(model.tab, Tab::Chat);
-}
-
-#[test]
-fn clicking_plan_buttons_queues_one_answer_without_an_extra_keypress() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-    use ratatui::{buffer::Buffer, layout::Rect};
-    for (label, expected) in [
-        (" accept ", crate::answer::QuestionAnswer::approve()),
-        (" decline ", crate::answer::QuestionAnswer::reject()),
-    ] {
-        let mut model = model_with_active_turn();
-        let mut tree = rendered_tree(&model, 26);
-        fold(&plan_review_asked(), &mut tree, &mut model, &mut None);
-        ui::sync_views(&mut tree, &model);
-        let (tx, mut rx) = mpsc::channel(4);
-        let mut commands = Some(tx);
-        let area = Rect::new(0, 0, 80, 26);
-        let mut buf = Buffer::empty(area);
-        tree.render(area, &mut buf, &Theme::default());
-        let (column, row) = (0..area.height)
-            .find_map(|y| {
-                let text: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
-                let x = text.find(label)?;
-                Some((u16::try_from(text[..x].chars().count()).unwrap() + 1, y))
-            })
-            .expect("rendered button");
-        super::input::handle_plan_mouse(
-            &mut tree,
-            &mut commands,
-            &mut model,
-            MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column,
-                row,
-                modifiers: KeyModifiers::NONE,
+fn a_parked_session_folds_its_live_text_and_finishes_independently() {
+    let first = SessionKey::new("first");
+    let second = SessionKey::new("second");
+    let mut model = UiModel::detached();
+    model.focus_session(&second);
+    model.focus_session(&first);
+    let mut tree = ui::build_tree(&model);
+    let (sender, receiver) = mpsc::channel(8);
+    let delta = |text: &str| ServerEventKind::Delta {
+        turn: 3,
+        delta: norte_code_wire::Delta::Text {
+            index: 0,
+            text: text.to_owned(),
+        },
+    };
+    for (key, kind) in [
+        (&first, delta("First tab response")),
+        (&second, ServerEventKind::TurnStarted { turn: 3 }),
+        (&second, delta("Second tab response")),
+        (
+            &second,
+            ServerEventKind::TurnFinished {
+                turn: 3,
+                phase: norte_code_wire::Phase::Idle,
+                committed: true,
+                output_schema_valid: None,
             },
-        );
-        assert!(
-            matches!(rx.try_recv(), Ok(UiCommand::AnswerQuestion { answer, .. }) if answer == expected)
-        );
-        assert!(rx.try_recv().is_err());
-        assert!(model.session().question.is_none());
+        ),
+    ] {
+        let event = ServerEvent::new(0, Some(key.clone()), kind);
+        sender
+            .try_send(ClientEvent::Server(Box::new(event)).for_session(key))
+            .expect("queued");
     }
+    let mut events = Some(receiver);
+    let (commands, mut sent) = mpsc::channel(4);
+    drain_server_events(&mut events, &mut Some(commands), &mut tree, &mut model);
+
+    assert_eq!(model.session().key.as_ref(), Some(&first));
+    assert_eq!(model.session().turn, TurnState::Streaming);
+    assert!(!painted_text(&mut tree, &model).contains("Second tab response"));
+    assert!(matches!(sent.try_recv(), Ok(UiCommand::RefreshRail(key)) if key == second));
+
+    model.focus_session(&second);
+    super::swap_session_workspace(&mut tree, &mut model, Some(&first));
+    let painted = painted_text(&mut tree, &model);
+    assert!(painted.contains("Second tab response"), "{painted}");
+    assert!(!painted.contains("First tab response"), "{painted}");
+    assert_eq!(model.session().turn, TurnState::Idle);
 }

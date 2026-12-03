@@ -196,33 +196,6 @@ pub struct JobProgress {
     pub index: u64,
 }
 
-/// A `QUESTION_ASKED` payload: the turn is parked until someone answers.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct QuestionAsked {
-    /// The turn waiting on it.
-    #[serde(default)]
-    pub turn_id: u64,
-    /// The question's id.
-    pub question: String,
-    /// What to show the person.
-    #[serde(default)]
-    pub prompt: String,
-    /// The choices, when there are any.
-    #[serde(default)]
-    pub options: Vec<String>,
-    /// Whether more than one choice may be picked.
-    #[serde(default)]
-    pub multiple: bool,
-}
-
-/// A `QUESTION_ANSWERED` payload: the question this answer closes.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct QuestionAnswered {
-    /// What was closed. The extension names it `approval_id` in some frames.
-    #[serde(default, alias = "approval_id")]
-    pub question: String,
-}
-
 /// A `SESSION_TODOS` payload.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct SessionTodos {
@@ -356,19 +329,6 @@ pub struct DelegatorStateChanged {
     /// How many messages are waiting for it.
     #[serde(default)]
     pub queued_messages: Option<usize>,
-}
-
-/// A `CHILD_AWAITING_INPUT` payload: a child needs its parent's answer.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-pub struct ChildAwaitingInput {
-    /// The child waiting.
-    pub child_session_id: String,
-    /// The question's id.
-    #[serde(default)]
-    pub question: String,
-    /// What to show the person.
-    #[serde(default)]
-    pub prompt: String,
 }
 
 /// A `SESSION_FORKED` payload.

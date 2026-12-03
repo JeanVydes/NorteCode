@@ -81,7 +81,6 @@ or fix.
     "tools": {
       "enabled": [],
       "disabled": [],
-      "ask_user_timeout_ms": 600000,
       "verbose_tool_output_chars": 4000,
       "read_limits": {
         "max_file_bytes": 16777216,
@@ -540,7 +539,6 @@ The old top-level `charts` settings are distinct from `ui.chart_*`.
 | `plugin_messages.max_bytes` | nonnegative integer | `1048576` | Maximum text and inline media bytes per plugin message. |
 | `plugin_messages.allow_media` | boolean | `false` | Permit media parts in such messages. |
 | `command_max_model_bytes` | integer `1024..=1048576` | `131072` | Bytes of each `shell` stream and summary that reach the model. The tool still captures up to its own larger ceiling; this bounds the text the model sees, eliding the middle with a marker. |
-| `ask_user_timeout_ms` | integer `1000..=86400000` | `600000` | How long `ask_user` waits for a client answer. |
 | `verbose_tool_output_chars` | integer `1..=100000` | `4000` | Longest tool output the verbose client renderer shows. |
 | `read_limits.max_file_bytes` | integer `> 0` | `16777216` | Largest file the `read` tool opens. |
 | `read_limits.max_output_bytes` | integer `> 0` | `65536` | Largest text `read` returns. Must not exceed `max_file_bytes`. |

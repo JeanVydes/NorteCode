@@ -6252,95 +6252,6 @@ fn configured_skill_limits_reach_discovery() {
 }
 
 #[tokio::test]
-async fn ask_user_parks_the_turn_until_the_client_answers() {
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let call = CallId::new();
-    let model = Arc::new(
-        ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false
-                }),
-            )
-            .turn_text("I will wait for the answer."),
-    );
-    let service = Arc::new(
-        Service::new(
-            config(),
-            catalog(),
-            Some(spec("scripted")),
-            Arc::new(ScriptedFactory { model }),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let request = ClientRequest {
-        request_id: 7,
-        kind: ClientRequestKind::SendMessage {
-            session: None,
-            text: "do the work".to_owned(),
-            attachments: Vec::new(),
-            budget: None,
-            reasoning: None,
-            output: Vec::new(),
-            response_format: None,
-            metadata: None,
-            replay: false,
-        },
-    };
-    let mut stream = service.submit(request).await.expect("turn");
-    let mut session = None;
-    let mut asked = None;
-    let mut finished = false;
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("turn should not hang")
-    {
-        session = session.or(event.session.clone());
-        if let ServerEventKind::QuestionAsked {
-            question,
-            prompt,
-            options,
-            multiple,
-            ..
-        } = &event.kind
-        {
-            asked = Some(question.clone());
-            assert_eq!(prompt, "Which file should I edit?");
-            assert_eq!(options, &["src/lib.rs", "src/main.rs"]);
-            assert!(!multiple);
-        }
-        if matches!(event.kind, ServerEventKind::TurnFinished { .. }) {
-            finished = true;
-            break;
-        }
-        if let Some(question) = asked.clone() {
-            let response = ClientRequest {
-                request_id: 8,
-                kind: ClientRequestKind::AnswerQuestion {
-                    session: session.clone().expect("session"),
-                    question,
-                    answer: "src/lib.rs".to_owned(),
-                },
-            };
-            let mut ack = service.submit(response).await.expect("answer");
-            while ack.next().await.is_some() {}
-            asked = None;
-        }
-    }
-    assert!(finished, "the turn should finish after the answer");
-}
-
-#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     let reference = ModelRef::new(
@@ -6350,17 +6261,10 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false
-                }),
-            )
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
             .turn_text("I will wait for the answer."),
     );
+    let gate = Arc::new(PauseBeforeTool::default());
     let service = Arc::new(
         Service::new(
             config(),
@@ -6373,7 +6277,8 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
             Arc::new(InMemoryBlobStore::new()),
             "system",
         )
-        .expect("service"),
+        .expect("service")
+        .with_interceptor(gate.clone()),
     );
     let request = ClientRequest {
         request_id: 7,
@@ -6390,9 +6295,26 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
         },
     };
     let mut stream = service.submit(request).await.expect("turn");
+    wait_for_tool_pause(&gate).await;
+    let key = service
+        .sessions()
+        .into_iter()
+        .next()
+        .expect("session")
+        .session;
+    let outcome = service
+        .steer_input(
+            8,
+            &key,
+            "steer-1",
+            "also run the tests".to_owned(),
+            Vec::new(),
+        )
+        .await
+        .expect("steer");
+    assert!(matches!(outcome, SteerOutcome::Injected));
+    gate.release.notify_one();
     let mut session = None;
-    let mut asked = None;
-    let mut steered = false;
     let mut applied: Option<Vec<String>> = None;
     let mut finished = false;
     while let Some(event) = tokio::time::timeout(Duration::from_secs(5), stream.next())
@@ -6400,9 +6322,6 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
         .expect("turn should not hang")
     {
         session = session.or(event.session.clone());
-        if let ServerEventKind::QuestionAsked { question, .. } = &event.kind {
-            asked = Some(question.clone());
-        }
         if let ServerEventKind::SteerApplied { ids, .. } = &event.kind {
             applied = Some(ids.clone());
         }
@@ -6410,42 +6329,8 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
             finished = true;
             break;
         }
-        if let Some(question) = asked.clone() {
-            // The turn is alive and parked on the question: a steer sent now
-            // reaches the request it is about to make.
-            if !steered {
-                steered = true;
-                let key = session.clone().expect("session");
-                let outcome = service
-                    .steer_input(
-                        8,
-                        &key,
-                        "steer-1",
-                        "also run the tests".to_owned(),
-                        Vec::new(),
-                    )
-                    .await
-                    .expect("steer");
-                assert!(
-                    matches!(outcome, SteerOutcome::Injected),
-                    "the steer joins the turn in flight"
-                );
-            }
-            let response = ClientRequest {
-                request_id: 8,
-                kind: ClientRequestKind::AnswerQuestion {
-                    session: session.clone().expect("session"),
-                    question,
-                    answer: "src/lib.rs".to_owned(),
-                },
-            };
-            let mut ack = service.submit(response).await.expect("answer");
-            while ack.next().await.is_some() {}
-            asked = None;
-        }
     }
-    assert!(finished, "the turn should finish after the answer");
-    assert!(steered, "the steer should have been sent during the turn");
+    assert!(finished, "the turn should finish after the tool completes");
     assert_eq!(
         applied.as_deref(),
         Some(&["steer-1".to_owned()][..]),
@@ -6479,17 +6364,38 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     );
 }
 
-/// A session whose turn parks on `ask_user`, and the stream keeping it alive.
-///
-/// The parked turn is the one deterministic way a test gets a busy session:
-/// the turn holds the turn lock while it waits for the answer.
-#[allow(clippy::future_not_send)]
-async fn parked_on_a_question(
+#[derive(Default)]
+struct PauseBeforeTool {
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl TurnInterceptor for PauseBeforeTool {
+    fn name(&self) -> &'static str {
+        "pause-before-tool"
+    }
+
+    async fn intercept(&self, context: &InterceptionContext<'_>) -> norte::Result<Interception> {
+        if context.call().is_some() {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+        Ok(Interception::Continue)
+    }
+}
+
+async fn wait_for_tool_pause(gate: &PauseBeforeTool) {
+    tokio::time::timeout(Duration::from_secs(5), gate.arrived.notified())
+        .await
+        .expect("turn paused before the tool");
+}
+
+async fn parked_before_a_tool(
     spec: ModelSpec,
     model: Arc<ScriptedModel>,
-) -> (Arc<Service>, SessionKey, String, EventStream) {
-    let reference = model.reference().clone();
-    let _ = reference;
+) -> (Arc<Service>, SessionKey, Arc<PauseBeforeTool>, EventStream) {
+    let gate = Arc::new(PauseBeforeTool::default());
     let service = Arc::new(
         Service::new(
             config(),
@@ -6502,7 +6408,8 @@ async fn parked_on_a_question(
             Arc::new(InMemoryBlobStore::new()),
             "system",
         )
-        .expect("service"),
+        .expect("service")
+        .with_interceptor(gate.clone()),
     );
     let request = ClientRequest {
         request_id: 7,
@@ -6518,54 +6425,25 @@ async fn parked_on_a_question(
             replay: false,
         },
     };
-    let mut stream = service.submit(request).await.expect("turn");
-    let mut session = None;
-    let mut question = None;
-    while question.is_none() {
-        let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
-            .await
-            .expect("turn should not hang")
-            .expect("the parked turn stays alive");
-        session = session.or(event.session.clone());
-        if let ServerEventKind::QuestionAsked {
-            question: asked, ..
-        } = &event.kind
-        {
-            question = Some(asked.clone());
-        }
-    }
-    let key = session.expect("session");
-    (service, key, question.expect("question"), stream)
+    let stream = service.submit(request).await.expect("turn");
+    wait_for_tool_pause(&gate).await;
+    let key = service
+        .sessions()
+        .into_iter()
+        .next()
+        .expect("session")
+        .session;
+    (service, key, gate, stream)
 }
 
-/// Answers the parked question and reads the turn to its end.
-#[allow(clippy::future_not_send)]
-async fn answer_and_finish(
-    service: &Arc<Service>,
-    key: &SessionKey,
-    question: String,
-    mut stream: EventStream,
-) -> bool {
-    let response = ClientRequest {
-        request_id: 8,
-        kind: ClientRequestKind::AnswerQuestion {
-            session: key.clone(),
-            question,
-            answer: "src/lib.rs".to_owned(),
-        },
-    };
-    let mut ack = service.submit(response).await.expect("answer");
-    while ack.next().await.is_some() {}
-    loop {
-        match tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
-            Ok(Some(event)) => {
-                if matches!(event.kind, ServerEventKind::TurnFinished { .. }) {
-                    return true;
-                }
-            }
-            _ => return false,
+async fn release_and_finish(gate: &PauseBeforeTool, mut stream: EventStream) -> bool {
+    gate.release.notify_one();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
+        if matches!(event.kind, ServerEventKind::TurnFinished { .. }) {
+            return true;
         }
     }
+    false
 }
 
 #[tokio::test]
@@ -6592,15 +6470,7 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
     let model = Arc::new(
         ScriptedModel::new(reference)
             .with_capabilities(media)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false
-                }),
-            )
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
             .turn_text("done."),
     );
     // Text and image in, text out: the steer may carry a picture.
@@ -6609,7 +6479,7 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
         [norte::Modality::Text, norte::Modality::Image],
         [norte::Modality::Text],
     );
-    let (service, key, question, stream) = parked_on_a_question(happy, Arc::clone(&model)).await;
+    let (service, key, gate, stream) = parked_before_a_tool(happy, Arc::clone(&model)).await;
     let outcome = service
         .steer_input(
             9,
@@ -6633,8 +6503,8 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
     );
 
     assert!(
-        answer_and_finish(&service, &key, question, stream).await,
-        "the turn should finish after the answer"
+        release_and_finish(&gate, stream).await,
+        "the turn should finish after the tool completes"
     );
 
     let requests = model.requests();
@@ -6679,19 +6549,11 @@ async fn a_steer_with_media_the_model_cannot_take_is_refused_before_it_waits() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false
-                }),
-            )
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
             .turn_text("done."),
     );
-    let (service, key, question, stream) =
-        parked_on_a_question(spec("scripted"), Arc::clone(&model)).await;
+    let (service, key, gate, stream) =
+        parked_before_a_tool(spec("scripted"), Arc::clone(&model)).await;
     let outcome = service
         .steer_input(
             9,
@@ -6724,7 +6586,7 @@ async fn a_steer_with_media_the_model_cannot_take_is_refused_before_it_waits() {
         "nothing was queued"
     );
     assert!(
-        answer_and_finish(&service, &key, question, stream).await,
+        release_and_finish(&gate, stream).await,
         "the parked turn goes on unaffected"
     );
 }
@@ -6738,15 +6600,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false
-                }),
-            )
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
             .turn_text("done."),
     );
     let mut happy = spec("scripted");
@@ -6754,7 +6608,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
         [norte::Modality::Text, norte::Modality::Image],
         [norte::Modality::Text],
     );
-    let (service, key, question, stream) = parked_on_a_question(happy, Arc::clone(&model)).await;
+    let (service, key, gate, stream) = parked_before_a_tool(happy, Arc::clone(&model)).await;
     let outcome = service
         .steer_input(
             9,
@@ -6783,7 +6637,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
         "nothing was queued"
     );
     assert!(
-        answer_and_finish(&service, &key, question, stream).await,
+        release_and_finish(&gate, stream).await,
         "the parked turn goes on unaffected"
     );
 }
@@ -6917,109 +6771,108 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn a_pending_question_survives_a_restart() {
-    // The question a model asked is written down before the client is told
-    // about it, so a process that dies while the question is outstanding
-    // leaves it in the store: the next process can read it, answer it, and
-    // the answer is the one the turn gets. That is the durability the tool
-    // promises, and it is what this pins. It used to park the turn, which is
-    // the behaviour that went with the approval ledger.
-    let directory = std::env::temp_dir().join(format!(
-        "norte-code-question-restart-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir_all(&directory).expect("directory");
-    let path = directory.join("sessions.db");
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let call = CallId::new();
-    let model = Arc::new(
-        ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": true
-                }),
-            )
-            .turn_text("done"),
-    );
-
-    let (store, first) = sqlite_service(&path, Arc::clone(&model)).await;
-    let request = ClientRequest {
-        request_id: 7,
-        kind: ClientRequestKind::SendMessage {
-            session: None,
-            text: "go".to_owned(),
-            attachments: Vec::new(),
-            budget: None,
-            reasoning: None,
-            output: Vec::new(),
-            response_format: None,
-            metadata: None,
-            replay: false,
-        },
-    };
-    let mut stream = first.submit(request).await.expect("turn");
-    let mut asked = None;
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("the turn should ask")
-    {
-        if let ServerEventKind::QuestionAsked {
-            question, options, ..
-        } = &event.kind
-        {
-            assert_eq!(options, &["src/lib.rs", "src/main.rs"]);
-            asked = Some(question.clone());
-            break;
-        }
-    }
-    let asked = asked.expect("question");
-    drop(stream);
-    drop(first);
-    drop(store);
-
-    // The durable key is the call, not the question id: that is what a resumed
-    // turn looks up, because the call is what it still owes.
-    let call_key = call.to_string();
-
-    // A fresh process over the same database sees the question the previous
-    // one asked, and can answer it.
-    let (store, second) = sqlite_service(&path, model).await;
-    let stored = store
-        .question(&call_key)
-        .await
-        .expect("read the question")
-        .expect("the question outlived the process that asked it");
-    assert_eq!(stored.id, asked, "the question the client was told about");
-    assert_eq!(stored.question, "Which file?");
-    assert_eq!(stored.options, ["src/lib.rs", "src/main.rs"]);
-    assert!(stored.multiple);
-    assert!(stored.answer.is_none(), "nobody has answered it yet");
-
-    assert!(
+async fn restored_interactive_calls_settle_before_accepting_a_new_message() {
+    for (tool, arguments) in [
+        ("ask_user", serde_json::json!({"question": "Continue?"})),
+        (
+            "plan",
+            serde_json::json!({"action": "propose", "content": "A saved plan"}),
+        ),
+    ] {
+        let directory =
+            std::env::temp_dir().join(format!("norte-retired-tool-{}", uuid::Uuid::new_v4()));
+        let path = directory.join("sessions.db");
+        let reference = ModelRef::new(
+            ProviderId::new("test").expect("provider"),
+            ModelId::new("scripted").expect("model"),
+        );
+        let model = Arc::new(ScriptedModel::new(reference).turn_text("recovered"));
+        let (store, service) = sqlite_service(&path, Arc::clone(&model)).await;
+        let key = service.start_session(None).await.expect("session");
+        let (nid, _, _) = service.require_record(&key).expect("record");
+        let session = store.load(nid).await.expect("engine session");
+        let call = CallId::new();
+        let node = crate::runtime::Node::message(
+            Message::new(
+                Role::Assistant,
+                vec![norte::Part::ToolCall(norte::ToolCallPart {
+                    call_id: call,
+                    name: ToolName::new(tool).expect("tool name"),
+                    arguments,
+                    continuity: None,
+                })],
+            ),
+            session.head,
+        );
         store
-            .answer_question(&call_key, "src/lib.rs")
+            .commit(crate::runtime::Commit {
+                session_id: nid,
+                expected_version: Some(session.version),
+                head: Some(node.id),
+                nodes: vec![node],
+                phase: crate::runtime::Phase::AwaitingTool,
+                turn: session.turn,
+                metadata: None,
+            })
             .await
-            .expect("answer"),
-        "the answer is taken by the stored question"
-    );
-    let answered = store
-        .question(&call_key)
-        .await
-        .expect("read it back")
-        .expect("still there");
-    assert_eq!(answered.answer.as_deref(), Some("src/lib.rs"));
+            .expect("parked tool commit");
+        let mut entry = store
+            .sessions()
+            .await
+            .expect("directory entries")
+            .pop()
+            .expect("entry");
+        entry.model.clear();
+        entry.provider.clear();
+        entry.phase = norte_code_wire::Phase::AwaitingTool;
+        let mut stats: super::session_stats::StoredStats =
+            serde_json::from_value(entry.stats).expect("stats");
+        stats.pending_model = Some("scripted".to_owned());
+        stats.pending_provider = Some("test".to_owned());
+        entry.stats = serde_json::to_value(stats).expect("stats");
+        store
+            .save_session(&entry)
+            .await
+            .expect("save parked session");
+        drop(service);
+        drop(store);
 
-    drop(second);
-    drop(store);
-    let _ = std::fs::remove_dir_all(directory);
+        let (store, service) = sqlite_service(&path, Arc::clone(&model)).await;
+        let (_, spec, phase) = service.require_record(&key).expect("restored record");
+        assert_eq!(phase, norte_code_wire::Phase::Idle);
+        assert_eq!(spec.expect("queued model applied").model, "scripted");
+        let session = store.load(nid).await.expect("engine session");
+        assert_eq!(session.phase, crate::runtime::Phase::Idle);
+        let history = store.history(session.head).await.expect("history");
+        assert!(history.last().expect("settlement").parts.iter().any(|part| matches!(
+            part, norte::Part::ToolResult(result) if result.call_id == call && result.is_error
+        )));
+        let events = drain(
+            &service,
+            ClientRequestKind::SendMessage {
+                session: Some(key),
+                text: "continue".to_owned(),
+                attachments: Vec::new(),
+                budget: None,
+                reasoning: None,
+                output: Vec::new(),
+                response_format: None,
+                metadata: None,
+                replay: false,
+            },
+        )
+        .await;
+        assert!(events.iter().any(|event| matches!(
+            event.kind,
+            ServerEventKind::TurnFinished {
+                committed: true,
+                ..
+            }
+        )));
+        drop(service);
+        drop(store);
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }
 
 async fn sqlite_service(

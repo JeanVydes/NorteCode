@@ -42,8 +42,6 @@ pub(crate) enum ClientError {
     AttachmentTooLarge(String),
     /// Uploading an attachment.
     Upload(String),
-    /// Answering a host question.
-    AnswerQuestion(String),
     /// Compacting a session.
     Compact(String),
     /// Changing a session's model setting.
@@ -144,11 +142,6 @@ impl ClientError {
         Self::Upload(error.to_string())
     }
 
-    /// The host refused an answer.
-    pub(crate) fn answer(error: impl fmt::Display) -> Self {
-        Self::AnswerQuestion(format!("answer refused: {error}"))
-    }
-
     /// The host refused a compaction.
     pub(crate) fn compact(error: impl fmt::Display) -> Self {
         Self::Compact(format!("compact refused: {error}"))
@@ -219,7 +212,6 @@ impl fmt::Display for ClientError {
             | Self::ReadAttachment(message)
             | Self::AttachmentTooLarge(message)
             | Self::Upload(message)
-            | Self::AnswerQuestion(message)
             | Self::Compact(message)
             | Self::SetModel(message)
             | Self::SetReasoning(message)

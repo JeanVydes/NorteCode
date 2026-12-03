@@ -386,15 +386,6 @@ pub enum ClientRequestKind {
         #[serde(default = "default_resume_replay")]
         replay: bool,
     },
-    /// Answer a question a running turn is waiting on.
-    AnswerQuestion {
-        /// The session.
-        session: SessionKey,
-        /// The question id.
-        question: String,
-        /// The human's answer.
-        answer: String,
-    },
     /// Switch the session's model at a turn boundary.
     SetModel {
         /// The session.
@@ -1274,29 +1265,6 @@ pub enum ServerEventKind {
         /// How many valid skills were found.
         skills: usize,
     },
-    /// The running turn needs an answer before it can continue.
-    QuestionAsked {
-        /// The turn.
-        turn: u64,
-        /// The question id to answer.
-        question: String,
-        /// What the model wants to know.
-        prompt: String,
-        /// Closed choices, when the model offered any.
-        ///
-        /// A client should append its own “answer something else” entry and
-        /// send the free-form text through [`ClientRequestKind::AnswerQuestion`].
-        #[serde(default)]
-        options: Vec<String>,
-        /// Whether more than one option may be chosen.
-        #[serde(default)]
-        multiple: bool,
-    },
-    /// A question was answered and the turn resumed.
-    QuestionAnswered {
-        /// The question id.
-        question: String,
-    },
     /// The turn ended.
     TurnFinished {
         /// The turn.
@@ -1393,17 +1361,6 @@ pub enum ServerEventKind {
         /// Messages held while the delegator is suspended.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         queued_messages: Option<usize>,
-    },
-    /// A child session was asked a question and is waiting for its answer
-    /// (RFC 8.2.9). The question is the same one the child's `ask_user`
-    /// tool asked; a human answers it on the child's session.
-    ChildAwaitingInput {
-        /// The child session id.
-        child_session_id: String,
-        /// The question id the child asked.
-        question: String,
-        /// The prompt the child asked.
-        prompt: String,
     },
     /// One page of a session's history, answering [`ClientRequestKind::HistoryGet`].
     HistoryPage {

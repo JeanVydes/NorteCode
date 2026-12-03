@@ -455,9 +455,9 @@ fn plan_markdown(plan: &Plan) -> String {
 #[serde(rename_all = "snake_case")]
 #[schemars(rename_all = "snake_case")]
 enum PlanAction {
-    /// Submit a plan for explicit user approval.
+    /// Save a plan as pending.
     Propose,
-    /// Replace an existing plan and submit the revision for approval.
+    /// Replace an existing plan and return it to pending.
     Revise,
     /// List this session's plans without their full contents.
     List,
@@ -480,70 +480,30 @@ pub(super) struct PlanArgs {
     /// Proposed plan text.
     #[serde(default)]
     content: Option<String>,
-    /// New status; `active` is only possible through user approval.
+    /// New status, pending or canceled.
     #[serde(default)]
     status: Option<PlanStatus>,
 }
 
+pub(super) fn is_review_action(arguments: &serde_json::Value) -> bool {
+    serde_json::from_value::<PlanArgs>(arguments.clone())
+        .is_ok_and(|args| matches!(args.action, PlanAction::Propose | PlanAction::Revise))
+}
+
+const PLAN_SAVED: &str = "Plan saved as pending. Share it in chat if the user needs to review it.";
+
 /// The model tool for plans.
 pub(super) struct PlanTool {
     plans: Arc<PlanRepository>,
-    questions: Arc<norte_code_protocol::tools::QuestionBroker>,
 }
 
 impl PlanTool {
-    pub(super) fn new(
-        plans: Arc<PlanRepository>,
-        questions: Arc<norte_code_protocol::tools::QuestionBroker>,
-    ) -> Self {
-        Self { plans, questions }
+    pub(super) fn new(plans: Arc<PlanRepository>) -> Self {
+        Self { plans }
     }
 
     pub(super) fn into_declaration(self) -> norte::ToolDeclaration<PlanArgs> {
         norte::ToolDeclaration::new("plan", norte_code_prompts::TOOL_PLAN, Arc::new(self))
-    }
-
-    async fn review(
-        &self,
-        context: &ToolContext,
-        session: SessionId,
-        id: &str,
-        plan_content: &str,
-    ) -> ToolOutput {
-        let answer = self
-            .questions
-            .ask(
-                context,
-                format!("NORTE_CODE_PLAN_REVIEW\n{plan_content}"),
-                vec!["Approve".to_owned(), "Reject".to_owned()],
-                false,
-            )
-            .await;
-        match answer.as_deref() {
-            Ok("Approve") => match self.plans.set_status(session, id, PlanStatus::Active).await {
-                Ok(()) => {
-                    plan_output(&self.plans, session, id, "Plan approved and activated.").await
-                }
-                Err(error) => ToolOutput::error(format!("could not approve the plan: {error}")),
-            },
-            Ok("Reject") => match self
-                .plans
-                .set_status(session, id, PlanStatus::Canceled)
-                .await
-            {
-                Ok(()) => plan_output(&self.plans, session, id, "Plan rejected.").await,
-                Err(error) => ToolOutput::error(format!("could not reject the plan: {error}")),
-            },
-            Ok(feedback) if !feedback.trim().is_empty() => {
-                ToolOutput::text(plan_feedback_message(feedback))
-            }
-            Ok(other) => ToolOutput::error(format!(
-                "unexpected plan approval response `{other}`; the plan remains pending"
-            )),
-            Err(error) => ToolOutput::error(format!(
-                "could not get approval: {error}; the plan remains pending"
-            )),
-        }
     }
 }
 
@@ -569,7 +529,7 @@ impl FnExecutor<PlanArgs, ToolOutput> for PlanTool {
                     if let Err(error) = self.plans.add(session, &plan).await {
                         ToolOutput::error(format!("could not save the plan: {error}"))
                     } else {
-                        self.review(context, session, &plan.id, &plan.content).await
+                        plan_output(&self.plans, session, &plan.id, PLAN_SAVED).await
                     }
                 } else {
                     ToolOutput::error("`propose` needs non-empty `content`")
@@ -582,7 +542,7 @@ impl FnExecutor<PlanArgs, ToolOutput> for PlanTool {
                         .revise(session, id, revised_content.trim().to_owned())
                         .await
                     {
-                        Ok(plan) => self.review(context, session, &plan.id, &plan.content).await,
+                        Ok(plan) => plan_output(&self.plans, session, &plan.id, PLAN_SAVED).await,
                         Err(error) => {
                             ToolOutput::error(format!("could not revise the plan: {error}"))
                         }
@@ -620,9 +580,9 @@ impl FnExecutor<PlanArgs, ToolOutput> for PlanTool {
                 None => ToolOutput::error("`get` needs an `id`"),
             },
             PlanAction::SetStatus => match (args.id.as_deref(), args.status) {
-                (Some(_), Some(PlanStatus::Active)) => ToolOutput::error(
-                    "a plan can only become active through explicit user approval",
-                ),
+                (Some(_), Some(PlanStatus::Active)) => {
+                    ToolOutput::error("the plan tool can set status to pending or canceled")
+                }
                 (Some(id), Some(status)) => {
                     match self.plans.set_status(session, id, status).await {
                         Ok(()) => {
@@ -644,15 +604,6 @@ impl FnExecutor<PlanArgs, ToolOutput> for PlanTool {
             },
         })
     }
-}
-
-fn plan_feedback_message(feedback: &str) -> String {
-    let mut message = String::from("The user requested changes to this pending plan:\n");
-    message.push_str(feedback.trim());
-    message.push_str(
-        "\nKeep the plan pending, revise it with the plan tool, then request approval again.",
-    );
-    message
 }
 
 async fn plan_output(

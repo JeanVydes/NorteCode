@@ -10,7 +10,7 @@ use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
 use norte_code_protocol::skills::{
     SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool,
 };
-use norte_code_protocol::tools::{AskUserTool, GrepTool, TodoTool, WebFetchTool};
+use norte_code_protocol::tools::{GrepTool, TodoTool, WebFetchTool};
 use norte_tools::{
     EditTool, ReadLimits, ReadTool, ShellLimits, ShellRequest, ShellTool, WriteTool,
 };
@@ -281,7 +281,7 @@ impl Service {
         self.register_tool(
             &mut tools,
             &selection,
-            PlanTool::new(Arc::clone(&self.plans), Arc::clone(&self.questions)).into_declaration(),
+            PlanTool::new(Arc::clone(&self.plans)).into_declaration(),
         )?;
         self.register_shell(&mut tools, &selection)?;
         self.register_tool(
@@ -293,11 +293,6 @@ impl Service {
             &mut tools,
             &selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
-        )?;
-        self.register_tool(
-            &mut tools,
-            &selection,
-            AskUserTool::new(Arc::clone(&self.questions)).into_declaration(),
         )?;
         let runner: Arc<dyn SubagentRunner> = self
             .subagent_runner

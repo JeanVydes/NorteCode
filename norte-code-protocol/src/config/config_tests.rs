@@ -617,7 +617,6 @@ fn a_host_store_answers_and_is_never_serialized() {
 fn runtime_limit_defaults_match_the_previous_hardcoded_values() {
     let loaded = Config::from_json("{}").expect("config");
     let config = loaded.config;
-    assert_eq!(config.tools.ask_user_timeout_ms, 600_000);
     assert_eq!(config.tools.verbose_tool_output_chars, 4_000);
     assert_eq!(config.tools.read_limits.max_file_bytes, 16 * 1024 * 1024);
     assert_eq!(config.mcp_limits.request_timeout_ms, 60_000);
@@ -635,9 +634,6 @@ fn runtime_limit_defaults_match_the_previous_hardcoded_values() {
 
 #[test]
 fn invalid_runtime_limits_name_the_offending_field() {
-    let error = Config::from_json(r#"{"tools":{"ask_user_timeout_ms":999}}"#)
-        .expect_err("ask_user timeout");
-    assert!(error.to_string().contains("tools.ask_user_timeout_ms"));
     let error =
         Config::from_json(r#"{"mcp_limits":{"request_timeout_ms":999}}"#).expect_err("mcp timeout");
     assert!(error.to_string().contains("mcp_limits.request_timeout_ms"));

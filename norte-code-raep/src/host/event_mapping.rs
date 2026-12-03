@@ -14,7 +14,6 @@ pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
         | ServerEventKind::ToolFinished { turn, .. }
         | ServerEventKind::RequestReconstructed { turn, .. }
         | ServerEventKind::TurnFinished { turn, .. }
-        | ServerEventKind::QuestionAsked { turn, .. }
         | ServerEventKind::RetryScheduled { turn, .. }
         | ServerEventKind::RetryStarted { turn, .. } => Some(*turn),
         _ => None,
@@ -52,8 +51,7 @@ pub(crate) fn frame_type_for_event(kind: &ServerEventKind) -> FrameType {
         ServerEventKind::ChildSessionStarted { .. } => {
             standard(StandardFrameType::ChildSessionStarted)
         }
-        ServerEventKind::ChildSessionUpdated { .. }
-        | ServerEventKind::ChildAwaitingInput { .. } => {
+        ServerEventKind::ChildSessionUpdated { .. } => {
             standard(StandardFrameType::ChildSessionUpdated)
         }
         ServerEventKind::DelegatorStateChanged { .. } => {
@@ -90,7 +88,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::ListJobs { session }
         | ClientRequestKind::ListPlans { session }
         | ClientRequestKind::Resume { session, .. }
-        | ClientRequestKind::AnswerQuestion { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
         | ClientRequestKind::SetBudget { session, .. }

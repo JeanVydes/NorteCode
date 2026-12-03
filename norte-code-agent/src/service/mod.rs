@@ -37,7 +37,6 @@ mod plugin_message_interceptor;
 mod plugin_message_provenance;
 mod plugin_messages;
 mod prompt;
-mod questions;
 mod sandbox;
 mod session_archival;
 mod session_artifacts;
@@ -83,7 +82,7 @@ use norte::BlobStore;
 use norte_code_protocol::costs::{BudgetBook, CostRecord};
 use norte_code_protocol::skills::SkillRegistry;
 use norte_code_protocol::sqlite::{SessionDirectory, StoredSession};
-use norte_code_protocol::tools::{QuestionBroker, TodoState};
+use norte_code_protocol::tools::TodoState;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
@@ -157,7 +156,6 @@ pub struct Service {
     workspace_root: PathBuf,
     skills: RwLock<Arc<SkillRegistry>>,
     todo: Arc<TodoState>,
-    questions: Arc<QuestionBroker>,
     /// The children the service has spawned, by parent (RFC 8.2).
     children: SharedChildren,
     /// Service-wide limit shared by every tool registry and parent session.

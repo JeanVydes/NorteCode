@@ -105,11 +105,6 @@ pub(crate) fn key_source_label(source: ProviderKeySource, environment_keys: &[St
     }
 }
 
-pub(crate) const ASK_USER: &str = "ask_user";
-pub(crate) const ANSWER: &str = "answer";
-pub(crate) const PLAN_REVIEW: &str = "plan review";
-pub(crate) const FEEDBACK: &str = "feedback";
-
 fn hint_styles(theme: &Theme) -> (KbdStyle, TextStyle) {
     (
         KbdStyle {

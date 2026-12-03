@@ -5,7 +5,6 @@
 //! views, central focus management, and a strict raep state machine that
 //! never pretends to be attached when it is not.
 
-mod answer;
 mod app;
 mod attachment;
 mod chip;
@@ -26,7 +25,6 @@ mod metrics;
 mod palette;
 mod plugin_widgets;
 mod process_stats;
-mod review_feedback;
 mod session_registry;
 mod session_state;
 mod session_stats;

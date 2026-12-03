@@ -40,13 +40,6 @@ pub enum AgentCommand {
         /// New budget.
         budget: Budget,
     },
-    /// Answer a pending question.
-    AnswerQuestion {
-        /// Question identifier.
-        question: String,
-        /// Human answer.
-        answer: String,
-    },
     /// Resume the session.
     Resume,
     /// Compact the session.

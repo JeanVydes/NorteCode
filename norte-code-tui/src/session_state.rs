@@ -1,14 +1,12 @@
 //! The state that belongs to exactly one session.
 //!
 //! Everything here describes a single conversation: its connection, its turn,
-//! its plan and todo lists, the question it is parked on, and the model it
+//! its plan and todo lists, and the model it
 //! runs. Keeping it in one struct is what lets the interface hold more than
 //! one of them later without hunting for fields scattered across `UiModel`.
 
 use crate::context::ContextUsage;
-use crate::ui_model::{
-    ActiveTurn, DebugOverlayMode, PendingQuestion, SessionAttachmentState, TurnState,
-};
+use crate::ui_model::{ActiveTurn, DebugOverlayMode, SessionAttachmentState, TurnState};
 use norte_code_wire::plugin_widgets::WidgetUpdate;
 
 /// The state of one conversation.
@@ -45,8 +43,6 @@ pub(crate) struct SessionScopedState {
     pub(crate) model: Option<norte_code_wire::AgentRef>,
     /// The provider the host reports, when known.
     pub(crate) provider: Option<String>,
-    /// The question the model is parked on, when one is open.
-    pub(crate) question: Option<PendingQuestion>,
     /// How full this session's context window is.
     pub(crate) context: ContextUsage,
 }
@@ -70,7 +66,6 @@ impl Default for SessionScopedState {
             plugin_rail: None,
             model: None,
             provider: None,
-            question: None,
             context: ContextUsage::default(),
         }
     }

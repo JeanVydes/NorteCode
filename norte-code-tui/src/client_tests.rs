@@ -7,7 +7,7 @@ use norte_code_client::RestClient;
 use norte_code_wire::SessionKey;
 use tokio::sync::mpsc;
 
-use super::{ClientEvent, StreamOutcome, drive_stream, retry_delay, send_prompt};
+use super::{ClientEvent, StreamRecovery, drive_stream, retry_delay, send_prompt};
 use futures_util::stream;
 
 #[tokio::test]
@@ -25,8 +25,8 @@ async fn a_refused_send_reports_send_failed() {
     .await;
     assert!(matches!(
         receiver.recv().await,
-        Some(ClientEvent::SendFailed { reason })
-            if reason.to_string().contains("message refused")
+        Some(ClientEvent::Session { target, event }) if target.as_str() == "s1"
+            && matches!(event.as_ref(), ClientEvent::SendFailed { reason } if reason.to_string().contains("message refused"))
     ));
 }
 
@@ -48,64 +48,41 @@ fn retry_delay_never_shifts_past_the_sixth_attempt() {
     assert_eq!(retry_delay(&reconnect, 20), Duration::from_millis(6_400));
 }
 
-fn stream_event(turn: u64) -> norte_code_wire::ServerEvent {
-    norte_code_wire::ServerEvent {
-        request_id: turn,
-        session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::TurnStarted { turn },
-    }
-}
-
 #[tokio::test]
-async fn stream_events_flow_while_a_command_is_still_running() {
-    use std::time::Duration;
-
-    let (stream_tx, stream_rx) = mpsc::channel::<norte_code_wire::ServerEvent>(8);
-    let mut stream: norte_code_client::EventStream =
-        Box::pin(stream::unfold(stream_rx, |mut rx| async move {
-            rx.recv().await.map(|event| (event, rx))
-        }));
-    let (outcome_tx, mut outcome_rx) = mpsc::channel(8);
-    let (events_tx, mut events_rx) = mpsc::channel(32);
-
-    let target = norte_code_wire::SessionKey::new("session-1");
-    let pump = tokio::spawn(async move {
-        drive_stream(&mut stream, &mut outcome_rx, &events_tx, &target, None).await
-    });
-
-    for turn in 1..=3 {
-        stream_tx
-            .send(stream_event(turn))
-            .await
-            .expect("stream channel open");
+async fn a_stalled_session_does_not_block_events_from_another_session() {
+    let (events_tx, mut events_rx) = mpsc::channel(8);
+    let api = Arc::new(RestClient::new("http://127.0.0.1:1", "").expect("URL"));
+    let mut hub = crate::connection_hub::ConnectionHub::default();
+    let stalled = SessionKey::new("stalled");
+    let live = SessionKey::new("live");
+    for key in [&stalled, &live] {
+        let api = Arc::clone(&api);
+        let mut stream: norte_code_client::EventStream = if key == &stalled {
+            Box::pin(stream::pending())
+        } else {
+            Box::pin(stream::iter([norte_code_wire::ServerEvent::new(
+                0,
+                Some(key.clone()),
+                norte_code_wire::ServerEventKind::TurnStarted { turn: 1 },
+            )]))
+        };
+        hub.mount(key, events_tx.clone(), move |target, events, _| {
+            Box::pin(async move {
+                drive_stream(
+                    &mut stream,
+                    &events,
+                    &target,
+                    &api,
+                    &mut StreamRecovery::default(),
+                )
+                .await;
+            })
+        });
     }
 
-    let mut forwarded = 0;
-    for _ in 0..3 {
-        let received = tokio::time::timeout(Duration::from_secs(1), events_rx.recv())
-            .await
-            .expect("event forwarded without waiting for the command");
-        assert!(matches!(
-            received,
-            Some(ClientEvent::Session { ref event, .. }) if matches!(**event, ClientEvent::Server(_))
-        ));
-        forwarded += 1;
-    }
-    assert_eq!(forwarded, 3, "all stream events must be forwarded promptly");
-
-    outcome_tx
-        .send(StreamOutcome::Switch(Box::new(
-            norte_code_wire::SessionSummary {
-                session_id: "session_2".to_owned(),
-                ..norte_code_wire::SessionSummary::default()
-            },
-        )))
+    let received = tokio::time::timeout(Duration::from_secs(1), events_rx.recv())
         .await
-        .expect("outcome channel open");
-
-    let outcome = tokio::time::timeout(Duration::from_secs(1), pump)
-        .await
-        .expect("pump returns the outcome")
-        .expect("pump task joined");
-    assert!(matches!(outcome, StreamOutcome::Switch(_)));
+        .expect("live event forwarded");
+    assert!(matches!(received, Some(ClientEvent::Session { target, .. }) if target == live));
+    hub.unmount(&stalled).await;
 }

@@ -309,12 +309,6 @@ impl Agent {
         self.mcp_limits.validate()?;
         self.skills.limits.validate()?;
         self.tools.read_limits.validate()?;
-        if !(1_000..=86_400_000).contains(&self.tools.ask_user_timeout_ms) {
-            return Err(invalid(
-                "tools.ask_user_timeout_ms",
-                "must be between 1000 and 86400000 milliseconds",
-            ));
-        }
         if !(1..=100_000).contains(&self.tools.verbose_tool_output_chars) {
             return Err(invalid(
                 "tools.verbose_tool_output_chars",

@@ -8,7 +8,11 @@ use crate::ui_model::UiModel;
 /// Focusing a tab brings that session forward without disturbing the others;
 /// closing one forgets its state. Closing the focused session falls back to
 /// whatever session is still open.
-pub(in crate::app) fn drain_session_tabs(tree: &mut terminalui::Tree, model: &mut UiModel) {
+pub(in crate::app) fn drain_session_tabs(
+    tree: &mut terminalui::Tree,
+    model: &mut UiModel,
+    commands: Option<&tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
+) {
     let Some(action) = tree
         .find_mut::<ui::SessionTabs>("session_tabs")
         .and_then(ui::SessionTabs::take_action)
@@ -45,6 +49,14 @@ pub(in crate::app) fn drain_session_tabs(tree: &mut terminalui::Tree, model: &mu
         }
         ui::SessionTabsAction::Close(id) => {
             let key = norte_code_wire::SessionKey::new(id);
+            if let Some(commands) = commands
+                && matches!(
+                    commands.try_send(crate::client::UiCommand::CloseSessionTab(key.clone())),
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+                )
+            {
+                return;
+            }
             let was_focused = model.registry.focused() == Some(&key);
             model.forget_session(&key);
             model.workspace.forget(&key);
@@ -52,13 +64,8 @@ pub(in crate::app) fn drain_session_tabs(tree: &mut terminalui::Tree, model: &mu
                 let next = model.registry.ordered().first().map(|key| (*key).clone());
                 if let Some(next) = next {
                     model.focus_session(&next);
-                    super::super::swap_session_workspace(tree, model, None);
-                } else if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
-                    transcript.clear_all();
-                    if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
-                        composer.clear();
-                    }
                 }
+                crate::app::restore_session_workspace(tree, model);
             }
         }
     }

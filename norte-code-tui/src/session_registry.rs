@@ -33,6 +33,10 @@ impl SessionRegistry {
         self.entries.entry(session.clone()).or_default();
         self.focused = Some(session.clone());
     }
+    pub(crate) fn replace_focus(&mut self, session: Option<SessionKey>) -> Option<SessionKey> {
+        std::mem::replace(&mut self.focused, session)
+    }
+
     /// Point the interface at no session, keeping every session's state.
     pub(crate) fn unfocus(&mut self) {
         self.focused = None;
@@ -85,10 +89,8 @@ impl SessionRegistry {
     }
 
     /// Forget everything; used when the host clears its data.
-    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.focused = None;
+        *self = Self::default();
     }
 
     /// Every held session, in a stable order so tabs do not shuffle.

@@ -132,7 +132,6 @@ pub(super) fn delete_session(tx: &Transaction<'_>, key: &str) -> Result<(), Faul
         "DELETE FROM costs WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
         "DELETE FROM requests WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
         "DELETE FROM effects WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
-        "DELETE FROM questions WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
     ] {
         tx.execute(sql, [key])?;
     }

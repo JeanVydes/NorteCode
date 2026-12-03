@@ -102,10 +102,6 @@ pub enum CanonicalEvent {
     DetachedJobProgress,
     /// A background job reached a terminal state.
     JobFinished,
-    /// A question requiring client input.
-    QuestionAsked,
-    /// An approval or question was resolved.
-    ApprovalResolved,
     /// A turn changed lifecycle state.
     TurnStateChanged,
     /// One model request finished.
@@ -144,8 +140,6 @@ pub enum CanonicalEvent {
     ChildSessionUpdated,
     /// A child's delegator changed state.
     DelegatorStateChanged,
-    /// A child waits for its delegator's answer.
-    ChildAwaitingInput,
     /// One page of history.
     HistoryPage,
     /// History was rewound to a turn.

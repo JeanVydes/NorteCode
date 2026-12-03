@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
 
 use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
@@ -12,7 +11,7 @@ use norte_code_protocol::catalog::Catalog;
 use norte_code_protocol::config::{CompactionTrigger, Config};
 use norte_code_protocol::costs::BudgetBook;
 use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
-use norte_code_protocol::tools::{QuestionBroker, TodoState};
+use norte_code_protocol::tools::TodoState;
 use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{ServerEvent, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
@@ -38,7 +37,6 @@ use super::plans::PlanRepository;
 use super::plugin_message_interceptor::PluginMessageInterceptor;
 use super::plugin_messages::PluginMessages;
 use super::prompt::{compose_system_prompt, load_project_instructions};
-use super::questions::DirectoryQuestions;
 use super::skills::{collect_secrets, discover_skills};
 use super::steering::{Steering, SteeringInterceptor};
 use super::tooling::{ToolActivity, edit_source};
@@ -213,11 +211,6 @@ impl Service {
         let subagent_base = DEFAULT_SUBAGENT_SYSTEM_PROMPT;
         let subagent_system_prompt =
             compose_system_prompt(subagent_base, project.as_ref(), &skill_index);
-        let questions = Arc::new(
-            QuestionBroker::new()
-                .with_timeout(Duration::from_millis(config.tools.ask_user_timeout_ms))
-                .with_store(Arc::new(DirectoryQuestions::new(Arc::clone(&directory)))),
-        );
         let effects = Arc::new(EffectJournal::new(Arc::clone(&directory)));
         let activity = Arc::new(ToolActivity::default());
         let plans = Arc::new(PlanRepository::new(Arc::clone(&directory)));
@@ -250,7 +243,6 @@ impl Service {
             workspace_root,
             skills: RwLock::new(skills),
             todo: Arc::new(TodoState::default()),
-            questions,
             children: Arc::new(delegator::ChildRegistry::new()),
             subagent_gate,
             secrets: RwLock::new(secrets),

@@ -1,10 +1,10 @@
 //! Canonical RAEP payloads emitted by the `NorteCode` adapter.
 
 use norte_code_wire::payload::{
-    AgentChange, AgentChanged, BudgetNotice, ChildAwaitingInput, ChildSessionStarted,
-    ChildSessionUpdated, CompactionFinished, DelegatorStateChanged, JobProgress, JobStarted,
-    JobsStopped, QuestionAnswered, QuestionAsked, ReasoningDowngraded, SessionStats, SessionTodos,
-    TokenChannel, TokenDelta, ToolFinished, ToolOutput, ToolStarted, ToolStatus,
+    AgentChange, AgentChanged, BudgetNotice, ChildSessionStarted, ChildSessionUpdated,
+    CompactionFinished, DelegatorStateChanged, JobProgress, JobStarted, JobsStopped,
+    ReasoningDowngraded, SessionStats, SessionTodos, TokenChannel, TokenDelta, ToolFinished,
+    ToolOutput, ToolStarted, ToolStatus,
 };
 use norte_code_wire::{CatalogKind, ServiceDataKind};
 use norte_code_wire::{Delta, JobInfo};
@@ -332,16 +332,6 @@ enum CanonicalEvent<'a> {
         new_turn_id: Option<String>,
         injected_into_turn_id: Option<String>,
     },
-    /// A question requiring client input.
-    QuestionAsked {
-        turn: u64,
-        question: &'a str,
-        prompt: &'a str,
-        options: &'a Vec<String>,
-        multiple: bool,
-    },
-    /// An approval/question was resolved.
-    ApprovalResolved { approval_id: &'a str },
     /// A turn changed lifecycle state.
     TurnStateChanged {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -490,12 +480,6 @@ enum CanonicalEvent<'a> {
         delegator_suspended: bool,
         by: &'a str,
         queued_messages: usize,
-    },
-    /// A child is waiting for its delegator's answer.
-    ChildAwaitingInput {
-        child_session_id: &'a String,
-        question: &'a String,
-        prompt: &'a String,
     },
     /// One page of history, answering `HistoryGet`.
     HistoryPage { items: Value, has_more: bool },

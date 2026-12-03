@@ -73,6 +73,11 @@ impl Service {
         }
         for key in &repaired {
             self.persist(key).await?;
+            if self.require_record(key)?.2 == ProtocolPhase::Idle
+                && let Err(error) = self.apply_pending_model(0, key).await
+            {
+                tracing::warn!(session = %key, %error, "could not apply the queued model to the recovered session");
+            }
         }
         self.restore_child_registry();
         Ok(())
@@ -125,6 +130,44 @@ impl Service {
         }
     }
 
+    async fn settle_retired_tool_batch(
+        &self,
+        session: &crate::runtime::Session,
+    ) -> Result<bool, ServiceError> {
+        let Some(head) = session.head else {
+            return Ok(false);
+        };
+        let node = self.store.node(head).await?;
+        let calls = node.message.tool_calls();
+        if !calls.iter().any(|call| {
+            call.name.as_str() == "ask_user"
+                || (call.name.as_str() == "plan" && super::plans::is_review_action(&call.arguments))
+        }) {
+            return Ok(false);
+        }
+
+        // The interrupted batch may contain tools with side effects.
+        let results = calls.into_iter().map(|call| {
+            norte::domain::part::ToolResultPart::error(
+                call.call_id,
+                "Tool batch interrupted because interactive user questions have been removed. Continue from the next user message.".to_owned(),
+            )
+        }).collect();
+        let node = crate::runtime::Node::message(norte::Message::tool(results), Some(head));
+        self.store
+            .commit(crate::runtime::Commit {
+                session_id: session.id,
+                expected_version: Some(session.version),
+                head: Some(node.id),
+                nodes: vec![node],
+                phase: crate::runtime::Phase::Idle,
+                turn: session.turn,
+                metadata: None,
+            })
+            .await?;
+        Ok(true)
+    }
+
     /// The phase the session is in, and whether it needs a repair.
     ///
     /// Norte's store is the authority on phase: a parked tool or approval
@@ -142,6 +185,19 @@ impl Service {
                 let _ = self.settle_streaming_to_idle(entry.north).await;
                 return (ProtocolPhase::Idle, true);
             }
+            Ok(session) if session.phase == crate::runtime::Phase::AwaitingTool => {
+                match self.settle_retired_tool_batch(&session).await {
+                    Ok(true) => {
+                        tracing::info!(session = %entry.key, "settled the pending batch of an interactive tool");
+                        return (ProtocolPhase::Idle, true);
+                    }
+                    Ok(false) => ProtocolPhase::AwaitingTool,
+                    Err(error) => {
+                        tracing::warn!(session = %entry.key, %error, "could not settle a retired interactive tool call");
+                        ProtocolPhase::AwaitingTool
+                    }
+                }
+            }
             Ok(session) => to_phase(session.phase),
             Err(error) => {
                 tracing::warn!(
@@ -157,7 +213,7 @@ impl Service {
         };
         // A directory row that says `streaming` is stale whether or not the
         // store agreed, so it is rewritten either way.
-        (phase, stored_phase == ProtocolPhase::Streaming)
+        (phase, stored_phase != phase)
     }
 
     /// The row the store keeps for one session.

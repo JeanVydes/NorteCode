@@ -336,22 +336,6 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             context_used: *context_used,
             context_window: *context_window,
         })),
-        ServerEventKind::QuestionAsked {
-            turn,
-            question,
-            prompt,
-            options,
-            multiple,
-        } => Some(payload(QuestionAsked {
-            turn_id: *turn,
-            question: question.clone(),
-            prompt: prompt.clone(),
-            options: options.clone(),
-            multiple: *multiple,
-        })),
-        ServerEventKind::QuestionAnswered { question } => Some(payload(QuestionAnswered {
-            question: question.clone(),
-        })),
         ServerEventKind::SessionTodos { todos } => Some(payload(SessionTodos {
             todos: todos.clone(),
         })),
@@ -409,15 +393,6 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             suspended: *delegator_suspended,
             by: by.clone(),
             queued_messages: *queued_messages,
-        })),
-        ServerEventKind::ChildAwaitingInput {
-            child_session_id,
-            question,
-            prompt,
-        } => Some(payload(ChildAwaitingInput {
-            child_session_id: child_session_id.clone(),
-            question: question.clone(),
-            prompt: prompt.clone(),
         })),
         _ => None,
     }

@@ -59,7 +59,6 @@
       "tools": {
         "web_fetch": false,
         "command_max_model_bytes": 131072,
-        "ask_user_timeout_ms": 600000,
         "verbose_tool_output_chars": 4000,
         "read_limits": {
           "max_file_bytes": 16777216,
@@ -157,7 +156,6 @@
       "tools": {
         "web_fetch": false,
         "command_max_model_bytes": 131072,
-        "ask_user_timeout_ms": 600000,
         "verbose_tool_output_chars": 4000,
         "read_limits": {
           "max_file_bytes": 16777216,

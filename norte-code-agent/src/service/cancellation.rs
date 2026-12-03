@@ -29,35 +29,17 @@ impl Service {
     /// Cancels the turn for `session`, if one is running. Returns whether a
     /// token was found and signalled.
     ///
-    /// The token alone is not enough: the engine can be parked inside a tool
-    /// that awaits a client (an unanswered `ask_user`), and then it never
-    /// emits the terminal event: the session stayed busy for good. A watchdog
-    /// closes the turn if the engine has not done so a few seconds after the
-    /// cancel.
     pub fn cancel_turn(&self, session: &SessionKey) -> bool {
-        let cancelled = {
-            let cancels = self.lock_cancels();
-            match cancels.get(session) {
-                Some(registration) => {
-                    registration.token.cancel();
-                    true
-                }
-                None => false,
+        let cancels = self.lock_cancels();
+        match cancels.get(session) {
+            Some(registration) => {
+                registration.token.cancel();
+                true
             }
-        };
-        // A question outlives the turn's token: the tool waits on a oneshot
-        // that only closes when it is answered or dropped, so a cancel that
-        // left it pending kept the turn open and the session busy for good.
-        if let Ok((nid, _, _)) = self.require_record(session) {
-            self.questions.abandon_session(Some(nid));
+            None => false,
         }
-        cancelled
     }
     /// Cancels a turn and closes it if the engine does not.
-    ///
-    /// The token alone is not enough: the engine can be parked inside a tool
-    /// that awaits a client (an unanswered `ask_user`), and then it never
-    /// emits the terminal event. This is the form callers with an `Arc` use.
     pub fn cancel_turn_and_watch(self: &Arc<Self>, session: &SessionKey) -> bool {
         let cancelled = self.cancel_turn(session);
         if cancelled && let Some(turn) = self.active_turn(session) {

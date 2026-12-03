@@ -23,7 +23,6 @@ fn main() -> Result<(), String> {
                 tools: true,
                 todos: true,
                 text: true,
-                question: false,
                 jobs: false,
                 job_turn: false,
             },
@@ -50,14 +49,6 @@ fn main() -> Result<(), String> {
             Expectations {
                 jobs: true,
                 text: true,
-                ..Expectations::none()
-            },
-        )],
-        Some("ask") => vec![(
-            "Call ask_user to ask me which color I prefer, offering red and blue.",
-            Expectations {
-                question: true,
-                text: false,
                 ..Expectations::none()
             },
         )],
@@ -100,11 +91,9 @@ fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), Str
                 break;
             };
             seen.observe(&frame);
-            // A parked turn does not finish, so waiting for the end would hide
-            // the question the scenario is here to see. A job-triggered turn
             // finishes twice: the first end is not the one worth stopping at.
             let job_turn_pending = expected.job_turn && seen.accepted < 2;
-            if (seen.finished && !job_turn_pending) || (expected.question && seen.questions > 0) {
+            if seen.finished && !job_turn_pending {
                 break;
             }
         }
@@ -132,9 +121,6 @@ fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), Str
         }
         if expected.todos {
             check(seen.todos > 0, "the todo list never arrived".to_owned())?;
-        }
-        if expected.question {
-            check(seen.questions > 0, "the question never arrived".to_owned())?;
         }
         if expected.job_turn {
             // The screenshot bug: the job finished, and the page stayed on
@@ -167,15 +153,7 @@ fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), Str
                 "JOB_PROGRESS_DELTA never reached the session stream".to_owned(),
             )?;
         }
-        if expected.question {
-            // A parked turn does not finish; it is waiting on the person.
-            check(
-                !seen.states.iter().any(|state| state == "COMPLETED"),
-                "a turn parked on a question reported COMPLETED".to_owned(),
-            )?;
-        } else {
-            check(seen.finished, "the turn never reported an end".to_owned())?;
-        }
+        check(seen.finished, "the turn never reported an end".to_owned())?;
         Ok::<(), String>(())
     })?;
     Ok(())
@@ -196,7 +174,6 @@ struct Expectations {
     text: bool,
     tools: bool,
     todos: bool,
-    question: bool,
     jobs: bool,
     /// A finished job must start its own turn and deliver it live.
     job_turn: bool,
@@ -208,7 +185,6 @@ impl Expectations {
             text: false,
             tools: false,
             todos: false,
-            question: false,
             jobs: false,
             job_turn: false,
         }
@@ -233,7 +209,6 @@ struct Counts {
     tool_started: usize,
     tool_finished: usize,
     todos: usize,
-    questions: usize,
     jobs_started: usize,
     job_progress: usize,
     usage: usize,
@@ -267,7 +242,6 @@ impl Counts {
             _ if kind.ends_with("session_todos") => self.todos += 1,
             "JOB_STARTED" => self.jobs_started += 1,
             "JOB_PROGRESS_DELTA" => self.job_progress += 1,
-            _ if kind.ends_with("question_asked") => self.questions += 1,
             _ if kind.ends_with("request_completed") => self.usage += 1,
             _ => {}
         }
@@ -275,7 +249,7 @@ impl Counts {
 
     fn report(&self) {
         println!(
-            "accepted={} ({}) deltas_after_job={} deltas={} tools={}/{} todos={} questions={} jobs={}/{} usage={} finished={} states={:?}",
+            "accepted={} ({}) deltas_after_job={} deltas={} tools={}/{} todos={} jobs={}/{} usage={} finished={} states={:?}",
             self.user_input_accepted,
             self.accepted,
             self.deltas_after_job,
@@ -283,7 +257,6 @@ impl Counts {
             self.tool_started,
             self.tool_finished,
             self.todos,
-            self.questions,
             self.jobs_started,
             self.job_progress,
             self.usage,

@@ -1,45 +1,25 @@
-use futures_util::stream::{self, StreamExt};
+use futures_util::stream;
 use norte_code_wire::{ClientRequest, ServerEvent};
 use raep_types::{Ack, Envelope, FrameType, StandardFrameType, TurnId, UserInput};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::{oneshot, watch};
 
 use super::{RemoteClient, SessionCache};
 use crate::agent::EventStream;
 use crate::decode::{percent_encode, timestamp_millis};
 use crate::error::ClientError;
 use crate::frame::CommandResponseBody;
-use crate::sse::{SeqStep, drain_sse_buffer, seq_step};
+use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 
-/// The outcome of the command a stream was opened for.
-type CommandOutcome = Arc<Mutex<Option<Result<(), ClientError>>>>;
+type CommandOutcome = oneshot::Receiver<Result<(), ClientError>>;
 
-/// Queue decoded events until the consumer has processed them.
-fn queue_event(pending: &mut VecDeque<(ServerEvent, bool)>, event: ServerEvent, terminal: bool) {
-    pending.push_back((event, terminal));
-}
-
-/// Drops the belief that a session is attached.
-///
-/// The host detaches the session when its event stream closes, so the client
-/// stops believing in the attachment at the same moment.
-fn forget_attachment(attached: &Arc<Mutex<HashSet<String>>>, session: &str) {
-    attached
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(session);
-}
-
-/// The outcome of the command, when it already answered.
-fn command_outcome(outcome: Option<&CommandOutcome>) -> Option<Result<(), ClientError>> {
-    let outcome = outcome?;
-    outcome
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
+const ACK_INTERVAL: Duration = Duration::from_millis(250);
+const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The pieces the event reader takes from the client.
 struct EventReader {
@@ -132,8 +112,7 @@ impl RemoteClient {
         if let Some(token) = &self.bearer_token {
             command_headers.insert(AUTHORIZATION, token.clone());
         }
-        let command_result: CommandOutcome = Arc::new(Mutex::new(None));
-        let command_result_task = Arc::clone(&command_result);
+        let (command_result_task, command_result) = oneshot::channel();
         let http_for_command = self.http.clone();
         let headers_for_command = command_headers.clone();
         tokio::spawn(async move {
@@ -160,9 +139,7 @@ impl RemoteClient {
                 Ok(())
             }
             .await;
-            *command_result_task
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+            let _ = command_result_task.send(outcome);
         });
         Ok(Box::pin(EventReader::read(
             self.reader(session_id),
@@ -238,211 +215,204 @@ impl RemoteClient {
 }
 
 impl EventReader {
-    /// Reads the events of an open stream.
-    ///
-    /// The command outcome is reported as an error event when the stream was
-    /// opened for one, and there is none when the stream was opened for the
-    /// session alone.
-    #[allow(clippy::too_many_lines)]
     fn read(
-        reader: EventReader,
+        self,
         session_id: String,
         response: reqwest::Response,
         command_result: Option<CommandOutcome>,
     ) -> impl futures_util::Stream<Item = ServerEvent> + Send {
-        let session = norte_code_wire::SessionKey::new(session_id);
-        let session_seq = reader.session_seq;
-        let recovery_seq = reader.recovery_seq;
-        let attached_sessions = reader.attached_sessions;
-        let ack_http = reader.http;
-        let ack_url = reader.ack_url;
-        let ack_token = reader.ack_token;
-        let bytes = response.bytes_stream();
+        let (ack, acknowledgements) = watch::channel(None);
+        tokio::spawn(send_acks(
+            self.http,
+            self.ack_url,
+            self.ack_token,
+            acknowledgements,
+        ));
         stream::unfold(
-            (
-                bytes,
-                Vec::new(),
-                VecDeque::<(ServerEvent, bool)>::new(),
-                session,
-                false,
-                session_seq,
+            ReaderState {
+                response,
+                buffer: Vec::new(),
+                pending: VecDeque::new(),
+                session: norte_code_wire::SessionKey::new(session_id),
+                session_seq: self.session_seq,
+                recovery_seq: self.recovery_seq,
+                attached_sessions: self.attached_sessions,
+                ack,
                 command_result,
-                false,
-            ),
-            move |(
-                mut bytes,
-                mut buffer,
-                mut pending,
-                session,
-                mut finished,
-                session_seq,
-                command_result,
-                mut command_reported,
-            )| {
-                let recovery_seq = recovery_seq.clone();
-                let ack_http = ack_http.clone();
-                let ack_url = ack_url.clone();
-                let ack_token = ack_token.clone();
-                let attached_sessions = attached_sessions.clone();
-                async move {
-                    if !command_reported
-                        && let Some(result) = command_outcome(command_result.as_ref())
-                    {
-                        if let Err(error) = result {
-                            command_reported = true;
-                            finished = true;
-                            queue_event(
-                                &mut pending,
-                                ServerEvent {
-                                    request_id: 0,
-                                    session: Some(session.clone()),
-                                    kind: norte_code_wire::ServerEventKind::Error {
-                                        code: norte_code_wire::ErrorCode::Internal,
-                                        message: error.to_string(),
-                                    },
-                                },
-                                true,
-                            );
-                        } else {
-                            command_reported = true;
-                        }
+                finished: false,
+                reported_gap: None,
+            },
+            |mut reader| async { reader.next_event().await.map(|event| (event, reader)) },
+        )
+    }
+}
+
+struct ReaderState {
+    response: reqwest::Response,
+    buffer: Vec<u8>,
+    pending: VecDeque<SseFrame>,
+    session: norte_code_wire::SessionKey,
+    session_seq: Arc<Mutex<SessionCache<u64>>>,
+    recovery_seq: Arc<Mutex<SessionCache<u64>>>,
+    attached_sessions: Arc<Mutex<HashSet<String>>>,
+    ack: watch::Sender<Option<u64>>,
+    command_result: Option<CommandOutcome>,
+    finished: bool,
+    reported_gap: Option<u64>,
+}
+
+impl ReaderState {
+    async fn next_event(&mut self) -> Option<ServerEvent> {
+        while !self.finished {
+            if let Some(mut frame) = self.pending.pop_front() {
+                if frame.attached && frame.seq.is_some_and(|seq| self.reset_if_restarted(seq)) {
+                    frame.attached = false;
+                    self.pending.push_front(frame);
+                    return Some(self.error_event(
+                        norte_code_wire::ErrorCode::ReplayUnavailable,
+                        "The host reset its event sequence; the session history needs to be reloaded.".to_owned(),
+                    ));
+                }
+                match frame.seq.map(|seq| self.apply_sequence(seq)) {
+                    Some(SeqStep::Duplicate) => continue,
+                    Some(SeqStep::Gap { .. }) if self.finished => return None,
+                    Some(SeqStep::Gap { expected }) => {
+                        self.reported_gap = frame.seq;
+                        self.pending.push_front(frame);
+                        return Some(self.error_event(
+                            norte_code_wire::ErrorCode::ReplayUnavailable,
+                            format!("Events starting at {expected} are no longer available; the session history needs to be reloaded."),
+                        ));
                     }
-                    loop {
-                        if let Some((event, _)) = pending.pop_front() {
-                            return Some((
-                                event,
-                                // A finished turn still belongs to this
-                                // stream. Closing here would drop the host
-                                // attachment and reject the next prompt.
-                                (
-                                    bytes,
-                                    buffer,
-                                    pending,
-                                    session,
-                                    finished,
-                                    session_seq,
-                                    command_result,
-                                    command_reported,
-                                ),
-                            ));
+                    Some(SeqStep::Apply) | None => {
+                        if frame.event.is_some() {
+                            return frame.event.map(|event| event.event);
                         }
-                        if finished {
-                            forget_attachment(&attached_sessions, session.as_str());
-                            return None;
-                        }
-                        let drained = drain_sse_buffer(&mut buffer);
-                        let mut last_applied = None;
-                        for (event, terminal, seq) in drained {
-                            if let Some(seq) = seq {
-                                let mut seqs = session_seq
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                match seq_step(seqs.get(session.as_str()).copied(), seq) {
-                                    SeqStep::Duplicate => continue,
-                                    SeqStep::Gap { expected } => {
-                                        let mut recovering = recovery_seq
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                        if recovering.get(session.as_str()) != Some(&expected) {
-                                            recovering
-                                                .insert(session.as_str().to_owned(), expected);
-                                            finished = true;
-                                            break;
-                                        }
-                                        recovering.remove(session.as_str());
-                                        queue_event(
-                                            &mut pending,
-                                            ServerEvent {
-                                                request_id: 0,
-                                                session: Some(session.clone()),
-                                                kind: norte_code_wire::ServerEventKind::Error {
-                                                    code: norte_code_wire::ErrorCode::ReplayUnavailable,
-                                                    message: format!("Events starting at {expected} are no longer available; the session history needs to be reloaded."),
-                                                },
-                                            },
-                                            false,
-                                        );
-                                    }
-                                    SeqStep::Apply => {
-                                        recovery_seq
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                            .remove(session.as_str());
-                                    }
-                                }
-                                seqs.insert(session.as_str().to_owned(), seq);
-                                drop(seqs);
-                                last_applied = Some(seq);
-                            }
-                            if let Some(event) = event {
-                                queue_event(&mut pending, event, terminal);
-                            }
-                        }
-                        if let Some(seq) = last_applied {
-                            let mut headers = HeaderMap::new();
-                            if let Some(token) = &ack_token {
-                                headers.insert(AUTHORIZATION, token.clone());
-                            }
-                            let http = ack_http.clone();
-                            let url = ack_url.clone();
-                            tokio::spawn(async move {
-                                let _ = http
-                                    .post(url)
-                                    .headers(headers)
-                                    .json(&Envelope::new(
-                                        FrameType::Standard(StandardFrameType::Ack),
-                                        serde_json::to_value(Ack { last_seq: seq })
-                                            .unwrap_or(Value::Null),
-                                        timestamp_millis(),
-                                    ))
-                                    .send()
-                                    .await;
-                            });
-                        }
-                        // Deliver decoded frames before waiting for more
-                        // bytes. An idle stream can stay quiet for a long
-                        // time after a turn ends.
-                        if !pending.is_empty() || finished {
-                            continue;
-                        }
-                        #[allow(clippy::single_match_else)]
-                        match bytes.next().await {
-                            Some(Ok(chunk)) => {
-                                buffer.extend_from_slice(&chunk);
-                            }
-                            Some(Err(_)) | None => {
-                                if !command_reported
-                                    && let Some(result) = command_outcome(command_result.as_ref())
-                                {
-                                    if let Err(error) = result {
-                                        command_reported = true;
-                                        finished = true;
-                                        queue_event(
-                                            &mut pending,
-                                            ServerEvent {
-                                                request_id: 0,
-                                                session: Some(session.clone()),
-                                                kind: norte_code_wire::ServerEventKind::Error {
-                                                    code: norte_code_wire::ErrorCode::Internal,
-                                                    message: error.to_string(),
-                                                },
-                                            },
-                                            true,
-                                        );
-                                    } else {
-                                        command_reported = true;
-                                    }
-                                }
-                                if pending.is_empty() {
-                                    forget_attachment(&attached_sessions, session.as_str());
-                                    return None;
-                                }
-                            }
-                        }
+                        continue;
                     }
                 }
-            },
-        )
+            }
+
+            tokio::select! {
+                result = wait_for_command(&mut self.command_result) => {
+                    self.command_result = None;
+                    if let Ok(Err(error)) = result {
+                        self.finished = true;
+                        return Some(self.error_event(norte_code_wire::ErrorCode::Internal, error.to_string()));
+                    }
+                }
+                chunk = self.response.chunk() => {
+                    let Ok(Some(chunk)) = chunk else {
+                        self.finished = true;
+                        return None;
+                    };
+                    self.buffer.extend_from_slice(&chunk);
+                    self.pending.extend(take_sse_frames(&mut self.buffer));
+                }
+            }
+        }
+        None
+    }
+
+    fn reset_if_restarted(&self, seq: u64) -> bool {
+        let session = self.session.as_str();
+        let mut cursors = self
+            .session_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cursors.get(session).is_none_or(|cursor| seq >= *cursor) {
+            return false;
+        }
+        cursors.remove(session);
+        self.recovery_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
+        true
+    }
+
+    fn apply_sequence(&mut self, seq: u64) -> SeqStep {
+        let key = self.session.as_str();
+        let mut seqs = self
+            .session_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let step = seq_step(seqs.get(key).copied(), seq);
+        if step == SeqStep::Duplicate {
+            return step;
+        }
+        let mut recovering = self
+            .recovery_seq
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let SeqStep::Gap { expected } = step
+            && self.reported_gap.take() != Some(seq)
+        {
+            if recovering.get(key) != Some(&expected) {
+                recovering.insert(key.to_owned(), expected);
+                self.finished = true;
+            }
+            return step;
+        }
+        recovering.remove(key);
+        seqs.insert(key.to_owned(), seq);
+        self.ack.send_replace(Some(seq));
+        SeqStep::Apply
+    }
+
+    fn error_event(&self, code: norte_code_wire::ErrorCode, message: String) -> ServerEvent {
+        ServerEvent {
+            request_id: 0,
+            session: Some(self.session.clone()),
+            kind: norte_code_wire::ServerEventKind::Error { code, message },
+        }
+    }
+}
+
+impl Drop for ReaderState {
+    fn drop(&mut self) {
+        self.attached_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.session.as_str());
+    }
+}
+
+async fn wait_for_command(
+    command: &mut Option<CommandOutcome>,
+) -> Result<Result<(), ClientError>, oneshot::error::RecvError> {
+    match command {
+        Some(outcome) => outcome.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn send_acks(
+    http: reqwest::Client,
+    url: String,
+    token: Option<HeaderValue>,
+    mut cursor: watch::Receiver<Option<u64>>,
+) {
+    let mut headers = HeaderMap::new();
+    if let Some(token) = token {
+        headers.insert(AUTHORIZATION, token);
+    }
+    while cursor.changed().await.is_ok() {
+        tokio::time::sleep(ACK_INTERVAL).await;
+        let seq = *cursor.borrow_and_update();
+        let Some(last_seq) = seq else { continue };
+        let frame = Envelope::new(
+            FrameType::Standard(StandardFrameType::Ack),
+            Ack { last_seq },
+            timestamp_millis(),
+        );
+        let _ = http
+            .post(&url)
+            .headers(headers.clone())
+            .timeout(ACK_TIMEOUT)
+            .json(&frame)
+            .send()
+            .await;
     }
 }
 

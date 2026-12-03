@@ -86,15 +86,6 @@ impl Service {
                 session: resolve(session)?,
                 replay,
             },
-            Kind::AnswerQuestion {
-                session,
-                question,
-                answer,
-            } => Kind::AnswerQuestion {
-                session: resolve(session)?,
-                question,
-                answer,
-            },
             Kind::SetModel {
                 session,
                 provider,
@@ -439,14 +430,6 @@ impl Service {
                 reasoning,
             } => {
                 self.set_reasoning(request_id, session, scope, reasoning)
-                    .await
-            }
-            Kind::AnswerQuestion {
-                session,
-                question,
-                answer,
-            } => {
-                self.answer_question(request_id, session, question, answer)
                     .await
             }
             Kind::Compact { session } => self.compact_event_stream(request_id, session).await,

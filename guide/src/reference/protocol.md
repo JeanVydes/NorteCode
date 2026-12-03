@@ -32,7 +32,6 @@ pub struct ServerEvent {
 | `Steer { session, text, id }` | Queue a message for the next turn boundary. |
 | `CancelTurn { session }` | Ask the running turn to stop. |
 | `Resume { session }` | Continue a parked or interrupted session. |
-| `AnswerQuestion { session, question, answer }` | Answer a parked question. |
 | `SetModel { session, provider, model }` | Switch the model at a turn boundary. |
 | `SetReasoning { session, scope, reasoning }` | Set reasoning for the session or one message. |
 | `SetBudget { session, budget }` | Set the session budget. |
@@ -76,7 +75,6 @@ request, `Committed`, then `TurnFinished`.
 | `JobList`, `JobsStopped` | Background job listing and stop counts. |
 | `CatalogUpdated`, `ModelList` | Catalogue refresh and model list. |
 | `SkillList`, `SkillsUpdated` | Skill discovery and refresh. |
-| `QuestionAsked`, `QuestionAnswered` | A parked question and its answer. |
 | `RetryScheduled` | A transient failure will be retried. |
 | `Error` | A terminal failure. |
 

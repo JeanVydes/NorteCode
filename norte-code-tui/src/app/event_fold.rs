@@ -41,7 +41,6 @@ pub(in crate::app) fn fold(
         kind @ (ServerEventKind::TurnStarted { .. }
         | ServerEventKind::InputAccepted { .. }
         | ServerEventKind::TurnPhase { .. }
-        | ServerEventKind::QuestionAnswered { .. }
         | ServerEventKind::TurnFinished { .. }
         | ServerEventKind::TurnStopped { .. }) => {
             fold_turn_event(kind, tree, model, commands);
@@ -78,7 +77,6 @@ pub(in crate::app) fn fold(
         ServerEventKind::Error { .. }
         | ServerEventKind::BudgetExceeded { .. }
         | ServerEventKind::BudgetWarning { .. }
-        | ServerEventKind::QuestionAsked { .. }
         | ServerEventKind::ModelQueued { .. }
         | ServerEventKind::RetryScheduled { .. }
         | ServerEventKind::RetryStarted { .. }
@@ -111,7 +109,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::JobProgressDelta { .. }
         | ServerEventKind::JobsStopped { .. }
         | ServerEventKind::DelegatorStateChanged { .. }
-        | ServerEventKind::ChildAwaitingInput { .. }
         | ServerEventKind::HistoryPage { .. }
         | ServerEventKind::HistoryRewound { .. }
         | ServerEventKind::OutputPartStarted { .. }

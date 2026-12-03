@@ -57,16 +57,6 @@ pub(in crate::app) fn fold_error_event(
             format!("budget warning · {scope:?} · {spent:.2}/{limit:.2} {unit:?}"),
             ui::Tone::Warn,
         ),
-        ServerEventKind::QuestionAsked {
-            question,
-            prompt,
-            options,
-            multiple,
-            ..
-        } => {
-            fold_question_event(question, prompt, options, *multiple, tree, model);
-            true
-        }
         ServerEventKind::ModelQueued {
             provider,
             model: queued,
@@ -131,41 +121,6 @@ fn fold_model_changed(
         format!("model · {provider} · {new_model}"),
         ui::Tone::Neutral,
     )
-}
-
-/// Park the turn on a question, opening the richer review for plans.
-fn fold_question_event(
-    question: &str,
-    prompt: &str,
-    options: &[String],
-    multiple: bool,
-    tree: &mut terminalui::Tree,
-    model: &mut UiModel,
-) {
-    model.session_mut().turn = TurnState::AwaitingAnswer;
-    model.session_mut().question = Some(crate::ui_model::PendingQuestion {
-        question: question.to_owned(),
-        prompt: prompt.to_owned(),
-        options: options.to_vec(),
-        multiple,
-    });
-    if let Some(content) = prompt.strip_prefix(ui::PLAN_REVIEW_PREFIX)
-        && let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay")
-    {
-        overlay.begin_review(question.to_owned(), content.to_owned());
-    }
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.stop_thinking();
-        let text = if prompt.starts_with(ui::PLAN_REVIEW_PREFIX) {
-            "the model asks · plan review".to_owned()
-        } else {
-            format!("the model asks · {prompt}")
-        };
-        stream.push(ui::Item::Notice {
-            text,
-            tone: ui::Tone::Warn,
-        });
-    }
 }
 
 fn stop_with_notice(

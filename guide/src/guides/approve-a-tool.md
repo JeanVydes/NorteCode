@@ -39,9 +39,3 @@ The call is refused before it runs. The model reads the rule's reason like
 a failed call and adapts; nothing waits on stdin and the turn carries on.
 The refusal still appears in the transcript, so a replay shows what the
 model saw.
-
-## Questions
-
-`ask_user` parks the turn until a human answers. The model may offer an
-`options` list and allow several answers; the terminal always appends an
-"answer something else" row so free-form input is possible.

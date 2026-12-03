@@ -16,12 +16,19 @@ use crate::chip::Draft;
 /// What one session's conversation looked like the last time it was on screen.
 #[derive(Default)]
 pub(crate) struct SessionSnapshot {
-    /// The transcript's blocks, in display order.
-    pub(crate) items: Vec<crate::ui::Item>,
+    pub(crate) transcript: Option<terminalui::Tree>,
     /// The composer's draft, chips included.
     pub(crate) draft: Option<Draft>,
     /// Where the caret sat in that draft.
     pub(crate) cursor: usize,
+}
+
+impl SessionSnapshot {
+    pub(crate) fn transcript_tree(&mut self) -> &mut terminalui::Tree {
+        self.transcript.get_or_insert_with(|| {
+            terminalui::Tree::new(terminalui::node("stream", crate::ui::Transcript::new()))
+        })
+    }
 }
 
 /// The saved conversation of every session that has been on screen.

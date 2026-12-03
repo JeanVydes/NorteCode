@@ -58,6 +58,10 @@ pub(crate) async fn start_with_truncated_gap() -> MockHost {
     serve(Answer::TruncatedGap).await
 }
 
+pub(crate) async fn start_with_sequence_reset() -> MockHost {
+    serve(Answer::SequenceReset).await
+}
+
 /// What the mock host answers.
 #[derive(Clone, Copy)]
 enum Answer {
@@ -71,6 +75,7 @@ enum Answer {
     Stream,
     Gap,
     TruncatedGap,
+    SequenceReset,
 }
 
 async fn serve(answer: Answer) -> MockHost {
@@ -94,11 +99,16 @@ async fn serve(answer: Answer) -> MockHost {
             let commands = Arc::clone(&commands);
             tokio::spawn(async move {
                 let request = read_request(&mut stream).await;
-                if matches!(answer, Answer::Gap | Answer::TruncatedGap)
-                    && request.contains("/events")
+                if matches!(
+                    answer,
+                    Answer::Gap | Answer::TruncatedGap | Answer::SequenceReset
+                ) && request.contains("/events")
                 {
                     let count = attaches.fetch_add(1, Ordering::SeqCst);
-                    let seqs: &[u64] = if count == 0 {
+                    let reset = matches!(answer, Answer::SequenceReset);
+                    let seqs: &[u64] = if reset {
+                        if count == 0 { &[10] } else { &[1, 2] }
+                    } else if count == 0 {
                         &[1, 3]
                     } else if matches!(answer, Answer::TruncatedGap) {
                         &[3]
@@ -107,11 +117,18 @@ async fn serve(answer: Answer) -> MockHost {
                     };
                     let mut body = String::new();
                     for seq in seqs {
+                        use raep_types::StandardFrameType;
+                        let (kind, payload) = if reset && *seq == 1 {
+                            (StandardFrameType::SessionAttached, serde_json::Value::Null)
+                        } else {
+                            (
+                                StandardFrameType::TokenDelta,
+                                serde_json::json!({"delta": seq.to_string(), "index": 0, "channel": "text"}),
+                            )
+                        };
                         let mut frame = raep_types::Envelope::new(
-                            raep_types::FrameType::Standard(
-                                raep_types::StandardFrameType::TokenDelta,
-                            ),
-                            serde_json::json!({"delta": seq.to_string(), "index": 0, "channel": "text"}),
+                            raep_types::FrameType::Standard(kind),
+                            payload,
                             0,
                         );
                         frame.session_id = "session-1".to_owned();

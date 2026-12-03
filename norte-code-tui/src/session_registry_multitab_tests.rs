@@ -42,12 +42,7 @@ fn each_open_session_gets_its_own_tab() {
 fn a_session_waiting_for_the_reader_is_marked_as_such_in_its_tab() {
     let mut model = UiModel::detached();
     model.focus_session(&key("a"));
-    model.session_mut().question = Some(crate::ui_model::PendingQuestion {
-        question: "q1".to_owned(),
-        prompt: "Which one?".to_owned(),
-        options: Vec::new(),
-        multiple: false,
-    });
+    model.session_mut().turn = crate::ui_model::TurnState::AwaitingApproval;
 
     let tabs = model.open_session_tabs();
     assert_eq!(tabs[0].status, crate::session_tab::TabStatus::Waiting);

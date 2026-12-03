@@ -61,9 +61,6 @@ pub enum ServiceError {
         /// The ids it matches.
         matches: Vec<String>,
     },
-    /// No running turn is waiting on that question.
-    #[error("question `{0}` is not pending for this session")]
-    UnknownQuestion(String),
     /// A budget is malformed or cannot be measured.
     #[error("budget: {0}")]
     Budget(String),

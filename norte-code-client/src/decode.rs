@@ -470,22 +470,6 @@ fn extension_event(
     }
     let tag = name.rsplit('.').next().unwrap_or(name);
     let kind = match tag {
-        "question_asked" => {
-            let asked: norte_code_wire::QuestionAsked = from_payload(payload)?;
-            Kind::QuestionAsked {
-                turn: asked.turn_id,
-                question: asked.question,
-                prompt: asked.prompt,
-                options: asked.options,
-                multiple: asked.multiple,
-            }
-        }
-        "question_answered" => {
-            let answered: norte_code_wire::QuestionAnswered = from_payload(payload)?;
-            Kind::QuestionAnswered {
-                question: answered.question,
-            }
-        }
         "session_todos" => {
             let todos: norte_code_wire::SessionTodos = from_payload(payload)?;
             Kind::SessionTodos { todos: todos.todos }
@@ -558,6 +542,24 @@ fn extension_event(
     Ok(Some(kind))
 }
 
+fn is_retired_question_frame(frame: &Envelope<Value>) -> bool {
+    match &frame.kind {
+        raep_types::FrameType::Extension(name) => {
+            matches!(
+                name.as_str(),
+                "norte_code.question_asked" | "norte_code.question_answered"
+            ) || matches!(
+                frame.payload.get("event").and_then(Value::as_str),
+                Some("question_asked" | "approval_resolved" | "child_awaiting_input")
+            )
+        }
+        raep_types::FrameType::Standard(raep_types::StandardFrameType::ChildSessionUpdated) => {
+            frame.payload.get("question").is_some() && frame.payload.get("state").is_none()
+        }
+        raep_types::FrameType::Standard(_) => false,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn server_event_from_frame(
     frame: &Envelope<Value>,
@@ -568,6 +570,9 @@ pub(crate) fn server_event_from_frame(
             frame.version,
             raep_types::WIRE_VERSION
         )));
+    }
+    if is_retired_question_frame(frame) {
+        return Ok(None);
     }
     let session = (!frame.session_id.is_empty())
         .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
@@ -646,16 +651,6 @@ pub(crate) fn server_event_from_frame(
                     plans: decoded.plans,
                 }
             }
-            CanonicalKind::QuestionAsked => {
-                let decoded: CanonicalQuestionAsked = canonical.decode()?;
-                norte_code_wire::ServerEventKind::QuestionAsked {
-                    turn: decoded.turn,
-                    question: decoded.question,
-                    prompt: decoded.prompt,
-                    options: decoded.options,
-                    multiple: decoded.multiple,
-                }
-            }
             CanonicalKind::ToolCallStarted => {
                 let decoded: CanonicalToolCallStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolStarted {
@@ -720,12 +715,6 @@ pub(crate) fn server_event_from_frame(
                     tools: decoded.tools,
                     provider: decoded.provider,
                     model: decoded.model,
-                }
-            }
-            CanonicalKind::ApprovalResolved => {
-                let decoded: CanonicalApprovalResolved = canonical.decode()?;
-                norte_code_wire::ServerEventKind::QuestionAnswered {
-                    question: decoded.approval_id,
                 }
             }
             CanonicalKind::UserInputAccepted => {
@@ -1028,14 +1017,6 @@ pub(crate) fn server_event_from_frame(
                     queued_messages: decoded.queued_messages,
                 }
             }
-            CanonicalKind::ChildAwaitingInput => {
-                let decoded: CanonicalChildAwaitingInput = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ChildAwaitingInput {
-                    child_session_id: decoded.child_session_id,
-                    question: decoded.question,
-                    prompt: decoded.prompt,
-                }
-            }
             CanonicalKind::Error => {
                 let decoded: CanonicalError = canonical.decode()?;
                 let code = serde_json::from_value(decoded.code.clone())
@@ -1099,7 +1080,6 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::DetachTurn { session }
         | ClientRequestKind::ListJobs { session }
         | ClientRequestKind::Resume { session, .. }
-        | ClientRequestKind::AnswerQuestion { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
         | ClientRequestKind::SetBudget { session, .. }

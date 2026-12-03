@@ -1049,6 +1049,30 @@ async fn a_steer_the_service_cannot_run_reports_it_and_clears_the_retry() {
     ));
 }
 
+#[derive(Default)]
+struct PauseBeforeTestTool {
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl norte_code_agent::runtime::TurnInterceptor for PauseBeforeTestTool {
+    fn name(&self) -> &'static str {
+        "pause-before-test-tool"
+    }
+
+    async fn intercept(
+        &self,
+        context: &norte_code_agent::runtime::InterceptionContext<'_>,
+    ) -> norte::Result<norte_code_agent::runtime::Interception> {
+        if context.call().is_some() {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+        Ok(norte_code_agent::runtime::Interception::Continue)
+    }
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
@@ -1059,21 +1083,21 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     let call = norte::CallId::new();
     let model = Arc::new(
         norte_testing::ScriptedModel::new(reference)
-            .turn_tool_call(
-                call,
-                "ask_user",
-                &serde_json::json!({
-                    "question": "Which file should I edit?",
-                    "options": ["src/lib.rs", "src/main.rs"],
-                    "multiple": false,
-                }),
-            )
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
             .turn_text("done."),
     );
     let model_handle = Arc::clone(&model);
-    let (host, session_id) = scripted_host(Arc::clone(&model), HostConfig::default()).await;
+    let gate = Arc::new(PauseBeforeTestTool::default());
+    let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
+    let service = Arc::new(
+        Arc::into_inner(configured_service)
+            .expect("test owns service")
+            .with_interceptor(gate.clone()),
+    );
+    let host = Arc::new(NorteCodeRaepHost::new(service, HostConfig::default()).expect("host"));
+    let session_id = attach_session(&host).await;
 
-    // The first input parks on the question and holds the turn lock.
+    // The first input holds the turn lock while the interceptor pauses its tool.
     let input = user_input(
         &session_id,
         "client_turn",
@@ -1083,29 +1107,9 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     let input_host = Arc::clone(&host);
     let input_task = tokio::spawn(async move { input_host.handle(input).await });
 
-    // Wait for the parked question to reach the replay log.
-    let mut question = None;
-    for _ in 0..250 {
-        let window = host.replay.after(&session_id, 0);
-        question = window
-            .frames
-            .into_iter()
-            .find_map(|frame| match &frame.kind {
-                raep_types::FrameType::Extension(name) if name == "norte_code.question_asked" => {
-                    frame
-                        .payload
-                        .get("question")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                }
-                _ => None,
-            });
-        if question.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let question = question.expect("the turn parked on a question");
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.arrived.notified())
+        .await
+        .expect("tool paused");
 
     // The turn is alive and parked: a steer joins its request in flight
     // instead of starting one of its own.
@@ -1127,24 +1131,7 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     );
     assert!(response[0].payload["position"].is_null());
 
-    // Answer through the NorteCode command extension; the parked turn reads
-    // its own answer and finishes.
-    let answer = norte_code_wire::ClientRequest {
-        request_id: 4,
-        kind: norte_code_wire::ClientRequestKind::AnswerQuestion {
-            session: norte_code_wire::SessionKey::new(session_id.clone()),
-            question,
-            answer: "src/lib.rs".to_owned(),
-        },
-    };
-    let mut answer_frame = Envelope::new(
-        raep_types::FrameType::Extension(crate::NorteCodeExtension::Command.as_str().to_owned()),
-        serde_json::to_value(answer).expect("request"),
-        4,
-    );
-    answer_frame.session_id = session_id.clone();
-    host.handle(answer_frame).await.expect("answer");
-
+    gate.release.notify_one();
     let frames = input_task.await.expect("join").expect("turn events");
     assert!(
         frames.iter().any(|frame| {
@@ -1936,21 +1923,6 @@ fn session_job_turn_policy_is_parsed_and_unknown_options_are_rejected() {
     assert!(
         parse_job_turn_policy(Some(&json!({"notify": true}))).is_err(),
         "unsupported session options fail rather than being ignored"
-    );
-}
-
-#[test]
-fn questions_use_a_namespaced_server_frame() {
-    let frame = frame_type_for_event(&ServerEventKind::QuestionAsked {
-        turn: 1,
-        question: "approval".to_owned(),
-        prompt: "Continue?".to_owned(),
-        options: Vec::new(),
-        multiple: false,
-    });
-    assert_eq!(
-        frame,
-        FrameType::Extension("norte_code.question_asked".to_owned())
     );
 }
 

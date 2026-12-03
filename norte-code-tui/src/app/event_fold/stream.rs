@@ -38,19 +38,8 @@ pub(in crate::app) fn fold_turn_event(
             norte_code_wire::TurnPhaseName::Queued
             | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Connecting,
             norte_code_wire::TurnPhaseName::ExecutingTool => TurnState::Streaming,
-            norte_code_wire::TurnPhaseName::AwaitingApproval => TurnState::AwaitingAnswer,
+            norte_code_wire::TurnPhaseName::AwaitingApproval => TurnState::AwaitingApproval,
         };
-        return;
-    }
-    if let ServerEventKind::QuestionAnswered { .. } = kind {
-        model.session_mut().question = None;
-        if model.session().turn == TurnState::AwaitingAnswer {
-            model.session_mut().turn = TurnState::Connecting;
-        }
-        if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-            stream.start_thinking();
-        }
-        notice(tree, "question answered".to_string(), ui::Tone::Neutral);
         return;
     }
     if let ServerEventKind::TurnFinished { .. } | ServerEventKind::TurnStopped { .. } = kind {
@@ -152,9 +141,10 @@ fn fold_tool_finished(
     model.session_mut().turn = TurnState::Thinking;
     if completion.tool == "plan"
         && !completion.is_error
+        && let Some(session) = model.session().key.clone()
         && let Some(commands) = commands.as_ref()
     {
-        let _ = commands.try_send(UiCommand::RefreshRail);
+        let _ = commands.try_send(UiCommand::RefreshRail(session));
     }
 }
 
@@ -255,14 +245,15 @@ fn finish_turn(
 ) {
     model.session_mut().turn = TurnState::Idle;
     model.session_mut().active_turn = None;
-    model.session_mut().question = None;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();
         stream.complete_running_tools();
         stream.finish_activity();
     }
-    if let Some(commands) = commands {
-        let _ = commands.try_send(UiCommand::RefreshRail);
+    if let Some(commands) = commands
+        && let Some(session) = model.session().key.clone()
+    {
+        let _ = commands.try_send(UiCommand::RefreshRail(session));
         let _ = commands.try_send(UiCommand::Refresh);
     }
 }

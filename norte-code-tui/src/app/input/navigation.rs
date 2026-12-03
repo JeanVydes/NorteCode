@@ -34,7 +34,6 @@ fn telemetry_rankings_focused(tree: &terminalui::Tree) -> bool {
 pub(in crate::app) fn cycle_session(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
-    commands: Option<&tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
     forward: bool,
 ) {
     let open = model.registry.ordered();
@@ -54,8 +53,5 @@ pub(in crate::app) fn cycle_session(
     let leaving = model.registry.focused().cloned();
     model.focus_session(&target);
     super::super::swap_session_workspace(tree, model, leaving.as_ref());
-    if let Some(commands) = commands {
-        let _ = commands.try_send(crate::client::UiCommand::FetchHistory(target));
-    }
     ui::sync_views(tree, model);
 }

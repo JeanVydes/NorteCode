@@ -13,13 +13,12 @@ use norte::id::{SessionId, VendorExtensionKey, WireFamily};
 use norte::{Message, MessageStatus, ReasoningRequest};
 use norte_code_protocol::costs::BudgetBook;
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
-use std::sync::PoisonError;
 
 use super::compaction::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
 use super::mapping::{ToolResultText, emit, error_code, retry_plan, to_phase};
-use super::turn_context::{AbortOnDrop, TurnContext};
+use super::turn_context::TurnContext;
 use super::turn_history::{compaction_ancestors, replay_events};
 use super::{Service, ServiceError, Stats};
 
@@ -52,50 +51,6 @@ impl Service {
             None
         };
         let mut stats = self.stats(key, turn);
-        let current_nid_cell = Arc::new(Mutex::new(current_nid));
-        let q_tx = tx.clone();
-        let q_key = key.clone();
-        let q_service = Arc::clone(&self);
-        let q_cell = Arc::clone(&current_nid_cell);
-        // Subscribe synchronously so the broker sees a receiver before any
-        // tool calls `ask` (which would otherwise fail with "no listener").
-        let mut qrx = self.questions.subscribe();
-        let q_handle = tokio::spawn(async move {
-            #[allow(clippy::while_let_loop)]
-            loop {
-                match qrx.recv().await {
-                    Ok(question) => {
-                        let nid = *q_cell.lock().unwrap_or_else(PoisonError::into_inner);
-                        if question.session == Some(nid) {
-                            if !emit(
-                                &q_tx,
-                                ServerEvent::new(
-                                    request_id,
-                                    Some(q_key.clone()),
-                                    ServerEventKind::QuestionAsked {
-                                        turn,
-                                        question: question.id,
-                                        prompt: question.question,
-                                        options: question.options,
-                                        multiple: question.multiple,
-                                    },
-                                ),
-                            )
-                            .await
-                            {
-                                break;
-                            }
-                            q_service
-                                .set_phase(&q_key, norte_code_wire::Phase::AwaitingTool)
-                                .await;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        let _q_guard = AbortOnDrop(q_handle);
-
         let mut compacted_eagerly = false;
         let mut retries = 0u32;
         loop {
@@ -145,13 +100,6 @@ impl Service {
             let mut failure_code = None;
             let mut tool_results: Option<HashMap<String, ToolResultText>> = None;
 
-            // The engine reports the turn's own events, and a cancel has to be
-            // able to stop waiting on them. A tool that is parked: an
-            // `ask_user` nobody answered: leaves the engine with no event to
-            // give and no terminal event coming, so waiting on `next()` alone
-            // kept the session busy for good. The cancel therefore races the
-            // next event, and when the engine does not close the turn itself
-            // within a grace period the turn is closed here.
             loop {
                 let event = tokio::select! {
                     biased;
@@ -354,9 +302,6 @@ impl Service {
                 {
                     Ok(Some(new_nid)) => {
                         current_nid = new_nid;
-                        *current_nid_cell
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = new_nid;
                     }
                     Ok(None) => {
                         self.finish_turn(
@@ -545,12 +490,7 @@ impl Service {
                             )
                             .await
                         {
-                            Ok(Some(new_nid)) => {
-                                *current_nid_cell
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner) = new_nid;
-                            }
-                            Ok(None) => {}
+                            Ok(_) => {}
                             Err(error) => {
                                 let _ = emit(
                                     tx,

@@ -13,13 +13,11 @@ pub(crate) enum CanonicalKind {
     HistoryMessage,
     SessionTodos,
     PlanList,
-    QuestionAsked,
     ToolCallStarted,
     JobProgressDelta,
     ToolCallFinished,
     OutputPartFinished,
     RequestCompleted,
-    ApprovalResolved,
     UserInputAccepted,
     ProviderRetry,
     AgentChanged,
@@ -41,7 +39,6 @@ pub(crate) enum CanonicalKind {
     ChildSessionStarted,
     ChildSessionUpdated,
     DelegatorStateChanged,
-    ChildAwaitingInput,
     Error,
     Other,
 }
@@ -60,13 +57,11 @@ impl CanonicalKind {
             "history_message" => Self::HistoryMessage,
             "session_todos" => Self::SessionTodos,
             "plan_list" => Self::PlanList,
-            "question_asked" => Self::QuestionAsked,
             "tool_call_started" => Self::ToolCallStarted,
             "job_progress_delta" => Self::JobProgressDelta,
             "tool_call_finished" => Self::ToolCallFinished,
             "output_part_finished" => Self::OutputPartFinished,
             "request_completed" => Self::RequestCompleted,
-            "approval_resolved" => Self::ApprovalResolved,
             "user_input_accepted" => Self::UserInputAccepted,
             "provider_retry" => Self::ProviderRetry,
             "agent_changed" => Self::AgentChanged,
@@ -88,7 +83,6 @@ impl CanonicalKind {
             "child_session_started" => Self::ChildSessionStarted,
             "child_session_updated" => Self::ChildSessionUpdated,
             "delegator_state_changed" => Self::DelegatorStateChanged,
-            "child_awaiting_input" => Self::ChildAwaitingInput,
             "error" => Self::Error,
             _ => Self::Other,
         }
@@ -220,20 +214,6 @@ pub(crate) struct CanonicalPlanList {
     pub(crate) plans: Vec<norte_code_wire::PlanSummary>,
 }
 
-/// A canonical `question_asked` payload (`ask_user`).
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalQuestionAsked {
-    #[serde(default)]
-    pub(crate) turn: u64,
-    pub(crate) question: String,
-    #[serde(default)]
-    pub(crate) prompt: String,
-    #[serde(default)]
-    pub(crate) options: Vec<String>,
-    #[serde(default)]
-    pub(crate) multiple: bool,
-}
-
 /// A canonical `tool_call_started` payload.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct CanonicalToolCallStarted {
@@ -313,12 +293,6 @@ pub(crate) struct CanonicalRequestCompleted {
     pub(crate) provider: Option<String>,
     #[serde(default)]
     pub(crate) model: Option<String>,
-}
-
-/// A canonical `approval_resolved` payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalApprovalResolved {
-    pub(crate) approval_id: String,
 }
 
 /// A canonical `user_input_accepted` payload.
@@ -544,16 +518,6 @@ pub(crate) struct CanonicalDelegatorStateChanged {
     pub(crate) by: Option<String>,
     #[serde(default)]
     pub(crate) queued_messages: Option<usize>,
-}
-
-/// A canonical `child_awaiting_input` payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalChildAwaitingInput {
-    pub(crate) child_session_id: String,
-    #[serde(default)]
-    pub(crate) question: String,
-    #[serde(default)]
-    pub(crate) prompt: String,
 }
 
 /// The `data` of an `mcp_list` service payload.

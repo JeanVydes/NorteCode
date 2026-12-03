@@ -17,22 +17,16 @@ pub(crate) enum TabStatus {
     Idle,
     /// A turn is running, so the tab shows a spinner.
     Working,
-    /// The session needs the reader: a plan to review or a question to answer.
+    /// The host is waiting for an approval.
     Waiting,
 }
 
 impl TabStatus {
-    /// How a session's turn state and pending work map onto the tab glyph.
-    ///
-    /// Waiting wins over working: a session parked on a question will not
-    /// progress until the reader answers, so that is the useful signal.
-    pub(crate) fn of(turn: TurnState, awaiting_reader: bool) -> Self {
-        if awaiting_reader || turn == TurnState::AwaitingAnswer {
-            return Self::Waiting;
-        }
+    pub(crate) fn of(turn: TurnState) -> Self {
         match turn {
             TurnState::Connecting | TurnState::Thinking | TurnState::Streaming => Self::Working,
-            TurnState::Idle | TurnState::AwaitingAnswer => Self::Idle,
+            TurnState::AwaitingApproval => Self::Waiting,
+            TurnState::Idle => Self::Idle,
         }
     }
 }

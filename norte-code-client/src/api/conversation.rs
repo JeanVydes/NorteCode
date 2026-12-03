@@ -156,26 +156,4 @@ impl RestClient {
         )
         .await
     }
-
-    /// Answers a question a turn is parked on.
-    ///
-    /// # Errors
-    ///
-    /// Returns the transport error or the reason the host refused.
-    pub async fn answer_question(
-        &self,
-        session: &str,
-        question: &str,
-        answer: &str,
-    ) -> Result<(), ApiError> {
-        self.command_ok(
-            Some(session),
-            ClientRequestKind::AnswerQuestion {
-                session: SessionKey::new(session),
-                question: question.to_owned(),
-                answer: answer.to_owned(),
-            },
-        )
-        .await
-    }
 }
