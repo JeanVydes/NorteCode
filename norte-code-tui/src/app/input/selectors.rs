@@ -1,7 +1,9 @@
 //! Header and selector changes after the tree has handled an event.
 
 use crate::ui;
-use crate::ui_model::UiModel;
+use crate::ui_model::{Tab, UiModel};
+
+use super::switch_tab;
 
 /// Apply a click on the strip of open sessions.
 ///
@@ -19,6 +21,7 @@ pub(in crate::app) fn drain_session_tabs(
     else {
         return;
     };
+    let opens_chat = matches!(&action, ui::SessionTabsAction::Focus(_));
     let is_draft = |id: &str| id == crate::ui_model::DRAFT_TAB_ID;
     match action {
         ui::SessionTabsAction::Focus(id) if is_draft(&id) => {
@@ -44,8 +47,10 @@ pub(in crate::app) fn drain_session_tabs(
         ui::SessionTabsAction::Focus(id) => {
             let target = norte_code_wire::SessionKey::new(id);
             let leaving = model.registry.focused().cloned();
-            model.focus_session(&target);
-            super::super::swap_session_workspace(tree, model, leaving.as_ref());
+            if leaving.as_ref() != Some(&target) {
+                model.focus_session(&target);
+                super::super::swap_session_workspace(tree, model, leaving.as_ref());
+            }
         }
         ui::SessionTabsAction::Close(id) => {
             let key = norte_code_wire::SessionKey::new(id);
@@ -69,7 +74,11 @@ pub(in crate::app) fn drain_session_tabs(
             }
         }
     }
-    ui::sync_views(tree, model);
+    if opens_chat {
+        switch_tab(tree, model, Tab::Chat);
+    } else {
+        ui::sync_views(tree, model);
+    }
 }
 
 /// Apply a tab the header reported as clicked.
@@ -77,7 +86,6 @@ pub(in crate::app) fn drain_tab_request(tree: &mut terminalui::Tree, model: &mut
     if let Some(header) = tree.find_mut::<ui::Header>("header")
         && let Some(tab) = header.take_requested_tab()
     {
-        model.tab = tab;
-        ui::sync_views(tree, model);
+        switch_tab(tree, model, tab);
     }
 }

@@ -12,7 +12,9 @@ use super::palette::handle_palette_key;
 use super::slash_actions::{
     execute_slash_command, handle_slash_suggestion_key, sync_slash_suggestions,
 };
-use super::{cycle_theme, digit_switches_tab, scroll_page, settle_input, toggle_list_focus};
+use super::{
+    cycle_theme, digit_switches_tab, scroll_page, settle_input, switch_tab, toggle_list_focus,
+};
 
 fn models_page(tree: &terminalui::Tree) -> Option<&ui::ModelsPage> {
     tree.find::<ui::ModelsPage>("models")
@@ -20,24 +22,6 @@ fn models_page(tree: &terminalui::Tree) -> Option<&ui::ModelsPage> {
 
 fn models_page_mut(tree: &mut terminalui::Tree) -> Option<&mut ui::ModelsPage> {
     tree.find_mut::<ui::ModelsPage>("models")
-}
-
-fn switch_tab(tree: &mut terminalui::Tree, model: &mut UiModel, tab: Tab) {
-    model.tab = tab;
-    ui::sync_views(tree, model);
-    if tree
-        .find::<ui::ModalPane>("root")
-        .is_none_or(|root| root.visible() == 0)
-    {
-        let target = match tab {
-            Tab::Chat => "composer",
-            Tab::Sessions => "sessions",
-            Tab::Models => "models",
-            Tab::Telemetry => "telemetry",
-            Tab::Settings => "settings",
-        };
-        tree.focus(target);
-    }
 }
 
 fn toggle_delete_choice(tree: &mut terminalui::Tree, model: &UiModel) -> bool {

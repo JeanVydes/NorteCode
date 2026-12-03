@@ -23,13 +23,24 @@ fn clamps_output_to_remaining_context() {
 }
 
 #[test]
-fn never_sends_a_zero_output_limit() {
+fn does_not_shrink_output_to_a_tiny_limit_when_context_is_exhausted() {
     let messages = vec![Message::user("x".repeat(400_000))];
     let tools = Vec::new();
 
     assert_eq!(
         context_safe_output(Some(8_192), Some(20_000), &messages, &tools),
-        Some(1)
+        Some(8_192)
+    );
+}
+
+#[test]
+fn does_not_shrink_output_to_a_tiny_limit_near_context_boundary() {
+    let messages = vec![Message::user("x".repeat(78_000))];
+    let tools = Vec::new();
+
+    assert_eq!(
+        context_safe_output(Some(8_192), Some(24_000), &messages, &tools),
+        Some(8_192)
     );
 }
 

@@ -30,7 +30,7 @@ fn page_with(sessions: Vec<norte_code_wire::SessionSummary>) -> SessionsPage {
 }
 
 #[test]
-fn both_lines_of_a_session_select_the_same_row() {
+fn both_lines_of_a_session_open_the_same_session() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let mut tree = Tree::new(node(
         "sessions",
@@ -49,7 +49,10 @@ fn both_lines_of_a_session_select_the_same_row() {
             row,
             modifiers: KeyModifiers::NONE,
         }));
-        assert_eq!(tree.find::<SessionsPage>("sessions").unwrap().selected, 1);
+        let page = tree.find_mut::<SessionsPage>("sessions").unwrap();
+        assert!(
+            matches!(page.take_pending().as_slice(), [SessionsAction::Attach { session }] if session.session_id == "b")
+        );
     }
 }
 
@@ -98,7 +101,7 @@ fn the_detail_panel_tracks_the_selected_session() {
     page.sync_detail();
     let panel = page
         .children
-        .get(1)
+        .get(super::DETAIL_INDEX)
         .and_then(|node| node.view.as_any_ref().downcast_ref::<DetailPanel>())
         .expect("detail panel");
     assert_eq!(panel.title, "session · 2");
@@ -317,4 +320,39 @@ fn cancelling_delete_closes_the_overlay_without_deleting() {
         Mode::Listing,
         "cancel must close the delete overlay"
     );
+}
+
+#[test]
+fn clicking_the_disclosure_expands_without_opening_or_paging() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let mut parent = session("parent", Some("Parent"));
+    parent.updated_at = Some(500);
+    let mut child = session("child", Some("Child"));
+    child.parent_session_id = Some("parent".to_owned());
+    let mut sessions = vec![parent, child];
+    sessions.extend((0..20).map(|i| session(&format!("row-{i}"), None)));
+    let mut tree = Tree::new(node("sessions", page_with(sessions)));
+    let area = Rect::new(3, 2, 90, 18);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    tree.render(area, &mut buffer, &Theme::default());
+    let disclosure = InputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x,
+        row: area.y + 1,
+        modifiers: KeyModifiers::NONE,
+    });
+    for expanded in [true, false] {
+        tree.handle_event(&disclosure);
+        let page = tree.find_mut::<SessionsPage>("sessions").unwrap();
+        assert_eq!(page.expanded.contains("parent"), expanded);
+        assert_eq!(page.offset, 0);
+        assert!(page.take_pending().is_empty());
+    }
+    assert!(!tree.focusable_ids().contains(&"sessions_pager"));
+    tree.handle_event(&InputEvent::Key(horizontal(
+        crossterm::event::KeyCode::Right,
+    )));
+    let page = tree.find::<SessionsPage>("sessions").unwrap();
+    assert!(page.expanded.contains("parent"));
+    assert_eq!(page.offset, 0);
 }

@@ -3,6 +3,24 @@
 use crate::ui;
 use crate::ui_model::{Tab, UiModel};
 
+pub(in crate::app) fn switch_tab(tree: &mut terminalui::Tree, model: &mut UiModel, tab: Tab) {
+    model.tab = tab;
+    ui::sync_views(tree, model);
+    if tree
+        .find::<ui::ModalPane>("root")
+        .is_none_or(|root| root.visible() == 0)
+    {
+        let target = match tab {
+            Tab::Chat => "composer",
+            Tab::Sessions => "sessions",
+            Tab::Models => "models",
+            Tab::Telemetry => "telemetry",
+            Tab::Settings => "settings",
+        };
+        tree.focus(target);
+    }
+}
+
 pub(in crate::app) fn digit_switches_tab(tree: &terminalui::Tree, model: &UiModel) -> bool {
     model.tab != Tab::Chat
         && model.tab != Tab::Models

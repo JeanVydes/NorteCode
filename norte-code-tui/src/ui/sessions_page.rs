@@ -26,11 +26,10 @@ use super::node_lookup::find_node_mut;
 
 /// Rows shown per page; keeps the pager meaningful on tall terminals.
 const PAGE_ROWS: usize = 10;
-const PAGER_INDEX: usize = 0;
-const DETAIL_INDEX: usize = 1;
-const NEW_INDEX: usize = 2;
-const RENAME_DIALOG_INDEX: usize = 3;
-const DELETE_DIALOG_INDEX: usize = 4;
+const DETAIL_INDEX: usize = 0;
+const NEW_INDEX: usize = 1;
+const RENAME_DIALOG_INDEX: usize = 2;
+const DELETE_DIALOG_INDEX: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum SessionOrder {
@@ -148,7 +147,10 @@ pub(crate) struct SessionsPage {
     /// Whether Enter was pressed in the rename field.
     #[serde(skip)]
     submit_requested: bool,
-    /// The list pager and the selected session's detail panel.
+    /// The footer pager is mouse-only. Keyboard navigation belongs to the list.
+    #[serde(skip)]
+    pager: Pagination,
+    /// Detail panel, buttons and dialogs.
     children: Vec<Node>,
 }
 
@@ -173,8 +175,8 @@ impl SessionsPage {
             list_area: Rect::new(0, 0, 0, 0),
             pending: Vec::new(),
             submit_requested: false,
+            pager: Pagination::new(1),
             children: vec![
-                node("sessions_pager", Pagination::new(1)),
                 node("session_detail", DetailPanel::new()),
                 node("new_session", Button::new(ButtonVariant::Outline, "+ new")),
                 node("rename_dialog", Dialog::new(Vec::new())),
@@ -419,15 +421,14 @@ impl SessionsPage {
         let Some(row) = rows.get(self.selected).copied() else {
             return;
         };
-        if row.depth > 0 {
-            if let Some(parent) = rows[..self.selected]
+        if row.expanded {
+            self.expanded.remove(&self.sessions[row.index].session_id);
+        } else if row.depth > 0
+            && let Some(parent) = rows[..self.selected]
                 .iter()
                 .rposition(|candidate| candidate.depth + 1 == row.depth)
-            {
-                self.selected = parent;
-            }
-        } else if row.expanded {
-            self.expanded.remove(&self.sessions[row.index].session_id);
+        {
+            self.selected = parent;
         }
     }
 
@@ -451,13 +452,7 @@ impl SessionsPage {
         }
         let body = body.max(1);
         let page = self.offset / body;
-        if let Some(pager) = self
-            .children
-            .first_mut()
-            .and_then(|node| node.view.as_any().downcast_mut::<Pagination>())
-        {
-            pager.go_to(page);
-        }
+        self.pager.go_to(page);
     }
 
     /// Keep the pager's page count and the list's offset in agreement.
@@ -465,13 +460,7 @@ impl SessionsPage {
         let body = self.body_rows().max(1);
         let len = self.visible_rows().len();
         let total = len.div_ceil(body).max(1);
-        let Some(pager) = self
-            .children
-            .first_mut()
-            .and_then(|node| node.view.as_any().downcast_mut::<Pagination>())
-        else {
-            return;
-        };
+        let pager = &mut self.pager;
         if pager.total_pages != total {
             pager.set_total_pages(total);
         }
@@ -504,7 +493,7 @@ impl SessionsPage {
         };
         if let Some(panel) = self
             .children
-            .get_mut(1)
+            .get_mut(DETAIL_INDEX)
             .and_then(|node| node.view.as_any().downcast_mut::<DetailPanel>())
         {
             panel.set(title, fields);
@@ -718,7 +707,7 @@ impl SessionsPage {
         self.clamp_view();
     }
 
-    fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Outcome {
+    fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent, cx: &Context) -> Outcome {
         use crossterm::event::{MouseButton, MouseEventKind};
         match mouse.kind {
             MouseEventKind::ScrollUp => {
@@ -736,6 +725,15 @@ impl SessionsPage {
                 if self.mode != Mode::Listing {
                     return Outcome::Ignored;
                 }
+                let mut pager_context = *cx;
+                if self
+                    .pager
+                    .handle_event(&InputEvent::Mouse(mouse), &mut pager_context)
+                    == Outcome::Consumed
+                {
+                    self.sync_pager();
+                    return Outcome::Consumed;
+                }
                 if mouse.column < self.list_area.x || mouse.column >= self.list_area.right() {
                     return Outcome::Ignored;
                 }
@@ -745,8 +743,19 @@ impl SessionsPage {
                     && y <= self.area.y + u16::try_from(self.body_rows() * 2).unwrap_or(0)
                 {
                     let index = self.offset + usize::from(y - self.area.y - 1) / 2;
-                    if index < self.visible_rows().len() {
+                    if let Some(row) = self.visible_rows().get(index).copied() {
                         self.selected = index;
+                        if row.has_children
+                            && (y - self.area.y) % 2 == 1
+                            && mouse.column == self.marker_column(row)
+                        {
+                            let id = self.sessions[row.index].session_id.clone();
+                            if !self.expanded.remove(&id) {
+                                self.expanded.insert(id);
+                            }
+                        } else {
+                            self.attach();
+                        }
                         self.clamp_view();
                         return Outcome::Consumed;
                     }
@@ -848,8 +857,8 @@ impl View for SessionsPage {
             height: 1,
             ..list_area
         };
-        if let Some(child) = self.children.get_mut(PAGER_INDEX) {
-            child.view.render(pager_rect, buf, cx, theme);
+        if self.mode == Mode::Listing {
+            self.pager.render(pager_rect, buf, &mut (*cx), theme);
         }
         if let Some(child) = self.children.get_mut(DETAIL_INDEX) {
             if self
@@ -890,7 +899,7 @@ impl View for SessionsPage {
         use crossterm::event::KeyEventKind;
         let _ = cx.is_focused();
         match event {
-            InputEvent::Mouse(mouse) => self.handle_mouse(*mouse),
+            InputEvent::Mouse(mouse) => self.handle_mouse(*mouse, cx),
             InputEvent::Key(key) => {
                 if key.kind != KeyEventKind::Press {
                     return Outcome::Ignored;
@@ -947,6 +956,11 @@ impl SessionsPage {
         );
     }
 
+    fn marker_column(&self, row: SessionRow) -> u16 {
+        let indent = u16::try_from(row.depth.saturating_mul(2)).unwrap_or(u16::MAX);
+        self.list_area.x.saturating_add(indent)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn paint_list(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let rows = self.body_rows();
@@ -975,8 +989,7 @@ impl SessionsPage {
             } else {
                 " "
             };
-            let indent = u16::try_from(row.depth.saturating_mul(2)).unwrap_or(u16::MAX);
-            let marker_x = area.x.saturating_add(indent);
+            let marker_x = self.marker_column(*row);
             buf.set_stringn(
                 marker_x,
                 y,

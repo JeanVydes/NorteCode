@@ -7,7 +7,7 @@ use terminalui::{InputEvent, Theme};
 
 use crate::app::input::drain_session_tabs;
 use crate::ui;
-use crate::ui_model::{DRAFT_TAB_ID, UiModel};
+use crate::ui_model::{DRAFT_TAB_ID, Tab, UiModel};
 
 /// Build the frame and paint it once, so the strip knows its hit boxes.
 fn painted(model: &UiModel) -> terminalui::Tree {
@@ -77,12 +77,15 @@ fn clicking_a_session_tab_brings_that_session_forward() {
     model.session_mut().title = Some("Beta".to_owned());
     model.focus_session(&SessionKey::new("a"));
 
+    model.tab = Tab::Models;
     let mut tree = painted(&model);
     // Tabs are laid out left to right: "● Alpha ×" then a gap, then "● Beta ×".
     // Beta's label starts at column 11.
     click(&mut tree, 13, 1);
     drain_session_tabs(&mut tree, &mut model, None);
 
+    assert_eq!(model.tab, Tab::Chat);
+    assert_eq!(tree.focused_id(), Some("composer"));
     assert_eq!(
         model.registry.focused().map(SessionKey::as_str),
         Some("b"),

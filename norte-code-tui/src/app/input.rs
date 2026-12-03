@@ -53,7 +53,7 @@ use selectors::{drain_session_tabs, drain_tab_request};
 
 pub(in crate::app) use key::{apply_key_intent, handle_key, open_key_prompt, set_model};
 pub(in crate::app) use modals::drain_plan_requests;
-pub(in crate::app) use navigation::{digit_switches_tab, toggle_list_focus};
+pub(in crate::app) use navigation::{digit_switches_tab, switch_tab, toggle_list_focus};
 
 /// How input events are folded into the model.
 pub(in crate::app) fn poll_event(

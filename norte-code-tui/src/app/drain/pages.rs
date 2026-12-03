@@ -6,7 +6,7 @@ use crate::client::UiCommand;
 use crate::ui;
 use crate::ui_model::{Tab, UiModel};
 
-use super::super::input::{open_key_prompt, set_model};
+use super::super::input::{open_key_prompt, set_model, switch_tab};
 
 /// Drain the sessions page's pending actions into the client.
 pub(in crate::app) fn drain_sessions_actions(
@@ -30,7 +30,7 @@ pub(in crate::app) fn drain_sessions_actions(
                 if let Some(commands) = commands.as_ref() {
                     let _ = commands.try_send(UiCommand::OpenSession { session });
                 }
-                switch_to_chat(tree, model);
+                switch_tab(tree, model, Tab::Chat);
             }
             ui::SessionsAction::Rename { session, title } => {
                 if let Some(commands) = commands.as_ref() {
@@ -69,12 +69,7 @@ fn create_session(
     if let Some(commands) = commands {
         let _ = commands.try_send(UiCommand::NewDraft { model: None });
     }
-    switch_to_chat(tree, model);
-}
-
-fn switch_to_chat(tree: &mut terminalui::Tree, model: &mut UiModel) {
-    model.tab = Tab::Chat;
-    ui::sync_views(tree, model);
+    switch_tab(tree, model, Tab::Chat);
 }
 
 /// Ship a plugin operation to the host; it reports back through the stream.

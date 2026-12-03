@@ -32,6 +32,7 @@ use super::{
 };
 
 const CONTEXT_SAFETY_MARGIN: u64 = 4096;
+const MIN_CONTEXT_SAFE_OUTPUT: u64 = 512;
 
 fn context_safe_output(
     requested: Option<u64>,
@@ -46,7 +47,14 @@ fn context_safe_output(
     let prompt_bytes = serde_json::to_vec(&(messages, tools)).unwrap_or_default();
     let estimated_prompt = (prompt_bytes.len() as u64).div_ceil(4);
     let available = max_context.saturating_sub(estimated_prompt + CONTEXT_SAFETY_MARGIN);
-    Some(requested.min(available).max(1))
+    // The prompt estimate is intentionally approximate. Near or beyond the
+    // context limit, do not turn that estimate into a tiny output cap that can
+    // make an otherwise usable continuation fail at the provider.
+    Some(if available < MIN_CONTEXT_SAFE_OUTPUT {
+        requested
+    } else {
+        requested.min(available)
+    })
 }
 
 /// The interrupted message every cancellation path commits: an empty
