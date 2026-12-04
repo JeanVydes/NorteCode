@@ -35,6 +35,10 @@ pub(super) fn suggestions(
         new_suggestions(input, models)
     } else if input == "/queue" || input.starts_with("/queue ") {
         queue_suggestions(input)
+    } else if input == "/compact" || input.starts_with("/compact ") {
+        compact_suggestions(input)
+    } else if input == "/agent" || input.starts_with("/agent ") {
+        agent_suggestions(input)
     } else if !input.contains(' ') {
         let mut candidates = COMMANDS
             .iter()
@@ -70,6 +74,97 @@ pub(super) fn suggestions(
     candidates
         .into_iter()
         .filter(|candidate| candidate.completion.starts_with(input))
+        .collect()
+}
+
+/// The settings `/compact set` accepts, with their closed value sets.
+fn compact_suggestions(input: &str) -> Vec<super::super::ui::CommandSuggestion> {
+    last_word(
+        input,
+        &["/compact", "set"],
+        &[
+            ("enabled", &["true", "false"]),
+            ("threshold", &["0.8", "0.9", "0.95"]),
+            ("trigger", &["idle", "eager"]),
+            ("keep_recent", &["2", "4", "6", "10"]),
+        ],
+    )
+}
+
+/// What `/agent` accepts: the actions, and each one's closed values.
+fn agent_suggestions(input: &str) -> Vec<super::super::ui::CommandSuggestion> {
+    last_word(
+        input,
+        &["/agent"],
+        &[
+            ("approve", &[]),
+            ("deny", &[]),
+            ("forget", &[]),
+            ("mcp", &[]),
+            ("workspace", &["on", "off"]),
+            ("sandbox", &["on", "off"]),
+            ("network", &["on", "off"]),
+        ],
+    )
+}
+
+/// Completes the last word of `input` from a fixed vocabulary.
+///
+/// `head` is the part already typed (the command and its fixed words), and
+/// `vocabulary` pairs each accepted word with the closed values that may
+/// follow it. Nothing is guessed: a word that is not listed completes to
+/// nothing.
+fn last_word(
+    input: &str,
+    head: &[&str],
+    vocabulary: &[(&str, &[&str])],
+) -> Vec<super::super::ui::CommandSuggestion> {
+    let trimmed = input.trim_end();
+    let trailing_space = trimmed.len() != input.len();
+    let words: Vec<&str> = trimmed.split_ascii_whitespace().collect();
+    if words.len() < head.len() || words[..head.len()] != *head {
+        return Vec::new();
+    }
+    // Only the words after the fixed head matter: the last complete one may
+    // select a value set, and the incomplete one is what the choices filter on.
+    let rest = &words[head.len()..];
+    let (settled, prefix) = if trailing_space {
+        (rest, "")
+    } else {
+        let (last, settled) = rest
+            .split_last()
+            .map_or(("", &[][..]), |(last, settled)| (*last, settled));
+        (settled, last)
+    };
+    let previous = settled.last().copied().unwrap_or_default();
+    let fixed = words[..head.len()]
+        .iter()
+        .chain(settled)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    // The first word is completed from the actions; after one, only its own
+    // values are offered, and a word the vocabulary does not have offers
+    // nothing rather than the actions again.
+    let choices: Vec<String> = if settled.is_empty() {
+        vocabulary
+            .iter()
+            .map(|(word, _)| (*word).to_owned())
+            .collect()
+    } else {
+        match vocabulary.iter().find(|(word, _)| *word == previous) {
+            Some((_, values)) => values.iter().map(|value| (*value).to_owned()).collect(),
+            None => Vec::new(),
+        }
+    };
+    choices
+        .into_iter()
+        .filter(|choice| choice.starts_with(prefix))
+        .map(|choice| {
+            let separator = if fixed.is_empty() { "" } else { " " };
+            let completion = format!("{fixed}{separator}{choice}");
+            suggestion(completion.clone(), completion)
+        })
         .collect()
 }
 
@@ -268,3 +363,7 @@ fn reasoning_suggestions(input: &str, reasoning: Option<&ReasoningInfo>) -> Vec<
         .map(|value| format!("/reasoning {value}"))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "slash_suggestions_tests.rs"]
+mod tests;
