@@ -41,6 +41,8 @@ pub(super) fn suggestions(
         open_suggestions(input, sessions)
     } else if input == "/new" || input.starts_with("/new ") {
         new_suggestions(input, models)
+    } else if input == "/models" || input.starts_with("/models ") {
+        models_suggestions(input, models)
     } else if input == "/queue" || input.starts_with("/queue ") {
         queue_suggestions(input)
     } else if input == "/compact" || input.starts_with("/compact ") {
@@ -265,6 +267,47 @@ fn new_suggestions(
         [provider] if has_separator => model_suggestions(provider, "", models),
         [provider, model_prefix] => model_suggestions(provider, model_prefix, models),
         _ => Vec::new(),
+    }
+}
+
+/// The models `/models` accepts, as `provider/model`.
+///
+/// The provider comes first and is chosen from the catalogue; after its slash
+/// the model id is completed, slashes and all (`nvidia/nemotron`). The split
+/// is the first slash, the same one the parser uses.
+fn models_suggestions(
+    input: &str,
+    models: &[norte_code_wire::ModelInfo],
+) -> Vec<super::super::ui::CommandSuggestion> {
+    let arguments = input.strip_prefix("/models").unwrap_or_default();
+    let typed = arguments.trim_start();
+    match typed.split_once('/') {
+        None => {
+            let mut providers = models
+                .iter()
+                .filter(|model| !model.deprecated)
+                .map(|model| model.provider.as_str())
+                .filter(|provider| provider.starts_with(typed))
+                .collect::<Vec<_>>();
+            providers.sort_unstable();
+            providers.dedup();
+            providers
+                .into_iter()
+                .map(|provider| suggestion(format!("/models {provider}/"), provider.to_owned()))
+                .collect()
+        }
+        Some((provider, prefix)) => models
+            .iter()
+            .filter(|model| {
+                !model.deprecated && model.provider == provider && model.model.starts_with(prefix)
+            })
+            .map(|model| {
+                suggestion(
+                    format!("/models {}/{}", model.provider, model.model),
+                    format!("{} · {}", model.name, model.model),
+                )
+            })
+            .collect(),
     }
 }
 

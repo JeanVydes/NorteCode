@@ -31,6 +31,61 @@ fn open_mcp_overlay(
     let _ = model;
 }
 
+/// Opens the catalogue, or selects a model for the attached session.
+fn select_models(
+    tree: &mut terminalui::Tree,
+    commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &mut UiModel,
+    selection: Option<(String, String)>,
+) {
+    let Some((provider, model_id)) = selection else {
+        super::navigation::switch_tab(tree, model, Tab::Models);
+        return;
+    };
+    let Some(session) = active_command_session(tree, model) else {
+        return;
+    };
+    // The same rule the Models page follows: a provider without a usable key
+    // asks for one first, and the prompt selects the model once it is saved.
+    if key_available(model, &provider) {
+        if let Some(commands) = commands {
+            let _ = commands.try_send(UiCommand::SetModel {
+                session,
+                provider,
+                model: model_id,
+            });
+        }
+    } else {
+        let keys = model.environment_keys(&provider);
+        super::key::open_key_prompt(tree, &provider, Some(model_id), &keys);
+    }
+}
+
+/// Whether a provider already has a key the client can use.
+///
+/// The catalogue's key status is the answer the Models page reads; a provider
+/// it does not know is treated as having none, so the prompt is offered.
+fn key_available(model: &UiModel, provider: &str) -> bool {
+    model
+        .catalog
+        .as_ref()
+        .and_then(|catalog| {
+            catalog
+                .providers
+                .iter()
+                .find(|entry| entry.provider_id == provider)
+        })
+        .is_some_and(|entry| {
+            matches!(
+                entry.key_source,
+                norte_code_wire::ProviderKeySource::Environment
+                    | norte_code_wire::ProviderKeySource::File
+                    | norte_code_wire::ProviderKeySource::Keyring
+                    | norte_code_wire::ProviderKeySource::NotNeeded
+            )
+        })
+}
+
 /// Queues one agent edit.
 ///
 /// The error is tokio's own send error, kept whole so the caller can say why
@@ -119,6 +174,10 @@ pub(super) fn execute_slash_command(
                 return;
             };
             commands.try_send(UiCommand::SetReasoning { session, reasoning })
+        }
+        SlashCommand::Models(selection) => {
+            select_models(tree, Some(commands), model, selection);
+            Ok(())
         }
         SlashCommand::SetQueueMode(_)
         | SlashCommand::McpOverlay

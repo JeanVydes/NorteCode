@@ -5,7 +5,7 @@ use norte_code_wire::{Reasoning, ReasoningInfo};
 
 use crate::ui_model::SendMode;
 
-pub(super) const COMMANDS: [CommandDefinition; 21] = [
+pub(super) const COMMANDS: [CommandDefinition; 22] = [
     CommandDefinition {
         name: CommandName::PluginManager,
         usage: "/plugin",
@@ -75,6 +75,10 @@ pub(super) const COMMANDS: [CommandDefinition; 21] = [
         usage: "/new",
     },
     CommandDefinition {
+        name: CommandName::Models,
+        usage: "/models [provider/model]",
+    },
+    CommandDefinition {
         name: CommandName::Open,
         usage: "/open",
     },
@@ -112,6 +116,7 @@ pub(super) enum CommandName {
     Agent,
     Compact,
     New,
+    Models,
     Open,
     Reasoning,
     Queue,
@@ -138,6 +143,7 @@ impl CommandName {
             Self::Compact => "/compact",
             Self::Agent => "/agent",
             Self::New => "/new",
+            Self::Models => "/models",
             Self::Open => "/open",
             Self::Reasoning => "/reasoning",
             Self::Queue => "/queue",
@@ -211,6 +217,8 @@ pub(super) enum SlashCommand {
     },
     McpOverlay,
     New(Option<crate::client::NewSessionModel>),
+    /// Open the Models tab, or select a model for the session.
+    Models(Option<(String, String)>),
     Open(Box<norte_code_wire::SessionSummary>),
     SetReasoning(Reasoning),
     SetQueueMode(SendMode),
@@ -291,6 +299,7 @@ pub(super) fn parse(
         Some(CommandName::Compact) => parse_compact(&args),
         Some(CommandName::Debug) if args.is_empty() => Ok(SlashCommand::ToggleDebug),
         Some(CommandName::New) => parse_new(&args, models),
+        Some(CommandName::Models) => parse_models(&args, models),
         Some(CommandName::Open) => parse_open(&args, sessions),
         Some(CommandName::Reasoning) => parse_reasoning(&args, reasoning),
         Some(CommandName::Queue) => parse_queue_mode(&args),
@@ -480,6 +489,45 @@ fn parse_new(
         _ => return Err(SlashCommandError::InvalidArguments),
     };
     Ok(SlashCommand::New(selection))
+}
+
+/// `/models` opens the Models tab; `/models <provider>/<model>` selects one.
+///
+/// This is the one place the provider and the model are written together, as
+/// `provider/model`, so the split is the first slash: a model id may carry
+/// slashes of its own (`nvidia/nemotron`), the provider id may not.
+fn parse_models(
+    arguments: &[&str],
+    models: &[norte_code_wire::ModelInfo],
+) -> Result<SlashCommand, SlashCommandError> {
+    let [reference] = arguments else {
+        return if arguments.is_empty() {
+            Ok(SlashCommand::Models(None))
+        } else {
+            Err(SlashCommandError::InvalidArguments)
+        };
+    };
+    let (provider, model) = reference
+        .split_once('/')
+        .ok_or(SlashCommandError::InvalidArguments)?;
+    if provider.is_empty() || model.is_empty() {
+        return Err(SlashCommandError::InvalidArguments);
+    }
+    if !models
+        .iter()
+        .any(|candidate| !candidate.deprecated && candidate.provider == provider)
+    {
+        return Err(SlashCommandError::UnknownProvider);
+    }
+    if !models.iter().any(|candidate| {
+        !candidate.deprecated && candidate.provider == provider && candidate.model == model
+    }) {
+        return Err(SlashCommandError::UnknownModel);
+    }
+    Ok(SlashCommand::Models(Some((
+        provider.to_owned(),
+        model.to_owned(),
+    ))))
 }
 
 fn parse_open(

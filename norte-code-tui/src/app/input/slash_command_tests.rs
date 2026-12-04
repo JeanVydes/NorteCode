@@ -276,3 +276,34 @@ fn artifacts_completes_and_takes_no_arguments() {
         Err(SlashCommandError::InvalidArguments)
     );
 }
+
+#[test]
+fn models_takes_the_provider_then_a_model_with_its_own_slashes() {
+    let models = vec![
+        model("subq", "subq-savant-latest", "Savant"),
+        model("openrouter", "nvidia/nemotron", "Nemotron"),
+    ];
+    // Empty opens the tab; it selects nothing.
+    assert!(matches!(
+        parse("/models", None, &[], &[], &models),
+        Ok(SlashCommand::Models(None))
+    ));
+    // The first slash splits, so the model keeps the rest of its id.
+    assert!(matches!(
+        parse("/models openrouter/nvidia/nemotron", None, &[], &[], &models),
+        Ok(SlashCommand::Models(Some((provider, model))))
+            if provider == "openrouter" && model == "nvidia/nemotron"
+    ));
+    assert!(matches!(
+        parse("/models nope/x", None, &[], &[], &models),
+        Err(SlashCommandError::UnknownProvider)
+    ));
+    assert!(matches!(
+        parse("/models subq/missing", None, &[], &[], &models),
+        Err(SlashCommandError::UnknownModel)
+    ));
+    assert!(matches!(
+        parse("/models subq", None, &[], &[], &models),
+        Err(SlashCommandError::InvalidArguments)
+    ));
+}
