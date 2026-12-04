@@ -4,7 +4,7 @@ use norte::domain::part::Part;
 use norte::{MediaPart, MediaSource, Role};
 use norte_code_wire::{ArtifactId, ArtifactOrigin, SessionArtifact, SessionKey};
 
-use super::plugin_message_provenance::PluginMessageProvenance;
+use super::plugin_message_provenance;
 use super::turn_history::compaction_ancestors;
 use super::{Service, ServiceError};
 
@@ -120,12 +120,16 @@ fn collect_parts(
     fallback: ArtifactOrigin,
     artifacts: &mut Vec<StoredPart>,
 ) {
-    let origin = PluginMessageProvenance::from_parts(parts).map_or(fallback, |plugin| {
-        ArtifactOrigin::Plugin {
-            plugin_id: plugin.plugin_id,
-            call_id: plugin.call_id,
-        }
-    });
+    let origin = match plugin_message_provenance::from_parts(parts)
+        .as_ref()
+        .and_then(plugin_message_provenance::plugin_of)
+    {
+        Some((plugin_id, call_id)) => ArtifactOrigin::Plugin {
+            plugin_id: plugin_id.clone(),
+            call_id: call_id.to_owned(),
+        },
+        None => fallback,
+    };
     for (index, part) in parts.iter().enumerate() {
         let id = format!("{parent}.{index}");
         match part {

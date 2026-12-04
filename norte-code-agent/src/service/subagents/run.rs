@@ -56,15 +56,20 @@ impl SubagentTool {
                 jobs.cancel(&job_id);
             }
             jobs.finish(&job_id, outcome.is_error.then_some(1));
-            steering.push(
-                parent,
-                Steered::new(
-                    format!("subagent:{job_id}"),
-                    report(&job_id, &outcome),
-                    Vec::new(),
-                    Vec::new(),
-                ),
+            let child = outcome
+                .child
+                .as_ref()
+                .map(|child| child.as_str().to_owned());
+            let mut message = Steered::new(
+                format!("subagent:{job_id}"),
+                report(&job_id, &outcome),
+                Vec::new(),
+                Vec::new(),
             );
+            if let Some(child_session_id) = child {
+                message = message.from(norte_code_wire::MessageOrigin::Child { child_session_id });
+            }
+            steering.push(parent, message);
             if let Some(service) = service_of(&service_slot) {
                 service.schedule_auto_turn(parent);
             }

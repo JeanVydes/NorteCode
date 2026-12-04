@@ -442,6 +442,7 @@ fn replayed_plugin_messages_show_their_origin() {
         turn_id: None,
         role: HistorySpeaker::User,
         provenance: Some(serde_json::json!({
+            "origin": "plugin",
             "plugin_id": "browser",
             "call_id": "call_1",
         })),

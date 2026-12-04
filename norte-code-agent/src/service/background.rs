@@ -633,7 +633,8 @@ impl ShellProgress {
             job.dropped,
             &job.output,
         );
-        let steered = Steered::new(format!("job:{id}"), report, Vec::new(), Vec::new());
+        let steered = Steered::new(format!("job:{id}"), report, Vec::new(), Vec::new())
+            .from(norte_code_wire::MessageOrigin::Job { job_id: id.clone() });
         if let Some(service) = service {
             service.complete_background_job(
                 self.session,

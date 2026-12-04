@@ -666,7 +666,8 @@ impl Service {
         } else {
             turn_id.to_owned()
         };
-        let steered = Steered::new(id, text, parts, attachments);
+        let steered =
+            Steered::new(id, text, parts, attachments).from(norte_code_wire::MessageOrigin::User);
         {
             let mut sessions = self.lock_sessions();
             let record = sessions

@@ -13,7 +13,7 @@ use crate::runtime::{
 };
 
 use super::plugin_message_interceptor::PluginMessageInterceptor;
-use super::plugin_message_provenance::PluginMessageProvenance;
+use super::plugin_message_provenance;
 use super::plugin_messages::{PluginMessagePolicy, PluginMessages};
 
 fn policy(allow_media: bool) -> PluginMessagePolicy {
@@ -221,10 +221,15 @@ async fn an_effect_becomes_a_user_message_with_provenance() {
             _ => None,
         })
         .expect("provenance");
-    let provenance: PluginMessageProvenance =
+    let provenance: norte_code_wire::MessageOrigin =
         serde_json::from_value(extension.data.clone()).expect("provenance data");
-    assert_eq!(provenance.plugin_id, plugin);
-    assert_eq!(provenance.call_id, call.to_string());
+    assert_eq!(
+        provenance,
+        norte_code_wire::MessageOrigin::Plugin {
+            plugin_id: plugin,
+            call_id: call.to_string(),
+        }
+    );
     assert_eq!(sink.0.lock().expect("sink").len(), 1);
 }
 
@@ -236,15 +241,22 @@ fn provenance_is_read_back_from_the_persisted_message() {
         Role::User,
         vec![
             Part::text("from plugin"),
-            PluginMessageProvenance::part(&plugin, call).expect("provenance part"),
+            plugin_message_provenance::part(&norte_code_wire::MessageOrigin::Plugin {
+                plugin_id: plugin.clone(),
+                call_id: call.to_string(),
+            })
+            .expect("provenance part"),
         ],
     );
 
-    let value = PluginMessageProvenance::from_message(&message).expect("provenance");
-    let provenance: PluginMessageProvenance =
-        serde_json::from_value(value).expect("provenance data");
-    assert_eq!(provenance.plugin_id, plugin);
-    assert_eq!(provenance.call_id, call.to_string());
+    let provenance = plugin_message_provenance::from_message(&message).expect("provenance");
+    assert_eq!(
+        provenance,
+        norte_code_wire::MessageOrigin::Plugin {
+            plugin_id: plugin,
+            call_id: call.to_string(),
+        }
+    );
 }
 
 #[tokio::test]

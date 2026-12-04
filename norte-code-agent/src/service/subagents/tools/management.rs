@@ -10,7 +10,31 @@ use super::super::{
     MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, Service, SharedChildren, answer, parent_key,
     phase_of, registered_child_state, service_of,
 };
+use crate::service::steering::Steered;
 use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
+
+/// The question as the delegator reads it in its own history.
+///
+/// It names the child and the question id, because the answer has to carry
+/// both: `message_agent` addresses the child and matches the id.
+fn delegator_question_text(question_id: &str, question: &str, options: &[String]) -> String {
+    let mut text =
+        format!("A subagent asks you a question (question id `{question_id}`).\n\n{question}\n");
+    if !options.is_empty() {
+        text.push_str("\nSuggested answers:\n");
+        for option in options {
+            text.push_str("- ");
+            text.push_str(option);
+            text.push('\n');
+        }
+    }
+    text.push_str(
+        "\nAnswer it yourself with `message_agent`, passing this child's id and \
+         `reply_to_question_id` set to the question id. Your answer starts the \
+         child's next turn.",
+    );
+    text
+}
 
 /// `list_agents` (RFC 8.2.7): the children a session has spawned.
 pub(crate) struct ListAgents {
@@ -207,6 +231,26 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
             )));
         }
         let options = args.options.unwrap_or_default();
+        // The delegator answers questions, not the person: the question is
+        // queued for the parent's steering, which appends it to the parent's
+        // history as a user message at its next safe point. Appending never
+        // moves the cached prefix, so the parent's prompt cache is kept.
+        let parent_nid = service.lock_sessions().get(&parent).map(|record| record.id);
+        if let Some(parent_nid) = parent_nid {
+            service.steering.push(
+                parent_nid,
+                Steered::new(
+                    format!("question:{question_id}"),
+                    delegator_question_text(&question_id, &args.question, &options),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .from(norte_code_wire::MessageOrigin::ChildQuestion {
+                    child_session_id: child.as_str().to_owned(),
+                    question_id: question_id.clone(),
+                }),
+            );
+        }
         Ok(ToolOutput::text(answer(&DelegatorQuestion {
             question_id,
             question: args.question,

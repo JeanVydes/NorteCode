@@ -315,6 +315,47 @@ pub struct ChildSessionUpdated {
     pub output_schema_valid: Option<bool>,
 }
 
+/// Where a message the host put in a conversation came from.
+///
+/// The engine stores every injected message as a user message, so the origin
+/// cannot be read back from the role. It travels as one extension part with
+/// this shape, which is durable in the history and survives a replay.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MessageOrigin {
+    /// The person typed it.
+    User,
+    /// A finished job's report.
+    Job {
+        /// The job id the report is about.
+        job_id: String,
+    },
+    /// A child's question to its delegator.
+    ChildQuestion {
+        /// The child that asked.
+        child_session_id: String,
+        /// The id the answer has to carry.
+        question_id: String,
+    },
+    /// A message a child session sent.
+    Child {
+        /// The child that sent it.
+        child_session_id: String,
+    },
+    /// A message the delegator (the parent agent) sent to a child.
+    Delegator {
+        /// The parent that sent it.
+        parent_session_id: String,
+    },
+    /// A message a plugin asked the host to add.
+    Plugin {
+        /// The plugin that supplied it.
+        plugin_id: crate::PluginId,
+        /// The call whose tool result carried the effect.
+        call_id: String,
+    },
+}
+
 /// A `DELEGATOR_STATE_CHANGED` payload.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DelegatorStateChanged {

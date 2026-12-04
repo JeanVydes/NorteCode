@@ -12,7 +12,7 @@ use crate::runtime::{
     ConsultationPoint, EngineEvent, Interception, InterceptionContext, TurnInterceptor,
 };
 
-use super::plugin_message_provenance::PluginMessageProvenance;
+use super::plugin_message_provenance;
 use super::plugin_messages::{PendingPluginMessage, PluginMessages};
 
 #[derive(Clone, Debug, Default)]
@@ -64,7 +64,11 @@ impl PluginMessageInterceptor {
 
     async fn adapt(&self, pending: PendingPluginMessage) -> Result<Message> {
         let parts = self.store_media(pending.parts).await?;
-        let Some(provenance) = PluginMessageProvenance::part(&pending.plugin_id, pending.call_id)
+        let Some(provenance) =
+            plugin_message_provenance::part(&norte_code_wire::MessageOrigin::Plugin {
+                plugin_id: pending.plugin_id.clone(),
+                call_id: pending.call_id.to_string(),
+            })
         else {
             return Err(norte::Error::InvalidInput(
                 "a plugin message could not carry its provenance".to_owned(),

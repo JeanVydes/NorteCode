@@ -26,6 +26,9 @@ pub(crate) struct Steered {
     /// instead of joining one: that turn resolves them itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) attachments: Vec<Attachment>,
+    /// Where the message came from, recorded in the history with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<norte_code_wire::MessageOrigin>,
 }
 
 impl Steered {
@@ -41,7 +44,15 @@ impl Steered {
             text,
             parts,
             attachments,
+            origin: None,
         }
+    }
+
+    /// The same message, recording where it came from.
+    #[must_use]
+    pub(crate) fn from(mut self, origin: norte_code_wire::MessageOrigin) -> Self {
+        self.origin = Some(origin);
+        self
     }
 }
 
@@ -61,6 +72,8 @@ impl<'de> Deserialize<'de> for Steered {
                 parts: Vec<MediaPart>,
                 #[serde(default)]
                 attachments: Vec<Attachment>,
+                #[serde(default)]
+                origin: Option<norte_code_wire::MessageOrigin>,
             },
             Text(String),
         }
@@ -70,17 +83,20 @@ impl<'de> Deserialize<'de> for Steered {
                 text,
                 parts,
                 attachments,
+                origin,
             } => Self {
                 id,
                 text,
                 parts,
                 attachments,
+                origin,
             },
             Shape::Text(text) => Self {
                 id: String::new(),
                 text,
                 parts: Vec::new(),
                 attachments: Vec::new(),
+                origin: None,
             },
         })
     }
@@ -201,6 +217,11 @@ impl TurnInterceptor for SteeringInterceptor {
                 message
                     .parts
                     .extend(steered.parts.into_iter().map(Part::Media));
+                if let Some(origin) = &steered.origin
+                    && let Some(part) = super::plugin_message_provenance::part(origin)
+                {
+                    message.parts.push(part);
+                }
                 message
             })
             .collect();

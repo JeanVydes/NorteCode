@@ -160,8 +160,26 @@ pub(crate) fn parse_turn(turn_id: Option<&str>) -> Option<u64> {
 }
 
 fn provenance_label(provenance: Option<&serde_json::Value>) -> Option<String> {
-    let plugin_id = provenance?.get("plugin_id")?.as_str()?;
-    Some(format!("from plugin {plugin_id}"))
+    let origin = provenance?.get("origin")?.as_str()?;
+    match origin {
+        "user" => None,
+        "job" => Some(format!("from job {}", provenance?.get("job_id")?.as_str()?)),
+        "child_question" => Some(format!(
+            "question {} from subagent {}",
+            provenance?.get("question_id")?.as_str()?,
+            provenance?.get("child_session_id")?.as_str()?
+        )),
+        "child" => Some(format!(
+            "from subagent {}",
+            provenance?.get("child_session_id")?.as_str()?
+        )),
+        "delegator" => Some("from the delegator".to_owned()),
+        "plugin" => Some(format!(
+            "from plugin {}",
+            provenance?.get("plugin_id")?.as_str()?
+        )),
+        other => Some(format!("from {other}")),
+    }
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
