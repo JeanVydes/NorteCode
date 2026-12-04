@@ -60,6 +60,9 @@ impl SubagentTool {
             if cancel.is_cancelled() {
                 jobs.cancel(&job_id);
             }
+            // `finish` is a no-op for a job already marked terminal, so calling
+            // it here closes a job the runner left open (a panicked or aborted
+            // task) instead of leaving it `running` forever.
             jobs.finish(&job_id, outcome.is_error.then_some(1));
             let child = outcome
                 .child

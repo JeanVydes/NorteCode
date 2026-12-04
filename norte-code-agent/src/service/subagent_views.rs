@@ -68,6 +68,13 @@ pub(super) struct ChildStatus {
     pub(super) title: String,
     /// Whether its delegator is suspended.
     pub(super) delegator_suspended: bool,
+    /// Why it stands where it does: the phase when it is alive, or why it
+    /// failed or stopped when it is terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<String>,
+    /// Its last result, for a terminal child.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) result: Option<ChildResult<'static>>,
 }
 
 /// One child job, as a listing shows it.
@@ -123,6 +130,9 @@ pub(super) struct WaitView<'a> {
     pub(super) child_session_id: &'a str,
     /// Where it stands now.
     pub(super) state: ChildState,
+    /// Why it stands there, when it is terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<String>,
     /// Whether the wait gave up before the child changed.
     pub(super) timed_out: bool,
 }
@@ -151,6 +161,9 @@ pub(super) struct ListedChild {
     pub(super) child_session_id: String,
     /// Where it stands.
     pub(super) state: ChildState,
+    /// Why it stands there, when it is terminal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<String>,
     /// The call that spawned it.
     pub(super) tool_call_id: String,
 }

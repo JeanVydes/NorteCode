@@ -9,8 +9,8 @@ use norte_code_wire::ChildState;
 use super::super::{
     DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, RwLock,
     Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
-    emit_child_state, parent_key, persist_child_terminal, phase_of, registered_child_state,
-    service_of,
+    child_state_reason, emit_child_state, parent_key, persist_child_terminal, phase_of,
+    registered_child_state, service_of,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -319,6 +319,9 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         Ok(ToolOutput::text(answer(&WaitView {
             child_session_id: child.as_str(),
             state,
+            reason: final_child
+                .as_ref()
+                .and_then(|child| child_state_reason(child, phase)),
             timed_out,
         })))
     }

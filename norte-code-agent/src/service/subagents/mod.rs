@@ -609,7 +609,8 @@ mod validation;
 pub(super) use super::delegator::QueueMessageError;
 pub(super) use args::*;
 pub(super) use state::{
-    child_key, parent_key, phase_of, registered_child_state, run_session_message, service_of,
+    child_key, child_state_reason, parent_key, phase_of, registered_child_state,
+    run_session_message, service_of,
 };
 pub(super) use tools::{
     AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,

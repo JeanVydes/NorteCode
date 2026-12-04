@@ -58,6 +58,29 @@ pub(crate) fn registered_child_state(
     })
 }
 
+/// Why a child stands where it does, for a report that lists its state.
+///
+/// A live child says what it is doing; a terminal one says why it ended, so
+/// `failed` is never just a word the reader has to guess at.
+pub(crate) fn child_state_reason(
+    child: &crate::service::delegator::Child,
+    phase: Option<norte_code_wire::Phase>,
+) -> Option<String> {
+    if child.is_terminal() {
+        return Some(if child.is_failed() {
+            "failed: the child's turn ended with an error; its transcript has the detail".to_owned()
+        } else if child.turn_scoped {
+            "stopped: its turn finished and it was scoped to that turn".to_owned()
+        } else {
+            "stopped: its parent ended it".to_owned()
+        });
+    }
+    if child.is_finished() {
+        return Some("idle: no turn in flight, and it can take another message".to_owned());
+    }
+    phase.map(|phase| format!("alive: phase {phase}"))
+}
+
 /// The service behind a delegating tool, when one is installed.
 pub(crate) fn service_of(slot: &Arc<RwLock<Option<Arc<Service>>>>) -> Option<Arc<Service>> {
     slot.read()

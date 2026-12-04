@@ -8,8 +8,8 @@ use norte_code_wire::SessionKey;
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
-    SharedChildren, answer, child_key, clip, parent_key, phase_of, registered_child_state,
-    service_of,
+    SharedChildren, answer, child_key, child_state_reason, clip, parent_key, phase_of,
+    registered_child_state, service_of,
 };
 use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
 use crate::service::turn_history::{compaction_ancestors, replay_events};
@@ -84,6 +84,7 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                 };
                 let phase = phase_of(&service, &child);
                 let state = registered_child_state(&registered, phase);
+                let reason = child_state_reason(&registered, phase);
                 let title = service
                     .lock_sessions()
                     .get(&child)
@@ -95,6 +96,8 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                         state,
                         title,
                         delegator_suspended: registered.suspended,
+                        reason,
+                        result: None,
                     },
                 })))
             }
@@ -107,6 +110,26 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
 
 pub(super) fn validate_inspect_args(args: &InspectArgs) -> Option<String> {
     let view = args.view.unwrap_or_default();
+    if args.head.is_some() && args.tail.is_some() {
+        return Some(
+            "CONFLICTING_ARGUMENT: `head` and `tail` both choose which entries to return; set only one. `limit` is the count when neither is set."
+                .to_owned(),
+        );
+    }
+    if args.head.is_some() || args.tail.is_some() {
+        if args.limit.is_some() {
+            return Some(
+                "UNUSED_ARGUMENT: `limit` does not combine with `head` or `tail`; the count is the head/tail value. Omit `limit`."
+                    .to_owned(),
+            );
+        }
+        if view == InspectViewKind::Status {
+            return Some(
+                "UNUSED_ARGUMENT: view `status` returns one entry and has no pagination. Omit `head`, `tail` and `limit`."
+                    .to_owned(),
+            );
+        }
+    }
     match view {
         InspectViewKind::Status if args.from_seq.is_some() || args.limit.is_some() => Some(
             "UNUSED_ARGUMENT: view `status` has no pagination. Omit `from_seq` and `limit`, or choose `transcript`, `events`, or `jobs`.".to_owned(),
@@ -128,6 +151,13 @@ pub(super) fn validate_inspect_args(args: &InspectArgs) -> Option<String> {
                     ));
                 }
             }
+            if let Some(n) = args.head.or(args.tail)
+                && !(1..=MAX_INSPECT_ITEMS).contains(&n)
+            {
+                return Some(format!(
+                    "INVALID_LIMIT: inspect_agent.head/tail must be between 1 and {MAX_INSPECT_ITEMS}; received {n}."
+                ));
+            }
             if view == InspectViewKind::Transcript
                 && args.from_seq.is_some_and(|offset| usize::try_from(offset).is_err())
             {
@@ -147,6 +177,25 @@ fn inspect_view_name(view: InspectViewKind) -> &'static str {
     }
 }
 
+/// Takes the entries a view should return, in order.
+///
+/// `head` keeps the first N, `tail` the last N, and `limit` the first N when
+/// neither is set. The order is always the view's own (oldest first), so a
+/// `tail` answers with the newest entries still in reading order.
+fn take_window<T>(items: Vec<T>, args: &InspectArgs, default_limit: usize) -> (Vec<T>, bool) {
+    let total = items.len();
+    let (kept, truncated): (Vec<T>, bool) = if let Some(n) = args.head {
+        (items.into_iter().take(n).collect(), total > n)
+    } else if let Some(n) = args.tail {
+        let start = total.saturating_sub(n);
+        (items.into_iter().skip(start).collect(), start > 0)
+    } else {
+        let n = args.limit.unwrap_or(default_limit);
+        (items.into_iter().take(n).collect(), total > n)
+    };
+    (kept, truncated)
+}
+
 async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArgs) -> ToolOutput {
     let (nid, spec, _) = match service.require_record(child) {
         Ok(found) => found,
@@ -164,7 +213,6 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
     };
     let ancestors = compaction_ancestors(service.directory.as_ref(), nid).await;
     let from = args.from_seq.unwrap_or(0);
-    let limit = args.limit.unwrap_or(20);
     let events = replay_events(0, child, &engine, nid, &ancestors).await;
     let events: Vec<ReplayEventView> = events
         .into_iter()
@@ -183,10 +231,10 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
             _ => None,
         })
         .collect();
-    let truncated = events.len() > limit;
+    let (events, truncated) = take_window(events, args, 20);
     ToolOutput::text(answer(&InspectView::Events {
         child_session_id: child.as_str(),
-        events: events.into_iter().take(limit).collect(),
+        events,
         truncated,
     }))
 }
@@ -219,16 +267,16 @@ async fn inspect_transcript(
     let items: Vec<String> = history
         .iter()
         .skip(from)
-        .take(limit)
         .map(|message| {
             let text = norte::Message::text(message);
             format!("{:?}: {}", message.role, clip(&text, 400))
         })
         .collect();
+    let (items, truncated) = take_window(items, args, limit);
     ToolOutput::text(answer(&InspectView::Transcript {
         child_session_id: child.as_str(),
-        truncated: history.len() > from.saturating_add(items.len()),
         items,
+        truncated,
     }))
 }
 
@@ -238,16 +286,15 @@ fn inspect_jobs(service: &Service, child: &SessionKey, args: &InspectArgs) -> To
         Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
     };
     let jobs = service.jobs.list(Some(nid));
-    let limit = args.limit.unwrap_or(20);
-    let jobs = jobs
+    let jobs: Vec<JobView> = jobs
         .iter()
-        .take(limit)
         .map(|job| JobView {
             job_id: &job.id,
             command: &job.label,
             status: job.state.label(),
         })
         .collect();
+    let (jobs, _) = take_window(jobs, args, 20);
     ToolOutput::text(answer(&InspectView::Jobs {
         child_session_id: child.as_str(),
         jobs,

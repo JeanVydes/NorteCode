@@ -10137,6 +10137,8 @@ async fn inspect_agent_events_returns_bounded_replay_events() {
                 view: Some(super::subagents::InspectViewKind::Events),
                 from_seq: Some(0),
                 limit: Some(10),
+                head: None,
+                tail: None,
             },
         )
         .await

@@ -231,6 +231,12 @@ impl ChildRegistry {
                 child.state = ChildState::Running;
                 Some(child.pending_messages.remove(0))
             };
+            // A queued message is work the child still owes, so the failure
+            // that just happened must not erase it. But the child did fail: it
+            // is reported as failed, and the queued turn runs on its own.
+            if ended == RunEnd::Failed && message.is_some() {
+                child.state = ChildState::Failed;
+            }
             (Arc::clone(&child.changed), message)
         };
         if message.is_none() {

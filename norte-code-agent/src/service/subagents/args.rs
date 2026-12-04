@@ -71,6 +71,14 @@ pub(crate) struct InspectArgs {
     #[serde(default)]
     #[schemars(range(min = 1, max = MAX_INSPECT_ITEMS))]
     pub limit: Option<usize>,
+    /// The first N entries, in order (transcript, events, jobs).
+    #[serde(default)]
+    #[schemars(range(min = 1, max = MAX_INSPECT_ITEMS))]
+    pub head: Option<usize>,
+    /// The last N entries, in order (transcript, events, jobs).
+    #[serde(default)]
+    #[schemars(range(min = 1, max = MAX_INSPECT_ITEMS))]
+    pub tail: Option<usize>,
 }
 
 /// The arguments of `message_agent` (RFC 8.2.8).

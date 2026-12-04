@@ -8,8 +8,8 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 
 use super::super::{
     AskDelegatorArgs, ListArgs, MAX_CHILD_STATE_FILTERS, MAX_LIST_CHILDREN, MAX_OPTION_CHARS,
-    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, Service, SharedChildren, answer, parent_key,
-    phase_of, registered_child_state, service_of,
+    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, Service, SharedChildren, answer, child_state_reason,
+    parent_key, phase_of, registered_child_state, service_of,
 };
 use crate::service::steering::Steered;
 use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
@@ -122,6 +122,7 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
             items.push(ListedChild {
                 child_session_id: child.child.as_str().to_owned(),
                 state,
+                reason: child_state_reason(&child, phase),
                 tool_call_id: child.tool_call_id.clone(),
             });
             if items.len() >= limit {

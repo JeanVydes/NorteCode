@@ -16,6 +16,8 @@ fn inspect_rejects_unused_and_out_of_range_pagination() {
         view: Some(InspectViewKind::Status),
         from_seq: None,
         limit: Some(1),
+        head: None,
+        tail: None,
     };
     assert!(
         validate_inspect_args(&status_pagination)
@@ -27,6 +29,8 @@ fn inspect_rejects_unused_and_out_of_range_pagination() {
         view: Some(InspectViewKind::Jobs),
         from_seq: None,
         limit: Some(101),
+        head: None,
+        tail: None,
     };
     assert!(
         validate_inspect_args(&too_many_jobs).is_some_and(|error| error.contains("INVALID_LIMIT"))
@@ -37,9 +41,37 @@ fn inspect_rejects_unused_and_out_of_range_pagination() {
         view: Some(InspectViewKind::Jobs),
         from_seq: Some(1),
         limit: None,
+        head: None,
+        tail: None,
     };
     assert!(
         validate_inspect_args(&unsupported_offset)
+            .is_some_and(|error| error.contains("UNUSED_ARGUMENT"))
+    );
+
+    let conflicting = InspectArgs {
+        child_session_id: SessionKey::new("child-session"),
+        view: Some(InspectViewKind::Transcript),
+        from_seq: None,
+        limit: None,
+        head: Some(3),
+        tail: Some(3),
+    };
+    assert!(
+        validate_inspect_args(&conflicting)
+            .is_some_and(|error| error.contains("CONFLICTING_ARGUMENT"))
+    );
+
+    let limit_with_head = InspectArgs {
+        child_session_id: SessionKey::new("child-session"),
+        view: Some(InspectViewKind::Transcript),
+        from_seq: None,
+        limit: Some(3),
+        head: Some(3),
+        tail: None,
+    };
+    assert!(
+        validate_inspect_args(&limit_with_head)
             .is_some_and(|error| error.contains("UNUSED_ARGUMENT"))
     );
 }
