@@ -84,6 +84,9 @@ pub(super) struct Child {
     pub(super) state: ChildState,
     /// Runtime cancellation handle, absent after restoring a process.
     pub(super) cancel: Option<Arc<Cancellation>>,
+    /// What the last run failed with, when it failed. In memory only: it is the
+    /// detail a parent reads in `reason`, not something a restart replays.
+    pub(super) last_error: Option<String>,
     /// Wakes `wait_agent` when the child settles.
     pub(super) changed: Arc<Notify>,
 }
@@ -100,6 +103,7 @@ impl Child {
             turn_scoped: false,
             state: ChildState::Running,
             cancel: None,
+            last_error: None,
             changed: Arc::new(Notify::new()),
         }
     }
@@ -189,9 +193,22 @@ impl ChildRegistry {
                 return false;
             }
             child.state = ChildState::Running;
+            // A new turn starts clean: the last failure is no longer current.
+            child.last_error = None;
             return true;
         }
         false
+    }
+
+    /// Stores what a run failed with, so `reason` names the cause.
+    pub(super) fn record_error(&self, parent: &SessionKey, id: &SessionKey, error: String) {
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = children
+            .get_mut(parent)
+            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
+        {
+            child.last_error = Some(error);
+        }
     }
 
     /// Finishes a run and atomically claims its next queued message, if any.

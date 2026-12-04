@@ -68,7 +68,10 @@ pub(crate) fn child_state_reason(
 ) -> Option<String> {
     if child.is_terminal() {
         return Some(if child.is_failed() {
-            "failed: the child's turn ended with an error; its transcript has the detail".to_owned()
+            match &child.last_error {
+                Some(error) => format!("failed: {error}"),
+                None => "failed: the child's turn ended with an error".to_owned(),
+            }
         } else if child.turn_scoped {
             "stopped: its turn finished and it was scoped to that turn".to_owned()
         } else {

@@ -246,3 +246,52 @@ fn an_interrupt_runs_the_queued_message_after_cancelling_the_current_turn() {
     assert_eq!(resumed.state, ChildState::Failed);
     assert_eq!(resumed.pending_messages.as_slice(), &[] as &[String]);
 }
+
+#[test]
+fn a_failed_child_reports_the_error_that_caused_it() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+    registry.record_error(
+        &parent,
+        &child,
+        "child turn failed:\nrate_limited: input tokens per minute limit exceeded".to_owned(),
+    );
+    registry.finish_and_take_message(&parent, &child, RunEnd::Failed, false);
+    let failed = registry.get(&parent, &child).expect("registered");
+    let reason = super::super::subagents::child_state_reason(&failed, None).expect("reason");
+    assert!(reason.starts_with("failed: "), "{reason}");
+    assert!(reason.contains("rate_limited"), "{reason}");
+}
+
+#[test]
+fn a_new_turn_clears_the_last_error() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+    registry.record_error(&parent, &child, "rate_limited".to_owned());
+    assert_eq!(
+        registry
+            .get(&parent, &child)
+            .expect("registered")
+            .last_error
+            .as_deref(),
+        Some("rate_limited")
+    );
+    assert!(registry.set_running(&parent, &child));
+    assert_eq!(
+        registry
+            .get(&parent, &child)
+            .expect("registered")
+            .last_error,
+        None
+    );
+}

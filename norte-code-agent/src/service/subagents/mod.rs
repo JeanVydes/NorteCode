@@ -295,6 +295,11 @@ fn emit_child_update(
             .lock_sessions()
             .get(child)
             .is_some_and(|record| record.pending_delegator_question_id.is_some());
+        // The detail the parent reads in `reason`: the provider error kept by
+        // the last run, when it failed. In memory only.
+        if outcome.is_error {
+            children.record_error(&parent_key, child, outcome.text.clone());
+        }
         let next_message = children.finish_and_take_message(
             &parent_key,
             child,
