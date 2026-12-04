@@ -1,0 +1,171 @@
+//! Editing one agent in `service.json` from a client request.
+//!
+//! Every edit of an agent goes through here: an approval rule, an MCP server's
+//! on/off state, or one compaction setting. The document is read, the named
+//! agent is found by name, only the requested field is replaced, and the whole
+//! file is written back atomically. Nothing else in the file is touched, so an
+//! edit is a subset of the agent and never a rewrite of it.
+//!
+//! The agent is addressed by name, never by position: the same file holds
+//! several, and an index would change meaning as soon as one is added.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::ConfigError;
+use super::loading::{invalid, read_value};
+
+/// The file a change to an agent is written to.
+///
+/// The path the process was started with wins, so `--config FILE` is the file
+/// that is edited; the platform user path is the fallback.
+#[must_use]
+pub fn agent_config_path(explicit: Option<&Path>) -> Option<std::path::PathBuf> {
+    explicit
+        .map(Path::to_path_buf)
+        .or_else(super::user_config_path)
+}
+
+/// Sets or clears one MCP server's `enabled` flag for `agent`.
+///
+/// A server the agent does not configure is an error naming it: writing one
+/// would be inventing a server, not changing one.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] when the file cannot be read or written, when no
+/// agent or server has that name, or when the stored shape is not the one this
+/// edit knows how to change.
+pub fn set_agent_mcp_enabled(
+    path: &Path,
+    agent: &str,
+    server: &str,
+    enabled: bool,
+) -> Result<(), ConfigError> {
+    edit_agent(path, agent, |entry| {
+        let servers = entry
+            .entry("mcpServers")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| invalid("mcpServers", "must be a JSON object"))?;
+        let target = servers
+            .get_mut(server)
+            .ok_or_else(|| invalid("mcpServers", format!("no server named `{server}`")))?;
+        let target = target
+            .as_object_mut()
+            .ok_or_else(|| invalid("mcpServers", format!("`{server}` is not an object")))?;
+        target.insert("enabled".to_owned(), Value::Bool(enabled));
+        Ok(())
+    })
+}
+
+/// The compaction settings a client may edit, already validated.
+///
+/// The values are the ones `service.json` holds under `compaction`; the wire
+/// names them one at a time so an edit cannot drop the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CompactionEdit {
+    /// Whether compaction may run.
+    Enabled(bool),
+    /// The used-context fraction that triggers it, in `(0, 1]`.
+    Threshold(f64),
+    /// Whether it runs at an idle boundary or eagerly.
+    Trigger(super::CompactionTrigger),
+    /// How many recent messages stay verbatim, at least one.
+    KeepRecent(usize),
+}
+
+/// Applies one compaction setting to `agent`.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] when a value is out of range, when no agent has
+/// that name, or when the file cannot be read or written.
+pub fn set_agent_compaction(
+    path: &Path,
+    agent: &str,
+    edit: CompactionEdit,
+) -> Result<(), ConfigError> {
+    if let CompactionEdit::Threshold(threshold) = edit
+        && !(threshold > 0.0 && threshold <= 1.0)
+    {
+        return Err(invalid(
+            "compaction.threshold",
+            "must be a fraction in (0, 1]",
+        ));
+    }
+    if let CompactionEdit::KeepRecent(keep) = edit
+        && keep == 0
+    {
+        return Err(invalid("compaction.keep_recent", "must be at least 1"));
+    }
+    edit_agent(path, agent, |entry| {
+        let compaction = entry
+            .entry("compaction")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| invalid("compaction", "must be a JSON object"))?;
+        let (key, value) = match edit {
+            CompactionEdit::Enabled(enabled) => ("enabled", Value::Bool(enabled)),
+            CompactionEdit::Threshold(threshold) => ("threshold", serde_json::json!(threshold)),
+            CompactionEdit::Trigger(trigger) => (
+                "trigger",
+                serde_json::to_value(trigger).unwrap_or(Value::Null),
+            ),
+            CompactionEdit::KeepRecent(keep) => ("keep_recent", serde_json::json!(keep)),
+        };
+        compaction.insert(key.to_owned(), value);
+        Ok(())
+    })
+}
+
+/// Reads the file, edits one agent, and writes it back atomically.
+///
+/// The service file holds either an `agents` list or one agent at the root,
+/// the same two shapes [`ServiceConfig::load`](super::ServiceConfig::load)
+/// accepts; both are edited in place.
+fn edit_agent(
+    path: &Path,
+    agent: &str,
+    edit: impl FnOnce(&mut serde_json::Map<String, Value>) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let mut root = if path.exists() {
+        read_value(path)?
+    } else {
+        Value::Object(serde_json::Map::new())
+    };
+    let root = root
+        .as_object_mut()
+        .ok_or_else(|| invalid("config", "the config root must be a JSON object"))?;
+    {
+        if let Some(agents) = root.get_mut("agents").and_then(Value::as_array_mut) {
+            let entry = agents
+                .iter_mut()
+                .filter_map(Value::as_object_mut)
+                .find(|candidate| candidate.get("name").and_then(Value::as_str) == Some(agent))
+                .ok_or_else(|| invalid("agents", format!("no agent named `{agent}`")))?;
+            edit(entry)?;
+        } else {
+            // One agent at the root: only the one it names can be edited.
+            let named = root.get("name").and_then(Value::as_str).unwrap_or_default();
+            if !agent.is_empty() && named != agent {
+                return Err(invalid(
+                    "name",
+                    format!("the file describes `{named}`, not `{agent}`"),
+                ));
+            }
+            edit(&mut *root)?;
+        }
+    }
+    let mut body = serde_json::to_string_pretty(&root).map_err(|source| ConfigError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    body.push('\n');
+    super::atomic_write_with(path, body.as_bytes(), false)
+}
+
+#[cfg(test)]
+#[path = "agent_edit_tests.rs"]
+mod tests;

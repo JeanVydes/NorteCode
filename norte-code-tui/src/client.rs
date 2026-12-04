@@ -283,6 +283,13 @@ pub(crate) enum UiCommand {
         /// The session to compact.
         session: norte_code_wire::SessionKey,
     },
+    /// Change one agent setting through the host.
+    ConfigureAgent {
+        /// The agent, empty for the default one.
+        agent: String,
+        /// What to change.
+        change: norte_code_wire::AgentEdit,
+    },
     /// Run a registered plugin slash command.
     RunCommand {
         /// The session that supplies the plugin context.
@@ -1222,6 +1229,31 @@ async fn run_session_stream(
     }
 }
 
+/// Sends one agent edit and reports what came back.
+async fn configure_agent(
+    api: &RestClient,
+    events: &Sender<ClientEvent>,
+    agent: &str,
+    change: norte_code_wire::AgentEdit,
+) {
+    match api.configure_agent(agent, change).await {
+        Ok(()) => {
+            let _ = events
+                .send(ClientEvent::Notice {
+                    text: "agent updated".to_owned(),
+                })
+                .await;
+        }
+        Err(error) => {
+            let _ = events
+                .send(ClientEvent::Notice {
+                    text: format!("could not update the agent: {error}"),
+                })
+                .await;
+        }
+    }
+}
+
 async fn set_model_and_refresh(
     client: &RemoteClient,
     api: &RestClient,
@@ -1357,6 +1389,9 @@ async fn apply_command(
         }
         UiCommand::Compact { session } => {
             compact_session(api, &session, events).await;
+        }
+        UiCommand::ConfigureAgent { agent, change } => {
+            configure_agent(api, events, &agent, change).await;
         }
         UiCommand::Fork { session, turn } => {
             fork_session(client, api, &session, turn, events).await;

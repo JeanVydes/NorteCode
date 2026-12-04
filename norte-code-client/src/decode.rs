@@ -1087,14 +1087,6 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::ListTools {
             session: Some(session),
         }
-        | ClientRequestKind::SetApprovalRule {
-            session: Some(session),
-            ..
-        }
-        | ClientRequestKind::ForgetApprovalRule {
-            session: Some(session),
-            ..
-        }
         | ClientRequestKind::SessionCompact { session, .. }
         | ClientRequestKind::ContextPin { session, .. }
         | ClientRequestKind::SessionRewind { session, .. }
@@ -1106,14 +1098,12 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::ListTelemetry { session } => session.as_ref(),
         ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
-        | ClientRequestKind::SetMcpActive { .. }
+        | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::CreateSession { .. }
         | ClientRequestKind::ListSessions
         | ClientRequestKind::ListModels
         | ClientRequestKind::ListCatalog
         | ClientRequestKind::ListTools { session: None }
-        | ClientRequestKind::SetApprovalRule { session: None, .. }
-        | ClientRequestKind::ForgetApprovalRule { session: None, .. }
         | ClientRequestKind::RefreshCatalog
         | ClientRequestKind::CatalogUpsertProvider { .. }
         | ClientRequestKind::CatalogRemoveProvider { .. }

@@ -5,6 +5,7 @@
 //! one for the model the session selected. That is what makes a mid-session
 //! model switch a change of model rather than a change of session.
 
+mod agent_edit;
 mod approvals;
 mod background;
 mod budgets;

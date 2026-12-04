@@ -1,0 +1,107 @@
+//! Editing one agent changes only what was asked.
+
+use serde_json::json;
+
+use super::{CompactionEdit, set_agent_compaction, set_agent_mcp_enabled};
+use crate::config::CompactionTrigger;
+
+fn temp_file(name: &str, body: &serde_json::Value) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "norte-agent-edit-{name}-{}-{}.json",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, serde_json::to_string_pretty(&body).expect("json")).expect("seed");
+    path
+}
+
+fn read(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json")
+}
+
+#[test]
+fn an_mcp_toggle_changes_one_server_and_keeps_the_rest() {
+    let path = temp_file(
+        "mcp",
+        &json!({"agents": [
+            {"name": "one", "mcpServers": {"browser": {"command": "x", "enabled": true}}},
+            {"name": "two", "mcpServers": {"browser": {"command": "y", "enabled": true}}}
+        ]}),
+    );
+
+    set_agent_mcp_enabled(&path, "two", "browser", false).expect("edit");
+
+    let body = read(&path);
+    assert_eq!(body["agents"][0]["mcpServers"]["browser"]["enabled"], true);
+    assert_eq!(body["agents"][1]["mcpServers"]["browser"]["enabled"], false);
+    assert_eq!(body["agents"][1]["mcpServers"]["browser"]["command"], "y");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn an_unknown_server_or_agent_is_named_and_nothing_is_written() {
+    let path = temp_file(
+        "unknown",
+        &json!({"agents": [{"name": "one", "mcpServers": {}}]}),
+    );
+    let before = std::fs::read_to_string(&path).expect("read");
+
+    let server = set_agent_mcp_enabled(&path, "one", "missing", true).expect_err("server");
+    assert!(server.to_string().contains("missing"), "{server}");
+    let agent = set_agent_mcp_enabled(&path, "nobody", "x", true).expect_err("agent");
+    assert!(agent.to_string().contains("nobody"), "{agent}");
+
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn compaction_settings_are_set_one_at_a_time() {
+    let path = temp_file(
+        "compaction",
+        &json!({"agents": [{"name": "one", "compaction": {"enabled": true, "threshold": 0.9, "keep_recent": 6}}]}),
+    );
+
+    set_agent_compaction(&path, "one", CompactionEdit::Threshold(0.5)).expect("threshold");
+    set_agent_compaction(
+        &path,
+        "one",
+        CompactionEdit::Trigger(CompactionTrigger::Eager),
+    )
+    .expect("trigger");
+
+    let body = read(&path);
+    let compaction = &body["agents"][0]["compaction"];
+    assert_eq!(compaction["threshold"], 0.5);
+    assert_eq!(compaction["trigger"], "eager");
+    assert_eq!(compaction["enabled"], true, "untouched settings stay");
+    assert_eq!(compaction["keep_recent"], 6);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn an_out_of_range_compaction_value_is_refused_before_the_file_is_read() {
+    let path = temp_file("range", &json!({"agents": [{"name": "one"}]}));
+    let before = std::fs::read_to_string(&path).expect("read");
+
+    assert!(set_agent_compaction(&path, "one", CompactionEdit::Threshold(0.0)).is_err());
+    assert!(set_agent_compaction(&path, "one", CompactionEdit::Threshold(1.5)).is_err());
+    assert!(set_agent_compaction(&path, "one", CompactionEdit::KeepRecent(0)).is_err());
+
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_single_agent_file_is_edited_at_its_root() {
+    let path = temp_file(
+        "root",
+        &json!({"name": "solo", "compaction": {"enabled": true}}),
+    );
+
+    set_agent_compaction(&path, "solo", CompactionEdit::Enabled(false)).expect("edit");
+
+    assert_eq!(read(&path)["compaction"]["enabled"], false);
+    assert_eq!(read(&path)["name"], "solo");
+    let _ = std::fs::remove_file(path);
+}

@@ -35,6 +35,26 @@ impl RestClient {
         })
     }
 
+    /// Applies one edit to an agent's settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport error or the reason the host refused.
+    pub async fn configure_agent(
+        &self,
+        agent: &str,
+        change: norte_code_wire::AgentEdit,
+    ) -> Result<(), ApiError> {
+        self.command_ok(
+            None,
+            ClientRequestKind::ConfigureAgent {
+                agent_id: agent.to_owned(),
+                change,
+            },
+        )
+        .await
+    }
+
     /// The tool approval rules.
     ///
     /// # Errors
@@ -54,13 +74,13 @@ impl RestClient {
     ///
     /// Returns the transport error or the reason the host refused.
     pub async fn set_tool_allowed(&self, tool: &str, allow: bool) -> Result<(), ApiError> {
-        self.command_ok(
-            None,
-            ClientRequestKind::SetApprovalRule {
-                session: None,
+        self.configure_agent(
+            "",
+            norte_code_wire::AgentEdit::Approval {
                 tool: tool.to_owned(),
                 allow,
-                global: true,
+                scope: norte_code_wire::RuleScope::Global,
+                session: None,
             },
         )
         .await
@@ -72,12 +92,12 @@ impl RestClient {
     ///
     /// Returns the transport error or the reason the host refused.
     pub async fn forget_tool_rule(&self, tool: &str) -> Result<(), ApiError> {
-        self.command_ok(
-            None,
-            ClientRequestKind::ForgetApprovalRule {
-                session: None,
+        self.configure_agent(
+            "",
+            norte_code_wire::AgentEdit::ForgetApproval {
                 tool: tool.to_owned(),
-                global: true,
+                scope: norte_code_wire::RuleScope::Global,
+                session: None,
             },
         )
         .await

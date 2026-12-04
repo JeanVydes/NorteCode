@@ -370,30 +370,8 @@ impl Service {
                 self.reload_mcp().await;
                 Ok(self.mcp_list_event(request_id))
             }
-            Kind::SetMcpActive { name, active } => {
-                if self.set_mcp_active(&name, active).is_none() {
-                    return Err(ServiceError::Unsupported("unknown MCP server"));
-                }
-                Ok(self.mcp_list_event(request_id))
-            }
-            Kind::SetApprovalRule {
-                session,
-                tool,
-                allow,
-                global,
-            } => {
-                self.set_approval_rule(session.as_ref(), &tool, allow, global)
-                    .await?;
-                Ok(self.tool_list_event(request_id, session.as_ref()))
-            }
-            Kind::ForgetApprovalRule {
-                session,
-                tool,
-                global,
-            } => {
-                self.forget_approval_rule(session.as_ref(), &tool, global)
-                    .await?;
-                Ok(self.tool_list_event(request_id, session.as_ref()))
+            Kind::ConfigureAgent { agent_id, change } => {
+                self.configure_agent(request_id, &agent_id, &change).await
             }
             Kind::ListModels => Ok(self.list_models_event(request_id)),
             Kind::ListCatalog => Ok(self.catalog_detail_event(request_id)),

@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod agent;
+mod agent_edit;
 mod approvals;
 mod budget;
 mod cost;
@@ -34,6 +35,9 @@ mod skill_limits;
 mod tools;
 
 pub use agent::Agent;
+pub use agent_edit::{
+    CompactionEdit, agent_config_path, set_agent_compaction, set_agent_mcp_enabled,
+};
 pub use approvals::ApprovalsConfig;
 pub use budget::{BudgetConfig, BudgetsConfig};
 pub use cost::CostConfig;

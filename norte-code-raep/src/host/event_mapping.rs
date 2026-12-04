@@ -96,14 +96,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::ListTools {
             session: Some(session),
         }
-        | ClientRequestKind::SetApprovalRule {
-            session: Some(session),
-            ..
-        }
-        | ClientRequestKind::ForgetApprovalRule {
-            session: Some(session),
-            ..
-        }
         | ClientRequestKind::SessionCompact { session, .. }
         | ClientRequestKind::ContextPin { session, .. }
         | ClientRequestKind::SessionRewind { session, .. }
@@ -118,8 +110,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::ListModels
         | ClientRequestKind::ListCatalog
         | ClientRequestKind::ListTools { session: None }
-        | ClientRequestKind::SetApprovalRule { session: None, .. }
-        | ClientRequestKind::ForgetApprovalRule { session: None, .. }
         | ClientRequestKind::RefreshCatalog
         | ClientRequestKind::CatalogUpsertProvider { .. }
         | ClientRequestKind::CatalogRemoveProvider { .. }
@@ -134,7 +124,7 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SetPluginEnabled { .. }
         | ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
-        | ClientRequestKind::SetMcpActive { .. }
+        | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::SessionImport { .. }
         | ClientRequestKind::SaveSecret { .. }
         | ClientRequestKind::DeleteSecret { .. } => None,

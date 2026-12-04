@@ -40,10 +40,10 @@ impl RestClient {
     ///
     /// Returns the transport error or the reason the host refused.
     pub async fn set_mcp_active(&self, name: &str, active: bool) -> Result<(), ApiError> {
-        self.command_ok(
-            None,
-            ClientRequestKind::SetMcpActive {
-                name: name.to_owned(),
+        self.configure_agent(
+            "",
+            norte_code_wire::AgentEdit::Mcp {
+                server: name.to_owned(),
                 active,
             },
         )

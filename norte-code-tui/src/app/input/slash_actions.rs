@@ -9,6 +9,19 @@ use crate::ui_model::{Tab, UiModel};
 use super::super::event_fold::notice;
 use super::slash_command::{self, SlashCommand};
 
+/// Queues one agent edit.
+///
+/// The error is tokio's own send error, kept whole so the caller can say why
+/// the queue refused the command; boxing it would hide that from the notice.
+#[allow(clippy::result_large_err)]
+fn configure(
+    commands: &tokio::sync::mpsc::Sender<UiCommand>,
+    agent: String,
+    change: norte_code_wire::AgentEdit,
+) -> Result<(), tokio::sync::mpsc::error::TrySendError<UiCommand>> {
+    commands.try_send(UiCommand::ConfigureAgent { agent, change })
+}
+
 pub(super) fn execute_slash_command(
     tree: &mut terminalui::Tree,
     commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
@@ -64,6 +77,10 @@ pub(super) fn execute_slash_command(
             };
             commands.try_send(UiCommand::Compact { session })
         }
+        SlashCommand::SetCompaction(setting) => configure(commands, String::new(), {
+            norte_code_wire::AgentEdit::Compaction { setting }
+        }),
+        SlashCommand::ConfigureAgent { agent, change } => configure(commands, agent, change),
         SlashCommand::SetReasoning(reasoning) => {
             let Some(session) = active_command_session(tree, model) else {
                 return;
@@ -105,8 +122,7 @@ pub(super) fn execute_slash_command(
     clear_command_draft(tree, input);
     if compact_operation {
         dock(tree, "Compacting context…", true);
-    }
-    if plugin_operation {
+    } else if plugin_operation {
         notice(
             tree,
             "plugin operation started".to_owned(),

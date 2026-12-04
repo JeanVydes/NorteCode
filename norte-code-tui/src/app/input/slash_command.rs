@@ -5,7 +5,7 @@ use norte_code_wire::{Reasoning, ReasoningInfo};
 
 use crate::ui_model::SendMode;
 
-pub(super) const COMMANDS: [CommandDefinition; 20] = [
+pub(super) const COMMANDS: [CommandDefinition; 21] = [
     CommandDefinition {
         name: CommandName::PluginManager,
         usage: "/plugin",
@@ -67,6 +67,10 @@ pub(super) const COMMANDS: [CommandDefinition; 20] = [
         usage: "/compact",
     },
     CommandDefinition {
+        name: CommandName::Agent,
+        usage: "/agent",
+    },
+    CommandDefinition {
         name: CommandName::New,
         usage: "/new",
     },
@@ -105,6 +109,7 @@ pub(super) enum CommandName {
 
     Plans,
     Artifacts,
+    Agent,
     Compact,
     New,
     Open,
@@ -131,6 +136,7 @@ impl CommandName {
             Self::Plans => "/plans",
             Self::Artifacts => "/artifacts",
             Self::Compact => "/compact",
+            Self::Agent => "/agent",
             Self::New => "/new",
             Self::Open => "/open",
             Self::Reasoning => "/reasoning",
@@ -198,6 +204,11 @@ pub(super) enum SlashCommand {
     Plans,
     Artifacts,
     Compact,
+    SetCompaction(norte_code_wire::CompactionSetting),
+    ConfigureAgent {
+        agent: String,
+        change: norte_code_wire::AgentEdit,
+    },
     New(Option<crate::client::NewSessionModel>),
     Open(Box<norte_code_wire::SessionSummary>),
     SetReasoning(Reasoning),
@@ -272,10 +283,11 @@ pub(super) fn parse(
             .map(SlashCommand::ManagePlugin)
             .map_err(|()| SlashCommandError::InvalidArguments),
         Some(CommandName::Host) if args.is_empty() => Ok(SlashCommand::Host),
+        Some(CommandName::Agent) => parse_agent(&args),
         Some(CommandName::ClearData) if args.is_empty() => Ok(SlashCommand::ClearData),
         Some(CommandName::Artifacts) if args.is_empty() => Ok(SlashCommand::Artifacts),
         Some(CommandName::Plans) if args.is_empty() => Ok(SlashCommand::Plans),
-        Some(CommandName::Compact) if args.is_empty() => Ok(SlashCommand::Compact),
+        Some(CommandName::Compact) => parse_compact(&args),
         Some(CommandName::Debug) if args.is_empty() => Ok(SlashCommand::ToggleDebug),
         Some(CommandName::New) => parse_new(&args, models),
         Some(CommandName::Open) => parse_open(&args, sessions),
@@ -283,7 +295,6 @@ pub(super) fn parse(
         Some(CommandName::Queue) => parse_queue_mode(&args),
         Some(
             CommandName::Host
-            | CommandName::Compact
             | CommandName::Debug
             | CommandName::Plans
             | CommandName::Artifacts
@@ -300,6 +311,91 @@ pub(super) fn parse(
         ) => Err(SlashCommandError::InvalidArguments),
         None => parse_plugin(label, args, plugins),
     }
+}
+
+/// `/compact` compacts now, or sets one compaction setting.
+///
+/// The bare form is the action it always was; `set` names the setting, so a
+/// person changes the threshold without opening a file.
+fn parse_compact(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {
+    match arguments {
+        [] => Ok(SlashCommand::Compact),
+        ["set", setting, value] => {
+            let setting = match *setting {
+                "enabled" => {
+                    let enabled = match *value {
+                        "true" | "on" => true,
+                        "false" | "off" => false,
+                        _ => return Err(SlashCommandError::InvalidArguments),
+                    };
+                    norte_code_wire::CompactionSetting::Enabled { enabled }
+                }
+                "threshold" => {
+                    let threshold = value
+                        .parse::<f64>()
+                        .map_err(|_| SlashCommandError::InvalidArguments)?;
+                    norte_code_wire::CompactionSetting::Threshold { threshold }
+                }
+                "trigger" => {
+                    let trigger = match *value {
+                        "idle" => norte_code_wire::CompactionWhen::Idle,
+                        "eager" | "eagerly" => norte_code_wire::CompactionWhen::Eager,
+                        _ => return Err(SlashCommandError::InvalidArguments),
+                    };
+                    norte_code_wire::CompactionSetting::Trigger { trigger }
+                }
+                "keep_recent" | "keep-recent" => {
+                    let keep_recent = value
+                        .parse::<usize>()
+                        .map_err(|_| SlashCommandError::InvalidArguments)?;
+                    norte_code_wire::CompactionSetting::KeepRecent { keep_recent }
+                }
+                _ => return Err(SlashCommandError::InvalidArguments),
+            };
+            Ok(SlashCommand::SetCompaction(setting))
+        }
+        _ => Err(SlashCommandError::InvalidArguments),
+    }
+}
+
+/// `/agent` edits an agent's approval rules or one MCP server's state.
+fn parse_agent(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {
+    let (agent, rest) = match arguments {
+        [first, rest @ ..] if first.starts_with("--agent=") => (
+            first.trim_start_matches("--agent=").to_owned(),
+            rest.to_vec(),
+        ),
+        _ => (String::new(), arguments.to_vec()),
+    };
+    let change = match rest.as_slice() {
+        ["approve", tool] => norte_code_wire::AgentEdit::Approval {
+            tool: (*tool).to_owned(),
+            allow: true,
+            scope: norte_code_wire::RuleScope::Global,
+            session: None,
+        },
+        ["deny", tool] => norte_code_wire::AgentEdit::Approval {
+            tool: (*tool).to_owned(),
+            allow: false,
+            scope: norte_code_wire::RuleScope::Global,
+            session: None,
+        },
+        ["forget", tool] => norte_code_wire::AgentEdit::ForgetApproval {
+            tool: (*tool).to_owned(),
+            scope: norte_code_wire::RuleScope::Global,
+            session: None,
+        },
+        ["mcp", server, state] => norte_code_wire::AgentEdit::Mcp {
+            server: (*server).to_owned(),
+            active: match *state {
+                "on" | "true" => true,
+                "off" | "false" => false,
+                _ => return Err(SlashCommandError::InvalidArguments),
+            },
+        },
+        _ => return Err(SlashCommandError::InvalidArguments),
+    };
+    Ok(SlashCommand::ConfigureAgent { agent, change })
 }
 
 fn parse_queue_mode(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {

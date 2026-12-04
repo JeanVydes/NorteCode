@@ -519,32 +519,16 @@ pub enum ClientRequestKind {
     ListMcp,
     /// Rebuild MCP connections from the service configuration.
     RefreshMcp,
-    /// Enable or disable one connected MCP server.
-    SetMcpActive {
-        /// Server name.
-        name: String,
-        /// Desired state.
-        active: bool,
-    },
-    /// Set an allow or deny rule.
-    SetApprovalRule {
-        /// The session rule belongs to, when it is not global.
-        session: Option<SessionKey>,
-        /// Tool name.
-        tool: String,
-        /// Whether the tool is allowed.
-        allow: bool,
-        /// Persist for every session.
-        global: bool,
-    },
-    /// Remove an allow or deny rule.
-    ForgetApprovalRule {
-        /// The session rule belongs to, when it is not global.
-        session: Option<SessionKey>,
-        /// Tool name.
-        tool: String,
-        /// Remove the global rule.
-        global: bool,
+    /// Change one agent's own settings: its approval rules, its MCP
+    /// servers, or its compaction.
+    ///
+    /// One command for every edit of an agent, so a client has one place to
+    /// change any of them and the answer is the agent as it now stands.
+    ConfigureAgent {
+        /// The agent to change. An empty id means the host's default agent.
+        agent_id: String,
+        /// What to change.
+        change: AgentEdit,
     },
     /// Compact a session now, with an explicit strategy.
     ///
@@ -697,6 +681,96 @@ pub struct HistoryItem {
     /// What the host knows about where the item came from, when it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<serde_json::Value>,
+}
+
+/// One edit to an agent's settings.
+///
+/// Each variant names the field it owns, so an edit is a subset of the agent
+/// and never a whole document written back: a client that changes the
+/// compaction threshold cannot drop an MCP server it never read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentEdit {
+    /// Allow or deny one tool.
+    Approval {
+        /// The tool.
+        tool: String,
+        /// Whether it is allowed.
+        allow: bool,
+        /// Where the rule applies.
+        scope: RuleScope,
+        /// The session a session rule belongs to; ignored for a global one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionKey>,
+    },
+    /// Forget a tool's rule.
+    ForgetApproval {
+        /// The tool.
+        tool: String,
+        /// Which rule to forget.
+        scope: RuleScope,
+        /// The session a session rule belongs to; ignored for a global one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionKey>,
+    },
+    /// Turn one configured MCP server on or off.
+    Mcp {
+        /// The server's name in the agent's config.
+        server: String,
+        /// Whether it is on.
+        active: bool,
+    },
+    /// Change one compaction setting.
+    Compaction {
+        /// The setting.
+        setting: CompactionSetting,
+    },
+}
+
+/// When an automatic compaction may run, as an edit names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionWhen {
+    /// Only at an idle turn boundary.
+    Idle,
+    /// At the first safe request boundary inside a turn.
+    Eager,
+}
+
+/// Where an approval rule applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleScope {
+    /// This session only, kept with the session.
+    Session,
+    /// This agent, in its config file.
+    Global,
+}
+
+/// One compaction setting and its new value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "setting", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CompactionSetting {
+    /// Whether compaction may run.
+    Enabled {
+        /// The new value.
+        enabled: bool,
+    },
+    /// The used-context fraction that triggers it.
+    Threshold {
+        /// A fraction in `(0, 1]`.
+        threshold: f64,
+    },
+    /// When it may run.
+    Trigger {
+        /// The trigger.
+        trigger: CompactionWhen,
+    },
+    /// How many recent messages stay verbatim.
+    KeepRecent {
+        /// At least one.
+        keep_recent: usize,
+    },
 }
 
 /// The kind of one history item.
