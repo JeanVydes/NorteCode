@@ -661,10 +661,15 @@ impl Service {
                 Err(error) => return Err(ServiceError::Norte(norte::Error::InvalidInput(error))),
             }
         }
+        // The id names the sender: a person's own message is `user:<id>`, so a
+        // client can tell it from what the host injected and not announce a
+        // message the person already sees.
         let id = if turn_id.is_empty() {
-            uuid::Uuid::new_v4().to_string()
-        } else {
+            format!("user:{}", uuid::Uuid::new_v4())
+        } else if turn_id.starts_with("user:") {
             turn_id.to_owned()
+        } else {
+            format!("user:{turn_id}")
         };
         let steered =
             Steered::new(id, text, parts, attachments).from(norte_code_wire::MessageOrigin::User);

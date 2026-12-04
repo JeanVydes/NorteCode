@@ -111,6 +111,15 @@ pub(crate) struct StopArgs {
     pub timeout_s: Option<u64>,
 }
 
+/// The arguments of `delete_agent`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteArgs {
+    /// The child to delete, by the id `spawn_agent` returned.
+    #[schemars(length(min = 1, max = MAX_CHILD_ID_CHARS))]
+    pub child_session_id: SessionKey,
+}
+
 /// The arguments of `wait_agent` (RFC 8.2.7).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -105,6 +105,7 @@ fn spawn_agent_rejects_empty_or_oversized_work_descriptions() {
         lifetime: ChildLifetime::default(),
         output_schema: None,
         context_mode: None,
+        delete_after: false,
     };
 
     assert!(
@@ -131,6 +132,7 @@ fn spawn_agent_rejects_empty_or_oversized_work_descriptions() {
             lifetime: ChildLifetime::default(),
             output_schema: None,
             context_mode: None,
+            delete_after: false,
         })
         .is_some_and(|error| error.contains("AGENT_ID_TOO_LONG"))
     );

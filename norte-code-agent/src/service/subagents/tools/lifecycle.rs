@@ -7,9 +7,10 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::ChildState;
 
 use super::super::{
-    MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, RwLock, Service,
-    SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key, emit_child_state,
-    parent_key, persist_child_terminal, phase_of, registered_child_state, service_of,
+    DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, RwLock,
+    Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
+    emit_child_state, parent_key, persist_child_terminal, phase_of, registered_child_state,
+    service_of,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -81,6 +82,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         Ok(ToolOutput::error("stop_agent needs a session"))
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn call_with_context(
         &self,
         context: &ToolContext,
@@ -159,7 +161,29 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         if let Ok((nid, _, _)) = service.require_record(&child) {
             service.jobs.cancel_session(nid);
         }
+        // The registration said Stopped only once the child no longer runs:
+        // signalling a cancel is not the same as the turn being over, and a
+        // child reported stopped while it still works has no owner.
+        let deadline = tokio::time::Instant::now() + timeout;
+        while phase_of(&service, &child).is_some_and(|phase| phase != norte_code_wire::Phase::Idle)
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         self.children.mark_stopped(&parent_key, &child);
+        // A question the child asked can no longer be answered once it is
+        // stopped; leaving it pending would make its next turn refuse new
+        // questions with DELEGATOR_QUESTION_PENDING.
+        let had_question = {
+            let mut sessions = service.lock_sessions();
+            sessions
+                .get_mut(&child)
+                .and_then(|record| record.pending_delegator_question_id.take())
+                .is_some()
+        };
+        if had_question {
+            let _ = service.persist(&child).await;
+        }
         persist_child_terminal(&service, &child, false);
         emit_child_state(
             &self.service,
@@ -297,5 +321,85 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
             state,
             timed_out,
         })))
+    }
+}
+
+/// `delete_agent`: remove a child and its session for good.
+///
+/// A `lifetime: session` child stays until it is deleted, so this is how it is
+/// removed. Only a child that is not running may be deleted: its conversation
+/// is being written while it runs, and a delete would race that write.
+pub(crate) struct DeleteAgent {
+    children: SharedChildren,
+    service: Arc<RwLock<Option<Arc<Service>>>>,
+}
+
+impl DeleteAgent {
+    /// A deleter over the shared child registry.
+    pub(crate) fn new(
+        children: SharedChildren,
+        service: Arc<RwLock<Option<Arc<Service>>>>,
+    ) -> Self {
+        Self { children, service }
+    }
+
+    /// Turns the tool into a declaration the core registry accepts.
+    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<DeleteArgs> {
+        norte::ToolDeclaration::new(
+            "delete_agent",
+            norte_code_prompts::TOOL_DELETE_AGENT,
+            Arc::new(self),
+        )
+    }
+}
+
+#[async_trait]
+impl FnExecutor<DeleteArgs, ToolOutput> for DeleteAgent {
+    async fn call(&self, _args: DeleteArgs) -> norte::Result<ToolOutput> {
+        Ok(ToolOutput::error("delete_agent needs a session"))
+    }
+
+    async fn call_with_context(
+        &self,
+        context: &ToolContext,
+        args: DeleteArgs,
+    ) -> norte::Result<ToolOutput> {
+        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
+            return Ok(ToolOutput::error(
+                "delete_agent needs a client attached: a child belongs to a parent session",
+            ));
+        };
+        let Some(parent_key) = parent_key(&service, parent) else {
+            return Ok(ToolOutput::error("delete_agent: parent session is unknown"));
+        };
+        let child = match child_key(&args.child_session_id) {
+            Ok(child) => child,
+            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
+        };
+        let Some(registered) = self.children.get(&parent_key, &child) else {
+            return Ok(ToolOutput::error(format!(
+                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
+                args.child_session_id
+            )));
+        };
+        if !registered.is_finished() {
+            return Ok(ToolOutput::error(format!(
+                "CHILD_NOT_ACTIVE: `{}` is still running; stop it first with stop_agent",
+                args.child_session_id
+            )));
+        }
+        match service.delete(&child).await {
+            Ok(()) => {
+                self.children.remove(&parent_key, &child);
+                Ok(ToolOutput::text(format!(
+                    "Deleted subagent `{}` and its session.",
+                    args.child_session_id
+                )))
+            }
+            Err(error) => Ok(ToolOutput::error(format!(
+                "delete_agent: could not delete `{}`: {error}",
+                args.child_session_id
+            ))),
+        }
     }
 }

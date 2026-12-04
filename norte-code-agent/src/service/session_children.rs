@@ -156,19 +156,25 @@ impl Service {
             (record.parent_client.clone(), record.id, held)
         };
         let queued = held.len();
-        if let Some(parent) = parent {
-            let _ = service.children.set_suspended(&parent, key, suspended);
+        if let Some(parent) = &parent {
+            let _ = service.children.set_suspended(parent, key, suspended);
         }
         for text in held {
-            service.steering.push(
-                nid,
-                Steered::new(
-                    uuid::Uuid::new_v4().to_string(),
-                    text,
-                    Vec::new(),
-                    Vec::new(),
-                ),
-            );
+            let message = Steered::new(
+                uuid::Uuid::new_v4().to_string(),
+                text,
+                Vec::new(),
+                Vec::new(),
+            )
+            .from(norte_code_wire::MessageOrigin::Delegator {
+                parent_session_id: parent
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string),
+            });
+            if let Some(record) = service.lock_sessions().get_mut(key) {
+                record.pending_steers.push(message.clone());
+            }
+            service.steering.push(nid, message);
         }
         service.persist(key).await?;
         Ok((suspended, queued))
@@ -428,6 +434,12 @@ impl Service {
             let sessions = self.lock_sessions();
             sessions
                 .iter()
+                // Only a settled child is restored: one whose turn is still
+                // running belongs to the process running it, and a second copy
+                // here would list it twice and answer for it.
+                .filter(|(_, record)| {
+                    record.child_terminal.is_some() || record.phase == ProtocolPhase::Idle
+                })
                 .filter_map(|(key, record)| {
                     record.parent_client.as_ref().map(|parent| {
                         (

@@ -48,6 +48,11 @@ pub(in crate::app) fn fold_turn_event(
     }
     if let ServerEventKind::SteerApplied { ids, messages } = kind {
         for (id, message) in ids.iter().zip(messages) {
+            // The person's own message is already in the transcript as they
+            // typed it; only what they did not write is worth a notice.
+            if id.starts_with("user:") || id.is_empty() {
+                continue;
+            }
             notice(
                 tree,
                 format!("{} · {message}", steer_origin(id)),

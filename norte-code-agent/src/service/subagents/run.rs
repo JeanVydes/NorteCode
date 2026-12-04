@@ -47,10 +47,15 @@ impl SubagentTool {
             lifetime: args.lifetime,
             agent_id: args.agent_id,
             context_mode: args.context_mode,
+            delete_after: args.delete_after,
         };
         let job_id = id.clone();
         tokio::spawn(async move {
             let outcome = runner.run(request, Arc::clone(&cancel)).await;
+            // The runner is done: the child's turn is over, whatever the job
+            // does afterwards with its report. Holding the slot until the
+            // report is steered would refuse new subagents while none runs.
+            gate.release_slot();
             jobs.write_id(&job_id, &outcome.text);
             if cancel.is_cancelled() {
                 jobs.cancel(&job_id);
@@ -74,7 +79,6 @@ impl SubagentTool {
                 service.schedule_auto_turn(parent);
             }
             emit_child_update(&children, &service_slot, parent, &outcome);
-            gate.release_slot();
         });
         self.detaches.release(parent, &token);
         started(&id, &label)
@@ -158,6 +162,7 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
                 lifetime: args.lifetime,
                 agent_id: args.agent_id.clone(),
                 context_mode: args.context_mode,
+                delete_after: args.delete_after,
             },
             Arc::clone(&cancel),
         );

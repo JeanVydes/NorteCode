@@ -6333,7 +6333,7 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     assert!(finished, "the turn should finish after the tool completes");
     assert_eq!(
         applied.as_deref(),
-        Some(&["steer-1".to_owned()][..]),
+        Some(&["user:steer-1".to_owned()][..]),
         "the engine reports the message it applied, by name"
     );
 
@@ -9586,6 +9586,7 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
                 lifetime: super::subagents::ChildLifetime::Turn,
                 agent_id: None,
                 context_mode: None,
+                delete_after: false,
             },
         )
         .await
@@ -9843,6 +9844,7 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
         lifetime: ChildLifetime::Turn,
         agent_id: None,
         context_mode: None,
+        delete_after: false,
     };
 
     let first = runner

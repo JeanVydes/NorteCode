@@ -218,7 +218,7 @@ impl Service {
         selection: &ToolSelection,
     ) -> Result<(), ServiceError> {
         use subagents::{
-            AskDelegator, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
+            AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
         };
         let children = Arc::clone(&self.children);
         self.register_tool(
@@ -235,6 +235,11 @@ impl Service {
             tools,
             selection,
             StopAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+        )?;
+        self.register_tool(
+            tools,
+            selection,
+            DeleteAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
         )?;
         self.register_tool(
             tools,

@@ -38,6 +38,7 @@ impl SubagentRunner for SubagentRunnerImpl {
             lifetime,
             agent_id,
             context_mode,
+            delete_after,
         } = request;
         let Some(service) = self.service.clone() else {
             return SubagentOutcome {
@@ -247,6 +248,17 @@ impl SubagentRunner for SubagentRunnerImpl {
                     );
                 }
             }
+        }
+        // A turn child asked to delete itself goes once it has answered: its
+        // session and plans are removed, and the parent keeps only the result
+        // it is holding. A session child is kept and deleted by `delete_agent`.
+        if delete_after
+            && lifetime == subagents::ChildLifetime::Turn
+            && let Ok(key) = service.resolve_key(&child_key)
+            && service.lock_sessions().contains_key(&key)
+            && let Err(error) = service.delete(&key).await
+        {
+            tracing::warn!(session = %key, %error, "could not delete a finished subagent");
         }
         result
     }

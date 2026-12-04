@@ -64,6 +64,8 @@ pub(super) struct SubagentArgs {
     pub agent_id: Option<String>,
     /// Whether to include a redacted excerpt of the parent history.
     pub context_mode: Option<ContextMode>,
+    /// Delete the child after its turn. Only a turn-scoped child honours it.
+    pub delete_after: bool,
 }
 
 /// What one run of a child session produced.
@@ -94,6 +96,7 @@ pub(super) struct SubagentRequest {
     pub(super) lifetime: ChildLifetime,
     pub(super) agent_id: Option<String>,
     pub(super) context_mode: Option<ContextMode>,
+    pub(super) delete_after: bool,
 }
 
 struct DetachedRun {
@@ -325,8 +328,11 @@ fn emit_child_update(
                 },
             ),
             Some(child) if !child.is_finished() => (ChildState::Running, "turn_finished"),
-            Some(_) => (ChildState::Idle, "turn_finished"),
-            None => (ChildState::Failed, "turn_failed"),
+            // Settled, or no entry at all (a restart dropped the registry): the
+            // outcome is the child's real answer either way, so it is reported
+            // as it is and never as a failure the child did not have.
+            _ if outcome.is_error => (ChildState::Failed, "turn_failed"),
+            _ => (ChildState::Idle, "turn_finished"),
         };
         if let Some(child) = registered.filter(super::delegator::Child::is_terminal) {
             persist_child_terminal(&service, &child.child, child.is_failed());
@@ -518,6 +524,7 @@ impl FnExecutor<SpawnArgs, ToolOutput> for SpawnTool {
                     lifetime: args.lifetime,
                     agent_id: args.agent_id.clone(),
                     context_mode: args.context_mode,
+                    delete_after: args.delete_after,
                 },
             )
             .await
@@ -557,6 +564,10 @@ pub(super) struct SpawnArgs {
     /// `summary` adds a redacted, bounded excerpt of the parent history.
     #[serde(default)]
     pub context_mode: Option<ContextMode>,
+    /// Delete the child and its session once its turn ends. Only for
+    /// `lifetime: turn`; a session child is deleted with `delete_agent`.
+    #[serde(default)]
+    pub delete_after: bool,
 }
 
 /// What a child is doing, as the model reads it (RFC 8.2.7, `child_status`).
@@ -601,7 +612,7 @@ pub(super) use state::{
     child_key, parent_key, phase_of, registered_child_state, run_session_message, service_of,
 };
 pub(super) use tools::{
-    AskDelegator, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
+    AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
 };
 pub(super) use validation::{clip, output_schema_is_supported, validate_output_schema};
 

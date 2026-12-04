@@ -209,8 +209,13 @@ impl ChildRegistry {
                 .and_then(|list| list.iter_mut().find(|child| child.child == *id))?;
             if !child.state.is_terminal() {
                 child.state =
+                    // A turn-scoped child that ends while its delegator has a
+                    // question open stays idle: stopping it here would make the
+                    // answer undeliverable and strand the question.
                     if child.turn_scoped && ended == RunEnd::Idle && !keep_turn_scoped_open {
                         RunEnd::Stopped.into_state()
+                    } else if child.turn_scoped && ended == RunEnd::Idle {
+                        ChildState::Idle
                     } else if ended == RunEnd::Failed && !child.pending_messages.is_empty() {
                         RunEnd::Idle.into_state()
                     } else {
