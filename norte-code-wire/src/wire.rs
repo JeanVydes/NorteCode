@@ -713,17 +713,68 @@ pub enum AgentEdit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionKey>,
     },
-    /// Turn one configured MCP server on or off.
+    /// Add, remove, enable or disable one MCP server.
     Mcp {
-        /// The server's name in the agent's config.
-        server: String,
-        /// Whether it is on.
-        active: bool,
+        /// What to do with it.
+        action: McpAction,
     },
     /// Change one compaction setting.
     Compaction {
         /// The setting.
         setting: CompactionSetting,
+    },
+}
+
+/// One change to an agent's MCP servers.
+///
+/// The same closed set the config holds: a server is a command with arguments
+/// and environment, or a remote URL, and it is on or off. An edit names one
+/// server and what to do with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpAction {
+    /// Configure a server, replacing any entry of the same name.
+    Add {
+        /// The server's name.
+        server: String,
+        /// How it is reached.
+        target: McpTarget,
+        /// Whether it starts enabled.
+        enabled: bool,
+    },
+    /// Forget a server.
+    Remove {
+        /// The server's name.
+        server: String,
+    },
+    /// Start or stop using a configured server.
+    SetEnabled {
+        /// The server's name.
+        server: String,
+        /// Whether it is on.
+        enabled: bool,
+    },
+}
+
+/// How an MCP server is reached.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpTarget {
+    /// A program speaking the protocol over its standard streams.
+    Stdio {
+        /// The program.
+        command: String,
+        /// Its arguments.
+        #[serde(default)]
+        args: Vec<String>,
+        /// Extra environment for the child.
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
+    },
+    /// A Streamable HTTP endpoint.
+    Remote {
+        /// The endpoint.
+        url: String,
     },
 }
 

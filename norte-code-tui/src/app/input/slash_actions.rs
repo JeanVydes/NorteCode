@@ -9,6 +9,27 @@ use crate::ui_model::{Tab, UiModel};
 use super::super::event_fold::notice;
 use super::slash_command::{self, SlashCommand};
 
+/// Opens the MCP overlay and asks for a fresh list.
+fn open_mcp_overlay(
+    tree: &mut terminalui::Tree,
+    commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &UiModel,
+) {
+    if let Some(overlay) = tree.find_mut::<ui::McpOverlay>("mcp_overlay") {
+        overlay.open();
+        if commands.is_none() {
+            overlay.fail("service is not connected".to_owned());
+        }
+    }
+    if let Some(commands) = commands
+        && let Err(error) = commands.try_send(UiCommand::RefreshMcp)
+        && let Some(overlay) = tree.find_mut::<ui::McpOverlay>("mcp_overlay")
+    {
+        overlay.fail(format!("could not request the MCP list: {error}"));
+    }
+    let _ = model;
+}
+
 /// Queues one agent edit.
 ///
 /// The error is tokio's own send error, kept whole so the caller can say why
@@ -22,6 +43,32 @@ fn configure(
     commands.try_send(UiCommand::ConfigureAgent { agent, change })
 }
 
+/// Parses a slash command, saying why in the transcript when it cannot.
+fn parse_or_notice(
+    tree: &mut terminalui::Tree,
+    model: &UiModel,
+    input: &str,
+) -> Option<SlashCommand> {
+    let reasoning = model.active_model_info().map(|info| &info.reasoning);
+    match slash_command::parse(
+        input,
+        reasoning,
+        &model.plugins,
+        &model.sessions,
+        &model.models,
+    ) {
+        Ok(command) => Some(command),
+        Err(error) => {
+            notice(
+                tree,
+                format!("{error}; draft kept, nothing sent"),
+                ui::Tone::Warn,
+            );
+            None
+        }
+    }
+}
+
 pub(super) fn execute_slash_command(
     tree: &mut terminalui::Tree,
     commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
@@ -29,23 +76,8 @@ pub(super) fn execute_slash_command(
     input: &str,
     parts: &[norte_code_wire::UserInputPart],
 ) {
-    let reasoning = model.active_model_info().map(|info| &info.reasoning);
-    let command = match slash_command::parse(
-        input,
-        reasoning,
-        &model.plugins,
-        &model.sessions,
-        &model.models,
-    ) {
-        Ok(command) => command,
-        Err(error) => {
-            notice(
-                tree,
-                format!("{error}; draft kept, nothing sent"),
-                ui::Tone::Warn,
-            );
-            return;
-        }
+    let Some(command) = parse_or_notice(tree, model, input) else {
+        return;
     };
     if warn_command_attachments(tree, parts) {
         return;
@@ -88,6 +120,7 @@ pub(super) fn execute_slash_command(
             commands.try_send(UiCommand::SetReasoning { session, reasoning })
         }
         SlashCommand::SetQueueMode(_)
+        | SlashCommand::McpOverlay
         | SlashCommand::ToggleDebug
         | SlashCommand::Artifacts
         | SlashCommand::Plans
@@ -206,6 +239,12 @@ fn execute_local_slash_command(
         if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
             overlay.open_list(model.session().plans.clone());
         }
+        clear_command_draft(tree, input);
+        ui::sync_views(tree, model);
+        return true;
+    }
+    if matches!(command, SlashCommand::McpOverlay) {
+        open_mcp_overlay(tree, commands, model);
         clear_command_draft(tree, input);
         ui::sync_views(tree, model);
         return true;

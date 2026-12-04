@@ -27,35 +27,84 @@ pub fn agent_config_path(explicit: Option<&Path>) -> Option<std::path::PathBuf> 
         .or_else(super::user_config_path)
 }
 
-/// Sets or clears one MCP server's `enabled` flag for `agent`.
+/// One change to an agent's MCP servers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpEdit {
+    /// Configure a server, replacing any entry of the same name.
+    Add {
+        /// The server's name.
+        server: String,
+        /// How it is reached.
+        target: norte_code_wire::McpTarget,
+        /// Whether it starts enabled.
+        enabled: bool,
+    },
+    /// Forget a server.
+    Remove {
+        /// The server's name.
+        server: String,
+    },
+    /// Start or stop using a configured server.
+    SetEnabled {
+        /// The server's name.
+        server: String,
+        /// Whether it is on.
+        enabled: bool,
+    },
+}
+
+/// Applies one MCP change to `agent`.
 ///
-/// A server the agent does not configure is an error naming it: writing one
-/// would be inventing a server, not changing one.
+/// Only the named server is touched: adding one replaces just that entry,
+/// removing one deletes just it, and the rest of the map, and of the file,
+/// stays as it was.
 ///
 /// # Errors
 ///
 /// Returns [`ConfigError`] when the file cannot be read or written, when no
-/// agent or server has that name, or when the stored shape is not the one this
-/// edit knows how to change.
-pub fn set_agent_mcp_enabled(
-    path: &Path,
-    agent: &str,
-    server: &str,
-    enabled: bool,
-) -> Result<(), ConfigError> {
+/// agent has that name, when a server to change is not configured, or when the
+/// stored `mcpServers` is not an object.
+pub fn edit_agent_mcp(path: &Path, agent: &str, edit: &McpEdit) -> Result<(), ConfigError> {
     edit_agent(path, agent, |entry| {
         let servers = entry
             .entry("mcpServers")
             .or_insert_with(|| Value::Object(serde_json::Map::new()))
             .as_object_mut()
             .ok_or_else(|| invalid("mcpServers", "must be a JSON object"))?;
-        let target = servers
-            .get_mut(server)
-            .ok_or_else(|| invalid("mcpServers", format!("no server named `{server}`")))?;
-        let target = target
-            .as_object_mut()
-            .ok_or_else(|| invalid("mcpServers", format!("`{server}` is not an object")))?;
-        target.insert("enabled".to_owned(), Value::Bool(enabled));
+        match edit {
+            McpEdit::Add {
+                server,
+                target,
+                enabled,
+            } => {
+                let mut configured = serde_json::Map::new();
+                match target {
+                    norte_code_wire::McpTarget::Stdio { command, args, env } => {
+                        configured.insert("command".to_owned(), Value::String(command.clone()));
+                        configured.insert("args".to_owned(), serde_json::json!(args));
+                        configured.insert("env".to_owned(), serde_json::json!(env));
+                    }
+                    norte_code_wire::McpTarget::Remote { url } => {
+                        configured.insert("url".to_owned(), Value::String(url.clone()));
+                    }
+                }
+                configured.insert("enabled".to_owned(), Value::Bool(*enabled));
+                servers.insert(server.clone(), Value::Object(configured));
+            }
+            McpEdit::Remove { server } => {
+                if servers.remove(server).is_none() {
+                    return Err(invalid("mcpServers", format!("no server named `{server}`")));
+                }
+            }
+            McpEdit::SetEnabled { server, enabled } => {
+                let target = servers
+                    .get_mut(server)
+                    .ok_or_else(|| invalid("mcpServers", format!("no server named `{server}`")))?
+                    .as_object_mut()
+                    .ok_or_else(|| invalid("mcpServers", format!("`{server}` is not an object")))?;
+                target.insert("enabled".to_owned(), Value::Bool(*enabled));
+            }
+        }
         Ok(())
     })
 }

@@ -97,6 +97,11 @@ impl ClientError {
         Self::Plugin(format!("plugin operation failed · {error}"))
     }
 
+    /// Asking for the MCP servers failed.
+    pub(crate) fn mcp(error: impl fmt::Display) -> Self {
+        Self::Plugin(format!("MCP request failed · {error}"))
+    }
+
     /// Creating a session failed.
     pub(crate) fn create_session(error: impl fmt::Display) -> Self {
         Self::CreateSession(format!("could not create a session: {error}"))

@@ -43,8 +43,10 @@ impl RestClient {
         self.configure_agent(
             "",
             norte_code_wire::AgentEdit::Mcp {
-                server: name.to_owned(),
-                active,
+                action: norte_code_wire::McpAction::SetEnabled {
+                    server: name.to_owned(),
+                    enabled: active,
+                },
             },
         )
         .await

@@ -8,6 +8,36 @@ use crate::ui_model::{Tab, UiModel};
 
 use super::super::input::{open_key_prompt, set_model, switch_tab};
 
+/// Drain the MCP overlay's pending actions into the client.
+pub(in crate::app) fn drain_mcp_actions(
+    tree: &mut terminalui::Tree,
+    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+) {
+    let actions = tree
+        .find_mut::<ui::McpOverlay>("mcp_overlay")
+        .map_or_else(Vec::new, ui::McpOverlay::take_actions);
+    for action in actions {
+        let edit = match action {
+            ui::McpOverlayAction::Toggle { server, enabled } => norte_code_wire::AgentEdit::Mcp {
+                action: norte_code_wire::McpAction::SetEnabled { server, enabled },
+            },
+            ui::McpOverlayAction::Remove { server } => norte_code_wire::AgentEdit::Mcp {
+                action: norte_code_wire::McpAction::Remove { server },
+            },
+        };
+        if let Some(commands) = commands.as_ref() {
+            let _ = commands.try_send(UiCommand::ConfigureAgent {
+                agent: String::new(),
+                change: edit,
+            });
+            // The host answers a ConfigureAgent with the fresh MCP list, but
+            // the stream that carries it is the session's: ask for it too so
+            // the overlay updates even when the answer went to another reader.
+            let _ = commands.try_send(UiCommand::RefreshMcp);
+        }
+    }
+}
+
 /// Drain the sessions page's pending actions into the client.
 pub(in crate::app) fn drain_sessions_actions(
     tree: &mut terminalui::Tree,

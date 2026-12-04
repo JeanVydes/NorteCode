@@ -71,6 +71,10 @@ pub(crate) enum ClientEvent {
     Sessions(Vec<SessionSummary>),
     /// The service cleared its operational data.
     DataCleared,
+    /// The MCP servers and their state, for the MCP overlay.
+    McpLoaded(norte_code_client::McpCatalog),
+    /// Asking for the MCP servers failed.
+    McpFailed(ClientError),
     /// The catalogue of models, grouped by provider.
     Models(Vec<norte_code_wire::ModelInfo>),
     /// The plan list of the attached session.
@@ -242,6 +246,8 @@ pub(crate) enum UiCommand {
     RefreshViews,
     /// Fetch installed plugins for the plugin list overlay.
     RefreshPlugins,
+    /// Fetch the MCP servers for the MCP overlay.
+    RefreshMcp,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
     /// Refetch only the plans and jobs shown in the rail.
@@ -394,6 +400,8 @@ enum BackgroundOp {
     Plugin(PluginOp),
     /// Fetch the current installed plugin list.
     RefreshPlugins,
+    /// Fetch the MCP servers and their state.
+    RefreshMcp,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
     /// Run a plugin command away from the stream loop.
@@ -422,6 +430,7 @@ fn spawn_host_op(kind: BackgroundOp, api: Arc<RestClient>, events: Sender<Client
         match kind {
             BackgroundOp::Plugin(op) => run_plugin_op(&api, op, &events).await,
             BackgroundOp::RefreshPlugins => refresh_plugins(&api, &events).await,
+            BackgroundOp::RefreshMcp => refresh_mcp(&api, &events).await,
             BackgroundOp::FetchArtifacts(session) => {
                 let result = api
                     .session_artifacts(session.as_str())
@@ -440,6 +449,19 @@ fn spawn_host_op(kind: BackgroundOp, api: Arc<RestClient>, events: Sender<Client
             BackgroundOp::Delete { session } => delete_session(&api, &session, &events).await,
         }
     });
+}
+
+async fn refresh_mcp(api: &RestClient, events: &Sender<ClientEvent>) {
+    match api.mcp_catalog().await {
+        Ok(catalog) => {
+            let _ = events.send(ClientEvent::McpLoaded(catalog)).await;
+        }
+        Err(error) => {
+            let _ = events
+                .send(ClientEvent::McpFailed(ClientError::mcp(error)))
+                .await;
+        }
+    }
 }
 
 async fn refresh_plugins(api: &RestClient, events: &Sender<ClientEvent>) {
@@ -1485,6 +1507,9 @@ async fn apply_command(
                 Arc::clone(api),
                 events.clone(),
             );
+        }
+        UiCommand::RefreshMcp => {
+            spawn_host_op(BackgroundOp::RefreshMcp, Arc::clone(api), events.clone());
         }
         UiCommand::RefreshRail(session) => {
             tokio::spawn({

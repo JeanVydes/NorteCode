@@ -44,6 +44,7 @@ host_kind!(super::models_page::ModelsPage => "models_page");
 host_kind!(super::overlay_frame::OverlayFrame => "overlay_frame");
 host_kind!(super::plan_overlay::PlanOverlay => "plan_overlay");
 host_kind!(super::plugin_list_overlay::PluginListOverlay => "plugin_list_overlay");
+host_kind!(super::mcp_overlay::McpOverlay => "mcp_overlay");
 host_kind!(super::rail::Rail => "rail");
 host_kind!(super::session_tabs::SessionTabs => "session_tabs");
 host_kind!(super::sessions_page::SessionsPage => "sessions_page");

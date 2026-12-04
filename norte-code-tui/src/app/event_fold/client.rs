@@ -448,6 +448,18 @@ pub(in crate::app) fn drain_server_events(
                 }
                 changed = true;
             }
+            Ok(ClientEvent::McpLoaded(catalog)) => {
+                if let Some(overlay) = tree.find_mut::<ui::McpOverlay>("mcp_overlay") {
+                    overlay.loaded(catalog);
+                }
+                changed = true;
+            }
+            Ok(ClientEvent::McpFailed(reason)) => {
+                if let Some(overlay) = tree.find_mut::<ui::McpOverlay>("mcp_overlay") {
+                    overlay.fail(reason.to_string());
+                }
+                changed = true;
+            }
             Ok(
                 event @ (ClientEvent::Models(_)
                 | ClientEvent::Plans(_)

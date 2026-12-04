@@ -36,7 +36,7 @@ mod tools;
 
 pub use agent::Agent;
 pub use agent_edit::{
-    CompactionEdit, agent_config_path, set_agent_compaction, set_agent_mcp_enabled,
+    CompactionEdit, McpEdit, agent_config_path, edit_agent_mcp, set_agent_compaction,
 };
 pub use approvals::ApprovalsConfig;
 pub use budget::{BudgetConfig, BudgetsConfig};

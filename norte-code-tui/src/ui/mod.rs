@@ -46,6 +46,7 @@ mod key_status;
 mod layout_tests;
 mod leaderboard_section;
 mod markdown;
+mod mcp_overlay;
 mod modal_pane;
 mod models_page;
 mod node_lookup;
@@ -99,6 +100,7 @@ pub(crate) use modal_pane::ModalPane;
 
 pub(crate) use key_prompt::{KeyIntent, KeyPrompt, KeyPromptAction};
 pub(crate) use key_status::invalidate_key;
+pub(crate) use mcp_overlay::{McpOverlay, McpOverlayAction};
 pub(crate) use models_page::{ModelsAction, ModelsData, ModelsPage, ProviderKeyStatus};
 pub(crate) use plan_overlay::PlanOverlay;
 pub(crate) use plugin_list_overlay::PluginListOverlay;
@@ -337,7 +339,12 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     let todo_open = tree
         .find::<TodoOverlay>("todo_overlay")
         .is_some_and(TodoOverlay::is_open);
-    let visible = if todo_open {
+    let mcp_open = tree
+        .find::<McpOverlay>("mcp_overlay")
+        .is_some_and(McpOverlay::is_open);
+    let visible = if mcp_open {
+        7
+    } else if todo_open {
         6
     } else if artifacts_open {
         5
@@ -361,6 +368,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     if overlay_changed {
         let focus = match visible {
+            7 => "mcp_overlay",
             6 => "todo_overlay",
             5 => "artifacts_overlay",
             4 => "plugin_list_overlay",
@@ -510,6 +518,7 @@ fn modal_root(frame: terminalui::Node) -> terminalui::Node {
             node("plan_overlay", plan_overlay::PlanOverlay::default()),
             node("host_overlay", host_overlay::HostOverlay::default()),
             node("plugin_list_overlay", PluginListOverlay::default()),
+            node("mcp_overlay", McpOverlay::default()),
             node("artifacts_overlay", ArtifactsOverlay::default()),
             node("todo_overlay", TodoOverlay::default()),
         ]),

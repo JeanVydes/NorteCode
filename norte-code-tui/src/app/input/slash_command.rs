@@ -209,6 +209,7 @@ pub(super) enum SlashCommand {
         agent: String,
         change: norte_code_wire::AgentEdit,
     },
+    McpOverlay,
     New(Option<crate::client::NewSessionModel>),
     Open(Box<norte_code_wire::SessionSummary>),
     SetReasoning(Reasoning),
@@ -385,12 +386,33 @@ fn parse_agent(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {
             scope: norte_code_wire::RuleScope::Global,
             session: None,
         },
+        // The bare form opens the overlay, which lists them and toggles or
+        // removes one; the rest edit one server directly.
+        ["mcp"] => return Ok(SlashCommand::McpOverlay),
+        ["mcp", "remove", server] => norte_code_wire::AgentEdit::Mcp {
+            action: norte_code_wire::McpAction::Remove {
+                server: (*server).to_owned(),
+            },
+        },
         ["mcp", server, state] => norte_code_wire::AgentEdit::Mcp {
-            server: (*server).to_owned(),
-            active: match *state {
-                "on" | "true" => true,
-                "off" | "false" => false,
-                _ => return Err(SlashCommandError::InvalidArguments),
+            action: norte_code_wire::McpAction::SetEnabled {
+                server: (*server).to_owned(),
+                enabled: match *state {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(SlashCommandError::InvalidArguments),
+                },
+            },
+        },
+        ["mcp", "add", server, command, args @ ..] => norte_code_wire::AgentEdit::Mcp {
+            action: norte_code_wire::McpAction::Add {
+                server: (*server).to_owned(),
+                target: norte_code_wire::McpTarget::Stdio {
+                    command: (*command).to_owned(),
+                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                    env: std::collections::BTreeMap::new(),
+                },
+                enabled: true,
             },
         },
         _ => return Err(SlashCommandError::InvalidArguments),

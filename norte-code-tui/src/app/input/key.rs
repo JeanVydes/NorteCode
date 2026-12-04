@@ -64,7 +64,16 @@ fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let todos_open = tree
         .find::<ui::TodoOverlay>("todo_overlay")
         .is_some_and(ui::TodoOverlay::is_open);
-    prompt_open || plan_open || host_open || plugin_list_open || artifacts_open || todos_open
+    let mcp_open = tree
+        .find::<ui::McpOverlay>("mcp_overlay")
+        .is_some_and(ui::McpOverlay::is_open);
+    prompt_open
+        || plan_open
+        || host_open
+        || plugin_list_open
+        || artifacts_open
+        || todos_open
+        || mcp_open
 }
 
 fn keep_chat_focus(

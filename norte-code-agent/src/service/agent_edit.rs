@@ -5,7 +5,7 @@
 //! Approvals and MCP reach `service.json`, which a restart reads; compaction is
 //! also applied to the configuration in force, so the change is live.
 
-use norte_code_protocol::config::{CompactionEdit, set_agent_compaction, set_agent_mcp_enabled};
+use norte_code_protocol::config::{CompactionEdit, McpEdit, edit_agent_mcp, set_agent_compaction};
 use norte_code_wire::{AgentEdit, CompactionSetting, RuleScope};
 
 use super::{Service, ServiceError};
@@ -55,10 +55,30 @@ impl Service {
                 self.forget_approval_rule(session.as_ref(), tool, global)
                     .await?;
             }
-            AgentEdit::Mcp { server, active } => {
-                set_agent_mcp_enabled(&path, &agent, server, *active)?;
-                let _ = self.set_mcp_active(server, *active);
+            AgentEdit::Mcp { action } => {
+                let edit = match action {
+                    norte_code_wire::McpAction::Add {
+                        server,
+                        target,
+                        enabled,
+                    } => McpEdit::Add {
+                        server: server.clone(),
+                        target: target.clone(),
+                        enabled: *enabled,
+                    },
+                    norte_code_wire::McpAction::Remove { server } => McpEdit::Remove {
+                        server: server.clone(),
+                    },
+                    norte_code_wire::McpAction::SetEnabled { server, enabled } => {
+                        McpEdit::SetEnabled {
+                            server: server.clone(),
+                            enabled: *enabled,
+                        }
+                    }
+                };
+                edit_agent_mcp(&path, &agent, &edit)?;
                 self.reload_mcp().await;
+                return Ok(self.mcp_list_event(request_id));
             }
             AgentEdit::Compaction { setting } => {
                 let edit = match setting {

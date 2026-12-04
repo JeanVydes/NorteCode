@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{CompactionEdit, set_agent_compaction, set_agent_mcp_enabled};
+use super::{CompactionEdit, McpEdit, edit_agent_mcp, set_agent_compaction};
 use crate::config::CompactionTrigger;
 
 fn temp_file(name: &str, body: &serde_json::Value) -> std::path::PathBuf {
@@ -29,7 +29,15 @@ fn an_mcp_toggle_changes_one_server_and_keeps_the_rest() {
         ]}),
     );
 
-    set_agent_mcp_enabled(&path, "two", "browser", false).expect("edit");
+    edit_agent_mcp(
+        &path,
+        "two",
+        &McpEdit::SetEnabled {
+            server: "browser".to_owned(),
+            enabled: false,
+        },
+    )
+    .expect("edit");
 
     let body = read(&path);
     assert_eq!(body["agents"][0]["mcpServers"]["browser"]["enabled"], true);
@@ -46,9 +54,25 @@ fn an_unknown_server_or_agent_is_named_and_nothing_is_written() {
     );
     let before = std::fs::read_to_string(&path).expect("read");
 
-    let server = set_agent_mcp_enabled(&path, "one", "missing", true).expect_err("server");
+    let server = edit_agent_mcp(
+        &path,
+        "one",
+        &McpEdit::SetEnabled {
+            server: "missing".to_owned(),
+            enabled: true,
+        },
+    )
+    .expect_err("server");
     assert!(server.to_string().contains("missing"), "{server}");
-    let agent = set_agent_mcp_enabled(&path, "nobody", "x", true).expect_err("agent");
+    let agent = edit_agent_mcp(
+        &path,
+        "nobody",
+        &McpEdit::SetEnabled {
+            server: "x".to_owned(),
+            enabled: true,
+        },
+    )
+    .expect_err("agent");
     assert!(agent.to_string().contains("nobody"), "{agent}");
 
     assert_eq!(std::fs::read_to_string(&path).expect("read"), before);

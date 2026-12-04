@@ -10,7 +10,8 @@ use crate::ui_model::UiModel;
 
 use super::event_fold::push_attachment_notice;
 pub(in crate::app) use pages::{
-    drain_config_actions, drain_models_actions, drain_plugins_actions, drain_sessions_actions,
+    drain_config_actions, drain_mcp_actions, drain_models_actions, drain_plugins_actions,
+    drain_sessions_actions,
 };
 
 pub(in crate::app) fn drain_message_actions(
