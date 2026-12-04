@@ -351,3 +351,33 @@ fn a_shifted_letter_is_typed_in_its_own_case() {
     let composer = tree.find_mut::<Composer>("composer").expect("composer");
     assert_eq!(composer.input.state.value, "HiA");
 }
+
+#[test]
+fn the_composer_box_is_drawn_in_the_chat_frame() {
+    let model = crate::ui_model::UiModel::detached();
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
+    let mut tree = super::super::build_tree(&model);
+    let area = Rect::new(0, 0, 80, 30);
+    let mut buf = Buffer::empty(area);
+    tree.render(area, &mut buf, &theme);
+    let painted: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    // The composer is the bottom band, above the status strip; the rail's box
+    // is on the left and must not be mistaken for it.
+    let composer_rows: Vec<&str> = painted
+        .lines()
+        .skip(area.height.saturating_sub(7) as usize)
+        .take(6)
+        .collect();
+    let composer: String = composer_rows.join("\n");
+    assert!(
+        composer.contains('╭') && composer.contains('╮'),
+        "the composer box was not drawn:\n{composer}"
+    );
+}

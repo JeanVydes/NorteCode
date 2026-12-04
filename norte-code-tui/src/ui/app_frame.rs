@@ -120,7 +120,10 @@ impl View for AppFrame {
             if let Some(rect) = bands.get(index)
                 && rect.height > 0
             {
-                child.view.render(*rect, buf, cx, theme);
+                // Through the node, not its view: the node is what enters the
+                // child's styles into the context, and a view rendered directly
+                // never sees them (the composer's box, the status bar's colors).
+                child.render(*rect, buf, cx, theme);
             } else if child.view.focusable() {
                 // Keep the focus counter in step with the tree's count_focusable.
                 let _ = cx.is_focused();
