@@ -307,3 +307,16 @@ fn models_takes_the_provider_then_a_model_with_its_own_slashes() {
         Err(SlashCommandError::InvalidArguments)
     ));
 }
+
+#[test]
+fn models_delete_names_the_provider_of_the_key() {
+    let models = vec![model("subq", "subq-savant-latest", "Savant")];
+    assert!(matches!(
+        parse("/models delete subq", None, &[], &[], &models),
+        Ok(SlashCommand::DeleteKey(provider)) if provider == "subq"
+    ));
+    assert!(matches!(
+        parse("/models delete nope", None, &[], &[], &models),
+        Err(SlashCommandError::UnknownProvider)
+    ));
+}

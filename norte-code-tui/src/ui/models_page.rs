@@ -296,6 +296,21 @@ impl ModelsPage {
             .and_then(|node| node.view.as_any().downcast_mut::<Button>())
     }
 
+    /// Opens the delete confirmation for `provider`, as Ctrl-D does.
+    ///
+    /// The key is removed only once the person confirms, so this is the same
+    /// dialog and the same `DeleteKey` action as the keyboard path.
+    pub(crate) fn request_delete(&mut self, provider: &str) -> bool {
+        if !self.models.iter().any(|model| model.provider == provider) {
+            return false;
+        }
+        self.mode = Mode::ConfirmDelete {
+            provider: provider.to_owned(),
+        };
+        self.set_dialog_choice(DeleteChoice::Confirm);
+        true
+    }
+
     fn set_dialog_choice(&mut self, choice: DeleteChoice) {
         self.dialog_choice = choice;
         for id in [

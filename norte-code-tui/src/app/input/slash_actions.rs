@@ -169,6 +169,17 @@ pub(super) fn execute_slash_command(
             norte_code_wire::AgentEdit::Compaction { setting }
         }),
         SlashCommand::ConfigureAgent { agent, change } => configure(commands, agent, change),
+        // The same confirmation the Models page shows before Ctrl-D deletes.
+        SlashCommand::DeleteKey(provider) => {
+            let models_tab = match tree.find_mut::<ui::ModelsPage>("models") {
+                Some(page) => page.request_delete(&provider),
+                None => false,
+            };
+            if models_tab {
+                super::navigation::switch_tab(tree, model, Tab::Models);
+            }
+            Ok(())
+        }
         SlashCommand::SetReasoning(reasoning) => {
             let Some(session) = active_command_session(tree, model) else {
                 return;

@@ -219,6 +219,8 @@ pub(super) enum SlashCommand {
     New(Option<crate::client::NewSessionModel>),
     /// Open the Models tab, or select a model for the session.
     Models(Option<(String, String)>),
+    /// Forget a provider's saved key, as Ctrl-D does on the Models page.
+    DeleteKey(String),
     Open(Box<norte_code_wire::SessionSummary>),
     SetReasoning(Reasoning),
     SetQueueMode(SendMode),
@@ -500,6 +502,17 @@ fn parse_models(
     arguments: &[&str],
     models: &[norte_code_wire::ModelInfo],
 ) -> Result<SlashCommand, SlashCommandError> {
+    // `delete <provider>` is the Ctrl-D of the Models page: the key, not the
+    // model, so it names only the provider.
+    if let ["delete", provider] = arguments {
+        if !models
+            .iter()
+            .any(|candidate| candidate.provider == *provider)
+        {
+            return Err(SlashCommandError::UnknownProvider);
+        }
+        return Ok(SlashCommand::DeleteKey((*provider).to_owned()));
+    }
     let [reference] = arguments else {
         return if arguments.is_empty() {
             Ok(SlashCommand::Models(None))
