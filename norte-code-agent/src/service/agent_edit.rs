@@ -5,7 +5,10 @@
 //! Approvals and MCP reach `service.json`, which a restart reads; compaction is
 //! also applied to the configuration in force, so the change is live.
 
-use norte_code_protocol::config::{CompactionEdit, McpEdit, edit_agent_mcp, set_agent_compaction};
+use norte_code_protocol::config::{
+    CompactionEdit, ConfinementEdit, McpEdit, edit_agent_mcp, set_agent_compaction,
+    set_agent_confinement,
+};
 use norte_code_wire::{AgentEdit, CompactionSetting, RuleScope};
 
 use super::{Service, ServiceError};
@@ -35,6 +38,25 @@ impl Service {
                     "no config path; set --config before editing an agent".to_owned(),
                 )
             })?;
+        let mcp_changed = self.apply_agent_edit(&agent, &path, change).await?;
+        if mcp_changed {
+            return Ok(self.mcp_list_event(request_id));
+        }
+        Ok(super::mapping::single(
+            request_id,
+            None,
+            norte_code_wire::ServerEventKind::CatalogUpdated { models: 0 },
+        ))
+    }
+
+    /// Applies one edit and refreshes whatever it changed.
+    async fn apply_agent_edit(
+        &self,
+        agent: &str,
+        path: &std::path::Path,
+        change: &AgentEdit,
+    ) -> Result<bool, ServiceError> {
+        let mut mcp_changed = false;
         match change {
             AgentEdit::Approval {
                 tool,
@@ -76,9 +98,24 @@ impl Service {
                         }
                     }
                 };
-                edit_agent_mcp(&path, &agent, &edit)?;
+                edit_agent_mcp(path, agent, &edit)?;
                 self.reload_mcp().await;
-                return Ok(self.mcp_list_event(request_id));
+                mcp_changed = true;
+            }
+            AgentEdit::Confinement { setting } => {
+                let edit = match setting {
+                    norte_code_wire::ConfinementSetting::WorkspaceOnly { workspace_only } => {
+                        ConfinementEdit::WorkspaceOnly(*workspace_only)
+                    }
+                    norte_code_wire::ConfinementSetting::Sandbox { sandbox } => {
+                        ConfinementEdit::Sandbox(*sandbox)
+                    }
+                    norte_code_wire::ConfinementSetting::SandboxNetwork { network } => {
+                        ConfinementEdit::SandboxNetwork(*network)
+                    }
+                };
+                set_agent_confinement(path, agent, edit)?;
+                self.reload_config()?;
             }
             AgentEdit::Compaction { setting } => {
                 let edit = match setting {
@@ -100,14 +137,10 @@ impl Service {
                         CompactionEdit::KeepRecent(*keep_recent)
                     }
                 };
-                set_agent_compaction(&path, &agent, edit)?;
+                set_agent_compaction(path, agent, edit)?;
                 self.reload_config()?;
             }
         }
-        Ok(super::mapping::single(
-            request_id,
-            None,
-            norte_code_wire::ServerEventKind::CatalogUpdated { models: 0 },
-        ))
+        Ok(mcp_changed)
     }
 }

@@ -723,6 +723,36 @@ pub enum AgentEdit {
         /// The setting.
         setting: CompactionSetting,
     },
+    /// Change one confinement setting.
+    Confinement {
+        /// The setting.
+        setting: ConfinementSetting,
+    },
+}
+
+/// One confinement setting and its new value.
+///
+/// Confinement is what bounds a tool: the workspace gate on its paths and the
+/// sandbox around a shell command. Each is a separate switch because each
+/// answers a different question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "setting", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConfinementSetting {
+    /// Whether tool paths are confined to the workspace.
+    WorkspaceOnly {
+        /// The new value.
+        workspace_only: bool,
+    },
+    /// Whether shell commands run in the platform sandbox.
+    Sandbox {
+        /// The new value.
+        sandbox: bool,
+    },
+    /// Whether the sandboxed command may use the network.
+    SandboxNetwork {
+        /// The new value.
+        network: bool,
+    },
 }
 
 /// One change to an agent's MCP servers.

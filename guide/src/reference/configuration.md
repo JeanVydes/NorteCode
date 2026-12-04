@@ -269,7 +269,6 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `web_fetch` | `false` | Register `web_fetch`. |
 | `auto_turn_on_job_end` | `false` | Start a turn when a detached shell or subagent finishes. |
 | `enabled` | `[]` | Tool allowlist by exact callable name; empty keeps otherwise available tools eligible. |
 | `disabled` | `[]` | Tool denylist; always overrides `enabled`. |
@@ -304,7 +303,7 @@ This exposes only `read`. Set `"disabled": ["read"]` in that same example
 and no tools are exposed. Use the names shown to the model, including
 `mcp__<server>__<tool>` for MCP tools and the declared name for plugin tools.
 A name in `enabled` does not activate a tool that is otherwise unavailable
-(for example, `web_fetch` still requires `tools.web_fetch: true`). Tool approval
+(for example, a tool that is disabled is never registered). Tool approval
 rules cannot bring a filtered-out tool back. These lists are captured at
 session creation and retained across service restarts and forks. A delegated
 session also inherits its parent's restrictions: nonempty allowlists intersect,

@@ -10,7 +10,7 @@ use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
 use norte_code_protocol::skills::{
     SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool,
 };
-use norte_code_protocol::tools::{GrepTool, TodoTool, WebFetchTool};
+use norte_code_protocol::tools::{GrepTool, TodoTool};
 use norte_tools::{
     EditTool, ReadLimits, ReadTool, ShellLimits, ShellRequest, ShellTool, WriteTool,
 };
@@ -320,14 +320,6 @@ impl Service {
             subagent.into_delegation_declaration(),
         )?;
         self.register_delegator_tools(&mut tools, &selection)?;
-
-        if self.config().tools.web_fetch {
-            self.register_tool(
-                &mut tools,
-                &selection,
-                WebFetchTool::new().into_declaration(),
-            )?;
-        }
 
         if self.config().skills.enabled {
             let limits = self.config().skills.limits;

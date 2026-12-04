@@ -109,6 +109,65 @@ pub fn edit_agent_mcp(path: &Path, agent: &str, edit: &McpEdit) -> Result<(), Co
     })
 }
 
+/// The confinement settings a client may edit, already validated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfinementEdit {
+    /// Whether tool paths are confined to the workspace.
+    WorkspaceOnly(bool),
+    /// Whether shell commands run in the platform sandbox.
+    Sandbox(bool),
+    /// Whether the sandbox may use the network.
+    SandboxNetwork(bool),
+}
+
+/// Applies one confinement setting to `agent`.
+///
+/// `sandbox_network` only means anything with the sandbox on, but it is stored
+/// either way: turning the sandbox off and on again should not lose the answer
+/// the person gave about the network.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] when no agent has that name or the file cannot be
+/// read or written.
+pub fn set_agent_confinement(
+    path: &Path,
+    agent: &str,
+    edit: ConfinementEdit,
+) -> Result<(), ConfigError> {
+    edit_agent(path, agent, |entry| {
+        let tools = entry
+            .entry("tools")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| invalid("tools", "must be a JSON object"))?;
+        let confinement = tools
+            .entry("confinement")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| invalid("tools.confinement", "must be a JSON object"))?;
+        match edit {
+            ConfinementEdit::WorkspaceOnly(workspace_only) => {
+                confinement.insert("workspace_only".to_owned(), Value::Bool(workspace_only));
+            }
+            ConfinementEdit::Sandbox(sandbox) | ConfinementEdit::SandboxNetwork(sandbox) => {
+                let key = if edit == ConfinementEdit::Sandbox(sandbox) {
+                    "enabled"
+                } else {
+                    "network"
+                };
+                confinement
+                    .entry("sandbox")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                    .as_object_mut()
+                    .ok_or_else(|| invalid("tools.confinement.sandbox", "must be a JSON object"))?
+                    .insert(key.to_owned(), Value::Bool(sandbox));
+            }
+        }
+        Ok(())
+    })
+}
+
 /// The compaction settings a client may edit, already validated.
 ///
 /// The values are the ones `service.json` holds under `compaction`; the wire

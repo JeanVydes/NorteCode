@@ -1,7 +1,7 @@
 //! The tools that Norte does not ship.
 //!
-//! `glob` / `list_dir`, `grep`, `todo`, `subagent` and the opt-in
-//! `web_fetch`. Each tool has its own file; what they share — the output
+//! `glob` / `list_dir`, `grep`, `todo` and `subagent`. Each tool has its own
+//! file; what they share — the output
 //! bounds, the escaping every tool result goes through, and the workspace
 //! walk — lives here.
 //!
@@ -13,11 +13,9 @@
 
 mod grep;
 mod todo;
-mod web_fetch;
 
 pub use grep::{GrepArgs, GrepTool};
 pub use todo::{SubagentArgs, TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
-pub use web_fetch::{WebFetchArgs, WebFetchTool};
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -32,8 +30,6 @@ pub const MAX_RESULTS: usize = 2000;
 pub const MAX_GREP_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Longest line shown by `grep`.
 pub const MAX_LINE_WIDTH: usize = 500;
-/// Largest response body `web_fetch` keeps.
-pub const MAX_FETCH_BYTES: usize = 512 * 1024;
 /// Converts a request cap into a bounded one.
 fn cap(requested: Option<usize>, default: usize, ceiling: usize) -> usize {
     requested.unwrap_or(default).clamp(1, ceiling)

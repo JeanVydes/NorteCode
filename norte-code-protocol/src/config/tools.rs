@@ -29,8 +29,6 @@ pub const DEFAULT_PLUGIN_MESSAGE_MAX_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolsConfig {
-    /// Whether the `web_fetch` tool is registered.
-    pub web_fetch: bool,
     /// Bytes of each `command` stream and summary that reach the model.
     ///
     /// The tool still captures up to its own larger ceiling; this bounds only
@@ -80,7 +78,6 @@ pub struct ToolsConfig {
 impl Default for ToolsConfig {
     fn default() -> Self {
         Self {
-            web_fetch: false,
             command_max_model_bytes: DEFAULT_COMMAND_MAX_MODEL_BYTES,
             verbose_tool_output_chars: DEFAULT_VERBOSE_TOOL_OUTPUT_CHARS,
             shell_limits: ShellLimitsConfig::default(),

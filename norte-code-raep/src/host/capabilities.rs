@@ -266,7 +266,6 @@ pub(crate) fn agent_profile_summary(
         },
         max_iterations: config.max_iterations,
         tools: norte_code_wire::AgentToolSummary {
-            web_fetch: tools.web_fetch,
             auto_turn_on_job_end: tools.auto_turn_on_job_end,
             workspace_only: tools.confinement.workspace_only,
             sandbox_enabled: sandbox.enabled,

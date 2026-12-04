@@ -137,9 +137,6 @@ pub struct AgentDelegationSummary {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AgentToolSummary {
-    /// Whether web fetch is available.
-    #[serde(default)]
-    pub web_fetch: bool,
     /// Whether finished jobs start their own turn.
     #[serde(default)]
     pub auto_turn_on_job_end: bool,

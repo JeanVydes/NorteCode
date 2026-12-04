@@ -57,7 +57,6 @@
         "global_daily": null
       },
       "tools": {
-        "web_fetch": false,
         "command_max_model_bytes": 131072,
         "verbose_tool_output_chars": 4000,
         "read_limits": {
@@ -154,7 +153,6 @@
         "global_daily": null
       },
       "tools": {
-        "web_fetch": false,
         "command_max_model_bytes": 131072,
         "verbose_tool_output_chars": 4000,
         "read_limits": {

@@ -9046,7 +9046,7 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
 #[tokio::test]
 async fn an_allowlist_filters_the_registry_and_deny_wins() {
     let mut config = config();
-    config.tools.enabled = vec!["read".to_owned(), "web_fetch".to_owned()];
+    config.tools.enabled = vec!["read".to_owned(), "grep".to_owned()];
     let service = service_with(config);
     service.set_plugin_tools(vec![plugin_echo()]);
     let read_only = service.start_session(None).await.expect("session");
@@ -9059,16 +9059,25 @@ async fn an_allowlist_filters_the_registry_and_deny_wins() {
             .map(|spec| spec.name.to_string())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names(&read_only), ["read"], "web_fetch is still opt-in");
+    assert_eq!(
+        names(&read_only),
+        ["grep", "read"],
+        "the allowlist is the whole policy: a tool it names is registered, in registry order"
+    );
     let mut config = service.config();
     config.tools.disabled.push("read".to_owned());
     service.replace_config(config);
     let denied = service.start_session(None).await.expect("session");
-    assert!(
-        names(&denied).is_empty(),
-        "deny does not enable other tools"
+    assert_eq!(
+        names(&denied),
+        ["grep"],
+        "deny removes exactly what it names and enables nothing else"
     );
-    assert_eq!(names(&read_only), ["read"]);
+    assert_eq!(
+        names(&read_only),
+        ["grep", "read"],
+        "a selection is frozen per session: the new deny does not reach back"
+    );
 }
 
 #[tokio::test]

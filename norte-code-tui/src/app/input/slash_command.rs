@@ -415,9 +415,33 @@ fn parse_agent(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {
                 enabled: true,
             },
         },
+        ["workspace", state] => norte_code_wire::AgentEdit::Confinement {
+            setting: norte_code_wire::ConfinementSetting::WorkspaceOnly {
+                workspace_only: parse_switch(state)?,
+            },
+        },
+        ["sandbox", state] => norte_code_wire::AgentEdit::Confinement {
+            setting: norte_code_wire::ConfinementSetting::Sandbox {
+                sandbox: parse_switch(state)?,
+            },
+        },
+        ["network", state] => norte_code_wire::AgentEdit::Confinement {
+            setting: norte_code_wire::ConfinementSetting::SandboxNetwork {
+                network: parse_switch(state)?,
+            },
+        },
         _ => return Err(SlashCommandError::InvalidArguments),
     };
     Ok(SlashCommand::ConfigureAgent { agent, change })
+}
+
+/// Reads `on`/`off` (or `true`/`false`).
+fn parse_switch(value: &str) -> Result<bool, SlashCommandError> {
+    match value {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err(SlashCommandError::InvalidArguments),
+    }
 }
 
 fn parse_queue_mode(arguments: &[&str]) -> Result<SlashCommand, SlashCommandError> {

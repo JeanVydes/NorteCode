@@ -110,8 +110,7 @@ fn append_tool_policy(fields: &mut Vec<Field>, profile: &norte_code_wire::AgentP
     fields.push(Field::new(
         "tool access",
         format!(
-            "web {} · job auto-turn {} · workspace {}",
-            enabled(profile.tools.web_fetch),
+            "job auto-turn {} · workspace {}",
             enabled(profile.tools.auto_turn_on_job_end),
             if profile.tools.workspace_only {
                 "only"

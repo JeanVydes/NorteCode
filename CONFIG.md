@@ -530,7 +530,6 @@ The old top-level `charts` settings are distinct from `ui.chart_*`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `web_fetch` | boolean | `false` | Register the `web_fetch` tool. |
 | `enabled` | array of strings | `[]` | Tool allowlist, by exact callable name. Empty keeps all otherwise available tools eligible. |
 | `disabled` | array of strings | `[]` | Tools omitted entirely from the schema and registry; always overrides `enabled`. |
 | `auto_turn_on_job_end` | boolean | `false` | Start a turn when a detached job ends and the session is idle. Otherwise the report waits for the next turn. |
@@ -565,7 +564,7 @@ This exposes only `read`. Set `"disabled": ["read"]` in that same example
 and no tools are exposed. Use the names shown to the model, including
 `mcp__<server>__<tool>` for MCP tools and the declared name for plugin tools.
 A name in `enabled` does not activate a tool that is otherwise unavailable
-(for example, `web_fetch` still requires `tools.web_fetch: true`). Tool approval
+(for example, a tool that is disabled is never registered). Tool approval
 rules cannot bring a filtered-out tool back. These lists are captured at
 session creation and retained across service restarts and forks. A delegated
 session also inherits its parent's restrictions: nonempty allowlists intersect,
