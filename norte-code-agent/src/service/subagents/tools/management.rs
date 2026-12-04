@@ -1,5 +1,6 @@
 //! Child listing and parent-question tools.
 
+use std::fmt::Write as _;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
@@ -17,7 +18,12 @@ use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChild
 ///
 /// It names the child and the question id, because the answer has to carry
 /// both: `message_agent` addresses the child and matches the id.
-fn delegator_question_text(question_id: &str, question: &str, options: &[String]) -> String {
+fn delegator_question_text(
+    child_session_id: &str,
+    question_id: &str,
+    question: &str,
+    options: &[String],
+) -> String {
     let mut text =
         format!("A subagent asks you a question (question id `{question_id}`).\n\n{question}\n");
     if !options.is_empty() {
@@ -28,10 +34,11 @@ fn delegator_question_text(question_id: &str, question: &str, options: &[String]
             text.push('\n');
         }
     }
-    text.push_str(
-        "\nAnswer it yourself with `message_agent`, passing this child's id and \
-         `reply_to_question_id` set to the question id. Your answer starts the \
-         child's next turn.",
+    let _ = write!(
+        text,
+        "\nAnswer it yourself with `message_agent`, passing `child_session_id` \
+         `{child_session_id}` and `reply_to_question_id` set to the question id. \
+         Your answer starts the child's next turn."
     );
     text
 }
@@ -241,7 +248,7 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
                 parent_nid,
                 Steered::new(
                     format!("question:{question_id}"),
-                    delegator_question_text(&question_id, &args.question, &options),
+                    delegator_question_text(child.as_str(), &question_id, &args.question, &options),
                     Vec::new(),
                     Vec::new(),
                 )

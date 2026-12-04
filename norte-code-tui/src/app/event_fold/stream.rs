@@ -46,6 +46,16 @@ pub(in crate::app) fn fold_turn_event(
         };
         return;
     }
+    if let ServerEventKind::SteerApplied { ids, messages } = kind {
+        for (id, message) in ids.iter().zip(messages) {
+            notice(
+                tree,
+                format!("{} · {message}", steer_origin(id)),
+                ui::Tone::Neutral,
+            );
+        }
+        return;
+    }
     if let ServerEventKind::TurnFinished { .. } | ServerEventKind::TurnStopped { .. } = kind {
         finish_turn(tree, model, commands);
     }
@@ -262,7 +272,22 @@ fn finish_turn(
     }
 }
 
-/// Restores the turn a client attached to while it was still running.
+/// A short header for a message the host injected, read from the id it gave it.
+///
+/// The ids are the host's own names (`job:job-1`, `question:<uuid>`,
+/// `subagent:job-2`), so the origin is already in them and no second field has
+/// to travel to say it.
+fn steer_origin(id: &str) -> String {
+    match id.split_once(':') {
+        Some((kind, name)) => match kind {
+            "job" => format!("job {name}"),
+            "subagent" => format!("subagent {name}"),
+            "question" => format!("question {name}"),
+            other => format!("{other} {name}"),
+        },
+        None => "steering".to_owned(),
+    }
+}
 ///
 /// Without it a reopened session looked idle although the host kept working:
 /// the turn's id was unknown, so `Esc` could not cancel it. An attach that

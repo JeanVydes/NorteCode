@@ -41,6 +41,7 @@ pub(in crate::app) fn fold(
         kind @ (ServerEventKind::TurnStarted { .. }
         | ServerEventKind::InputAccepted { .. }
         | ServerEventKind::TurnActive { .. }
+        | ServerEventKind::SteerApplied { .. }
         | ServerEventKind::TurnPhase { .. }
         | ServerEventKind::TurnFinished { .. }
         | ServerEventKind::TurnStopped { .. }) => {
@@ -106,7 +107,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::BudgetChanged { .. }
         | ServerEventKind::CatalogUpdated { .. }
         | ServerEventKind::CatalogDetail { .. }
-        | ServerEventKind::SteerApplied { .. }
         | ServerEventKind::JobProgressDelta { .. }
         | ServerEventKind::JobsStopped { .. }
         | ServerEventKind::DelegatorStateChanged { .. }
