@@ -1216,7 +1216,9 @@ impl Transcript {
             rect,
             ToolRow {
                 name,
-                target: if *expanded && matches!(name.as_str(), "shell" | "bash") {
+                // Expanded, the console below already shows the command, so
+                // the header drops it and gives the row its space back.
+                target: if *expanded && console.is_some() {
                     None
                 } else {
                     target.as_deref()
@@ -2528,6 +2530,11 @@ fn paint_tool(buf: &mut Buffer, area: Rect, row: ToolRow<'_>, clip: u16, theme: 
             Style::default().fg(theme.muted),
         );
     }
+    let meta_color = match state {
+        ToolState::Failed => theme.destructive,
+        ToolState::Running => theme.accent,
+        ToolState::Done => theme.success,
+    };
     if let Some(meta) = meta {
         let meta_x = right.saturating_sub(u16::try_from(meta.chars().count()).unwrap_or(u16::MAX));
         buf.set_stringn(
@@ -2535,7 +2542,7 @@ fn paint_tool(buf: &mut Buffer, area: Rect, row: ToolRow<'_>, clip: u16, theme: 
             y,
             meta,
             usize::from(right.saturating_sub(meta_x)),
-            Style::default().fg(theme.success),
+            Style::default().fg(meta_color),
         );
     }
     buf.set_stringn(
@@ -2543,7 +2550,7 @@ fn paint_tool(buf: &mut Buffer, area: Rect, row: ToolRow<'_>, clip: u16, theme: 
         y,
         marker,
         usize::from(marker_width),
-        Style::default().fg(theme.accent),
+        Style::default().fg(if expanded { theme.accent } else { theme.muted }),
     );
 }
 

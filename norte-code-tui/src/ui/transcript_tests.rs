@@ -588,8 +588,11 @@ fn long_shell_output_wraps_to_the_console_width() {
     let mut buffer = Buffer::empty(area);
     tree.render(area, &mut buffer, &Theme::default());
     let text = buffer_text(&buffer, area);
-    assert!(text.contains("abcdefghijklmnopq"), "got: {text}");
-    assert!(text.contains("rstuvwxyz01234567"), "got: {text}");
+    // The console box keeps a gutter on each side, so 24 columns leave 18 for
+    // the output and it wraps there instead of at the box's edge.
+    assert!(text.contains("abcdefghijklmno"), "got: {text}");
+    assert!(text.contains("pqrstuvwxyz0123"), "got: {text}");
+    assert!(text.contains("456789"), "got: {text}");
 }
 
 #[test]

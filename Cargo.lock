@@ -2838,7 +2838,7 @@ dependencies = [
 [[package]]
 name = "terminalui"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=7e78bb8#7e78bb8440cbf70d80789b2ad6979473757389fc"
 dependencies = [
  "terminalui-animations",
  "terminalui-components",
@@ -2848,7 +2848,7 @@ dependencies = [
 [[package]]
 name = "terminalui-animations"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=7e78bb8#7e78bb8440cbf70d80789b2ad6979473757389fc"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
@@ -2859,7 +2859,7 @@ dependencies = [
 [[package]]
 name = "terminalui-components"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=7e78bb8#7e78bb8440cbf70d80789b2ad6979473757389fc"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
@@ -2873,7 +2873,7 @@ dependencies = [
 [[package]]
 name = "terminalui-core"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=4430e75#4430e75b36c1d59972b4242dddd3b1bdf100e5d7"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=7e78bb8#7e78bb8440cbf70d80789b2ad6979473757389fc"
 dependencies = [
  "crossterm 0.29.0",
  "inventory",
