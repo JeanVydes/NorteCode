@@ -66,6 +66,21 @@ impl McpOverlay {
         self.open
     }
 
+    /// The servers of the last answer, for a completion that names them.
+    pub(crate) fn server_names(&self) -> Vec<String> {
+        self.catalog
+            .servers
+            .iter()
+            .map(|server| server.name.clone())
+            .chain(
+                self.catalog
+                    .failures
+                    .iter()
+                    .map(|failure| failure.name.clone()),
+            )
+            .collect()
+    }
+
     /// Replaces the listed servers with a fresh answer.
     pub(crate) fn loaded(&mut self, catalog: McpCatalog) {
         self.catalog = catalog;

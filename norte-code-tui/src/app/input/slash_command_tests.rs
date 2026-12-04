@@ -6,13 +6,14 @@ use norte_code_wire::{
 };
 
 use super::{SlashCommand, SlashCommandError, is_path_input, parse, suggestions};
+use crate::app::input::slash_suggestions::Live;
 
 fn completions(
     input: &str,
     reasoning: Option<&ReasoningInfo>,
     plugins: &[PluginSummary],
 ) -> Vec<String> {
-    suggestions(input, reasoning, plugins, &[], &[])
+    suggestions(input, reasoning, plugins, &[], &[], &Live::default())
         .into_iter()
         .map(|suggestion| suggestion.completion)
         .collect()
@@ -37,7 +38,7 @@ fn model(provider: &str, id: &str, name: &str) -> ModelInfo {
 #[test]
 fn double_slash_is_not_a_command_or_completion() {
     assert_eq!(
-        suggestions("//comment", None, &[], &[], &[]),
+        suggestions("//comment", None, &[], &[], &[], &Live::default()),
         Vec::<crate::ui::CommandSuggestion>::new()
     );
     assert!(parse("//comment", None, &[], &[], &[]).is_err());
@@ -196,7 +197,7 @@ fn new_completes_provider_then_only_that_providers_models() {
         model("anthropic", "opus", "Claude Opus"),
         model("openai", "gpt-5", "GPT 5"),
     ];
-    let providers = suggestions("/new ", None, &[], &[], &models);
+    let providers = suggestions("/new ", None, &[], &[], &models, &Live::default());
     assert_eq!(
         providers
             .iter()
@@ -204,7 +205,8 @@ fn new_completes_provider_then_only_that_providers_models() {
             .collect::<Vec<_>>(),
         ["/new anthropic", "/new openai"]
     );
-    let anthropic_models = suggestions("/new anthropic ", None, &[], &[], &models);
+    let anthropic_models =
+        suggestions("/new anthropic ", None, &[], &[], &models, &Live::default());
     assert_eq!(
         anthropic_models
             .iter()
@@ -249,7 +251,7 @@ fn open_suggestions_are_newest_first_and_resolve_only_known_sessions() {
             ..SessionSummary::default()
         },
     ];
-    let items = suggestions("/open ", None, &[], &sessions, &[]);
+    let items = suggestions("/open ", None, &[], &sessions, &[], &Live::default());
     assert_eq!(items[0].label, "Newest · newer-id");
     assert_eq!(items[0].completion, "/open newer-id-5678");
     assert_eq!(

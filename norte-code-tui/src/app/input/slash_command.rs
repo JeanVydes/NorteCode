@@ -574,8 +574,9 @@ fn parse_reasoning(
     }
 }
 
-pub(super) use super::slash_suggestions::suggestions;
-
 #[cfg(test)]
 #[path = "slash_command_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) use super::slash_suggestions::suggestions;

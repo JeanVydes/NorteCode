@@ -7,12 +7,20 @@ use super::slash_command::{COMMANDS, ReasoningEffort};
 
 const BUDGET_PRESETS: [u32; 4] = [1024, 4096, 8192, 16384];
 
+/// The names a command can only complete from the host's live data.
+#[derive(Default)]
+pub(super) struct Live<'a> {
+    pub(super) tools: &'a [String],
+    pub(super) servers: &'a [String],
+}
+
 pub(super) fn suggestions(
     input: &str,
     reasoning: Option<&ReasoningInfo>,
     plugins: &[PluginSummary],
     sessions: &[norte_code_wire::SessionSummary],
     models: &[norte_code_wire::ModelInfo],
+    live: &Live<'_>,
 ) -> Vec<super::super::ui::CommandSuggestion> {
     if input.starts_with("//") || !input.starts_with('/') {
         return Vec::new();
@@ -38,7 +46,7 @@ pub(super) fn suggestions(
     } else if input == "/compact" || input.starts_with("/compact ") {
         compact_suggestions(input)
     } else if input == "/agent" || input.starts_with("/agent ") {
-        agent_suggestions(input)
+        agent_suggestions(input, live)
     } else if !input.contains(' ') {
         let mut candidates = COMMANDS
             .iter()
@@ -92,15 +100,20 @@ fn compact_suggestions(input: &str) -> Vec<super::super::ui::CommandSuggestion> 
 }
 
 /// What `/agent` accepts: the actions, and each one's closed values.
-fn agent_suggestions(input: &str) -> Vec<super::super::ui::CommandSuggestion> {
+///
+/// The tools and servers are the host's live data, not a closed set: they are
+/// passed in from the lists the session already received.
+fn agent_suggestions(input: &str, live: &Live<'_>) -> Vec<super::super::ui::CommandSuggestion> {
+    let tools: Vec<&str> = live.tools.iter().map(String::as_str).collect();
+    let servers: Vec<&str> = live.servers.iter().map(String::as_str).collect();
     last_word(
         input,
         &["/agent"],
         &[
-            ("approve", &[]),
-            ("deny", &[]),
-            ("forget", &[]),
-            ("mcp", &[]),
+            ("approve", &tools),
+            ("deny", &tools),
+            ("forget", &tools),
+            ("mcp", &servers),
             ("workspace", &["on", "off"]),
             ("sandbox", &["on", "off"]),
             ("network", &["on", "off"]),

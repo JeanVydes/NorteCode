@@ -8,6 +8,7 @@ use crate::ui_model::{Tab, UiModel};
 
 use super::super::event_fold::notice;
 use super::slash_command::{self, SlashCommand};
+use super::slash_suggestions::{self, Live};
 
 /// Opens the MCP overlay and asks for a fresh list.
 fn open_mcp_overlay(
@@ -401,12 +402,20 @@ pub(super) fn sync_slash_suggestions(tree: &mut terminalui::Tree, model: &UiMode
             .find::<ui::Composer>("composer")
             .map(ui::Composer::expanded_text)
             .unwrap_or_default();
-        let mut suggestions = slash_command::suggestions(
+        let servers = tree
+            .find::<ui::McpOverlay>("mcp_overlay")
+            .map(ui::McpOverlay::server_names)
+            .unwrap_or_default();
+        let mut suggestions = slash_suggestions::suggestions(
             &input,
             model.active_model_info().map(|info| &info.reasoning),
             &model.plugins,
             &model.sessions,
             &model.models,
+            &Live {
+                servers: &servers,
+                ..Live::default()
+            },
         );
         if let Some((label, prefix)) = input.split_once(' ') {
             suggestions.extend(
