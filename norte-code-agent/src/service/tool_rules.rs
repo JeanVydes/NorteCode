@@ -11,9 +11,7 @@ use norte_code_protocol::skills::{
     SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool,
 };
 use norte_code_protocol::tools::{GrepTool, TodoTool};
-use norte_tools::{
-    EditTool, ReadLimits, ReadTool, ShellLimits, ShellRequest, ShellTool, WriteTool,
-};
+use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
 use norte_code_wire::{PluginId, SessionKey};
 
@@ -273,13 +271,30 @@ impl Service {
         let selection = self.tool_selection_for(session);
         let mut tools = ToolRegistry::new();
         let read_limits = self.config().tools.read_limits;
-        let read = ReadTool::new().with_limits(ReadLimits {
+        let limits = ReadLimits {
             max_file_bytes: usize::try_from(read_limits.max_file_bytes).unwrap_or(usize::MAX),
             max_output_bytes: usize::try_from(read_limits.max_output_bytes).unwrap_or(usize::MAX),
             max_lines: read_limits.max_lines,
             max_matches: read_limits.max_matches,
             max_line_width: read_limits.max_line_width,
-        });
+        };
+        // The read is the host's own: text pages like Norte's tool, and an
+        // image becomes a user message the model can see, or a failed call.
+        let capabilities = session
+            .and_then(|key| {
+                self.lock_sessions()
+                    .get(key)
+                    .and_then(|record| record.spec.as_ref())
+                    .map(|spec| spec.capabilities.clone())
+            })
+            .unwrap_or_default();
+        let read = image_read::ImageReadTool::new(
+            &limits,
+            Arc::clone(&self.blobs),
+            Arc::clone(&self.plugin_messages),
+            capabilities,
+            read_limits.max_file_bytes,
+        );
         self.register_tool(&mut tools, &selection, read.into_declaration())?;
         self.register_tool(&mut tools, &selection, WriteTool::new().into_declaration())?;
         self.register_tool(&mut tools, &selection, EditTool::new().into_declaration())?;

@@ -351,6 +351,15 @@ pub enum MessageOrigin {
         /// The call whose tool result carried the effect.
         call_id: String,
     },
+    /// A message a tool's result put in the conversation, such as an image a
+    /// `read` returned. It is not the person's words even though it is a user
+    /// message, and it is not a plugin's either.
+    Tool {
+        /// The tool that produced it.
+        tool: String,
+        /// The call it answers.
+        call_id: String,
+    },
 }
 
 /// A `DELEGATOR_STATE_CHANGED` payload.

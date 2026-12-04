@@ -178,6 +178,7 @@ fn provenance_label(provenance: Option<&serde_json::Value>) -> Option<String> {
             "from plugin {}",
             provenance?.get("plugin_id")?.as_str()?
         )),
+        "tool" => Some(format!("from tool {}", provenance?.get("tool")?.as_str()?)),
         other => Some(format!("from {other}")),
     }
 }

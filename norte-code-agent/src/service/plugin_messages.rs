@@ -18,6 +18,20 @@ pub(super) struct PendingPluginMessage {
     pub(super) len: usize,
 }
 
+/// One message a host tool's result put in the conversation, waiting for the
+/// interceptor to commit it.
+///
+/// A tool that returns media (an image `read`) cannot put it in its own result:
+/// a tool result is text to the model. It travels as a user message instead,
+/// and this is that message before it is committed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PendingToolMessage {
+    pub(super) session: SessionId,
+    pub(super) call_id: CallId,
+    pub(super) tool: String,
+    pub(super) parts: Vec<Part>,
+}
+
 /// One refusal the interceptor reports on the host transcript.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PendingPluginRejection {
@@ -31,6 +45,8 @@ pub(super) struct PendingPluginRejection {
 pub(super) struct SessionPluginMessages {
     pub(super) pending: VecDeque<PendingPluginMessage>,
     pub(super) rejected: VecDeque<PendingPluginRejection>,
+    /// Messages a host tool produced, committed the same way as a plugin's.
+    pub(super) tool_messages: VecDeque<PendingToolMessage>,
 }
 
 /// The policy snapshot an engine uses for plugin messages.
@@ -67,6 +83,19 @@ pub(super) struct PluginMessages {
 }
 
 impl PluginMessages {
+    /// Queues one message a host tool's result produced.
+    ///
+    /// No policy applies: a plugin's message can be refused by the plugin
+    /// switches, a built-in tool's is the host's own decision, already gated by
+    /// the model's capabilities where the tool ran.
+    pub(super) fn enqueue_tool_message(&self, message: PendingToolMessage) {
+        self.lock()
+            .entry(message.session)
+            .or_default()
+            .tool_messages
+            .push_back(message);
+    }
+
     /// Accepts the effects of one plugin tool call.
     pub(super) fn enqueue(
         &self,

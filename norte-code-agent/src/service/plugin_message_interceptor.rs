@@ -13,7 +13,7 @@ use crate::runtime::{
 };
 
 use super::plugin_message_provenance;
-use super::plugin_messages::{PendingPluginMessage, PluginMessages};
+use super::plugin_messages::{PendingPluginMessage, PendingToolMessage, PluginMessages};
 
 #[derive(Clone, Debug, Default)]
 struct SupportedModalities(BTreeSet<Modality>);
@@ -60,6 +60,23 @@ impl PluginMessageInterceptor {
             max_messages_per_turn: config.max_messages_per_turn,
             supported: SupportedModalities::new(capabilities),
         }
+    }
+
+    async fn adapt_tool(&self, pending: PendingToolMessage) -> Result<Message> {
+        let parts = self.store_media(pending.parts).await?;
+        let Some(provenance) =
+            plugin_message_provenance::part(&norte_code_wire::MessageOrigin::Tool {
+                tool: pending.tool,
+                call_id: pending.call_id.to_string(),
+            })
+        else {
+            return Err(norte::Error::InvalidInput(
+                "a tool message could not carry its provenance".to_owned(),
+            ));
+        };
+        let mut message = Message::new(Role::User, parts);
+        message.parts.push(provenance);
+        Ok(message)
     }
 
     async fn adapt(&self, pending: PendingPluginMessage) -> Result<Message> {
@@ -124,7 +141,10 @@ impl TurnInterceptor for PluginMessageInterceptor {
             return Ok(Interception::Continue);
         }
         let waiting = self.messages.take(context.session);
-        if waiting.pending.is_empty() && waiting.rejected.is_empty() {
+        if waiting.pending.is_empty()
+            && waiting.rejected.is_empty()
+            && waiting.tool_messages.is_empty()
+        {
             return Ok(Interception::Continue);
         }
         for rejection in waiting.rejected {
@@ -136,6 +156,24 @@ impl TurnInterceptor for PluginMessageInterceptor {
             );
         }
         let mut injected = Vec::new();
+        for pending in waiting.tool_messages {
+            if !pending
+                .parts
+                .iter()
+                .all(|part| self.supported.accepts(part))
+            {
+                // The tool checked the model before it queued this; a mismatch
+                // here means the model changed mid-turn, so drop it loudly.
+                tracing::warn!(
+                    tool = %pending.tool,
+                    call_id = %pending.call_id,
+                    "a tool message was not supported by the model"
+                );
+                continue;
+            }
+            let message = self.adapt_tool(pending).await?;
+            injected.push(message);
+        }
         for pending in waiting.pending {
             if injected.len() >= self.max_messages_per_turn {
                 Self::report(
