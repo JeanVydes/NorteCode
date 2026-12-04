@@ -4,8 +4,8 @@
 //! the input plus output tokens burned on that day. The window ends today, so
 //! the last week is partial; its remaining days are reported as future.
 
-use chrono::{DateTime, Datelike, Duration, Month, NaiveDate};
-use norte_code_wire::TelemetryReport;
+use chrono::{Datelike, Duration, Month, NaiveDate};
+use norte_code_wire::TelemetryOverview;
 
 /// Weeks drawn by the annual heatmap.
 pub(crate) const CALENDAR_WEEKS: usize = 52;
@@ -28,8 +28,8 @@ pub(crate) struct UsageCalendar {
 }
 
 impl UsageCalendar {
-    /// Aggregate a report into the 52 weeks ending on `end`.
-    pub(crate) fn from_report(report: Option<&TelemetryReport>, end: NaiveDate) -> Self {
+    /// Aggregate an overview into the 52 weeks ending on `end`.
+    pub(crate) fn from_overview(overview: Option<&TelemetryOverview>, end: NaiveDate) -> Self {
         let sunday_offset = i64::from(end.weekday().num_days_from_sunday());
         let current_sunday = end
             .checked_sub_signed(Duration::days(sunday_offset))
@@ -38,23 +38,23 @@ impl UsageCalendar {
             .checked_sub_signed(Duration::days(51 * 7))
             .unwrap_or(current_sunday);
         let mut tokens: Vec<u64> = vec![0; CALENDAR_DAYS];
-        if let Some(report) = report {
-            for record in &report.records {
-                let Ok(stamp) = DateTime::parse_from_rfc3339(&record.started_at) else {
+        if let Some(overview) = overview {
+            // The server's daily buckets are the same days this calendar draws.
+            for bucket in &overview.daily {
+                let Ok(date) = NaiveDate::parse_from_str(&bucket.bucket, "%Y-%m-%d") else {
                     continue;
                 };
-                let date = stamp.date_naive();
+                if date > end {
+                    continue;
+                }
                 let Ok(offset) = usize::try_from((date - start).num_days()) else {
                     continue;
                 };
                 let Some(cell) = tokens.get_mut(offset) else {
                     continue;
                 };
-                if date > end {
-                    continue;
-                }
-                *cell = (*cell).saturating_add(record.input_tokens.unwrap_or(0));
-                *cell = (*cell).saturating_add(record.output_tokens.unwrap_or(0));
+                *cell = (*cell).saturating_add(bucket.input);
+                *cell = (*cell).saturating_add(bucket.output);
             }
         }
         let levels = levels(&tokens);

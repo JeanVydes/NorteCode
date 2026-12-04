@@ -157,23 +157,13 @@ struct TelemetryOverview {
 }
 
 impl TelemetryOverview {
-    fn from_report(report: Option<&norte_code_wire::TelemetryReport>) -> Self {
-        let mut overview = Self::default();
-        if let Some(report) = report {
-            for record in &report.records {
-                overview.requests = overview.requests.saturating_add(1);
-                overview.input = overview
-                    .input
-                    .saturating_add(record.input_tokens.unwrap_or(0));
-                overview.output = overview
-                    .output
-                    .saturating_add(record.output_tokens.unwrap_or(0));
-                overview.cache_read = overview
-                    .cache_read
-                    .saturating_add(record.cache_read_tokens.unwrap_or(0));
-            }
-        }
-        overview
+    fn from_bucket(bucket: Option<&norte_code_wire::Bucket>) -> Self {
+        bucket.map_or_else(Self::default, |bucket| Self {
+            requests: bucket.requests,
+            input: bucket.input_tokens,
+            output: bucket.output_tokens,
+            cache_read: bucket.cache_read_tokens,
+        })
     }
 
     fn cache_rate(self) -> f64 {
@@ -212,6 +202,11 @@ pub(crate) struct TelemetryPage {
     pub(crate) detail_is_request: bool,
     /// Which view is on screen.
     pub(super) view: TelemetryView,
+    /// The window the current overview covers, as its label.
+    pub(super) window: String,
+    /// A window the reader asked for, waiting for the run loop to fetch it.
+    #[serde(skip)]
+    pub(super) requested_window: Option<norte_code_wire::TelemetryWindow>,
     /// Scroll offset and rail of the tall stacked charts.
     #[serde(skip)]
     chart_scroll: ChartScroll,
@@ -234,6 +229,9 @@ pub(crate) struct TelemetryPage {
     provider_cost_chart: PieChart,
     #[serde(skip)]
     model_cost_chart: PieChart,
+    /// Models by tokens used, whatever they cost.
+    #[serde(skip)]
+    model_tokens_chart: PieChart,
     /// Short time labels shared by all three x axes.
     #[serde(skip)]
     bucket_labels: Arc<Vec<String>>,
@@ -299,6 +297,10 @@ impl TelemetryPage {
             selected_session: 0,
             detail_is_request: false,
             view: TelemetryView::Charts,
+            window: norte_code_wire::TelemetryWindow::default()
+                .label()
+                .to_owned(),
+            requested_window: None,
             chart_scroll: ChartScroll::default(),
             transition: None,
             chart_grid: false,
@@ -314,10 +316,11 @@ impl TelemetryPage {
             ],
             provider_cost_chart: PieChart::new(),
             model_cost_chart: PieChart::new(),
+            model_tokens_chart: PieChart::new(),
             bucket_labels: Arc::new(Vec::new()),
             line_window: None,
             chart_page: Buffer::empty(Rect::new(0, 0, 0, CHART_ROWS)),
-            usage_calendar: UsageCalendar::from_report(None, Utc::now().date_naive()),
+            usage_calendar: UsageCalendar::from_overview(None, Utc::now().date_naive()),
             heatmap_area: Rect::default(),
             heatmap_weeks: 0,
             historical_tokens: 0,
@@ -384,6 +387,11 @@ impl TelemetryPage {
     }
 
     /// Replace the report the charts, session list and request table use.
+    /// Takes the window the reader asked for, if any.
+    pub(crate) fn take_requested_window(&mut self) -> Option<norte_code_wire::TelemetryWindow> {
+        self.requested_window.take()
+    }
+
     pub(crate) fn set_report(&mut self, report: Option<SharedTelemetry>, usage: SharedUsage) {
         let unchanged = match (&self.report, &report) {
             (Some(current), Some(next)) => Arc::ptr_eq(current, next),
@@ -393,22 +401,26 @@ impl TelemetryPage {
         if unchanged {
             return;
         }
+        if let Some(report) = &self.report {
+            self.window.clone_from(&report.window);
+        }
         self.report = report;
         self.usage = usage;
         self.usage_calendar =
-            UsageCalendar::from_report(self.report.as_deref(), Utc::now().date_naive());
-        self.overview = TelemetryOverview::from_report(self.report.as_deref());
+            UsageCalendar::from_overview(self.report.as_deref(), Utc::now().date_naive());
+        self.overview =
+            TelemetryOverview::from_bucket(self.report.as_deref().map(|report| &report.summary));
         self.historical_tokens = self.overview.input.saturating_add(self.overview.output);
         let start = self.report.as_ref().map_or(0, |report| {
-            report.records.len().saturating_sub(MAX_RECORD_WINDOW)
+            report.recent.len().saturating_sub(MAX_RECORD_WINDOW)
         });
         self.record_indices = self.report.as_ref().map_or_else(Vec::new, |report| {
-            (start..report.records.len()).rev().collect()
+            (start..report.recent.len()).rev().collect()
         });
         self.sessions = if let Some(report) = self.report.as_ref() {
             let mut seen = HashSet::new();
             let sessions: Vec<usize> = report
-                .records
+                .recent
                 .iter()
                 .enumerate()
                 .skip(start)

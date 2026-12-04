@@ -361,6 +361,16 @@ pub trait SessionDirectory: Send + Sync {
     ///
     /// Propagates a database failure.
     async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>>;
+
+    /// Every telemetry request started at or after `since`, oldest first.
+    ///
+    /// The time filter runs in the store, so a window never loads the whole
+    /// history just to discard most of it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a database failure.
+    async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>>;
     /// Records that a journaled tool is about to run.
     ///
     /// Synchronous because the engine calls it from the tool-metadata callback,
@@ -516,6 +526,21 @@ impl SessionDirectory for InMemoryDirectory {
         let mut records: Vec<RequestRecord> = requests
             .values()
             .filter(|record| session.is_none_or(|key| record.session == key))
+            .cloned()
+            .collect();
+        records.sort_by(|left, right| {
+            (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
+        });
+        Ok(records)
+    }
+
+    async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut records: Vec<RequestRecord> = requests
+            .values()
+            .filter(|record| {
+                since.is_none_or(|since| record.started_at.to_rfc3339().as_str() >= since)
+            })
             .cloned()
             .collect();
         records.sort_by(|left, right| {
@@ -722,6 +747,260 @@ impl SqliteStore {
             Ok(value)
         })
         .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn requests_filtered(
+        &self,
+        session: Option<String>,
+        since: Option<String>,
+    ) -> Result<Vec<RequestRecord>> {
+        /// One stored request, column by column.
+        type Row = (
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            i64,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            i64,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            Option<f64>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            i64,
+            i64,
+        );
+        let rows: Vec<Row> = self
+            .run(move |connection| {
+                let sql = match (&session, &since) {
+                    (Some(_), _) =>
+                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
+                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
+                            input_tokens, output_tokens,
+                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
+                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
+                            params, extensions, metadata, cost_usd, finish_reason, status, error,
+                            error_kind, retry_after_ms, sandbox, sandbox_network
+                     FROM requests WHERE session = ?1 ORDER BY started_at, id",
+                    (None, Some(_)) =>
+                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
+                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
+                            input_tokens, output_tokens,
+                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
+                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
+                            params, extensions, metadata, cost_usd, finish_reason, status, error,
+                            error_kind, retry_after_ms, sandbox, sandbox_network
+                     FROM requests WHERE started_at >= ?1 ORDER BY started_at, id",
+                    (None, None) =>
+                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
+                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
+                            input_tokens, output_tokens,
+                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
+                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
+                            params, extensions, metadata, cost_usd, finish_reason, status, error,
+                            error_kind, retry_after_ms, sandbox, sandbox_network
+                     FROM requests ORDER BY started_at, id"
+                };
+                let mut statement = connection.prepare(sql).map_err(Fault::from)?;
+                let map = |row: &rusqlite::Row<'_>| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                        row.get(10)?,
+                        row.get(11)?,
+                        row.get(12)?,
+                        row.get(13)?,
+                        row.get(14)?,
+                        row.get(15)?,
+                        row.get(16)?,
+                        row.get(17)?,
+                        row.get(18)?,
+                        row.get(19)?,
+                        row.get(20)?,
+                        row.get(21)?,
+                        row.get(22)?,
+                        row.get(23)?,
+                        row.get(24)?,
+                        row.get(25)?,
+                        row.get(26)?,
+                        row.get(27)?,
+                        row.get(28)?,
+                        row.get(29)?,
+                        row.get(30)?,
+                        row.get(31)?,
+                        row.get(32)?,
+                        row.get(33)?,
+                        row.get(34)?,
+                        row.get(35)?,
+                        row.get(36)?,
+                    ))
+                };
+                let mapped = match (&session, &since) {
+                    (Some(session), _) => statement
+                        .query_map(params![session], map)
+                        .map_err(Fault::from)?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map_err(Fault::from)?,
+                    (None, Some(since)) => statement
+                        .query_map(params![since], map)
+                        .map_err(Fault::from)?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map_err(Fault::from)?,
+                    (None, None) => statement
+                        .query_map([], map)
+                        .map_err(Fault::from)?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map_err(Fault::from)?,
+                };
+                Ok(mapped)
+            })
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                let (
+                    id,
+                    session,
+                    north_session,
+                    turn,
+                    provider,
+                    model,
+                    endpoint,
+                    started_at,
+                    duration_ms,
+                    first_token_ms,
+                    first_text_ms,
+                    last_token_ms,
+                    http_status,
+                    retry_count,
+                    stream_chunk_count,
+                    max_inter_chunk_gap_ms,
+                    resolved_model,
+                    input_tokens,
+                    output_tokens,
+                    reasoning_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    estimated_input_tokens,
+                    cache_hit,
+                    tool_calls,
+                    reasoning,
+                    params,
+                    extensions,
+                    metadata,
+                    cost_usd,
+                    finish_reason,
+                    status,
+                    error,
+                    error_kind,
+                    retry_after_ms,
+                    sandbox,
+                    sandbox_network,
+                ) = row;
+                let status = RequestStatus::parse(&status, &id)?;
+                let token = |value: Option<i64>, what: &str| {
+                    value.map(|value| rust_u64(value, what)).transpose()
+                };
+                Ok(RequestRecord {
+                    id,
+                    session,
+                    north_session,
+                    turn: rust_u64(turn, "request turn")?,
+                    provider,
+                    model,
+                    endpoint,
+                    started_at: started_at.parse().map_err(|error: chrono::ParseError| {
+                        Fault::Corrupt {
+                            what: "request started_at".to_owned(),
+                            reason: error.to_string(),
+                        }
+                    })?,
+                    duration_ms: rust_u64(duration_ms, "request duration")?,
+                    first_token_ms: token(first_token_ms, "first token")?,
+                    first_text_ms: token(first_text_ms, "first text")?,
+                    last_token_ms: token(last_token_ms, "last token")?,
+                    http_status: http_status
+                        .map(|value| {
+                            u16::try_from(value).map_err(|_| Fault::Corrupt {
+                                what: "HTTP status".to_owned(),
+                                reason: "outside u16 range".to_owned(),
+                            })
+                        })
+                        .transpose()?,
+                    retry_count: retry_count
+                        .map(|value| {
+                            u32::try_from(value).map_err(|_| Fault::Corrupt {
+                                what: "retry count".to_owned(),
+                                reason: "outside u32 range".to_owned(),
+                            })
+                        })
+                        .transpose()?,
+                    stream_chunk_count: token(stream_chunk_count, "stream chunk count")?,
+                    max_inter_chunk_gap_ms: token(max_inter_chunk_gap_ms, "maximum stream gap")?,
+                    resolved_model,
+                    input_tokens: token(input_tokens, "input tokens")?,
+                    output_tokens: token(output_tokens, "output tokens")?,
+                    reasoning_tokens: token(reasoning_tokens, "reasoning tokens")?,
+                    cache_read_tokens: token(cache_read_tokens, "cache read tokens")?,
+                    cache_write_tokens: token(cache_write_tokens, "cache write tokens")?,
+                    estimated_input_tokens: token(
+                        estimated_input_tokens,
+                        "estimated input tokens",
+                    )?,
+                    cache_hit: cache_hit != 0,
+                    tool_calls: decode(&tool_calls, "request tool calls")?,
+                    reasoning,
+                    sandbox: sandbox != 0,
+                    sandbox_network: sandbox_network != 0,
+                    params: decode(&params, "request params")?,
+                    extensions: decode(&extensions, "request extensions")?,
+                    metadata: decode(&metadata, "request metadata")?,
+                    cost_usd,
+                    finish_reason,
+                    status,
+                    error,
+                    error_kind,
+                    retry_after_ms: retry_after_ms
+                        .map(|value| rust_u64(value, "retry after"))
+                        .transpose()?,
+                })
+            })
+            .collect()
     }
 }
 
@@ -1382,6 +1661,15 @@ impl SessionDirectory for SqliteStore {
         .await
     }
 
+    async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
+        self.requests_filtered(session.map(str::to_owned), None)
+            .await
+    }
+
+    async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
+        self.requests_filtered(None, since.map(str::to_owned)).await
+    }
+
     async fn record_cost(&self, record: &CostRecord) -> Result<()> {
         let record = record.clone();
         self.run(move |connection| {
@@ -1628,239 +1916,6 @@ impl SessionDirectory for SqliteStore {
             Ok(())
         })
         .await
-    }
-
-    async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
-        let session = session.map(str::to_owned);
-        let rows: Vec<(
-            String,         // id
-            String,         // session
-            String,         // north_session
-            i64,            // turn
-            String,         // provider
-            String,         // model
-            Option<String>, // endpoint
-            String,         // started_at
-            i64,            // duration_ms
-            Option<i64>,    // first_token_ms
-            Option<i64>,    // first_text_ms
-            Option<i64>,    // last_token_ms
-            Option<i64>,    // http_status
-            Option<i64>,    // retry_count
-            Option<i64>,    // stream_chunk_count
-            Option<i64>,    // max_inter_chunk_gap_ms
-            Option<String>, // resolved_model
-            Option<i64>,    // input_tokens
-            Option<i64>,    // output_tokens
-            Option<i64>,    // reasoning_tokens
-            Option<i64>,    // cache_read_tokens
-            Option<i64>,    // cache_write_tokens
-            Option<i64>,    // estimated_input_tokens
-            i64,            // cache_hit
-            String,         // tool_calls
-            Option<String>, // reasoning
-            String,         // params
-            String,         // extensions
-            String,         // metadata
-            Option<f64>,    // cost_usd
-            Option<String>, // finish_reason
-            String,         // status
-            Option<String>, // error
-            Option<String>, // error_kind
-            Option<i64>,    // retry_after_ms
-            i64,            // sandbox
-            i64,            // sandbox_network
-        )> = self
-            .run(move |connection| {
-                let sql = if session.is_some() {
-                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
-                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                            input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                            params, extensions, metadata, cost_usd, finish_reason, status, error,
-                            error_kind, retry_after_ms, sandbox, sandbox_network
-                     FROM requests WHERE session = ?1 ORDER BY started_at, id"
-                } else {
-                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
-                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                            input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                            params, extensions, metadata, cost_usd, finish_reason, status, error,
-                            error_kind, retry_after_ms, sandbox, sandbox_network
-                     FROM requests ORDER BY started_at, id"
-                };
-                let mut statement = connection.prepare(sql).map_err(Fault::from)?;
-                let map = |row: &rusqlite::Row<'_>| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                        row.get(10)?,
-                        row.get(11)?,
-                        row.get(12)?,
-                        row.get(13)?,
-                        row.get(14)?,
-                        row.get(15)?,
-                        row.get(16)?,
-                        row.get(17)?,
-                        row.get(18)?,
-                        row.get(19)?,
-                        row.get(20)?,
-                        row.get(21)?,
-                        row.get(22)?,
-                        row.get(23)?,
-                        row.get(24)?,
-                        row.get(25)?,
-                        row.get(26)?,
-                        row.get(27)?,
-                        row.get(28)?,
-                        row.get(29)?,
-                        row.get(30)?,
-                        row.get(31)?,
-                        row.get(32)?,
-                        row.get(33)?,
-                        row.get(34)?,
-                        row.get(35)?,
-                        row.get(36)?,
-                    ))
-                };
-                let mapped = if let Some(session) = session.as_deref() {
-                    statement
-                        .query_map(params![session], map)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?
-                } else {
-                    statement
-                        .query_map([], map)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?
-                };
-                Ok(mapped)
-            })
-            .await?;
-        rows.into_iter()
-            .map(|row| {
-                let (
-                    id,
-                    session,
-                    north_session,
-                    turn,
-                    provider,
-                    model,
-                    endpoint,
-                    started_at,
-                    duration_ms,
-                    first_token_ms,
-                    first_text_ms,
-                    last_token_ms,
-                    http_status,
-                    retry_count,
-                    stream_chunk_count,
-                    max_inter_chunk_gap_ms,
-                    resolved_model,
-                    input_tokens,
-                    output_tokens,
-                    reasoning_tokens,
-                    cache_read_tokens,
-                    cache_write_tokens,
-                    estimated_input_tokens,
-                    cache_hit,
-                    tool_calls,
-                    reasoning,
-                    params,
-                    extensions,
-                    metadata,
-                    cost_usd,
-                    finish_reason,
-                    status,
-                    error,
-                    error_kind,
-                    retry_after_ms,
-                    sandbox,
-                    sandbox_network,
-                ) = row;
-                let status = RequestStatus::parse(&status, &id)?;
-                let token = |value: Option<i64>, what: &str| {
-                    value.map(|value| rust_u64(value, what)).transpose()
-                };
-                Ok(RequestRecord {
-                    id,
-                    session,
-                    north_session,
-                    turn: rust_u64(turn, "request turn")?,
-                    provider,
-                    model,
-                    endpoint,
-                    started_at: started_at.parse().map_err(|error: chrono::ParseError| {
-                        Fault::Corrupt {
-                            what: "request started_at".to_owned(),
-                            reason: error.to_string(),
-                        }
-                    })?,
-                    duration_ms: rust_u64(duration_ms, "request duration")?,
-                    first_token_ms: token(first_token_ms, "first token")?,
-                    first_text_ms: token(first_text_ms, "first text")?,
-                    last_token_ms: token(last_token_ms, "last token")?,
-                    http_status: http_status
-                        .map(|value| {
-                            u16::try_from(value).map_err(|_| Fault::Corrupt {
-                                what: "HTTP status".to_owned(),
-                                reason: "outside u16 range".to_owned(),
-                            })
-                        })
-                        .transpose()?,
-                    retry_count: retry_count
-                        .map(|value| {
-                            u32::try_from(value).map_err(|_| Fault::Corrupt {
-                                what: "retry count".to_owned(),
-                                reason: "outside u32 range".to_owned(),
-                            })
-                        })
-                        .transpose()?,
-                    stream_chunk_count: token(stream_chunk_count, "stream chunk count")?,
-                    max_inter_chunk_gap_ms: token(max_inter_chunk_gap_ms, "maximum stream gap")?,
-                    resolved_model,
-                    input_tokens: token(input_tokens, "input tokens")?,
-                    output_tokens: token(output_tokens, "output tokens")?,
-                    reasoning_tokens: token(reasoning_tokens, "reasoning tokens")?,
-                    cache_read_tokens: token(cache_read_tokens, "cache read tokens")?,
-                    cache_write_tokens: token(cache_write_tokens, "cache write tokens")?,
-                    estimated_input_tokens: token(
-                        estimated_input_tokens,
-                        "estimated input tokens",
-                    )?,
-                    cache_hit: cache_hit != 0,
-                    tool_calls: decode(&tool_calls, "request tool calls")?,
-                    reasoning,
-                    sandbox: sandbox != 0,
-                    sandbox_network: sandbox_network != 0,
-                    params: decode(&params, "request params")?,
-                    extensions: decode(&extensions, "request extensions")?,
-                    metadata: decode(&metadata, "request metadata")?,
-                    cost_usd,
-                    finish_reason,
-                    status,
-                    error,
-                    error_kind,
-                    retry_after_ms: retry_after_ms
-                        .map(|value| rust_u64(value, "retry after"))
-                        .transpose()?,
-                })
-            })
-            .collect()
     }
 
     fn effect_started(

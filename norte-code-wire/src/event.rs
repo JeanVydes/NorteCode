@@ -34,6 +34,8 @@ pub enum CatalogKind {
 pub enum ServiceDataKind {
     /// Request telemetry rows.
     Telemetry,
+    /// The computed telemetry overview: totals, series and buckets.
+    TelemetryOverview,
     /// The tools and the rules deciding whether each may run.
     ToolList,
     /// The configured MCP servers and their tools.
@@ -209,6 +211,14 @@ impl CanonicalEvent {
     pub const fn mcp_list() -> Self {
         Self::ServiceData {
             kind: ServiceDataKind::McpList,
+        }
+    }
+
+    /// The computed telemetry overview.
+    #[must_use]
+    pub const fn telemetry_overview() -> Self {
+        Self::ServiceData {
+            kind: ServiceDataKind::TelemetryOverview,
         }
     }
 }

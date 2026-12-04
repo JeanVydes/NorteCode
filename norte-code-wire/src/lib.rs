@@ -13,6 +13,7 @@
 pub mod artifact;
 pub mod catalog;
 pub mod event;
+pub mod overview;
 pub mod payload;
 pub mod resource;
 pub mod types;
@@ -20,6 +21,7 @@ pub mod wire;
 
 pub use artifact::*;
 pub use event::*;
+pub use overview::*;
 pub use payload::*;
 pub use resource::*;
 pub use types::*;

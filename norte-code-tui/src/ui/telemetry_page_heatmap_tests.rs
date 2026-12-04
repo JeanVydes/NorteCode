@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, Utc};
-use norte_code_wire::{TelemetryRecord, TelemetryReport};
+use norte_code_wire::{SeriesBucket, TelemetryOverview};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use terminalui::{Theme, Tree};
@@ -14,24 +14,29 @@ use crate::ui::{build_tree, refresh_views, sync_views};
 use crate::ui_model::{Tab, UiModel};
 use crate::usage_calendar::CALENDAR_WEEKS;
 
-fn report() -> TelemetryReport {
+fn report() -> TelemetryOverview {
     let today = Utc::now().date_naive();
-    let records = (0..4i64)
+    let daily = (0..4i64)
         .map(|index| {
             let day = today
                 .checked_sub_signed(Duration::days(index))
                 .unwrap_or(today);
-            TelemetryRecord {
-                id: format!("day-{index}"),
-                started_at: format!("{day}T12:00:00Z"),
-                input_tokens: u64::try_from(40 - index * 10).ok(),
-                ..TelemetryRecord::default()
+            SeriesBucket {
+                bucket: day.format("%Y-%m-%d").to_string(),
+                requests: 1,
+                input: u64::try_from(40 - index * 10).unwrap_or(0),
+                ..SeriesBucket::default()
             }
         })
         .collect();
-    TelemetryReport {
-        records,
-        ..TelemetryReport::default()
+    TelemetryOverview {
+        summary: norte_code_wire::Bucket {
+            requests: 4,
+            input_tokens: 100,
+            ..norte_code_wire::Bucket::default()
+        },
+        daily,
+        ..TelemetryOverview::default()
     }
 }
 
@@ -41,7 +46,7 @@ fn heatmap_tree() -> (Tree, Theme) {
     model.preferences.theme = ThemeChoice::BuiltIn(ThemeKind::ByeRetina);
     model.telemetry = Some(Arc::new(report()));
     model.telemetry_usage =
-        crate::session_stats::shared_by_session(&model.telemetry.clone().unwrap().records);
+        crate::session_stats::shared_by_buckets(&model.telemetry.clone().unwrap().sessions);
     let theme = model.preferences.catalog.theme(&model.preferences.theme);
     let mut tree = build_tree(&model);
     sync_views(&mut tree, &model);
@@ -106,22 +111,29 @@ fn the_hero_shows_the_all_time_token_total() {
 #[test]
 fn historical_header_includes_records_older_than_the_calendar() {
     let mut page = TelemetryPage::new();
-    let report = TelemetryReport {
-        records: vec![
-            TelemetryRecord {
-                started_at: "2020-01-01T00:00:00Z".to_owned(),
-                input_tokens: Some(1_000),
-                output_tokens: Some(25),
-                cache_read_tokens: Some(20),
-                ..TelemetryRecord::default()
+    let report = TelemetryOverview {
+        daily: vec![
+            SeriesBucket {
+                bucket: "2020-01-01".to_owned(),
+                requests: 1,
+                input: 1_000,
+                ..SeriesBucket::default()
             },
-            TelemetryRecord {
-                started_at: format!("{}T12:00:00Z", Utc::now().date_naive()),
-                input_tokens: Some(75),
-                ..TelemetryRecord::default()
+            SeriesBucket {
+                bucket: Utc::now().date_naive().format("%Y-%m-%d").to_string(),
+                requests: 1,
+                input: 75,
+                ..SeriesBucket::default()
             },
         ],
-        ..TelemetryReport::default()
+        summary: norte_code_wire::Bucket {
+            requests: 2,
+            cache_read_tokens: 20,
+            input_tokens: 1_075,
+            output_tokens: 25,
+            ..norte_code_wire::Bucket::default()
+        },
+        ..TelemetryOverview::default()
     };
     page.set_report(Some(Arc::new(report)), Arc::default());
     assert_eq!(page.historical_tokens(), 1_100);

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::resource::PlanSummary;
 use crate::types::*;
-use crate::{MediaPart, TelemetryRecord};
+use crate::{MediaPart, TelemetryOverview, TelemetryRecord, TelemetryWindow};
 
 fn default_resume_replay() -> bool {
     true
@@ -509,6 +509,14 @@ pub enum ClientRequestKind {
     ListTelemetry {
         /// One session, or every session.
         session: Option<SessionKey>,
+    },
+    /// Return the computed telemetry overview: totals, series and per
+    /// provider, model and session buckets.
+    ListTelemetryOverview {
+        /// How far back to look.
+        window: TelemetryWindow,
+        /// How many recent requests to include.
+        recent: Option<usize>,
     },
     /// Return tool rules as evaluated by the service host.
     ListTools {
@@ -1273,6 +1281,12 @@ pub enum ServerEventKind {
     Telemetry {
         /// Request rows, oldest first.
         records: Vec<TelemetryRecord>,
+    },
+    /// The computed telemetry overview: totals, series and per provider,
+    /// model and session buckets, plus the newest requests.
+    TelemetryOverview {
+        /// Boxed: it dwarfs every other variant.
+        overview: Box<TelemetryOverview>,
     },
     /// Tool approval state from the service host.
     ToolList {

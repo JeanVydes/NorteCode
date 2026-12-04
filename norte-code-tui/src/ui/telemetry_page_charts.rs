@@ -52,6 +52,8 @@ impl TelemetryPage {
         consumed |=
             self.provider_cost_chart.handle_event(event, cx) == terminalui::Outcome::Consumed;
         consumed |= self.model_cost_chart.handle_event(event, cx) == terminalui::Outcome::Consumed;
+        consumed |=
+            self.model_tokens_chart.handle_event(event, cx) == terminalui::Outcome::Consumed;
         if consumed {
             terminalui::Outcome::Consumed
         } else {
@@ -91,8 +93,10 @@ impl TelemetryPage {
         }
         self.provider_cost_chart.set_tuning(tuning);
         self.model_cost_chart.set_tuning(tuning);
+        self.model_tokens_chart.set_tuning(tuning);
         self.provider_cost_chart.set_presentation(presentation);
         self.model_cost_chart.set_presentation(presentation);
+        self.model_tokens_chart.set_presentation(presentation);
     }
 
     pub(super) fn cycle_chart_glyphs(&mut self) {
@@ -432,6 +436,7 @@ impl TelemetryPage {
             8 => paint_cost_mix(
                 &mut self.provider_cost_chart,
                 &mut self.model_cost_chart,
+                &mut self.model_tokens_chart,
                 body,
                 pointer_origin,
                 page,
@@ -489,6 +494,8 @@ impl TelemetryPage {
             CostBreakdown::Model,
             theme,
         ));
+        self.model_tokens_chart
+            .set_slices(model_token_slices(self.report.as_deref(), theme));
     }
 
     fn paint_chart_grid(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
@@ -540,6 +547,7 @@ impl TelemetryPage {
                 paint_cost_mix(
                     &mut self.provider_cost_chart,
                     &mut self.model_cost_chart,
+                    &mut self.model_tokens_chart,
                     chart_area,
                     (0, 0),
                     buf,
@@ -560,6 +568,7 @@ impl TelemetryPage {
             if index == 8 {
                 self.provider_cost_chart.set_pointer_origin(0, 0);
                 self.model_cost_chart.set_pointer_origin(0, 0);
+                self.model_tokens_chart.set_pointer_origin(0, 0);
             }
             self.chart_areas.push(chart_area);
             if index > 0 && index < 8 {
@@ -635,9 +644,11 @@ fn bucket_hover_labels(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_cost_mix(
     provider_chart: &mut PieChart,
     model_chart: &mut PieChart,
+    model_tokens_chart: &mut PieChart,
     area: Rect,
     pointer_origin: (i32, i32),
     buf: &mut Buffer,
@@ -647,33 +658,72 @@ fn paint_cost_mix(
     if area.width < 24 || area.height < 2 {
         return;
     }
-    let half = area.width / 2;
-    let chart_width = half.saturating_sub(1);
+    // Three pies share the row: spend per provider, spend per model, and the
+    // models by tokens, which is what a model that reports no price still has.
+    let third = area.width / 3;
+    let chart_width = third.saturating_sub(1);
+    let second_x = area.x + third;
+    let third_x = area.x + third * 2;
+    let third_width = area.width.saturating_sub(third * 2);
     let header_style = Style::default().fg(theme.muted);
-    buf.set_stringn(
-        area.x,
-        area.y,
-        "provider",
-        usize::from(chart_width),
-        header_style,
-    );
-    buf.set_stringn(
-        area.x + half,
-        area.y,
-        "model",
-        usize::from(area.width.saturating_sub(half)),
-        header_style,
-    );
+    for (x, width, title) in [
+        (area.x, chart_width, "provider"),
+        (second_x, chart_width, "model"),
+        (third_x, third_width, "model · tokens"),
+    ] {
+        buf.set_stringn(x, area.y, title, usize::from(width), header_style);
+    }
     let chart_area = |x, width| Rect::new(x, area.y + 1, width, area.height.saturating_sub(1));
-    provider_chart.set_pointer_origin(pointer_origin.0, pointer_origin.1);
-    model_chart.set_pointer_origin(pointer_origin.0, pointer_origin.1);
-    provider_chart.render(chart_area(area.x, chart_width), buf, cx, theme);
-    model_chart.render(
-        chart_area(area.x + half, area.width.saturating_sub(half)),
-        buf,
-        cx,
-        theme,
-    );
+    for (chart, x, width) in [
+        (provider_chart, area.x, chart_width),
+        (model_chart, second_x, chart_width),
+        (model_tokens_chart, third_x, third_width),
+    ] {
+        chart.set_pointer_origin(pointer_origin.0, pointer_origin.1);
+        chart.render(chart_area(x, width), buf, cx, theme);
+    }
+}
+
+/// Models by the tokens they moved, so a model with no reported price still
+/// shows up in the mix.
+fn model_token_slices(
+    overview: Option<&norte_code_wire::TelemetryOverview>,
+    theme: &Theme,
+) -> Vec<PieSlice> {
+    let mut values: Vec<(String, f64)> = overview
+        .map(|overview| {
+            overview
+                .models
+                .iter()
+                .map(|bucket| {
+                    let tokens = bucket.input_tokens.saturating_add(bucket.output_tokens);
+                    #[allow(clippy::cast_precision_loss)]
+                    let tokens = tokens as f64;
+                    (bucket.key.clone(), tokens)
+                })
+                .filter(|(_, tokens)| *tokens > 0.0)
+                .collect()
+        })
+        .unwrap_or_default();
+    values.sort_by(|left, right| right.1.total_cmp(&left.1));
+    let colors = [
+        theme.accent,
+        theme.success,
+        theme.warning,
+        theme.destructive,
+        theme.foreground,
+    ];
+    let mut slices: Vec<PieSlice> = values
+        .drain(..)
+        .take(colors.len())
+        .enumerate()
+        .map(|(index, (label, tokens))| PieSlice::new(label, tokens, colors[index]))
+        .collect();
+    let other: f64 = values.into_iter().map(|(_, tokens)| tokens).sum();
+    if other > 0.0 {
+        slices.push(PieSlice::new("Other", other, theme.muted));
+    }
+    slices
 }
 
 impl TelemetryPage {
@@ -710,29 +760,27 @@ enum CostBreakdown {
 }
 
 fn cost_slices(
-    report: Option<&norte_code_wire::TelemetryReport>,
+    overview: Option<&norte_code_wire::TelemetryOverview>,
     breakdown: CostBreakdown,
     theme: &Theme,
 ) -> Vec<PieSlice> {
     let mut grouped = BTreeMap::<String, f64>::new();
-    if let Some(report) = report {
-        for record in &report.records {
-            let cost = record.cost_usd.unwrap_or(0.0);
+    if let Some(overview) = overview {
+        // The server already summed the cost per provider and per model.
+        let buckets = match breakdown {
+            CostBreakdown::Provider => &overview.providers,
+            CostBreakdown::Model => &overview.models,
+        };
+        for bucket in buckets {
+            let cost = bucket.cost_usd;
             if cost > 0.0 {
-                let name = match breakdown {
-                    CostBreakdown::Provider if record.provider.is_empty() => "Unknown provider",
-                    CostBreakdown::Provider => record.provider.as_str(),
-                    CostBreakdown::Model => {
-                        record.resolved_model.as_deref().unwrap_or(&record.model)
-                    }
-                };
-                let name = if name.is_empty() {
+                let name = if bucket.key.is_empty() {
                     match breakdown {
                         CostBreakdown::Provider => "Unknown provider",
                         CostBreakdown::Model => "Unknown model",
                     }
                 } else {
-                    name
+                    bucket.key.as_str()
                 };
                 *grouped.entry(name.to_owned()).or_default() += cost;
             }

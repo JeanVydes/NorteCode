@@ -971,6 +971,15 @@ pub(crate) fn server_event_from_frame(
                             ClientError::new(format!("invalid telemetry payload: {error}"))
                         })?,
                     },
+                    ServiceDataKind::TelemetryOverview => {
+                        norte_code_wire::ServerEventKind::TelemetryOverview {
+                            overview: serde_json::from_value(decoded.data).map_err(|error| {
+                                ClientError::new(format!(
+                                    "invalid telemetry overview payload: {error}"
+                                ))
+                            })?,
+                        }
+                    }
                     ServiceDataKind::ToolList => norte_code_wire::ServerEventKind::ToolList {
                         tools: serde_json::from_value(decoded.data).map_err(|error| {
                             ClientError::new(format!("invalid tool list payload: {error}"))
@@ -1098,6 +1107,7 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::ListTelemetry { session } => session.as_ref(),
         ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
+        | ClientRequestKind::ListTelemetryOverview { .. }
         | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::CreateSession { .. }
         | ClientRequestKind::ListSessions

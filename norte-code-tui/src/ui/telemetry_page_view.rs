@@ -361,6 +361,13 @@ impl View for TelemetryPage {
                     self.cycle_interval(false);
                     return Outcome::Consumed;
                 }
+                KeyCode::Char('w') if key.modifiers == crossterm::event::KeyModifiers::NONE => {
+                    // The window is the server's: asking for another one
+                    // refetches the overview instead of filtering locally.
+                    let next = norte_code_wire::TelemetryWindow::parse(&self.window).next();
+                    self.requested_window = Some(next);
+                    return Outcome::Consumed;
+                }
                 KeyCode::Up | KeyCode::Char('k')
                     if self.view != TelemetryView::Charts
                         && self.view != TelemetryView::Leaderboards =>

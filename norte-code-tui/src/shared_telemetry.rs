@@ -2,5 +2,5 @@
 
 use std::sync::Arc;
 
-/// A telemetry report shared without copying its records.
-pub(crate) type SharedTelemetry = Arc<norte_code_wire::TelemetryReport>;
+/// A telemetry overview shared without copying its buckets.
+pub(crate) type SharedTelemetry = Arc<norte_code_wire::TelemetryOverview>;

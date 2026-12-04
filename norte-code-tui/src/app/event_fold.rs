@@ -102,6 +102,7 @@ pub(in crate::app) fn fold(
         | ServerEventKind::SkillList { .. }
         | ServerEventKind::SkillsUpdated { .. }
         | ServerEventKind::Telemetry { .. }
+        | ServerEventKind::TelemetryOverview { .. }
         | ServerEventKind::CostUpdated { .. }
         | ServerEventKind::CostNotReported { .. }
         | ServerEventKind::BudgetChanged { .. }

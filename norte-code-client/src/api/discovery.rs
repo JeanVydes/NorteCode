@@ -1,4 +1,4 @@
-use super::endpoint::TelemetryQuery;
+use super::endpoint::{OverviewQuery, TelemetryQuery};
 use super::types::{AgentListResponse, Liveness, Readiness, ServerInfo};
 use super::{ApiError, Endpoint, RestClient};
 
@@ -62,5 +62,24 @@ impl RestClient {
     ) -> Result<norte_code_wire::TelemetryReport, ApiError> {
         self.execute(Endpoint::Telemetry(TelemetryQuery { session }))
             .await
+    }
+
+    /// The computed overview: totals, series and per provider, model and
+    /// session buckets, plus the newest requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport error or an answer the shape does not describe.
+    pub async fn telemetry_overview(
+        &self,
+        window: norte_code_wire::TelemetryWindow,
+        recent: Option<usize>,
+    ) -> Result<norte_code_wire::TelemetryOverview, ApiError> {
+        self.execute(Endpoint::TelemetryOverview(OverviewQuery {
+            window: Some(window),
+            recent,
+            session: None,
+        }))
+        .await
     }
 }

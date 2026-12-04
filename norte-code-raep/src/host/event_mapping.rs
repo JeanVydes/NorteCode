@@ -124,6 +124,7 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SetPluginEnabled { .. }
         | ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
+        | ClientRequestKind::ListTelemetryOverview { .. }
         | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::SessionImport { .. }
         | ClientRequestKind::SaveSecret { .. }
@@ -136,6 +137,7 @@ pub(crate) fn is_read_only_request(kind: &ClientRequestKind) -> bool {
     matches!(
         kind,
         ClientRequestKind::ListTelemetry { .. }
+            | ClientRequestKind::ListTelemetryOverview { .. }
             | ClientRequestKind::CostReport { .. }
             | ClientRequestKind::ListJobs { .. }
             | ClientRequestKind::ListModels

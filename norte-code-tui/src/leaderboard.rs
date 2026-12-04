@@ -123,6 +123,9 @@ pub(crate) struct Leaderboard {
     pub(crate) rows: Vec<LeaderboardRow>,
 }
 
+/// Folds raw request rows into one ranking row. Only the record-based path
+/// uses it now: the page ranks the server's buckets.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Default)]
 struct Accumulator {
     requests: u64,
@@ -141,6 +144,7 @@ struct Accumulator {
     output_samples: u64,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Accumulator {
     fn record(&mut self, record: &TelemetryRecord) {
         self.requests = self.requests.saturating_add(1);
@@ -232,6 +236,7 @@ impl Accumulator {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn key(record: &TelemetryRecord, subject: LeaderboardSubject) -> &str {
     match subject {
         LeaderboardSubject::Model => record.resolved_model.as_deref().unwrap_or(&record.model),
@@ -241,7 +246,68 @@ fn key(record: &TelemetryRecord, subject: LeaderboardSubject) -> &str {
 }
 
 impl Leaderboard {
-    /// Builds one ranking, capped at the ten largest entries.
+    /// Builds one ranking from the overview's buckets, capped at the ten
+    /// largest entries.
+    ///
+    /// The server already grouped the requests per provider, model and
+    /// session and computed every metric; the interface only sorts and picks.
+    pub(crate) fn from_buckets(
+        buckets: &[norte_code_wire::Bucket],
+        group: LeaderboardGroup,
+        subject: LeaderboardSubject,
+    ) -> Self {
+        let rows: Vec<LeaderboardRow> = buckets
+            .iter()
+            .map(|bucket| {
+                let dist = |name: &str| bucket.dist.get(name);
+                let metric = |name: &str| dist(name).map_or(0.0, |d| d.mean);
+                let samples_of = |name: &str| dist(name).map_or(0, |d| d.n);
+                let (metric_value, metric_samples) = match group {
+                    LeaderboardGroup::Usage if subject == LeaderboardSubject::Session => {
+                        #[allow(clippy::cast_precision_loss)]
+                        let value = (bucket.input_tokens + bucket.output_tokens) as f64;
+                        (value, bucket.requests)
+                    }
+                    LeaderboardGroup::Usage => {
+                        #[allow(clippy::cast_precision_loss)]
+                        let value = bucket.requests as f64;
+                        (value, bucket.requests)
+                    }
+                    LeaderboardGroup::Cost => (bucket.cost_usd, bucket.requests),
+                    LeaderboardGroup::Input => (metric("input"), samples_of("input")),
+                    LeaderboardGroup::Output => (metric("output"), samples_of("output")),
+                    LeaderboardGroup::Latency => (metric("duration_ms"), samples_of("duration_ms")),
+                    LeaderboardGroup::FirstOutput => (metric("ttft_ms"), samples_of("ttft_ms")),
+                    LeaderboardGroup::FirstText => {
+                        (metric("first_text_ms"), samples_of("first_text_ms"))
+                    }
+                    LeaderboardGroup::CacheRate => {
+                        let hit = bucket
+                            .dist
+                            .get("cache_hit_pct")
+                            .map_or(0.0, |d| d.mean / 100.0);
+                        (hit, bucket.requests)
+                    }
+                };
+                LeaderboardRow {
+                    name: bucket.key.clone(),
+                    requests: bucket.requests,
+                    turns: bucket.turns,
+                    input_tokens: bucket.input_tokens,
+                    output_tokens: bucket.output_tokens,
+                    input_samples: samples_of("input"),
+                    output_samples: samples_of("output"),
+                    cost_usd: bucket.cost_usd,
+                    metric_value,
+                    metric_samples,
+                }
+            })
+            .collect();
+        Self::ranked(rows, group, subject)
+    }
+
+    /// Builds one ranking from raw request rows, capped at the ten largest.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn build(
         records: &[TelemetryRecord],
         group: LeaderboardGroup,
@@ -252,10 +318,19 @@ impl Leaderboard {
             let entry = totals.entry(key(record, subject).to_owned()).or_default();
             entry.record(record);
         }
-        let mut rows: Vec<LeaderboardRow> = totals
+        let rows: Vec<LeaderboardRow> = totals
             .into_iter()
             .map(|(name, value)| value.into_row(name, group, subject))
             .collect();
+        Self::ranked(rows, group, subject)
+    }
+
+    /// Sorts and caps the rows of one ranking.
+    pub(crate) fn ranked(
+        mut rows: Vec<LeaderboardRow>,
+        group: LeaderboardGroup,
+        subject: LeaderboardSubject,
+    ) -> Self {
         rows.sort_by(|left, right| {
             let order = match group {
                 LeaderboardGroup::Usage if subject == LeaderboardSubject::Session => {

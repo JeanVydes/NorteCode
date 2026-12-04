@@ -8,7 +8,6 @@ use terminalui::components::table::{Table, TableCell, TableRow};
 use terminalui::{Context, Theme, View, node};
 
 use crate::leaderboard::{Leaderboard, LeaderboardGroup, LeaderboardSubject};
-use norte_code_wire::TelemetryRecord;
 
 /// What a click changed in the rankings view.
 pub(crate) enum LeaderboardClick {
@@ -48,8 +47,11 @@ impl LeaderboardSection {
         }
     }
 
-    pub(crate) fn rebuild(&mut self, records: &[TelemetryRecord]) {
-        self.board = Leaderboard::build(records, self.group, self.subject);
+    /// Re-ranks when the metric or subject changed.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn rebuild(&mut self, buckets: &[norte_code_wire::Bucket]) {
+        self.board = Leaderboard::from_buckets(buckets, self.group, self.subject);
         self.selected = 0;
         let rows = self
             .board
@@ -93,8 +95,28 @@ impl LeaderboardSection {
         self.group
     }
 
+    /// The ranking rows the section shows, for tests.
     #[cfg(test)]
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn rows(&self) -> &[crate::leaderboard::LeaderboardRow] {
+        &self.board.rows
+    }
+
+    /// Re-ranks the same buckets after the metric or subject changed.
+    pub(crate) fn rerank(&mut self, buckets: &[norte_code_wire::Bucket]) {
+        self.board = Leaderboard::from_buckets(buckets, self.group, self.subject);
+        self.selected = 0;
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn subject(&self) -> LeaderboardSubject {
+        self.subject
+    }
+
+    /// Which entity the rankings are about.
+    pub(crate) fn subject_value(&self) -> LeaderboardSubject {
         self.subject
     }
 
@@ -272,6 +294,7 @@ fn metric_at_column(column: u16) -> Option<LeaderboardGroup> {
     })
 }
 
+#[cfg(test)]
 fn metric_value_label(group: LeaderboardGroup, row: &crate::leaderboard::LeaderboardRow) -> String {
     if row.metric_samples == 0 {
         return "n/a".to_owned();

@@ -15,14 +15,14 @@ use crate::ui::detail_panel::{DetailPanel, Field};
 use super::{REQUEST_PAGE, SESSION_PAGE, TelemetryPage, TelemetryView};
 
 impl TelemetryPage {
-    pub(super) fn record(&self, index: usize) -> Option<&norte_code_wire::TelemetryRecord> {
-        self.report.as_ref()?.records.get(index)
+    pub(super) fn record(&self, index: usize) -> Option<&norte_code_wire::RequestSummary> {
+        self.report.as_ref()?.recent.get(index)
     }
 
     pub(super) fn selected_record(
         &self,
         position: usize,
-    ) -> Option<&norte_code_wire::TelemetryRecord> {
+    ) -> Option<&norte_code_wire::RequestSummary> {
         self.selected_records
             .get(position)
             .copied()
@@ -30,11 +30,13 @@ impl TelemetryPage {
     }
 
     pub(super) fn session_id(&self, position: usize) -> Option<&str> {
-        self.sessions
+        // The server's session buckets are the sessions: a window of recent
+        // rows may not reach an old session that still has usage.
+        self.report
+            .as_ref()?
+            .sessions
             .get(position)
-            .copied()
-            .and_then(|index| self.record(index))
-            .map(|record| record.session.as_str())
+            .map(|bucket| bucket.key.as_str())
     }
 
     pub(super) fn pager_page(&self, index: usize) -> usize {
@@ -70,7 +72,7 @@ impl TelemetryPage {
             .copied()
             .filter(|index| {
                 report
-                    .records
+                    .recent
                     .get(*index)
                     .is_some_and(|record| Some(record.session.as_str()) == id.as_deref())
             })
@@ -115,7 +117,7 @@ impl TelemetryPage {
                     .take(REQUEST_PAGE)
                     .enumerate()
                     .filter_map(|(index, record_index)| {
-                        let record = report.records.get(record_index)?;
+                        let record = report.recent.get(record_index)?;
                         let time = record.started_at.get(11..16).unwrap_or(&record.started_at);
                         let tokens =
                             record.input_tokens.unwrap_or(0) + record.output_tokens.unwrap_or(0);
@@ -130,7 +132,7 @@ impl TelemetryPage {
                                 ),
                                 node(
                                     "status",
-                                    TableCell::text(status_label(record.status)).with_weight(2),
+                                    TableCell::text(record.status.clone()).with_weight(2),
                                 ),
                                 node("tokens", TableCell::text(tokens.to_string()).with_weight(2)),
                                 node(
@@ -274,7 +276,9 @@ impl TelemetryPage {
             let _ = write!(
                 caption,
                 " · {} requests · ${:.4} · {} timed",
-                summary.requests, summary.cost_usd, summary.duration_samples
+                summary.requests,
+                summary.cost_usd,
+                summary.dist.get("duration_ms").map_or(0, |dist| dist.n)
             );
         }
         caption
@@ -314,10 +318,10 @@ impl TelemetryPage {
                     );
                 let request_count = self.report.as_ref().map_or(0, |report| {
                     report
-                        .records
+                        .sessions
                         .iter()
-                        .filter(|record| record.session == id)
-                        .count()
+                        .find(|bucket| bucket.key == id)
+                        .map_or(0, |bucket| bucket.requests)
                 });
                 let label = format!("{title}  ·  {request_count} requests");
                 buf.set_stringn(
@@ -341,21 +345,11 @@ impl TelemetryPage {
     }
 }
 
-fn request_fields(record: &norte_code_wire::TelemetryRecord) -> Vec<Field> {
-    let duration = if record
-        .metadata
-        .get("source")
-        .and_then(serde_json::Value::as_str)
-        == Some("history")
-    {
-        "not captured".to_owned()
-    } else {
-        format!("{} ms", record.duration_ms)
-    };
-    let stream = record.stream_chunk_count.map_or_else(
+fn request_fields(record: &norte_code_wire::RequestSummary) -> Vec<Field> {
+    let stream = record.chunks.map_or_else(
         || "not measured".to_owned(),
         |chunks| {
-            let gap = record.max_inter_chunk_gap_ms.map_or_else(
+            let gap = record.max_gap_ms.map_or_else(
                 || "gap not measured".to_owned(),
                 |ms| format!("max gap {ms} ms"),
             );
@@ -373,9 +367,9 @@ fn request_fields(record: &norte_code_wire::TelemetryRecord) -> Vec<Field> {
             ),
         ),
         Field::new("provider", terminalui::clip(&record.provider, 34)),
-        Field::new("status", status_label(record.status)),
+        Field::new("status", record.status.as_str()),
         Field::new("started", record.started_at.clone()),
-        Field::new("duration", duration),
+        Field::new("duration", format!("{} ms", record.duration_ms)),
         Field::new(
             "first output",
             record
@@ -387,18 +381,6 @@ fn request_fields(record: &norte_code_wire::TelemetryRecord) -> Vec<Field> {
             record
                 .first_text_ms
                 .map_or_else(|| "not measured".to_owned(), |ms| format!("{ms} ms")),
-        ),
-        Field::new(
-            "response",
-            record
-                .http_status
-                .map_or_else(|| "not reported".to_owned(), |status| status.to_string()),
-        ),
-        Field::new(
-            "retries",
-            record
-                .retry_count
-                .map_or_else(|| "not measured".to_owned(), |count| count.to_string()),
         ),
         Field::new("stream", stream),
         Field::new(
@@ -425,13 +407,4 @@ fn request_fields(record: &norte_code_wire::TelemetryRecord) -> Vec<Field> {
 
 fn short_session_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
-}
-
-fn status_label(status: norte_code_wire::RequestStatus) -> &'static str {
-    match status {
-        norte_code_wire::RequestStatus::Ok => "ok",
-        norte_code_wire::RequestStatus::Error => "failed",
-        norte_code_wire::RequestStatus::Cancelled => "cancelled",
-        norte_code_wire::RequestStatus::Reconstructed => "reconstructed",
-    }
 }

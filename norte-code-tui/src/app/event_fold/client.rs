@@ -158,7 +158,9 @@ fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
         ClientEvent::Plans(plans) => model.session_mut().plans.clone_from(plans),
         ClientEvent::Jobs(jobs) => model.session_mut().jobs.clone_from(jobs),
         ClientEvent::Telemetry(report) => {
-            model.telemetry_usage = crate::session_stats::shared_by_session(&report.records);
+            // The overview is already grouped per session; the rollup reads
+            // those buckets instead of walking request rows again.
+            model.telemetry_usage = crate::session_stats::shared_by_buckets(&report.sessions);
             model.telemetry = Some(Arc::clone(report));
         }
         ClientEvent::CostGlobal(cost) => {

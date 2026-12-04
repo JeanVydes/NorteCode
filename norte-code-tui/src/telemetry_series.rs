@@ -113,58 +113,39 @@ pub(crate) struct Series {
     pub(crate) buckets: Vec<(String, Bucket)>,
 }
 
-fn key(record: &norte_code_wire::TelemetryRecord, interval: ChartInterval) -> Option<String> {
-    let width = match interval {
-        ChartInterval::Minute => 16,
-        ChartInterval::Hour => 13,
-        ChartInterval::Day => 10,
-    };
-    let stamp = record.started_at.as_str();
-    stamp.get(..width).map(str::to_owned)
-}
-
-/// Fold the report's records into buckets for the chosen interval.
+/// Fold the overview's series into buckets for the chosen interval.
+///
+/// The server already bucketed every request by hour and by day; the page only
+/// picks the interval and shapes the numbers for the charts.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn series(
-    report: Option<&norte_code_wire::TelemetryReport>,
+    overview: Option<&norte_code_wire::TelemetryOverview>,
     interval: ChartInterval,
 ) -> Series {
     let mut buckets: BTreeMap<String, Bucket> = BTreeMap::new();
-    if let Some(report) = report {
-        for record in &report.records {
-            if record
-                .metadata
-                .get("source")
-                .and_then(serde_json::Value::as_str)
-                == Some("history")
+    if let Some(overview) = overview {
+        let source = match interval {
+            ChartInterval::Minute | ChartInterval::Hour => &overview.hourly,
+            ChartInterval::Day => &overview.daily,
+        };
+        for bucket in source {
+            let entry = buckets.entry(bucket.bucket.clone()).or_default();
+            entry.requests += bucket.requests;
+            entry.cost += bucket.cost;
+            entry.input += bucket.input as f64;
+            entry.prompt += bucket.input as f64;
+            entry.cache_read += bucket.cache_read as f64;
+            entry.output += bucket.output as f64;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             {
-                continue;
+                entry.duration_total += bucket.duration_avg_ms as u64 * bucket.duration_n;
             }
-            let Some(key) = key(record, interval) else {
-                continue;
-            };
-            let bucket = buckets.entry(key).or_default();
-            let input = record.input_tokens;
-            let output = record.output_tokens.unwrap_or(0);
-            bucket.requests += 1;
-            bucket.cost += record.cost_usd.unwrap_or(0.0);
-            if let Some(input) = input {
-                bucket.input = (bucket.input + input as f64).round();
-                bucket.prompt = (bucket.prompt + input as f64).round();
-                bucket.cache_read =
-                    (bucket.cache_read + record.cache_read_tokens.unwrap_or(0) as f64).round();
+            entry.duration_samples += bucket.duration_n;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                entry.first_output_total += bucket.ttft_avg_ms as u64 * bucket.ttft_n;
             }
-            bucket.output = (bucket.output + output as f64).round();
-            bucket.duration_total = bucket.duration_total.saturating_add(record.duration_ms);
-            bucket.duration_samples = bucket.duration_samples.saturating_add(1);
-            if let Some(first_output) = record.first_token_ms {
-                bucket.first_output_total = bucket.first_output_total.saturating_add(first_output);
-                bucket.first_output_samples = bucket.first_output_samples.saturating_add(1);
-            }
-            if let Some(first_text) = record.first_text_ms {
-                bucket.first_text_total = bucket.first_text_total.saturating_add(first_text);
-                bucket.first_text_samples = bucket.first_text_samples.saturating_add(1);
-            }
+            entry.first_output_samples += bucket.ttft_n;
         }
     }
 

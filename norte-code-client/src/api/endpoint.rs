@@ -1,5 +1,7 @@
 //! The closed set of HTTP endpoints the host serves.
 
+use std::fmt::Write as _;
+
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::Value;
@@ -49,6 +51,17 @@ pub struct TelemetryQuery<'a> {
     pub session: Option<&'a str>,
 }
 
+/// The query of the computed telemetry overview.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverviewQuery<'a> {
+    /// How far back to look; `None` is the server default (a week).
+    pub window: Option<norte_code_wire::TelemetryWindow>,
+    /// How many recent requests to include; `None` is the server default.
+    pub recent: Option<usize>,
+    /// Kept for symmetry with the raw query.
+    pub session: Option<&'a str>,
+}
+
 /// The query of an event stream.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SessionEventsRequest<'a> {
@@ -76,6 +89,8 @@ pub enum Endpoint<'a> {
     PluginWidgets(&'a norte_code_wire::plugin_widgets::PluginWidgetRequest),
     /// Request telemetry.
     Telemetry(TelemetryQuery<'a>),
+    /// The computed telemetry overview for a window.
+    TelemetryOverview(OverviewQuery<'a>),
     /// The agents the host exposes.
     Agents,
     /// One agent.
@@ -185,6 +200,7 @@ impl Endpoint<'_> {
             | Self::HealthReady
             | Self::Quota
             | Self::Telemetry(_)
+            | Self::TelemetryOverview(_)
             | Self::Agents
             | Self::Agent { .. }
             | Self::Sessions
@@ -211,6 +227,16 @@ impl Endpoint<'_> {
                 || "/raep/v1/telemetry".to_owned(),
                 |session| format!("/raep/v1/telemetry?session={}", encode(session)),
             ),
+            Self::TelemetryOverview(query) => {
+                let mut path = format!(
+                    "/raep/v1/telemetry/overview?window={}",
+                    query.window.unwrap_or_default().label()
+                );
+                if let Some(recent) = query.recent {
+                    let _ = write!(path, "&recent={recent}");
+                }
+                path
+            }
             Self::Agents => "/raep/v1/agents".to_owned(),
             Self::Agent { id } => format!("/raep/v1/agents/{}", encode(id)),
             Self::Sessions | Self::CreateSession(_) => "/raep/v1/sessions".to_owned(),

@@ -305,4 +305,37 @@ impl NorteCodeRaepHost {
             },
         }))
     }
+    /// The computed telemetry overview for a window.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the command cannot be routed or its response
+    /// cannot be serialized.
+    pub async fn telemetry_overview(
+        &self,
+        window: norte_code_wire::TelemetryWindow,
+        recent: Option<usize>,
+        principal: &str,
+    ) -> Result<Value, HostError> {
+        let request = ClientRequest {
+            request_id: 0,
+            kind: ClientRequestKind::ListTelemetryOverview { window, recent },
+        };
+        let frame = Envelope::new(
+            FrameType::Extension(NorteCodeExtension::Command.as_str().to_owned()),
+            serde_json::to_value(request)?,
+            now_millis(),
+        );
+        let frames = self.handle_as(frame, Some(principal)).await?;
+        // The overview travels as the canonical service-data payload; decoding
+        // through the kind keeps it apart from the raw telemetry rows.
+        Ok(frames
+            .iter()
+            .find_map(|frame| {
+                let event: CanonicalServiceData =
+                    serde_json::from_value(frame.payload.clone()).ok()?;
+                (event.kind == ServiceDataKind::TelemetryOverview).then_some(event.data)
+            })
+            .unwrap_or(Value::Null))
+    }
 }

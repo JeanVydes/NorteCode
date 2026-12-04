@@ -442,6 +442,10 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             kind: ServiceDataKind::Telemetry,
             data: serialized(records),
         },
+        ServerEventKind::TelemetryOverview { overview } => CanonicalEvent::ServiceData {
+            kind: ServiceDataKind::TelemetryOverview,
+            data: serialized(overview),
+        },
         ServerEventKind::ToolList { tools } => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::ToolList,
             data: serialized(tools),

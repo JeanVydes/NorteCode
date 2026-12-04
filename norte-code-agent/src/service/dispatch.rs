@@ -364,6 +364,9 @@ impl Service {
             Kind::ListTelemetry { session } => {
                 self.telemetry_report(request_id, session.as_ref()).await
             }
+            Kind::ListTelemetryOverview { window, recent } => {
+                self.telemetry_overview(request_id, window, recent).await
+            }
             Kind::ListTools { session } => Ok(self.tool_list_event(request_id, session.as_ref())),
             Kind::ListMcp => Ok(self.mcp_list_event(request_id)),
             Kind::RefreshMcp => {
@@ -492,6 +495,37 @@ impl Service {
             session.cloned(),
             ServerEventKind::Telemetry {
                 records: records.iter().map(Into::into).collect(),
+            },
+        ))
+    }
+
+    /// The computed overview of a window: totals, series and per provider,
+    /// model and session buckets, plus the newest requests.
+    pub(crate) async fn telemetry_overview(
+        &self,
+        request_id: u64,
+        window: norte_code_wire::TelemetryWindow,
+        recent: Option<usize>,
+    ) -> Result<EventStream, ServiceError> {
+        let since = window
+            .seconds()
+            .map(|seconds| (chrono::Utc::now() - chrono::Duration::seconds(seconds)).to_rfc3339());
+        let records = self
+            .directory
+            .requests_since(since.as_deref())
+            .await
+            .map_err(|error| ServiceError::Telemetry(error.to_string()))?;
+        let overview = telemetry_overview::compute(
+            &records,
+            window,
+            recent.unwrap_or(telemetry_overview::DEFAULT_RECENT),
+            chrono::Utc::now().to_rfc3339(),
+        );
+        Ok(single(
+            request_id,
+            None,
+            ServerEventKind::TelemetryOverview {
+                overview: Box::new(overview),
             },
         ))
     }

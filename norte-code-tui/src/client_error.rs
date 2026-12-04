@@ -122,6 +122,11 @@ impl ClientError {
         Self::RestClient(format!("could not build the raep api: {error}"))
     }
 
+    /// The telemetry overview could not be fetched.
+    pub(crate) fn telemetry(error: impl fmt::Display) -> Self {
+        Self::RestClient(format!("could not fetch telemetry: {error}"))
+    }
+
     /// The session list could not be fetched during attach.
     pub(crate) fn list_sessions(error: impl fmt::Display) -> Self {
         Self::ListSessions(format!("could not list the sessions: {error}"))

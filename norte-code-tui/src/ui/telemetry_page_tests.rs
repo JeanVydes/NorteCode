@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use norte_code_wire::{TelemetryRecord, TelemetryReport};
+use norte_code_wire::{RequestSummary, TelemetryOverview};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use terminalui::components::table::Table;
@@ -19,31 +19,79 @@ use crate::ui::detail_panel::DetailPanel;
 use crate::ui::{build_tree, refresh_views, sync_views};
 use crate::ui_model::{Tab, UiModel};
 
-fn set_report(page: &mut TelemetryPage, report: TelemetryReport) {
+fn set_report(page: &mut TelemetryPage, report: TelemetryOverview) {
     page.set_report(Some(Arc::new(report)), SharedUsage::default());
 }
 
-fn report() -> TelemetryReport {
-    TelemetryReport {
-        records: vec![
-            TelemetryRecord {
+fn report() -> TelemetryOverview {
+    // The page reads its series from the overview's buckets, so the fixture
+    // has several, at 09:00 onward, like the old per-record stamps.
+    let hourly = (0..5)
+        .map(|minute| norte_code_wire::SeriesBucket {
+            bucket: format!("2026-11-19T09:0{minute}"),
+            requests: 1,
+            input: 20,
+            output: 4,
+            ..norte_code_wire::SeriesBucket::default()
+        })
+        .collect();
+    let sessions: Vec<norte_code_wire::Bucket> = [
+        "8f4b12c7-3ee4-4c82-a090-123456789abc",
+        "a1b2c3d4-0000-0000-0000-000000000000",
+    ]
+    .into_iter()
+    .map(|key| norte_code_wire::Bucket {
+        key: key.to_owned(),
+        requests: 1,
+        input_tokens: 50,
+        output_tokens: 10,
+        ..norte_code_wire::Bucket::default()
+    })
+    .collect();
+    let models = ["openrouter/model", "nvidia/model"]
+        .into_iter()
+        .map(|key| norte_code_wire::Bucket {
+            key: key.to_owned(),
+            requests: 1,
+            input_tokens: 50,
+            output_tokens: 10,
+            ..norte_code_wire::Bucket::default()
+        })
+        .collect();
+    // The pager reads the session count from these buckets, not from the rows.
+    let sessions_for_pager = sessions.clone();
+    TelemetryOverview {
+        hourly,
+        daily: vec![norte_code_wire::SeriesBucket {
+            bucket: "2026-11-19".to_owned(),
+            requests: 2,
+            input: 100,
+            output: 20,
+            ..norte_code_wire::SeriesBucket::default()
+        }],
+        sessions: sessions_for_pager,
+        models,
+        recent: vec![
+            RequestSummary {
                 id: "req-2".to_owned(),
                 session: "8f4b12c7-3ee4-4c82-a090-123456789abc".to_owned(),
                 model: "openrouter/model".to_owned(),
                 started_at: "2026-11-19T09:00:01Z".to_owned(),
-                ..TelemetryRecord::default()
+                status: "ok".to_owned(),
+                ..RequestSummary::default()
             },
-            TelemetryRecord {
+            RequestSummary {
                 id: "req-1".to_owned(),
                 session: "8f4b12c7-3ee4-4c82-a090-123456789abc".to_owned(),
                 model: "nvidia/model".to_owned(),
                 started_at: "2026-11-19T10:00:01Z".to_owned(),
                 input_tokens: Some(100),
                 output_tokens: Some(20),
-                ..TelemetryRecord::default()
+                status: "ok".to_owned(),
+                ..RequestSummary::default()
             },
         ],
-        ..TelemetryReport::default()
+        ..TelemetryOverview::default()
     }
 }
 
@@ -87,18 +135,18 @@ fn setting_the_same_report_does_not_rebuild_the_charts() {
 fn the_request_lists_use_a_bounded_record_window() {
     let total = MAX_RECORD_WINDOW + 10;
     let records = (0..total)
-        .map(|index| TelemetryRecord {
+        .map(|index| RequestSummary {
             id: format!("req-{index}"),
             session: "session".to_owned(),
-            ..TelemetryRecord::default()
+            ..RequestSummary::default()
         })
         .collect();
     let mut page = TelemetryPage::new();
     set_report(
         &mut page,
-        TelemetryReport {
-            records,
-            ..TelemetryReport::default()
+        TelemetryOverview {
+            recent: records,
+            ..TelemetryOverview::default()
         },
     );
 
@@ -146,28 +194,40 @@ fn arrows_move_sessions_vertically_and_requests_horizontally() {
     let mut telemetry_page = TelemetryPage::new();
     set_report(
         &mut telemetry_page,
-        TelemetryReport {
-            records: vec![
-                TelemetryRecord {
+        TelemetryOverview {
+            recent: vec![
+                RequestSummary {
                     id: "req-a-new".to_owned(),
                     session: "session-a".to_owned(),
                     started_at: "2026-11-19T10:00:00Z".to_owned(),
-                    ..TelemetryRecord::default()
+                    ..RequestSummary::default()
                 },
-                TelemetryRecord {
+                RequestSummary {
                     id: "req-a-old".to_owned(),
                     session: "session-a".to_owned(),
                     started_at: "2026-11-19T09:00:00Z".to_owned(),
-                    ..TelemetryRecord::default()
+                    ..RequestSummary::default()
                 },
-                TelemetryRecord {
+                RequestSummary {
                     id: "req-b".to_owned(),
                     session: "session-b".to_owned(),
                     started_at: "2026-11-19T08:00:00Z".to_owned(),
-                    ..TelemetryRecord::default()
+                    ..RequestSummary::default()
                 },
             ],
-            ..TelemetryReport::default()
+            sessions: vec![
+                norte_code_wire::Bucket {
+                    key: "session-a".to_owned(),
+                    requests: 2,
+                    ..norte_code_wire::Bucket::default()
+                },
+                norte_code_wire::Bucket {
+                    key: "session-b".to_owned(),
+                    requests: 1,
+                    ..norte_code_wire::Bucket::default()
+                },
+            ],
+            ..TelemetryOverview::default()
         },
     );
     telemetry_page.toggle_focus();
@@ -187,7 +247,8 @@ fn arrows_move_sessions_vertically_and_requests_horizontally() {
         .as_any_ref()
         .downcast_ref::<Table>()
         .expect("request table");
-    assert_eq!(table.state.selected, 1);
+    // session-b has one recent request, so its table starts on row 0.
+    assert_eq!(table.state.selected, 0);
 
     tree.handle_event(&key(KeyCode::Up));
     let selected_page = page(&tree);
@@ -302,7 +363,7 @@ fn sessions_view_uses_a_short_id_and_shows_request_count() {
         .map(ratatui::buffer::Cell::symbol)
         .collect::<String>();
     assert!(rendered.contains("Session 8f4b12c7"));
-    assert!(rendered.contains("2 requests"));
+    assert!(rendered.contains("1 requests"));
 }
 
 #[test]

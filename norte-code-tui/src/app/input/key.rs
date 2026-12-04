@@ -260,6 +260,12 @@ pub(in crate::app) fn handle_key(
     let cancel_on_escape = key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE;
     let input = terminalui::InputEvent::from(Event::Key(key));
     let outcome = tree.handle_event(&input);
+    if let Some(page) = tree.find_mut::<ui::TelemetryPage>("telemetry")
+        && let Some(window) = page.take_requested_window()
+        && let Some(commands) = commands.as_ref()
+    {
+        let _ = commands.try_send(UiCommand::RefreshTelemetry(window));
+    }
     if cancel_on_escape && outcome.is_ignored() && model.session().turn != TurnState::Idle {
         let _ = cancel_active_turn(tree, commands, model);
     }

@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use terminalui::{Context, Outcome, Theme};
 
-use super::{MAX_RECORD_WINDOW, TelemetryPage};
+use super::TelemetryPage;
 
 impl TelemetryPage {
     #[cfg(test)]
@@ -14,7 +14,7 @@ impl TelemetryPage {
 
     #[cfg(test)]
     pub(crate) fn leaderboard_subject(&self) -> crate::leaderboard::LeaderboardSubject {
-        self.leaderboard.subject()
+        self.leaderboard.subject_value()
     }
 
     #[cfg(test)]
@@ -27,13 +27,22 @@ impl TelemetryPage {
         self.leaderboard.area()
     }
 
+    /// The overview buckets for the subject the rankings are about.
+    fn leaderboard_buckets(&self) -> &[norte_code_wire::Bucket] {
+        self.report
+            .as_ref()
+            .map_or(&[], |report| match self.leaderboard.subject_value() {
+                crate::leaderboard::LeaderboardSubject::Model => &report.models,
+                crate::leaderboard::LeaderboardSubject::Provider => &report.providers,
+                crate::leaderboard::LeaderboardSubject::Session => &report.sessions,
+            })
+    }
+
     pub(super) fn rebuild_leaderboard(&mut self) {
-        let records: &[norte_code_wire::TelemetryRecord] =
-            self.report.as_ref().map_or(&[], |report| {
-                let start = report.records.len().saturating_sub(MAX_RECORD_WINDOW);
-                &report.records[start..]
-            });
-        self.leaderboard.rebuild(records);
+        // The server grouped and measured every metric per provider, model and
+        // session; the page only chooses which ranking to show.
+        let buckets = self.leaderboard_buckets().to_vec();
+        self.leaderboard.rerank(&buckets);
     }
 
     pub(super) fn paint_leaderboards(

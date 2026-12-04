@@ -122,6 +122,7 @@ pub fn router(host: Arc<NorteCodeRaepHost>) -> Router {
         .route("/raep/v1/ws", get(websocket))
         .route("/raep/v1/info", get(info))
         .route("/raep/v1/telemetry", get(telemetry))
+        .route("/raep/v1/telemetry/overview", get(telemetry_overview))
         .route(
             "/raep/v1/artifacts",
             post(upload_artifact).layer(RequestBodyLimitLayer::new(limits.max_artifact_bytes)),
@@ -257,6 +258,42 @@ async fn quota(State(host): State<Arc<NorteCodeRaepHost>>, headers: HeaderMap) -
 #[derive(serde::Deserialize)]
 struct TelemetryQuery {
     session: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct OverviewQuery {
+    window: Option<String>,
+    recent: Option<usize>,
+}
+
+async fn telemetry_overview(
+    State(host): State<Arc<NorteCodeRaepHost>>,
+    headers: HeaderMap,
+    Query(query): Query<OverviewQuery>,
+) -> Response {
+    let principal = match principal(&host, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    let window =
+        norte_code_wire::TelemetryWindow::parse(query.window.as_deref().unwrap_or_default());
+    match host
+        .telemetry_overview(window, query.recent, &principal)
+        .await
+    {
+        Ok(overview) => Json(overview).into_response(),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(payload(TelemetryFailedPayload {
+                status: "error",
+                error: ErrorBody {
+                    code: "TELEMETRY_FAILED",
+                    message: error.to_string(),
+                },
+            })),
+        )
+            .into_response(),
+    }
 }
 
 async fn telemetry(

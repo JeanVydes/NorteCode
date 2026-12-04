@@ -60,6 +60,7 @@ mod tool_rules;
 mod tool_selection;
 use tool_selection::ToolSelection;
 mod image_read;
+pub(crate) mod telemetry_overview;
 mod tooling;
 mod turn_context;
 mod turn_events;

@@ -244,6 +244,8 @@ pub(crate) enum UiCommand {
     },
     /// Refetch the catalogue views for the current session.
     RefreshViews,
+    /// Refetch the telemetry overview for a window.
+    RefreshTelemetry(norte_code_wire::TelemetryWindow),
     /// Fetch installed plugins for the plugin list overlay.
     RefreshPlugins,
     /// Fetch the MCP servers for the MCP overlay.
@@ -612,11 +614,33 @@ async fn report_plugin_outcome(
     }
 }
 
+/// Fetches the telemetry overview for `window` and hands it to the interface.
+async fn fetch_telemetry(
+    api: &Arc<RestClient>,
+    events: &Sender<ClientEvent>,
+    window: norte_code_wire::TelemetryWindow,
+) {
+    match api.telemetry_overview(window, Some(200)).await {
+        Ok(overview) => {
+            let _ = events
+                .send(ClientEvent::Telemetry(Arc::new(overview)))
+                .await;
+        }
+        Err(error) => {
+            let _ = events
+                .send(ClientEvent::SendFailed {
+                    reason: ClientError::telemetry(error),
+                })
+                .await;
+        }
+    }
+}
+
 /// Fetch everything the interface needs right after attach.
 async fn fetch_global_views(api: &Arc<RestClient>, events: &Sender<ClientEvent>) {
-    let (models, telemetry, plugins, catalog, agents, cost, info, live, ready, quota) = tokio::join!(
+    fetch_telemetry(api, events, norte_code_wire::TelemetryWindow::default()).await;
+    let (models, plugins, catalog, agents, cost, info, live, ready, quota) = tokio::join!(
         api.models(),
-        api.telemetry(None),
         api.plugins(),
         api.catalog_detail(),
         api.agents(),
@@ -628,9 +652,6 @@ async fn fetch_global_views(api: &Arc<RestClient>, events: &Sender<ClientEvent>)
     );
     if let Ok(models) = models {
         let _ = events.send(ClientEvent::Models(models)).await;
-    }
-    if let Ok(report) = telemetry {
-        let _ = events.send(ClientEvent::Telemetry(Arc::new(report))).await;
     }
     if let Ok(plugins) = plugins {
         let _ = events.send(ClientEvent::Plugins(plugins)).await;
@@ -1492,6 +1513,13 @@ async fn apply_command(
                 let api = Arc::clone(api);
                 let events = events.clone();
                 async move { Box::pin(fetch_global_views(&api, &events)).await }
+            });
+        }
+        UiCommand::RefreshTelemetry(window) => {
+            tokio::spawn({
+                let api = Arc::clone(api);
+                let events = events.clone();
+                async move { fetch_telemetry(&api, &events, window).await }
             });
         }
         UiCommand::FetchArtifacts(session) => {
