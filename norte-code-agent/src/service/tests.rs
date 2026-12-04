@@ -2310,7 +2310,7 @@ async fn missing_model_errors_explain_an_unconfigured_default() {
 async fn a_reopened_session_keeps_the_turn_count_and_the_last_activity_it_earned() {
     // The stats from the directory only recorded the count; the updated_at
     // of the session could not come from them, so a reopen emitted `now`
-    // for every session regardless of what it had really done. The north
+    // for every session regardless of what it had really done. The Norte
     // store keeps the session, and its `updated_at` is what the conversation
     // last touched.
     let reference = ModelRef::new(

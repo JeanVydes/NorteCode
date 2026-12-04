@@ -329,7 +329,7 @@ pub(crate) fn up() -> Result<(), String> {
     let mut child_exited = false;
     while start.elapsed() < timeout {
         print!(
-            "\r  {} starting north-code service … {}",
+            "\r  {} starting norte-code service … {}",
             frames[frame_index % frames.len()],
             output::dim(&format!("{}s", start.elapsed().as_secs()))
         );

@@ -1,6 +1,6 @@
 #![allow(clippy::all, clippy::pedantic)]
 
-//! Provider catalogue subcommands: `north service providers …`.
+//! Provider catalogue subcommands: `norte service providers …`.
 
 use std::fs;
 

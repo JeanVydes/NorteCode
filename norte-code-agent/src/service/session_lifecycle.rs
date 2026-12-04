@@ -48,7 +48,7 @@ impl Service {
             let mut record = record_from(entry, spec, phase);
             // The stored stats never recorded a last-activity moment before
             // that existed, so `activity_at_ms` is None for every session
-            // resumed from one of those rows. The north store keeps the
+            // resumed from one of those rows. The Norte store keeps the
             // session itself, and its `updated_at` is what the conversation
             // last touched — a real signal, not the pretense this used to
             // emit.

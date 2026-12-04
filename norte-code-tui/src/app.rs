@@ -138,7 +138,7 @@ struct FrameContext<'a> {
     model: &'a UiModel,
 }
 
-/// Entry point. `run` renders the north star until the user quits.
+/// Entry point. `run` renders the Norte star until the user quits.
 ///
 /// # Errors
 /// Returns the error the loop reported.

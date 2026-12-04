@@ -1,6 +1,6 @@
 #![allow(clippy::all, clippy::pedantic)]
 
-//! MCP server subcommands: `north service mcps …`.
+//! MCP server subcommands: `norte service mcps …`.
 
 use std::collections::BTreeMap;
 use std::fs;

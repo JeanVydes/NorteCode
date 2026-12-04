@@ -1,6 +1,6 @@
 #![allow(clippy::all, clippy::pedantic)]
 
-//! Plugin management subcommands: `north service plugins …`.
+//! Plugin management subcommands: `norte service plugins …`.
 
 use clap::Subcommand;
 
