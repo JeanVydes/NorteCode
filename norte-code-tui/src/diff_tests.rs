@@ -23,8 +23,8 @@ fn texts(diff: &super::Diff) -> Vec<String> {
 fn an_edits_array_becomes_a_diff() {
     let arguments = args(serde_json::json!({
         "edits": [
-            { "search": "one\ntwo", "replace": "ONE" },
-            { "search": "three", "replace": "THREE\nfour" }
+            { "old": "one\ntwo", "new": "ONE" },
+            { "old": "three", "new": "THREE\nfour" }
         ]
     }));
     let diff = preview(None, &arguments).expect("diff");
@@ -47,7 +47,7 @@ fn a_direct_pair_becomes_a_diff() {
 fn source_adds_surrounding_context_and_real_numbers() {
     let source = "first\nsecond\nold line\nfourth\nfifth\n";
     let arguments = args(serde_json::json!({
-        "edits": [{ "search": "old line", "replace": "new line" }]
+        "edits": [{ "old": "old line", "new": "new line" }]
     }));
     let diff = preview(Some(source), &arguments).expect("diff");
     assert_eq!(
@@ -129,8 +129,8 @@ fn distant_changes_keep_real_coordinates_and_omit_the_unchanged_gap() {
         writeln!(source, "line {line}").unwrap();
     }
     let edit = args(serde_json::json!({"edits": [
-        {"search":"line 30\n", "replace":"inserted\nline 30\n"},
-        {"search":"line 1030\n", "replace":""}
+        {"old":"line 30\n", "new":"inserted\nline 30\n"},
+        {"old":"line 1030\n", "new":""}
     ]}));
     let diff = preview(Some(&source), &edit).unwrap();
     assert_eq!(diff.counts(), (1, 1));
@@ -155,8 +155,7 @@ fn distant_changes_keep_real_coordinates_and_omit_the_unchanged_gap() {
 
 #[test]
 fn the_second_occurrence_is_not_rendered_as_the_first() {
-    let edit =
-        args(serde_json::json!({"edits":[{"search":"repeat\n", "replace":"", "occurrence":2}]}));
+    let edit = args(serde_json::json!({"edits":[{"old":"repeat\n", "new":"", "occurrence":2}]}));
     let source = "start\nrepeat\nrepeat\nend\n";
     let diff = preview(Some(source), &edit).unwrap();
     assert!(
@@ -171,7 +170,7 @@ fn the_second_occurrence_is_not_rendered_as_the_first() {
 
 #[test]
 fn crlf_and_missing_final_newline_are_rendered_without_inventing_lines() {
-    let edit = args(serde_json::json!({"edits":[{"search":"after", "replace":"after\n"}]}));
+    let edit = args(serde_json::json!({"edits":[{"old":"after", "new":"after\n"}]}));
     let diff = preview(Some("before\r\nafter"), &edit).unwrap();
     assert_eq!(texts(&diff), vec!["-after", "+after"]);
     assert_eq!(
@@ -191,7 +190,7 @@ fn crlf_and_missing_final_newline_are_rendered_without_inventing_lines() {
 
 #[test]
 fn legacy_and_unresolved_previews_do_not_guess_positions() {
-    let edit = args(serde_json::json!({"edits":[{"search":"duplicate", "replace":"new"}]}));
+    let edit = args(serde_json::json!({"edits":[{"old":"duplicate", "new":"new"}]}));
     for source in [None, Some("duplicate\nduplicate\n"), Some("not a match")] {
         let diff = preview(source, &edit).unwrap();
         assert_eq!(diff.number_width(), 0);

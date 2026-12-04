@@ -635,7 +635,7 @@ fn replayed_edit_calls_keep_their_diff() {
     transcript.replace_history(vec![norte_code_wire::HistoryItem {
         id: "call-1".to_string(),
         kind: HistoryItemKind::ToolCall,
-        content: "edit {\n  \"path\": \"x.rs\",\n  \"edits\": [{ \"search\": \"old\", \"replace\": \"new\" }]\n}"
+        content: "edit {\n  \"path\": \"x.rs\",\n  \"edits\": [{ \"old\": \"old\", \"new\": \"new\" }]\n}"
             .to_string(),
         created_at: 0,
         turn_id: None,

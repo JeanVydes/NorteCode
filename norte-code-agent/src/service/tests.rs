@@ -5419,7 +5419,7 @@ async fn an_edit_snapshots_the_source_before_it_runs() {
                 "edit",
                 &serde_json::json!({
                     "path": target.display().to_string(),
-                    "edits": [{"search": "two\n", "replace": "TWO\n"}]
+                    "edits": [{"old": "two\n", "new": "TWO\n"}]
                 }),
             )
             .turn_text("done"),

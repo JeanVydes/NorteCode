@@ -29,22 +29,20 @@ pub(crate) struct EditArgs {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct EditReplacement {
     /// The text before the change.
-    pub(crate) search: Option<String>,
+    pub(crate) old: Option<String>,
     /// The text after the change.
-    pub(crate) replace: Option<String>,
+    pub(crate) new: Option<String>,
     /// Which occurrence to replace, one-based, when the search is repeated.
     pub(crate) occurrence: Option<usize>,
 }
 
 impl EditArgs {
     fn replacements(&self) -> impl Iterator<Item = (Option<&str>, Option<&str>, Option<usize>)> {
-        let edits = self.edits.iter().flatten().map(|edit| {
-            (
-                edit.search.as_deref(),
-                edit.replace.as_deref(),
-                edit.occurrence,
-            )
-        });
+        let edits = self
+            .edits
+            .iter()
+            .flatten()
+            .map(|edit| (edit.old.as_deref(), edit.new.as_deref(), edit.occurrence));
         edits.chain(self.edits.is_none().then_some((
             self.old_string.as_deref(),
             self.new_string.as_deref(),
