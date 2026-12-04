@@ -283,7 +283,8 @@ impl NorteCodeRaepHost {
             match row.status {
                 norte_code_protocol::sqlite::RequestStatus::Error => errors += 1,
                 norte_code_protocol::sqlite::RequestStatus::Cancelled => cancelled += 1,
-                norte_code_protocol::sqlite::RequestStatus::Ok => {}
+                norte_code_protocol::sqlite::RequestStatus::Ok
+                | norte_code_protocol::sqlite::RequestStatus::Reconstructed => {}
             }
         }
         let request_count = records.len();

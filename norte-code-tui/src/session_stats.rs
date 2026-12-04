@@ -66,6 +66,8 @@ impl SessionUsage {
 
 fn add(usage: &mut SessionUsage, record: &TelemetryRecord) {
     usage.requests = usage.requests.saturating_add(1);
+    // A rebuilt row counts its tokens but not its time: no provider call took it.
+    let rebuilt = matches!(record.status, RequestStatus::Reconstructed);
     usage.input = usage.input.saturating_add(record.input_tokens.unwrap_or(0));
     usage.output = usage
         .output
@@ -82,7 +84,10 @@ fn add(usage: &mut SessionUsage, record: &TelemetryRecord) {
     match record.status {
         RequestStatus::Error => usage.errors = usage.errors.saturating_add(1),
         RequestStatus::Cancelled => usage.cancelled = usage.cancelled.saturating_add(1),
-        RequestStatus::Ok => {}
+        RequestStatus::Ok | RequestStatus::Reconstructed => {}
+    }
+    if rebuilt {
+        return;
     }
     usage.duration_ms = usage.duration_ms.saturating_add(record.duration_ms);
     if let Some(cost) = record.cost_usd {

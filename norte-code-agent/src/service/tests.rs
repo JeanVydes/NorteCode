@@ -4855,7 +4855,10 @@ async fn the_request_table_records_usage_latency_and_metadata() {
     assert_eq!(record.status, RequestStatus::Ok);
     assert!(record.first_token_ms.is_some());
     assert!(record.metadata.get("engine_events").is_some());
-    assert_eq!(record.params, serde_json::json!({"max_output_tokens": 100}));
+    // Every parameter is present; unset ones are null rather than omitted, so
+    // the row says what was not sent as well as what was.
+    assert_eq!(record.params["max_output_tokens"], serde_json::json!(100));
+    assert_eq!(record.params["temperature"], serde_json::Value::Null);
 }
 
 #[test]

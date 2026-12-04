@@ -88,6 +88,11 @@ impl EngineCounters {
 pub struct Telemetry {
     records: Mutex<VecDeque<RequestRecord>>,
     counters: EngineCounters,
+    /// The waits the agent actually scheduled between retries, per Norte
+    /// session, oldest first.
+    retry_waits: Mutex<VecDeque<(String, u64)>>,
+    /// The same waits as measured by the clock, per Norte session.
+    retry_waited: Mutex<VecDeque<(String, u64)>>,
 }
 
 impl Telemetry {
@@ -106,7 +111,82 @@ impl Telemetry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        self.retry_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.retry_waited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.counters.clear();
+    }
+
+    /// Remembers the wait scheduled before the next retry of `session`.
+    ///
+    /// The provider hint and the exponential fallback both end up here, so a
+    /// row can show what the agent actually waited, not just what the provider
+    /// asked for.
+    pub fn record_retry_wait(&self, session: norte::SessionId, delay: Duration) {
+        let mut waits = self
+            .retry_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if waits.len() == MAX_TELEMETRY_RECORDS {
+            waits.pop_front();
+        }
+        waits.push_back((
+            session.to_string(),
+            u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+        ));
+    }
+
+    /// Remembers how long a scheduled retry wait actually lasted.
+    ///
+    /// The plan is the intent; this is what the clock measured, so a wait cut
+    /// short by a cancellation or stretched by a busy runtime is visible.
+    pub fn record_retry_waited(&self, session: norte::SessionId, elapsed: Duration) {
+        let mut waits = self
+            .retry_waited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if waits.len() == MAX_TELEMETRY_RECORDS {
+            waits.pop_front();
+        }
+        waits.push_back((
+            session.to_string(),
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        ));
+    }
+
+    /// Takes the waits measured for `session`, oldest first.
+    #[must_use]
+    pub fn take_retry_waited(&self, session: norte::SessionId) -> Vec<u64> {
+        let mut waits = self
+            .retry_waited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wanted = session.to_string();
+        let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *waits)
+            .into_iter()
+            .partition(|(owner, _)| owner == &wanted);
+        *waits = kept.into();
+        taken.into_iter().map(|(_, delay)| delay).collect()
+    }
+
+    /// Takes the waits recorded for `session`, oldest first.
+    #[must_use]
+    pub fn take_retry_waits(&self, session: norte::SessionId) -> Vec<u64> {
+        let mut waits = self
+            .retry_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wanted = session.to_string();
+        let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *waits)
+            .into_iter()
+            .partition(|(owner, _)| owner == &wanted);
+        *waits = kept.into();
+        taken.into_iter().map(|(_, delay)| delay).collect()
     }
 
     /// Takes every completed request for a Norte session, oldest first.
@@ -232,6 +312,8 @@ impl Layer for TelemetryLayer {
                 last_token: None,
                 last_chunk: None,
                 chunk_count: 0,
+                delta_tokens: 0,
+                text_chunk_count: 0,
                 max_chunk_gap: None,
                 http_status: None,
                 retry_count: None,
@@ -292,7 +374,7 @@ impl RequestMetadata {
             reasoning: Some(reasoning_label(request.reasoning)),
             sandbox,
             sandbox_network,
-            params: serde_json::to_value(&request.params).unwrap_or(Value::Null),
+            params: params_value(&request.params),
             extensions: serde_json::to_value(&request.extensions).unwrap_or(Value::Null),
             metadata: json!({
                 "wire": format!("{:?}", spec.schema),
@@ -381,6 +463,11 @@ struct TelemetryStream {
     last_token: Option<Duration>,
     last_chunk: Option<Duration>,
     chunk_count: u64,
+    //: Tokens carried by the streamed deltas. Exact when a delta is one token
+    //: (vLLM/SGLang style); an upper bound on whitespace runs otherwise.
+    delta_tokens: u64,
+    //: Chunks that carried visible text, tracked apart from every stream event.
+    text_chunk_count: u64,
     max_chunk_gap: Option<Duration>,
     http_status: Option<u16>,
     retry_count: Option<u32>,
@@ -425,6 +512,8 @@ impl TelemetryStream {
         record.http_status = self.http_status;
         record.retry_count = self.retry_count;
         record.stream_chunk_count = Some(self.chunk_count);
+        record.metadata["text_chunk_count"] = json!(self.text_chunk_count);
+        record.metadata["delta_tokens"] = json!(self.delta_tokens);
         record.max_inter_chunk_gap_ms = self
             .max_chunk_gap
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
@@ -469,6 +558,10 @@ impl Stream for TelemetryStream {
                 if starts_visible_text(&event) && self.first_text.is_none() {
                     self.first_text = Some(elapsed);
                 }
+                let delta_tokens = delta_tokens(&event);
+                if delta_tokens > 0 {
+                    self.delta_tokens = self.delta_tokens.saturating_add(delta_tokens);
+                }
                 if is_stream_chunk(&event) {
                     if let Some(previous) = self.last_chunk {
                         self.max_chunk_gap = Some(
@@ -480,6 +573,9 @@ impl Stream for TelemetryStream {
                     }
                     self.last_chunk = Some(elapsed);
                     self.chunk_count = self.chunk_count.saturating_add(1);
+                    if starts_visible_text(&event) {
+                        self.text_chunk_count = self.text_chunk_count.saturating_add(1);
+                    }
                 }
                 match &event {
                     StreamEvent::Usage(usage) => self.usage = Some(usage.clone()),
@@ -534,15 +630,51 @@ impl Drop for TelemetryStream {
     }
 }
 
+fn params_value(params: &norte::GenerationParams) -> Value {
+    // Explicit keys, not the serializer: every field is skip_serializing_if
+    // none/empty, so the default request serialized to `{}` and the row could
+    // not be audited. Nulls here mean "sent nothing", which is the answer.
+    json!({
+        "temperature": params.temperature,
+        "top_p": params.top_p,
+        "top_k": params.top_k,
+        "min_p": params.min_p,
+        "top_a": params.top_a,
+        "frequency_penalty": params.frequency_penalty,
+        "presence_penalty": params.presence_penalty,
+        "repetition_penalty": params.repetition_penalty,
+        "logit_bias": params.logit_bias,
+        "max_output_tokens": params.max_output_tokens,
+        "stop_sequences": params.stop_sequences,
+        "seed": params.seed,
+        "output_schema": params.output_schema.is_some(),
+        "logprobs": params.logprobs,
+    })
+}
+
+/// Tokens carried by one delta.
+///
+/// The wire does not say how many tokens a delta holds. A delta built from a
+/// tokenizer artifact is exactly one token, so most servers send one token per
+/// delta and a whitespace split is exact; a server that coalesces tokens sends
+/// fewer deltas and the split is an upper bound. The usage totals stay the
+/// authority for the request; this is what makes ms/token possible per delta.
+fn delta_tokens(event: &StreamEvent) -> u64 {
+    let text = match event {
+        StreamEvent::TextDelta { text, .. }
+        | StreamEvent::ReasoningDelta { text, .. }
+        | StreamEvent::RefusalDelta { text, .. } => text,
+        StreamEvent::ToolCallDelta { arguments, .. } => arguments,
+        _ => return 0,
+    };
+    u64::try_from(text.split_whitespace().count()).unwrap_or(u64::MAX)
+}
+
 fn starts_output(event: &StreamEvent) -> bool {
-    matches!(
-        event,
-        StreamEvent::TextDelta { .. }
-            | StreamEvent::ReasoningDelta { .. }
-            | StreamEvent::RefusalDelta { .. }
-            | StreamEvent::ToolCallStart { .. }
-            | StreamEvent::MediaChunk { .. }
-    )
+    // Only events that carry content count as the first token: the role chunk and
+    // empty deltas arrive before anything is generated, and counting them made
+    // TTFT equal the whole duration on single-chunk responses.
+    is_stream_chunk(event) || matches!(event, StreamEvent::ToolCallStart { .. })
 }
 
 fn starts_visible_text(event: &StreamEvent) -> bool {
@@ -554,6 +686,8 @@ fn starts_visible_text(event: &StreamEvent) -> bool {
 }
 
 fn is_stream_chunk(event: &StreamEvent) -> bool {
+    // Counts what tokens can be recovered from: text, reasoning, refusal,
+    // tool arguments and media. Starts carry no payload.
     matches!(
         event,
         StreamEvent::TextDelta { text, .. }

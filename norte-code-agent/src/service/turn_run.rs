@@ -385,11 +385,15 @@ impl Service {
                 {
                     return Ok(());
                 }
+                let wait_started = std::time::Instant::now();
                 let waited = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => false,
                     () = tokio::time::sleep(delay) => true,
                 };
+                // The clock, not the plan: a cancelled or stretched wait shows.
+                self.telemetry
+                    .record_retry_waited(current_nid, wait_started.elapsed());
                 if !waited {
                     // Cancelled while waiting to retry: the failure that
                     // scheduled this retry already left the session
@@ -418,6 +422,9 @@ impl Service {
                     return Ok(());
                 }
                 retries += 1;
+                // What the agent actually waited, hint or fallback, so the row
+                // can be audited against the provider's Retry-After.
+                self.telemetry.record_retry_wait(current_nid, delay);
                 if !emit(
                     tx,
                     ServerEvent::new(

@@ -28,6 +28,11 @@ fn start_events_are_output_but_usage_is_not() {
         text: "hi".to_owned()
     }));
     assert!(!starts_output(&StreamEvent::Usage(Usage::default())));
+    // Role/empty deltas carry no content and must not open the TTFT clock.
+    assert!(!starts_output(&StreamEvent::TextDelta {
+        index: 0,
+        text: String::new()
+    }));
     let thinking = StreamEvent::ReasoningDelta {
         index: 0,
         text: "reasoning".to_owned(),
@@ -168,6 +173,8 @@ async fn records_first_output_and_first_visible_text_separately() {
     assert!(record.first_token_ms.is_some());
     assert!(record.first_text_ms >= record.first_token_ms);
     assert_eq!(record.stream_chunk_count, Some(2));
+    // Both events are stream chunks, but only the text delta is visible text.
+    assert_eq!(record.metadata["text_chunk_count"], serde_json::json!(1));
     assert!(record.max_inter_chunk_gap_ms.is_some());
     assert_eq!(record.http_status, Some(200));
     assert_eq!(record.retry_count, Some(1));

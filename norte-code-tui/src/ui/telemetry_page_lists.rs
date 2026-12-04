@@ -432,5 +432,6 @@ fn status_label(status: norte_code_wire::RequestStatus) -> &'static str {
         norte_code_wire::RequestStatus::Ok => "ok",
         norte_code_wire::RequestStatus::Error => "failed",
         norte_code_wire::RequestStatus::Cancelled => "cancelled",
+        norte_code_wire::RequestStatus::Reconstructed => "reconstructed",
     }
 }

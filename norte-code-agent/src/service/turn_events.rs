@@ -331,7 +331,14 @@ impl Service {
             let telemetry = take_for_message(&mut stats.pending, origin.usage.input_tokens)
                 .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, &origin.usage));
             let metrics = request_metrics(&telemetry);
-            self.record_request(key, &telemetry).await;
+            let mut record = telemetry.clone();
+            // The waits the agent scheduled for this request, kept beside the
+            // provider hint so a report can tell the two apart.
+            record.metadata["retry_waits_ms"] =
+                serde_json::json!(self.telemetry.take_retry_waits(nid));
+            record.metadata["retry_waited_ms"] =
+                serde_json::json!(self.telemetry.take_retry_waited(nid));
+            self.record_request(key, &record).await;
             let notices = self.budget_notices(key, final_check);
             let event = ServerEvent::new(
                 request_id,

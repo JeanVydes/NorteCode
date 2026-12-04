@@ -107,6 +107,11 @@ pub enum RequestStatus {
     Error,
     /// The caller stopped it.
     Cancelled,
+    /// No provider call backs this row: it was rebuilt from the usage a
+    /// committed message already carried, so tokens are known and latency is
+    /// not. Counting it as `Ok` put zero-duration samples in every latency
+    /// report.
+    Reconstructed,
 }
 
 impl RequestStatus {
@@ -125,6 +130,7 @@ impl RequestStatus {
             "ok" => Ok(Self::Ok),
             "error" => Ok(Self::Error),
             "cancelled" => Ok(Self::Cancelled),
+            "reconstructed" => Ok(Self::Reconstructed),
             other => Err(Fault::Corrupt {
                 what: format!("the status of {what}"),
                 reason: format!("`{other}` is not a status this build knows"),
@@ -139,6 +145,7 @@ impl RequestStatus {
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Cancelled => "cancelled",
+            Self::Reconstructed => "reconstructed",
         }
     }
 }
@@ -641,6 +648,14 @@ impl SqliteStore {
             "logical_sessions",
             "provider",
             "TEXT NOT NULL DEFAULT ''",
+        )?;
+        // Rows rebuilt from a committed message's usage used to be written as
+        // `ok`, which put zero-duration samples in every latency average. They
+        // are marked once; the metadata key is what identified them before the
+        // status existed.
+        connection.execute(
+            "UPDATE requests SET status = 'reconstructed'\n             WHERE status = 'ok' AND metadata LIKE '%\"source\":\"history\"%'",
+            [],
         )?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -1967,6 +1982,7 @@ impl From<&RequestRecord> for norte_code_wire::TelemetryRecord {
                 RequestStatus::Ok => norte_code_wire::RequestStatus::Ok,
                 RequestStatus::Error => norte_code_wire::RequestStatus::Error,
                 RequestStatus::Cancelled => norte_code_wire::RequestStatus::Cancelled,
+                RequestStatus::Reconstructed => norte_code_wire::RequestStatus::Reconstructed,
             },
             error: row.error.clone(),
             error_kind: row.error_kind.clone(),
@@ -2026,6 +2042,7 @@ impl TryFrom<norte_code_wire::TelemetryRecord> for RequestRecord {
                 norte_code_wire::RequestStatus::Ok => RequestStatus::Ok,
                 norte_code_wire::RequestStatus::Error => RequestStatus::Error,
                 norte_code_wire::RequestStatus::Cancelled => RequestStatus::Cancelled,
+                norte_code_wire::RequestStatus::Reconstructed => RequestStatus::Reconstructed,
             },
             error: record.error,
             error_kind: record.error_kind,

@@ -289,6 +289,11 @@ pub enum RequestStatus {
     Error,
     /// The caller stopped it.
     Cancelled,
+    /// No provider call backs this row: it was rebuilt from the usage a
+    /// committed message already carried, so tokens are known and latency is
+    /// not. Counting it as `Ok` put zero-duration samples in every latency
+    /// report.
+    Reconstructed,
 }
 
 /// One model request, as the host measured it.

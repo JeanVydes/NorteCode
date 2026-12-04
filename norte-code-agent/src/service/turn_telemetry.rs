@@ -98,7 +98,7 @@ impl Service {
             metadata: serde_json::json!({"source": "history"}),
             cost_usd: reported_cost(usage),
             finish_reason: None,
-            status: RequestStatus::Ok,
+            status: RequestStatus::Reconstructed,
             error: None,
             error_kind: None,
             retry_after_ms: None,
