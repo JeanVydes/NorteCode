@@ -353,6 +353,51 @@ fn a_shifted_letter_is_typed_in_its_own_case() {
 }
 
 #[test]
+fn a_base_letter_with_shift_is_typed_uppercase() {
+    // CSI-u terminals without alternate keys report `A` as `Char('a')` plus
+    // SHIFT. Reading only the character typed a lowercase `a`.
+    let clipboard: Arc<dyn Clipboard> = Arc::new(FakeClipboard::default());
+    let mut tree = Tree::new(node(
+        "composer",
+        Composer::new(&Theme::default(), clipboard),
+    ));
+    assert!(tree.focus("composer"));
+    for (code, modifiers) in [
+        (KeyCode::Char('a'), KeyModifiers::SHIFT),
+        (KeyCode::Char('b'), KeyModifiers::NONE),
+    ] {
+        tree.handle_event(&InputEvent::Key(KeyEvent::new(code, modifiers)));
+    }
+    let composer = tree.find_mut::<Composer>("composer").expect("composer");
+    assert_eq!(composer.input.state.value, "Ab");
+}
+
+#[test]
+fn an_altgr_character_is_typed() {
+    // AltGr arrives as ALT (often ALT|CTRL); the shared input rejects ALT, so
+    // `~` and `@` could never be typed.
+    let clipboard: Arc<dyn Clipboard> = Arc::new(FakeClipboard::default());
+    let mut tree = Tree::new(node(
+        "composer",
+        Composer::new(&Theme::default(), clipboard),
+    ));
+    assert!(tree.focus("composer"));
+    for (code, modifiers) in [
+        (KeyCode::Char('~'), KeyModifiers::ALT),
+        (
+            KeyCode::Char('@'),
+            KeyModifiers::ALT | KeyModifiers::CONTROL,
+        ),
+        (KeyCode::Char('a'), KeyModifiers::CONTROL),
+    ] {
+        tree.handle_event(&InputEvent::Key(KeyEvent::new(code, modifiers)));
+    }
+    let composer = tree.find_mut::<Composer>("composer").expect("composer");
+    // Ctrl+a is a shortcut, not text.
+    assert_eq!(composer.input.state.value, "~@");
+}
+
+#[test]
 fn the_composer_box_is_drawn_in_the_chat_frame() {
     let model = crate::ui_model::UiModel::detached();
     let theme = model.preferences.catalog.theme(&model.preferences.theme);

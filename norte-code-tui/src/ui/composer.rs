@@ -583,6 +583,26 @@ impl View for Composer {
         {
             return Outcome::Consumed;
         }
+        if let InputEvent::Key(key) = event {
+            // The terminal spells a capital or `~` as the base key plus SHIFT or
+            // ALT (AltGr arrives as ALT, sometimes ALT|CTRL). The shared input
+            // drops ALT and never re-cases the character, so the composer
+            // resolves the text itself: the shifted spelling when the terminal
+            // sent one, and the case implied by SHIFT otherwise.
+            if let Some(text) = typed_text(*key)
+                && !is_composer_shortcut(*key)
+            {
+                let outcome = self.input.handle_event(
+                    &InputEvent::Key(crossterm::event::KeyEvent::new(
+                        KeyCode::Char(text),
+                        KeyModifiers::NONE,
+                    )),
+                    cx,
+                );
+                self.reconcile();
+                return outcome;
+            }
+        }
         let outcome = self.input.handle_event(event, cx);
         self.reconcile();
         outcome
@@ -670,6 +690,43 @@ impl Composer {
                 .paint(id, &chip.expanded_text(), area, buf, theme);
         }
     }
+}
+
+/// The text a key press types into the composer, when it types one.
+///
+/// The terminal reports `A` as `a + SHIFT` and `~` as the base key plus ALT
+/// (`AltGr`), sometimes `ALT|CTRL`. The character carries the shifted spelling when
+/// the terminal sent one; otherwise SHIFT decides the case.
+fn typed_text(key: crossterm::event::KeyEvent) -> Option<char> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let KeyCode::Char(character) = key.code else {
+        return None;
+    };
+    if key
+        .modifiers
+        .contains(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
+    {
+        return None;
+    }
+    // Ctrl chords are shortcuts, not text. AltGr is spelled as Alt (often with
+    // Ctrl) and only ever produces a character, so it is text.
+    let altgr = key.modifiers.contains(KeyModifiers::ALT);
+    if key.modifiers.contains(KeyModifiers::CONTROL) && !altgr {
+        return None;
+    }
+    if key.modifiers.contains(KeyModifiers::SHIFT) && character.is_ascii_alphabetic() {
+        return Some(character.to_ascii_uppercase());
+    }
+    Some(character)
+}
+
+/// Keys the app listens for with Alt held: they stay shortcuts, not text.
+fn is_composer_shortcut(key: crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    alt && (matches!(key.code, KeyCode::Char('[' | ']'))
+        || key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('0'..='9')))
 }
 
 #[cfg(test)]
