@@ -231,7 +231,6 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
             "tool_call_id": "call-1",
             "tool_name": "shell",
             "arguments": {"command": "ls"},
-            "requires_approval": false,
             "executor": "server",
             "attempt": 1
         })

@@ -731,8 +731,6 @@ pub enum ActiveTurnPhase {
     CallingProvider,
     /// Running a tool call.
     ExecutingTool,
-    /// Waiting for a person to approve a call.
-    AwaitingApproval,
 }
 
 /// A turn that was still running when a client attached.

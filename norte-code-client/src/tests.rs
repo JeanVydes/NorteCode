@@ -172,8 +172,7 @@ fn decodes_a_standard_tool_start() {
         serde_json::json!({
             "tool_call_id": "call-1",
             "tool_name": "shell",
-            "arguments": {"command": "ls"},
-            "requires_approval": false
+            "arguments": {"command": "ls"}
         }),
     );
     frame.turn_id = raep_types::TurnId::new("3").ok();

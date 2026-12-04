@@ -153,9 +153,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                     norte_code_wire::ActiveTurnPhase::ExecutingTool => {
                         CanonicalTurnState::ExecutingTool
                     }
-                    norte_code_wire::ActiveTurnPhase::AwaitingApproval => {
-                        CanonicalTurnState::AwaitingApproval
-                    }
                 },
                 phase: None,
                 committed: None,

@@ -154,9 +154,6 @@ impl NorteCodeRaepHost {
                 self.export(frame, principal).await
             }
             FrameType::Standard(StandardFrameType::SessionImport) => Self::import(),
-            FrameType::Standard(StandardFrameType::ToolApprovalResponse) => {
-                Self::approval_response(&frame)
-            }
             FrameType::Standard(StandardFrameType::SessionRewind) => self.rewind(frame).await,
             FrameType::Standard(StandardFrameType::InputStreamStart) => {
                 Self::input_stream(&frame, "start")

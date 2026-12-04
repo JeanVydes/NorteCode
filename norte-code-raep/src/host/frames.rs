@@ -28,11 +28,6 @@ impl NorteCodeRaepHost {
             "{what} is not supported by this host"
         )))
     }
-    pub(crate) fn approval_response(
-        frame: &Envelope<Value>,
-    ) -> Result<Vec<Envelope<Value>>, HostError> {
-        Self::not_supported(frame, "TOOL_APPROVAL_RESPONSE")
-    }
     pub(crate) fn input_stream(
         frame: &Envelope<Value>,
         what: &str,

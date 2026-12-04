@@ -105,9 +105,6 @@ pub struct ToolStarted {
     /// Where the call came from, when the host says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// Whether it waits for an approval before running.
-    #[serde(default)]
-    pub requires_approval: bool,
     /// Who runs it.
     #[serde(default)]
     pub executor: ToolExecutor,

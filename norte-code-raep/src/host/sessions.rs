@@ -661,9 +661,11 @@ impl NorteCodeRaepHost {
                 .or_else(|| book.reserved(&session_id))
                 .map(|turn_id| norte_code_wire::ActiveTurnInfo {
                     turn_id: turn_id.to_string(),
+                    // A session parked on a tool batch is still running it,
+                    // not waiting for a person: there is no approval step.
                     phase: match service.session_phase(&session_key) {
                         norte_code_wire::Phase::AwaitingTool => {
-                            norte_code_wire::ActiveTurnPhase::AwaitingApproval
+                            norte_code_wire::ActiveTurnPhase::ExecutingTool
                         }
                         _ if active => norte_code_wire::ActiveTurnPhase::CallingProvider,
                         _ => norte_code_wire::ActiveTurnPhase::Accepted,

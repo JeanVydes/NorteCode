@@ -53,7 +53,6 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                 tool_name: tool.clone(),
                 arguments: Value::Object(arguments),
                 source: source.clone(),
-                requires_approval: false,
                 origin: origin.clone(),
                 executor,
                 attempt: 1,

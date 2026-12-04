@@ -315,7 +315,6 @@ fn resume_turn(
         norte_code_wire::ActiveTurnPhase::Accepted
         | norte_code_wire::ActiveTurnPhase::CallingProvider => TurnState::Connecting,
         norte_code_wire::ActiveTurnPhase::ExecutingTool => TurnState::Streaming,
-        norte_code_wire::ActiveTurnPhase::AwaitingApproval => TurnState::AwaitingApproval,
     };
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.start_thinking();
