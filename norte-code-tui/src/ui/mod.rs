@@ -137,6 +137,24 @@ fn status_bar_style(_theme: &terminalui::Theme) -> terminalui::Styles {
     ])
 }
 
+/// The composer's box: a rounded accent border on the secondary surface.
+///
+/// It is attached to the node rather than kept inside the `Input`, which owns
+/// no chrome of its own: the styles a node carries are what the input reads
+/// when it draws its box.
+fn composer_styles(_theme: &terminalui::Theme) -> terminalui::Styles {
+    terminalui::Styles(vec![
+        terminalui::Style::Background(terminalui::ThemeColor::Secondary.into()),
+        terminalui::Style::Foreground(terminalui::ThemeColor::Foreground.into()),
+        terminalui::Style::Accent(terminalui::ThemeColor::Accent.into()),
+        terminalui::Style::Border {
+            color: Some(terminalui::ThemeColor::Accent.into()),
+            kind: terminalui::BorderKind::Rounded,
+            radius: terminalui::CornerRadius::Small,
+        },
+    ])
+}
+
 fn status_bar(_model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
     let mut bar = node(
         "status",
@@ -194,7 +212,8 @@ pub(crate) fn build_tree_with_retention(model: &UiModel, retention: RetentionCon
                 node(
                     "composer",
                     composer::Composer::new(&theme, crate::clipboard::system()),
-                ),
+                )
+                .with_styles(composer_styles(&theme)),
                 node(
                     "status_pane",
                     Pane::new(vec![
@@ -447,6 +466,9 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
     tree.visit_mut(|node| match node.id.as_str() {
         "status" => {
             node.styles = status_bar_style(&theme);
+        }
+        "composer" => {
+            node.styles = composer_styles(&theme);
         }
         "hint" => {
             if let Some(hint) = node.view.as_any().downcast_mut::<ShortcutHint>() {

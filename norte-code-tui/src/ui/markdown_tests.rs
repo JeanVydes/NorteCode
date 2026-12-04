@@ -136,3 +136,18 @@ fn link_hit_testing_uses_rendered_columns() {
     assert_eq!(doc.link_at(0, 4), None);
     assert_eq!(doc.link_at(1, 0), None);
 }
+
+#[test]
+fn a_single_newline_in_a_message_stays_a_line_break() {
+    // A pasted message is sent as it was pasted. Markdown would reflow a soft
+    // break into a space, which turned every pasted list into one long line.
+    let doc = Markdown::render("first line\nsecond line\nthird", 80, &Theme::default());
+    assert_eq!(
+        text(&doc),
+        vec![
+            "first line".to_string(),
+            "second line".to_string(),
+            "third".to_string()
+        ]
+    );
+}

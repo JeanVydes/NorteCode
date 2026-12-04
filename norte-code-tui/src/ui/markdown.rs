@@ -97,8 +97,10 @@ impl<'a> Renderer<'a> {
                     .add_modifier(Modifier::BOLD),
             ),
             Event::Html(html) | Event::InlineHtml(html) => self.html(&html),
-            Event::SoftBreak => self.append_text(" "),
-            Event::HardBreak => self.newline(),
+            // A soft break is a newline the author wrote without a blank
+            // line. It is kept as a break: a pasted message is not prose to
+            // reflow, and what the person pasted is what they send.
+            Event::SoftBreak | Event::HardBreak => self.newline(),
             Event::Rule => {
                 self.finish_line();
                 self.lines.push(Line::from(Span::styled(
