@@ -31,6 +31,55 @@ pub(crate) fn child_key(id: &SessionKey) -> Result<SessionKey, &'static str> {
     }
 }
 
+/// The one text a tool gives when a child id is not one of its own.
+pub(crate) fn child_not_found(id: &SessionKey) -> String {
+    format!(
+        "CHILD_NOT_FOUND: `{id}` is not a child spawned by this session. Use list_agents to find a child_session_id you own."
+    )
+}
+
+/// A child a tool is about to act on, resolved from the call's context.
+pub(crate) struct ResolvedChild {
+    pub(crate) service: Arc<Service>,
+    pub(crate) parent_key: SessionKey,
+    pub(crate) child: SessionKey,
+}
+
+/// Resolves the parent session, the service and the child id of a call.
+///
+/// Every delegating tool starts with the same four checks, so they live here
+/// once and the tools differ only in what they do next.
+pub(crate) fn resolve_child(
+    context: &norte::ToolContext,
+    slot: &Arc<RwLock<Option<Arc<Service>>>>,
+    tool: &str,
+    id: &SessionKey,
+) -> Result<ResolvedChild, norte::ToolOutput> {
+    let (Some(parent), Some(service)) = (context.session, service_of(slot)) else {
+        return Err(norte::ToolOutput::error(format!(
+            "{tool} needs a client attached: a child belongs to a parent session"
+        )));
+    };
+    let Some(parent_key) = parent_key(&service, parent) else {
+        return Err(norte::ToolOutput::error(format!(
+            "{tool}: parent session is unknown"
+        )));
+    };
+    let child = match child_key(id) {
+        Ok(child) => child,
+        Err(error) => {
+            return Err(norte::ToolOutput::error(format!(
+                "INVALID_CHILD_ID: {error}"
+            )));
+        }
+    };
+    Ok(ResolvedChild {
+        service,
+        parent_key,
+        child,
+    })
+}
+
 /// The phase of a session, for `inspect_agent`'s `status` view.
 pub(crate) fn phase_of(service: &Service, child: &SessionKey) -> Option<norte_code_wire::Phase> {
     service

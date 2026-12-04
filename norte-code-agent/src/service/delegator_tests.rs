@@ -242,8 +242,10 @@ fn an_interrupt_runs_the_queued_message_after_cancelling_the_current_turn() {
         Some("continue with this".to_owned())
     );
     let resumed = registry.get(&parent, &child).expect("registered");
-    // The failed turn is reported as failed, and the queued message still runs.
-    assert_eq!(resumed.state, ChildState::Failed);
+    // The registry keeps running the queued turn, and the failure is kept for
+    // the report instead of overwriting the live state.
+    assert_eq!(resumed.state, ChildState::Running);
+    assert_eq!(resumed.last_end, Some(RunEnd::Failed));
     assert_eq!(resumed.pending_messages.as_slice(), &[] as &[String]);
 }
 

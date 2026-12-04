@@ -9,7 +9,7 @@ use norte_code_wire::{ChildState, SessionKey};
 
 use super::super::{
     MessageArgs, MessageDelivery, QueueMessageError, RwLock, Service, SharedChildren, answer,
-    child_key, parent_key, phase_of, schedule_child_turn, service_of,
+    child_key, child_not_found, parent_key, phase_of, schedule_child_turn, service_of,
 };
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
 
@@ -48,9 +48,7 @@ impl MessageAgent {
         reply_to_question_id: Option<String>,
     ) -> ToolOutput {
         let Some(registered) = self.children.get(&parent_key, &child) else {
-            return ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: no child `{child}` under this session"
-            ));
+            return ToolOutput::error(child_not_found(&child));
         };
         if registered.is_terminal() {
             return ToolOutput::error(format!("CHILD_NOT_ACTIVE: child `{child}` is terminal"));

@@ -87,6 +87,9 @@ pub(super) struct Child {
     /// What the last run failed with, when it failed. In memory only: it is the
     /// detail a parent reads in `reason`, not something a restart replays.
     pub(super) last_error: Option<String>,
+    /// What the last run ended as, even when a queued message has already
+    /// started the next one: the report of a failure outlives its turn.
+    pub(super) last_end: Option<RunEnd>,
     /// Wakes `wait_agent` when the child settles.
     pub(super) changed: Arc<Notify>,
 }
@@ -104,6 +107,7 @@ impl Child {
             state: ChildState::Running,
             cancel: None,
             last_error: None,
+            last_end: None,
             changed: Arc::new(Notify::new()),
         }
     }
@@ -121,6 +125,18 @@ impl Child {
     pub(super) fn is_failed(&self) -> bool {
         self.state == ChildState::Failed
     }
+}
+
+/// Claims the next queued message, marking the child running while it runs.
+///
+/// Shared by the two paths that start a queued turn (a run ending and an
+/// interrupt), so both leave the child in the same state.
+fn claim_queued_message(child: &mut Child) -> Option<String> {
+    if child.state.is_terminal() || child.pending_messages.is_empty() {
+        return None;
+    }
+    child.state = ChildState::Running;
+    Some(child.pending_messages.remove(0))
 }
 
 /// The children the service has spawned, by parent.
@@ -242,17 +258,16 @@ impl ChildRegistry {
             let message = if child.state.is_terminal() {
                 child.pending_messages.clear();
                 None
-            } else if child.pending_messages.is_empty() {
-                None
             } else {
-                child.state = ChildState::Running;
-                Some(child.pending_messages.remove(0))
+                claim_queued_message(child)
             };
             // A queued message is work the child still owes, so the failure
             // that just happened must not erase it. But the child did fail: it
             // is reported as failed, and the queued turn runs on its own.
             if ended == RunEnd::Failed && message.is_some() {
-                child.state = ChildState::Failed;
+                child.last_end = Some(RunEnd::Failed);
+            } else {
+                child.last_end = Some(ended);
             }
             (Arc::clone(&child.changed), message)
         };
@@ -312,14 +327,20 @@ impl ChildRegistry {
         id: &SessionKey,
     ) -> Option<String> {
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        let child = children
-            .get_mut(parent)
-            .and_then(|list| list.iter_mut().find(|child| child.child == *id))?;
-        if child.state.is_terminal() || child.pending_messages.is_empty() {
-            return None;
-        }
-        child.state = ChildState::Running;
-        Some(child.pending_messages.remove(0))
+        claim_queued_message(
+            children
+                .get_mut(parent)
+                .and_then(|list| list.iter_mut().find(|child| child.child == *id))?,
+        )
+    }
+
+    /// Where a child stands, without cloning its queues.
+    pub(super) fn state(&self, parent: &SessionKey, id: &SessionKey) -> Option<ChildState> {
+        let children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        children
+            .get(parent)
+            .and_then(|list| list.iter().find(|child| child.child == *id))
+            .map(|child| child.state)
     }
 
     pub(super) fn set_cancel(

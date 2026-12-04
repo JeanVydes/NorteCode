@@ -7,10 +7,10 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::ChildState;
 
 use super::super::{
-    DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, RwLock,
-    Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
-    child_state_reason, emit_child_state, parent_key, persist_child_terminal, phase_of,
-    registered_child_state, service_of,
+    DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, ResolvedChild,
+    RwLock, Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
+    child_not_found, child_state_reason, emit_child_state, parent_key, persist_child_terminal,
+    phase_of, registered_child_state, resolve_child, service_of,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -104,10 +104,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
             Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         let Some(registered) = self.children.get(&parent_key, &child) else {
-            return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
-                args.child_session_id
-            )));
+            return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
         };
         if registered.suspended {
             return Ok(ToolOutput::error(format!(
@@ -131,18 +128,18 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
             service.cancel_turn(&child);
         } else if !registered.is_finished() {
             let deadline = tokio::time::Instant::now() + timeout;
-            while !self
+            while self
                 .children
-                .get(&parent_key, &child)
-                .is_some_and(|child| child.is_finished())
+                .state(&parent_key, &child)
+                .is_none_or(|state| matches!(state, ChildState::Running))
             {
                 let notified = registered.changed.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
                 if self
                     .children
-                    .get(&parent_key, &child)
-                    .is_some_and(|child| child.is_finished())
+                    .state(&parent_key, &child)
+                    .is_some_and(|state| !matches!(state, ChildState::Running))
                 {
                     break;
                 }
@@ -209,10 +206,10 @@ enum WaitUntil {
 }
 
 impl WaitUntil {
-    fn reached(self, child: &crate::service::delegator::Child) -> bool {
+    fn reached_state(self, state: ChildState) -> bool {
         match self {
-            Self::Idle => child.is_finished(),
-            Self::Finished => child.is_terminal(),
+            Self::Idle => !matches!(state, ChildState::Running),
+            Self::Finished => state.is_terminal(),
         }
     }
 }
@@ -259,23 +256,19 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         if let Some(error) = validate_wait_args(&args) {
             return Ok(ToolOutput::error(error));
         }
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
-            return Ok(ToolOutput::error(
-                "wait_agent needs a client attached: a child belongs to a parent session",
-            ));
-        };
-        let Some(parent_key) = parent_key(&service, parent) else {
-            return Ok(ToolOutput::error("wait_agent: parent session is unknown"));
-        };
-        let child = match child_key(&args.child_session_id) {
-            Ok(child) => child,
-            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
-        };
+        let resolved =
+            match resolve_child(context, &self.service, "wait_agent", &args.child_session_id) {
+                Ok(resolved) => resolved,
+                Err(output) => return Ok(output),
+            };
+        let ResolvedChild {
+            service,
+            parent_key,
+            child,
+            ..
+        } = resolved;
         let Some(child_record) = self.children.get(&parent_key, &child) else {
-            return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
-                args.child_session_id
-            )));
+            return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
         };
         let until = match args.until.unwrap_or_default() {
             WaitTarget::Idle => WaitUntil::Idle,
@@ -286,16 +279,20 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let changed = Arc::clone(&child_record.changed);
         let mut timed_out = false;
         loop {
-            let current = self.children.get(&parent_key, &child);
-            let complete = current.is_some_and(|child| until.reached(&child));
+            let complete = self
+                .children
+                .state(&parent_key, &child)
+                .is_some_and(|state| until.reached_state(state));
             if complete {
                 break;
             }
             let notified = changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let current = self.children.get(&parent_key, &child);
-            let complete = current.is_some_and(|child| until.reached(&child));
+            let complete = self
+                .children
+                .state(&parent_key, &child)
+                .is_some_and(|state| until.reached_state(state));
             if complete {
                 break;
             }

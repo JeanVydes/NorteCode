@@ -322,18 +322,28 @@ fn emit_child_update(
             }
         });
         let registered = children.get(&parent_key, child);
-        let (state, reason) = match registered.as_ref() {
-            Some(child) if child.is_failed() => (ChildState::Failed, "turn_failed"),
-            Some(child) if child.is_terminal() => (
-                ChildState::Stopped,
-                if child.turn_scoped {
-                    "turn_finished"
-                } else {
-                    "state_change"
-                },
-            ),
-            Some(child) if !child.is_finished() => (ChildState::Running, "turn_finished"),
-            // Settled, or no entry at all (a restart dropped the registry): the
+        // The run that just ended decides the report, not the state a queued
+        // message may already have moved to `Running`: a failure is reported
+        // as failed even when its next turn has started.
+        let (state, reason) = match registered.as_ref().map(|child| child.last_end) {
+            Some(Some(super::delegator::RunEnd::Failed)) => (ChildState::Failed, "turn_failed"),
+            Some(Some(super::delegator::RunEnd::Stopped)) => (ChildState::Stopped, "state_change"),
+            Some(Some(super::delegator::RunEnd::Idle))
+                if registered
+                    .as_ref()
+                    .is_some_and(|c| c.turn_scoped && c.is_terminal()) =>
+            {
+                (ChildState::Stopped, "turn_finished")
+            }
+            // A child still running (a queued turn took over) is reported as
+            // running; the failure is already in its `reason` and registry.
+            Some(Some(super::delegator::RunEnd::Idle))
+                if registered.as_ref().is_some_and(|c| !c.is_finished()) =>
+            {
+                (ChildState::Running, "turn_finished")
+            }
+            Some(Some(super::delegator::RunEnd::Idle)) => (ChildState::Idle, "turn_finished"),
+            // No entry (a restart dropped the registry) or no recorded end: the
             // outcome is the child's real answer either way, so it is reported
             // as it is and never as a failure the child did not have.
             _ if outcome.is_error => (ChildState::Failed, "turn_failed"),
@@ -614,8 +624,8 @@ mod validation;
 pub(super) use super::delegator::QueueMessageError;
 pub(super) use args::*;
 pub(super) use state::{
-    child_key, child_state_reason, parent_key, phase_of, registered_child_state,
-    run_session_message, service_of,
+    ResolvedChild, child_key, child_not_found, child_state_reason, parent_key, phase_of,
+    registered_child_state, resolve_child, run_session_message, service_of,
 };
 pub(super) use tools::{
     AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,

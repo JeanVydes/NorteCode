@@ -8,8 +8,8 @@ use norte_code_wire::SessionKey;
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
-    SharedChildren, answer, child_key, child_state_reason, clip, parent_key, phase_of,
-    registered_child_state, service_of,
+    SharedChildren, answer, child_key, child_not_found, child_state_reason, clip, parent_key,
+    phase_of, registered_child_state, service_of,
 };
 use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
 use crate::service::turn_history::{compaction_ancestors, replay_events};
@@ -68,19 +68,13 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
             Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
         };
         if self.children.get(&parent_key, &child).is_none() {
-            return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: no child `{}` under this session; use `list_agents`",
-                args.child_session_id
-            )));
+            return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
         }
         let view = args.view.unwrap_or_default();
         match view {
             InspectViewKind::Status => {
                 let Some(registered) = self.children.get(&parent_key, &child) else {
-                    return Ok(ToolOutput::error(format!(
-                        "CHILD_NOT_FOUND: no child `{}` under this session; use `list_agents`",
-                        args.child_session_id
-                    )));
+                    return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
                 };
                 let phase = phase_of(&service, &child);
                 let state = registered_child_state(&registered, phase);
