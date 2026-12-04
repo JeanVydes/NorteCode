@@ -33,6 +33,10 @@ use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
 use super::steering::{Steered, Steering};
 use super::subagent_views::ChildResult;
+use super::turn_helpers::clip_report;
+
+/// How much of a child's answer the parent reads at once.
+const REPORT_LIMIT: usize = 4000;
 
 /// The child session id is the parent-visible name of a child: the
 /// `SessionKey` the service created for it, which is what `children_of`
@@ -413,8 +417,8 @@ fn report(id: &str, outcome: &SubagentOutcome) -> String {
     } else {
         "Subagent result"
     };
-    let clipped: String = outcome.text.chars().take(4000).collect();
-    let tail = if outcome.text.chars().count() > 4000 {
+    let (clipped, cut) = clip_report(&outcome.text, REPORT_LIMIT);
+    let tail = if cut {
         "\n[result truncated; read the rest with manage_jobs]"
     } else {
         ""

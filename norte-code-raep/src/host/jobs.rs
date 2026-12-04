@@ -209,6 +209,21 @@ pub(crate) fn job_finished_payload(
     new_turn_id: Option<&str>,
     injected_into_turn_id: Option<&str>,
 ) -> Value {
+    payload(job_finished(
+        job,
+        triggered_new_turn,
+        new_turn_id,
+        injected_into_turn_id,
+    ))
+}
+
+/// The terminal job as the wire describes it, once for both payload formats.
+pub(crate) fn job_finished(
+    job: &norte_code_wire::JobInfo,
+    triggered_new_turn: bool,
+    new_turn_id: Option<&str>,
+    injected_into_turn_id: Option<&str>,
+) -> norte_code_wire::JobFinished {
     let start = job
         .output
         .char_indices()
@@ -216,19 +231,18 @@ pub(crate) fn job_finished_payload(
             (job.output.len().saturating_sub(16 * 1024) <= index).then_some(index)
         })
         .unwrap_or(0);
-    let output_snapshot = &job.output[start..];
-    payload(norte_code_wire::JobFinished {
+    norte_code_wire::JobFinished {
         job_id: Some(job.id.clone()),
         status: job_status(job),
         exit_code: job.exit_code,
         signal: None,
         summary: job.label.clone(),
-        output_snapshot: output_snapshot.to_owned(),
+        output_snapshot: job.output[start..].to_owned(),
         output_truncated: job.dropped || start > 0,
         output_bytes_total: job.output_bytes_total,
         duration_ms: job.elapsed_ms,
         triggered_new_turn,
         new_turn_id: new_turn_id.map(str::to_owned),
         injected_into_turn_id: injected_into_turn_id.map(str::to_owned),
-    })
+    }
 }

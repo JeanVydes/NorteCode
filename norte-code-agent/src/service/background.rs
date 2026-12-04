@@ -41,6 +41,7 @@ use super::Service;
 use super::detach::DetachRegistry;
 use super::jobs::{JobRegistry, JobState, JobSummary, job_info};
 use super::steering::{Steered, Steering};
+use super::turn_helpers::clip_report;
 use norte_code_wire::{JobLimits, ServerEvent, ServerEventKind, SessionKey};
 
 /// What a call hands back when it is detached before it has anything to show.
@@ -674,6 +675,9 @@ struct JobReportPayload<'a> {
     output_truncated: bool,
 }
 
+/// How much of a finished job's output the model reads at once.
+const REPORT_LIMIT: usize = 4000;
+
 /// What the model reads when a job ends. The command result is encoded as data
 /// and explicitly marked untrusted so its contents are not instructions.
 fn report(
@@ -685,7 +689,7 @@ fn report(
     dropped: bool,
     output: &str,
 ) -> String {
-    let clipped: String = output.chars().take(4000).collect();
+    let (clipped, cut) = clip_report(output, REPORT_LIMIT);
     let payload = JobReportPayload {
         job_id: id,
         command,
@@ -693,7 +697,7 @@ fn report(
         exit_code,
         timed_out,
         output: &clipped,
-        output_truncated: dropped || output.chars().count() > 4000,
+        output_truncated: dropped || cut,
     };
     let encoded = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
     norte_code_prompts::BACKGROUND_JOB_REPORT.replace("{data}", &encoded)

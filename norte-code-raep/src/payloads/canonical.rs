@@ -131,13 +131,17 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             triggered_new_turn,
             new_turn_id,
             injected_into_turn_id,
-        } => CanonicalEvent::JobFinished {
-            job_id: &job.id,
-            job,
-            triggered_new_turn: *triggered_new_turn,
-            new_turn_id: (*new_turn_id).map(|turn| turn.to_string()),
-            injected_into_turn_id: (*injected_into_turn_id).map(|turn| turn.to_string()),
-        },
+        } => {
+            let new_turn_id = new_turn_id.map(|turn| turn.to_string());
+            let injected_into_turn_id = injected_into_turn_id.map(|turn| turn.to_string());
+            CanonicalEvent::JobFinished {
+                job_id: &job.id,
+                job,
+                triggered_new_turn: *triggered_new_turn,
+                new_turn_id,
+                injected_into_turn_id,
+            }
+        }
         ServerEventKind::TurnActive { turn } => CanonicalEvent::TurnStateChanged {
             turn: turn.turn_id.parse().ok(),
             state: TurnStateChangedPayload {

@@ -88,6 +88,18 @@ pub(super) fn is_detached(output: &norte::ToolOutput) -> bool {
         .is_some_and(|code| code == "detached")
 }
 
+/// A result for the model, clipped to a readable head with a note that the
+/// rest is available elsewhere.
+///
+/// Returns the clipped text and whether anything was left out. The two
+/// reports that tell the model a background job ended used to clip at the
+/// same number and word the omission differently.
+pub(super) fn clip_report(text: &str, limit: usize) -> (String, bool) {
+    let clipped: String = text.chars().take(limit).collect();
+    let truncated = text.chars().count() > limit;
+    (clipped, truncated)
+}
+
 /// The wire name of a message's role.
 pub(super) fn role_name(role: Role) -> MessageRole {
     match role {
