@@ -2694,6 +2694,11 @@ fn paint_tool_output(
 }
 
 fn clip_cells(text: &str, width: usize) -> String {
+    // A tool target can be a multi-line command. `set_stringn` drops control
+    // characters, so a raw '\n' would join the lines with no separator
+    // (`…norte-codepython3`); a space keeps the command readable.
+    let text = text.replace(['\n', '\r', '\t'], " ");
+    let text = text.as_str();
     if UnicodeWidthStr::width(text) <= width {
         return text.to_owned();
     }

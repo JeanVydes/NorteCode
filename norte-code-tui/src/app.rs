@@ -403,6 +403,21 @@ fn animating(tree: &terminalui::Tree, model: &UiModel) -> bool {
         || tree
             .find::<ui::PlanOverlay>("plan_overlay")
             .is_some_and(ui::PlanOverlay::is_open)
+        // Every overlay fades in, so every open one must keep the frame loop
+        // alive: without a redraw the fade never advances and the overlay stays
+        // at progress 0, painted as background.
+        || tree
+            .find::<ui::McpOverlay>("mcp_overlay")
+            .is_some_and(ui::McpOverlay::is_open)
+        || tree
+            .find::<ui::ArtifactsOverlay>("artifacts_overlay")
+            .is_some_and(ui::ArtifactsOverlay::is_open)
+        || tree
+            .find::<ui::TodoOverlay>("todo_overlay")
+            .is_some_and(ui::TodoOverlay::is_open)
+        || tree
+            .find::<ui::PluginListOverlay>("plugin_list_overlay")
+            .is_some_and(ui::PluginListOverlay::is_open)
         || (model.tab == crate::ui_model::Tab::Sessions
             && tree
                 .find::<ui::SessionsPage>("sessions")

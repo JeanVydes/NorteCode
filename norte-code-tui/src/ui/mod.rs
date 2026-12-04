@@ -343,17 +343,17 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
         .find::<McpOverlay>("mcp_overlay")
         .is_some_and(McpOverlay::is_open);
     let visible = if mcp_open {
-        7
+        MCP_OVERLAY_LAYER
     } else if todo_open {
-        6
+        TODO_OVERLAY_LAYER
     } else if artifacts_open {
-        5
+        ARTIFACTS_OVERLAY_LAYER
     } else if plugin_list_open {
-        4
+        PLUGIN_LIST_OVERLAY_LAYER
     } else if plan_open {
         PLAN_OVERLAY_LAYER
     } else if host_open {
-        3
+        HOST_OVERLAY_LAYER
     } else {
         usize::from(prompt_open)
     };
@@ -368,11 +368,11 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     if overlay_changed {
         let focus = match visible {
-            7 => "mcp_overlay",
-            6 => "todo_overlay",
-            5 => "artifacts_overlay",
-            4 => "plugin_list_overlay",
-            3 => "host_overlay",
+            MCP_OVERLAY_LAYER => "mcp_overlay",
+            TODO_OVERLAY_LAYER => "todo_overlay",
+            ARTIFACTS_OVERLAY_LAYER => "artifacts_overlay",
+            PLUGIN_LIST_OVERLAY_LAYER => "plugin_list_overlay",
+            HOST_OVERLAY_LAYER => "host_overlay",
             PLAN_OVERLAY_LAYER => "plan_overlay",
             1 => tree
                 .find::<key_prompt::KeyPrompt>("key_prompt")
@@ -385,6 +385,14 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
 }
 
 pub(crate) const PLAN_OVERLAY_LAYER: usize = 2;
+/// Child indices of `modal_root`, in the order the nodes are added there.
+/// They are named because a number that drifts from the tree hides the
+/// overlay: it is marked invisible, never rendered, and never gets the Esc.
+pub(crate) const HOST_OVERLAY_LAYER: usize = 3;
+pub(crate) const PLUGIN_LIST_OVERLAY_LAYER: usize = 4;
+pub(crate) const MCP_OVERLAY_LAYER: usize = 5;
+pub(crate) const ARTIFACTS_OVERLAY_LAYER: usize = 6;
+pub(crate) const TODO_OVERLAY_LAYER: usize = 7;
 
 fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats::SharedUsage) {
     let active = model
