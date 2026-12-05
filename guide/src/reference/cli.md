@@ -19,7 +19,7 @@ norte [OPTIONS] [COMMAND]
 | `--session-id SESSION` | With `--prompt`, send to this session instead of creating one. |
 | `--stream` | With `--prompt`, print as the turn goes: tokens for the answer, one item per line for the transcript, one frame per line for the raw stream. |
 | `--raw` | With `--prompt`, print every RAEP frame as JSON. |
-| `--timeout SECONDS` | With `--prompt`, give up after this long without a finished turn. |
+| `--timeout SECONDS` | With `--prompt`, give up after this long without an event. The clock restarts on every event, so it bounds silence. Absent is 300 seconds; `0` waits as long as it takes. |
 | `--agent AGENT` | With `--prompt`, run as this agent: it picks the agent of a new session and must match an existing one. |
 | `--thinking SETTING` | With `--prompt`, the reasoning: `auto`, `off`, an effort name, or `budget:<tokens>`. |
 | `--provider PROVIDER`, `--model MODEL` | With `--prompt`, switch the session's model first. Either alone works when the session already knows the other half. |

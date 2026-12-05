@@ -34,10 +34,10 @@ pub struct Options {
     /// transcript, one frame per line for the raw stream. Without it, the run
     /// prints the finished result once.
     pub stream: bool,
-    /// Give up after this many seconds without a finished turn.
+    /// Give up after this many seconds without an event.
     ///
-    /// Zero means the default is used, which is what an unset flag gives.
-    pub timeout_s: u64,
+    /// Absent uses the default; `0` waits as long as it takes.
+    pub timeout_s: Option<u64>,
     /// The agent to run as. It picks the agent of a new session and must
     /// match the agent of an existing one.
     pub agent: Option<String>,
@@ -203,13 +203,15 @@ async fn converse(
             format!("could not open the session stream: {error}"),
         )
     })?;
-    let timeout_s = if options.timeout_s == 0 {
-        DEFAULT_TIMEOUT_S
-    } else {
-        options.timeout_s
+    let timeout_s = match options.timeout_s {
+        None => Some(DEFAULT_TIMEOUT_S),
+        Some(0) => None,
+        Some(seconds) => Some(seconds),
     };
     let mut printer = Printer::new(options, mode);
-    let mut deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s);
+    let mut deadline = timeout_s.map(|seconds| {
+        std::time::Instant::now() + std::time::Duration::from_secs(seconds)
+    });
     let key = SessionKey::new(session.to_owned());
     let mut turn_seen = false;
     let mut sent = false;
@@ -217,20 +219,26 @@ async fn converse(
         // The clock restarts on every event: a turn that keeps reporting is
         // alive, and only a silent one runs out. This is how a turn that never
         // ends is cut short without waiting the whole timeout from the start.
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let next = match tokio::time::timeout(left, stream.next()).await {
-            Ok(next) => next,
-            Err(_) => {
-                printer.flush();
-                return Err(Failure::new(
-                    "timeout",
-                    format!(
-                        "the turn was silent for {timeout_s}s; the session is {session}"
-                    ),
-                ));
+        let next = match deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match tokio::time::timeout(left, stream.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        printer.flush();
+                        let seconds = timeout_s.unwrap_or_default();
+                        return Err(Failure::new(
+                            "timeout",
+                            format!("the turn was silent for {seconds}s; the session is {session}"),
+                        ));
+                    }
+                }
             }
+            None => stream.next().await,
         };
-        deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s);
+        deadline = timeout_s.map(|seconds| {
+            std::time::Instant::now() + std::time::Duration::from_secs(seconds)
+        });
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(

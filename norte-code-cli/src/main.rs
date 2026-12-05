@@ -48,10 +48,10 @@ struct Cli {
     /// With `--prompt`, print every RAEP frame as JSON.
     #[arg(long, requires = "prompt")]
     raw: bool,
-    /// Give up after this many seconds without a finished turn.
+    /// Give up after this many seconds without an event.
     ///
     /// The clock restarts on every event, so it bounds silence, not the whole
-    /// run. Zero or absent uses the default.
+    /// run. Absent waits 300 seconds; `0` waits as long as it takes.
     #[arg(long, value_name = "SECONDS", requires = "prompt")]
     timeout: Option<u64>,
     /// With `--prompt`, run as this agent: it picks the agent of a new session
@@ -193,7 +193,7 @@ fn main() -> ExitCode {
             persists: cli.persists,
             session_id: cli.session_id,
             stream: cli.stream,
-            timeout_s: cli.timeout.unwrap_or(0),
+            timeout_s: cli.timeout,
             agent: cli.agent,
             thinking: cli.thinking,
             provider: cli.provider,
