@@ -49,3 +49,7 @@ norte-code.db*
 # Working documents and design scratch (never committed)
 norte-code-tui/CHIPS_PLAN.md
 norte-code-tui/NorteCode*.html
+
+# Python bytecode from the docs tooling
+__pycache__/
+*.pyc
