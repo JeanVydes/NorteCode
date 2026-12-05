@@ -1583,3 +1583,32 @@ fn a_finished_shell_row_shows_its_exit_code() {
         "got: {text}"
     );
 }
+
+#[test]
+fn an_expanded_shell_body_shows_its_output_lines() {
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    let mut console = Console::new("echo hi");
+    console.push_line("hi there");
+    console.set_exit(Some(0));
+    transcript.push(Item::Tool {
+        call_id: "call-1".to_string(),
+        name: "shell".to_string(),
+        target: Some("echo hi".to_string()),
+        state: super::ToolState::Done,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: Some(Box::new(console)),
+    });
+
+    let area = Rect::new(0, 0, 60, 10);
+    let mut tree = Tree::new(node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &Theme::default());
+    let text = buffer_text(&buffer, area);
+    assert!(text.contains("hi there"), "got: {text}");
+}

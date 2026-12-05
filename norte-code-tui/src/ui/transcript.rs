@@ -1097,7 +1097,6 @@ impl Transcript {
                 };
                 let extra = body
                     + console.as_ref().map_or(0, |console| {
-                        // The command line above the box, then the box itself.
                         usize::from(console.wrapped_height(console_width)) + 2
                     });
                 u16::try_from(extra + 2).unwrap_or(u16::MAX)
@@ -1330,21 +1329,7 @@ impl Transcript {
             let console_width = rect.width.saturating_sub(4);
             let rows = console.wrapped_height(console_width);
             // Keep a visual gutter between the tool summary and its stdout panel.
-            let command_y = rect.y.saturating_add(2).saturating_add(body_rows);
-            if command_y < paint.clip {
-                // The whole command, wrapped, above the box: the header row
-                // clips it to what fits beside the tool name.
-                let command =
-                    clip_cells(&console.command, usize::from(rect.width.saturating_sub(4)));
-                buf.set_stringn(
-                    rect.x.saturating_add(2),
-                    command_y,
-                    &command,
-                    usize::from(rect.width.saturating_sub(4)),
-                    Style::default().fg(paint.theme.muted),
-                );
-            }
-            let y = command_y.saturating_add(1);
+            let y = rect.y.saturating_add(2).saturating_add(body_rows);
             if y < paint.clip {
                 console.render(
                     Rect {
