@@ -161,8 +161,11 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         options,
     )
     .await;
+    // A cancelled run leaves nothing behind, even with `--persists`: the
+    // session was interrupted, not used.
+    let cancelled = matches!(&outcome, Err(failure) if failure.kind == "cancelled");
     if created
-        && !options.persists
+        && (!options.persists || cancelled)
         && let Err(error) = api.delete_session(&session).await
     {
         eprintln!("could not delete the session `{session}`: {error}");
@@ -213,20 +216,43 @@ async fn converse(
         Some(seconds) => Some(seconds),
     };
     let mut printer = Printer::new(options, mode);
-    let mut deadline = timeout_s.map(|seconds| {
-        std::time::Instant::now() + std::time::Duration::from_secs(seconds)
+    // Ctrl-C and SIGTERM ask the host to cancel the turn, then end the run.
+    let mut interrupt = Box::pin(async {
+        let mut term =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(_) => return,
+            };
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                let _ = result;
+            }
+            _ = term.recv() => {}
+        }
     });
+    let mut deadline = timeout_s
+        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
     let key = SessionKey::new(session.to_owned());
-    let mut turn_seen = false;
+    let mut turn: Option<String> = None;
     let mut sent = false;
     loop {
         // The clock restarts on every event: a turn that keeps reporting is
         // alive, and only a silent one runs out. This is how a turn that never
         // ends is cut short without waiting the whole timeout from the start.
-        let next = match deadline {
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                match tokio::time::timeout(left, stream.next()).await {
+        let left =
+            deadline.map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()));
+        let next = tokio::select! {
+            () = &mut interrupt => {
+                printer.flush();
+                if let Some(turn) = turn.as_deref()
+                    && let Ok(id) = norte_code_client::TurnId::new(turn.to_owned())
+                {
+                    let _ = api.cancel_turn(session, &id).await;
+                }
+                return Err(Failure::new("cancelled", "interrupted by the user"));
+            }
+            next = stream.next() => match left {
+                Some(left) => match tokio::time::timeout(left, async { next }).await {
                     Ok(next) => next,
                     Err(_) => {
                         printer.flush();
@@ -236,13 +262,12 @@ async fn converse(
                             format!("the turn was silent for {seconds}s; the session is {session}"),
                         ));
                     }
-                }
-            }
-            None => stream.next().await,
+                },
+                None => next,
+            },
         };
-        deadline = timeout_s.map(|seconds| {
-            std::time::Instant::now() + std::time::Duration::from_secs(seconds)
-        });
+        deadline = timeout_s
+            .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(
@@ -255,10 +280,10 @@ async fn converse(
             continue;
         }
         match &event.kind {
-            ServerEventKind::InputAccepted(_)
-            | ServerEventKind::TurnStarted(_)
-            | ServerEventKind::TurnActive(_)
-            | ServerEventKind::TurnPhase(_) => turn_seen = true,
+            ServerEventKind::InputAccepted(accepted) => turn = Some(accepted.turn_id.clone()),
+            ServerEventKind::TurnStarted(started) => turn = Some(started.turn.to_string()),
+            ServerEventKind::TurnActive(info) => turn = Some(info.turn.turn_id.clone()),
+            ServerEventKind::TurnPhase(_) => {}
             ServerEventKind::TurnFinished(_) => {
                 printer.flush();
                 break;
@@ -305,7 +330,7 @@ async fn converse(
             sent = true;
         }
     }
-    if !turn_seen {
+    if turn.is_none() {
         // The stream said nothing about a turn, so there is no answer to print.
         return Err(Failure::new(
             "no_turn",

@@ -144,7 +144,16 @@ fn pass_to_tree(
             let copied = tree
                 .find_mut::<ui::Composer>("composer")
                 .is_some_and(ui::Composer::copy_selection);
-            return !copied;
+            if copied {
+                return false;
+            }
+            // Ctrl-C means stop what is running: the turn if there is one,
+            // and otherwise the interface itself.
+            if model.session().turn == TurnState::Idle {
+                return true;
+            }
+            let _ = cancel_active_turn(tree, commands, model);
+            return false;
         }
         (KeyModifiers::NONE, KeyCode::Tab) if model.tab.is_list_tab() => {
             toggle_list_focus(tree, model.tab);
