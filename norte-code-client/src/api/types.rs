@@ -99,16 +99,7 @@ pub struct Readiness {
     /// Whether artifacts are on.
     pub artifacts: bool,
     /// The connection bounds.
-    pub limits: ReadinessLimits,
-}
-
-/// The readiness connection bounds.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct ReadinessLimits {
-    /// Concurrent connections.
-    pub max_connections: usize,
-    /// Per-command timeout.
-    pub command_timeout_ms: u64,
+    pub limits: norte_code_wire::ReadinessLimits,
 }
 
 /// One installed plugin.

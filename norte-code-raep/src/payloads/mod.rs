@@ -82,14 +82,6 @@ struct TurnStateChangedPayload {
     reason: Option<String>,
 }
 
-/// The `details` of a `reasoning_downgraded` change.
-#[derive(Debug, Serialize)]
-struct ReasoningDowngradedDetails {
-    from: String,
-    to: String,
-    reason: String,
-}
-
 /// The `details` of a `catalog_updated` change.
 #[derive(Debug, Serialize)]
 struct CatalogUpdatedDetails {
@@ -115,13 +107,6 @@ struct CatalogDetailPayload {
 struct SkillCatalogEntries {
     skills: Vec<norte_code_wire::SkillInfo>,
     warnings: Vec<String>,
-}
-
-/// The `data` of an `mcp_list` service payload.
-#[derive(Debug, Serialize)]
-struct McpListData {
-    servers: Vec<norte_code_wire::McpInfo>,
-    failures: Vec<norte_code_wire::McpFailure>,
 }
 
 /// The `content` of a replayed history item.

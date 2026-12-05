@@ -366,7 +366,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             change: AgentChange::ReasoningDowngraded,
             provider: None,
             model: None,
-            details: Some(payload(ReasoningDowngradedDetails {
+            details: Some(payload(norte_code_wire::payload::ReasoningDowngraded {
                 from: from.clone(),
                 to: to.clone(),
                 reason: reason.clone(),
@@ -452,7 +452,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         },
         ServerEventKind::McpList { servers, failures } => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::McpList,
-            data: payload(McpListData {
+            data: payload(norte_code_wire::McpListData {
                 servers: servers.clone(),
                 failures: failures.clone(),
             }),

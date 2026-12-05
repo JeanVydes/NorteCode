@@ -749,14 +749,14 @@ pub(crate) fn server_event_from_frame(
                         model: decoded.model.unwrap_or_default(),
                     },
                     AgentChange::ReasoningDowngraded => {
-                        let details: ReasoningDowngradedDetails = decoded
+                        let details: norte_code_wire::payload::ReasoningDowngraded = decoded
                             .details
                             .map(serde_json::from_value)
                             .transpose()
                             .map_err(|error| {
                                 ClientError::new(format!("invalid reasoning downgrade: {error}"))
                             })?
-                            .unwrap_or(ReasoningDowngradedDetails {
+                            .unwrap_or(norte_code_wire::payload::ReasoningDowngraded {
                                 from: String::new(),
                                 to: String::new(),
                                 reason: String::new(),
@@ -984,7 +984,7 @@ pub(crate) fn server_event_from_frame(
                         })?,
                     },
                     ServiceDataKind::McpList => {
-                        let data: McpListData =
+                        let data: norte_code_wire::McpListData =
                             serde_json::from_value(decoded.data).map_err(|error| {
                                 ClientError::new(format!("invalid MCP payload: {error}"))
                             })?;

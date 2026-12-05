@@ -210,7 +210,7 @@ impl NorteCodeRaepHost {
             agents: self.services.len(),
             replay: true,
             artifacts: self.artifact_store.is_some(),
-            limits: ReadinessLimits {
+            limits: norte_code_wire::ReadinessLimits {
                 max_connections: self.config.max_connections,
                 command_timeout_ms: self.config.command_timeout_ms,
             },

@@ -326,14 +326,6 @@ pub(crate) struct CanonicalAgentChanged {
     pub(crate) details: Option<Value>,
 }
 
-/// The `details` of a `reasoning_downgraded` change.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct ReasoningDowngradedDetails {
-    pub(crate) from: String,
-    pub(crate) to: String,
-    pub(crate) reason: String,
-}
-
 /// A canonical `agent_catalog` payload.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct CanonicalAgentCatalog {
@@ -518,15 +510,6 @@ pub(crate) struct CanonicalDelegatorStateChanged {
     pub(crate) by: Option<String>,
     #[serde(default)]
     pub(crate) queued_messages: Option<usize>,
-}
-
-/// The `data` of an `mcp_list` service payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct McpListData {
-    #[serde(default)]
-    pub(crate) servers: Vec<norte_code_wire::McpInfo>,
-    #[serde(default)]
-    pub(crate) failures: Vec<norte_code_wire::McpFailure>,
 }
 
 /// A canonical `error` payload.

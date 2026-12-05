@@ -31,8 +31,8 @@ pub use agent::{AgentClient, EventStream, SessionSummary, into_session_info};
 pub use api::{
     AgentModelRef, AgentOverride, ApiError, CLIENT_NAME, CatalogDetail, CommandResponse,
     CostReport, CreateSessionRequest, Endpoint, HealthStatus, Liveness, McpCatalog, PluginChange,
-    PluginSummary, ProtocolInfo, Readiness, ReadinessLimits, RemoteError, RenameSessionRequest,
-    RestClient, ServerInfo, ServerLimits, SkillCatalog, TelemetryQuery, ToolRule, now_millis,
+    PluginSummary, ProtocolInfo, Readiness, RemoteError, RenameSessionRequest, RestClient,
+    ServerInfo, ServerLimits, SkillCatalog, TelemetryQuery, ToolRule, now_millis,
 };
 pub use decode::{DecodedEvent, decode_frame, history_items};
 pub use error::ClientError;

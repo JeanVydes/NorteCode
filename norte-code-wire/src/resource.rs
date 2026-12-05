@@ -278,6 +278,17 @@ pub struct SessionSummary {
 #[path = "resource_tests.rs"]
 mod tests;
 
+/// The readiness connection bounds, as `/raep/v1/health/ready` reports them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReadinessLimits {
+    /// Concurrent connections.
+    #[serde(default)]
+    pub max_connections: usize,
+    /// Per-command timeout.
+    #[serde(default)]
+    pub command_timeout_ms: u64,
+}
+
 /// How one model request ended.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

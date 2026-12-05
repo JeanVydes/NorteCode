@@ -188,12 +188,7 @@ pub(crate) enum ReadinessStatus {
     Ready,
 }
 
-/// The limits block in the readiness payload.
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct ReadinessLimits {
-    pub(crate) max_connections: usize,
-    pub(crate) command_timeout_ms: u64,
-}
+use norte_code_wire::ReadinessLimits;
 /// The agent block inside a `SESSION_ATTACHED` payload.
 ///
 /// The effective agent for the session: the host's configured agent, with

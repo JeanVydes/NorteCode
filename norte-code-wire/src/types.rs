@@ -264,6 +264,17 @@ pub struct McpFailure {
     pub reason: String,
 }
 
+/// The `data` of an `mcp_list` service payload.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpListData {
+    /// Connected servers.
+    #[serde(default)]
+    pub servers: Vec<McpInfo>,
+    /// Servers that failed to start.
+    #[serde(default)]
+    pub failures: Vec<McpFailure>,
+}
+
 /// One task in a session's list, as a client renders it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

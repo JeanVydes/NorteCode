@@ -9,20 +9,7 @@ use std::collections::HashMap;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-/// An upload receipt returned by the session-scoped uploads endpoint.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
-pub struct UploadReceipt {
-    /// Opaque upload identifier.
-    pub upload_id: String,
-    /// Stored media type.
-    pub mime_type: String,
-    /// Number of stored bytes.
-    pub bytes: u64,
-    /// SHA-256 digest in lowercase hexadecimal.
-    pub sha256: String,
-    /// Expiration time in Unix milliseconds.
-    pub expires_at: i64,
-}
+pub use norte_code_wire::UploadReceipt;
 /// Metadata for a session-scoped upload.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UploadRecord {
