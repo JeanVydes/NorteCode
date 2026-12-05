@@ -111,6 +111,7 @@ pub(in crate::app) fn poll_event(
             }
             drain_sessions_actions(tree, commands, model);
             drain_todo_overlay(tree);
+            drain_older_history(tree, commands, model);
             ui::sync_views(tree, model);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
@@ -207,6 +208,25 @@ pub(in crate::app) fn settle_input(
     drain_todo_overlay(tree);
     drain_session_tabs(tree, model, commands.as_ref());
     ui::sync_views(tree, model);
+}
+
+fn drain_older_history(
+    tree: &mut terminalui::Tree,
+    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &UiModel,
+) {
+    // The transcript asks for the page before its oldest item once the reader
+    // nears the top, from a key or the wheel alike.
+    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream")
+        && let Some(before_turn_id) = stream.take_requested_before()
+        && let Some(session) = model.session().key.clone()
+        && let Some(commands) = commands.as_ref()
+    {
+        let _ = commands.try_send(UiCommand::FetchOlderHistory {
+            session,
+            before_turn_id,
+        });
+    }
 }
 
 fn drain_todo_overlay(tree: &mut terminalui::Tree) {

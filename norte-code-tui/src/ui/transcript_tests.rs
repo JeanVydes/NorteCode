@@ -1612,3 +1612,29 @@ fn an_expanded_shell_body_shows_its_output_lines() {
     let text = buffer_text(&buffer, area);
     assert!(text.contains("hi there"), "got: {text}");
 }
+
+#[test]
+fn the_wheel_near_the_top_asks_for_the_older_page() {
+    let mut transcript = Transcript::new();
+    let mut first = history_item("1", HistoryItemKind::User, "first");
+    first.turn_id = Some("turn_3".into());
+    let mut items = vec![first];
+    for index in 2..80 {
+        items.push(history_item(
+            &index.to_string(),
+            HistoryItemKind::User,
+            "line",
+        ));
+    }
+    transcript.replace_history(items);
+    transcript.view_height = 10;
+    transcript.compute_heights(40, terminalui::Theme::default());
+    transcript.first_visible = 5;
+
+    transcript.scroll(-1);
+
+    assert_eq!(
+        transcript.take_requested_before().as_deref(),
+        Some("turn_3")
+    );
+}

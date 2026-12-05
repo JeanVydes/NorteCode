@@ -13,7 +13,8 @@ use super::slash_actions::{
     execute_slash_command, handle_slash_suggestion_key, sync_slash_suggestions,
 };
 use super::{
-    cycle_theme, digit_switches_tab, scroll_page, settle_input, switch_tab, toggle_list_focus,
+    cycle_theme, digit_switches_tab, drain_older_history, scroll_page, settle_input, switch_tab,
+    toggle_list_focus,
 };
 
 fn models_page(tree: &terminalui::Tree) -> Option<&ui::ModelsPage> {
@@ -276,16 +277,7 @@ pub(in crate::app) fn handle_key(
         let _ = commands.try_send(UiCommand::RefreshTelemetry(window));
     }
     // The transcript asks for an older page once the reader nears its top.
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream")
-        && let Some(before_turn_id) = stream.take_requested_before()
-        && let Some(session) = model.session().key.clone()
-        && let Some(commands) = commands.as_ref()
-    {
-        let _ = commands.try_send(UiCommand::FetchOlderHistory {
-            session,
-            before_turn_id,
-        });
-    }
+    drain_older_history(tree, commands, model);
     if cancel_on_escape && outcome.is_ignored() && model.session().turn != TurnState::Idle {
         let _ = cancel_active_turn(tree, commands, model);
     }
