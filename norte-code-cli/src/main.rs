@@ -14,6 +14,7 @@ mod plugins;
 mod providers;
 mod service;
 mod skill_install;
+mod telemetry;
 mod tui;
 
 use clap::{Parser, Subcommand};
@@ -80,6 +81,11 @@ enum ServiceCommand {
     Mcps {
         #[command(subcommand)]
         command: Option<mcps::Command>,
+    },
+    /// Read the service's telemetry.
+    Telemetry {
+        #[command(subcommand)]
+        command: Option<telemetry::Command>,
     },
     /// Run the RAEP server in this process (internal).
     #[command(hide = true)]
@@ -200,6 +206,13 @@ fn main() -> ExitCode {
                 }
             },
             ServiceCommand::Mcps { command } => match mcps::run(command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{} {}", output::red("✗"), error);
+                    ExitCode::FAILURE
+                }
+            },
+            ServiceCommand::Telemetry { command } => match telemetry::run(command) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{} {}", output::red("✗"), error);

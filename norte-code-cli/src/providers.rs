@@ -414,7 +414,7 @@ fn print_file_catalog() -> Result<(), String> {
     Ok(())
 }
 
-fn build_client(url: &str) -> Result<norte_code_client::RestClient, String> {
+pub(crate) fn build_client(url: &str) -> Result<norte_code_client::RestClient, String> {
     let token = cli_token();
     norte_code_client::RestClient::new(url, &token).map_err(|e| format!("{e}"))
 }
