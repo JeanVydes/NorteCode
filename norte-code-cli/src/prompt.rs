@@ -161,6 +161,15 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         options,
     )
     .await;
+    // What the run prints comes before the cleanup: deleting the session first
+    // makes a later read of its transcript fail.
+    let printed = match &outcome {
+        Ok(()) => Ok(()),
+        Err(failure) => Err(Failure {
+            session: failure.session.clone().or_else(|| Some(session.clone())),
+            ..Failure::new(failure.kind, failure.message.clone())
+        }),
+    };
     // A cancelled run leaves nothing behind, even with `--persists`: the
     // session was interrupted, not used.
     let cancelled = matches!(&outcome, Err(failure) if failure.kind == "cancelled");
@@ -170,8 +179,10 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
     {
         eprintln!("could not delete the session `{session}`: {error}");
     }
-    outcome.map_err(|failure: Failure| failure.of(&session))
+    printed
 }
+
+/// The session's history as JSON.
 
 async fn converse(
     api: &RestClient,
@@ -337,7 +348,7 @@ async fn converse(
             "the session accepted the message but reported no turn",
         ));
     }
-    printer.finish(api, session).await
+    printer.finish().await
 }
 
 /// Applies the run's reasoning and model overrides to the session.
@@ -442,6 +453,8 @@ struct Printer<'a> {
     pending: String,
     /// What `pending` is: `assistant`, `reasoning`.
     pending_kind: &'static str,
+    /// Every item, in order, for the transcript mode.
+    items: Vec<serde_json::Value>,
 }
 
 impl<'a> Printer<'a> {
@@ -452,6 +465,7 @@ impl<'a> Printer<'a> {
             answer: String::new(),
             pending: String::new(),
             pending_kind: "assistant",
+            items: Vec::new(),
         }
     }
 
@@ -518,14 +532,19 @@ impl<'a> Printer<'a> {
     }
 
     /// Prints one transcript item, when the mode streams them.
-    fn line(&self, value: serde_json::Value) {
-        if self.mode == Mode::Transcript && self.options.stream {
+    /// Records one transcript item, and prints it when streaming.
+    fn line(&mut self, value: serde_json::Value) {
+        if self.mode != Mode::Transcript {
+            return;
+        }
+        if self.options.stream {
             println!("{value}");
         }
+        self.items.push(value);
     }
 
     /// Prints the finished result.
-    async fn finish(mut self, api: &RestClient, session: &str) -> Result<(), Failure> {
+    async fn finish(mut self) -> Result<(), Failure> {
         self.flush();
         match self.mode {
             Mode::Answer => {
@@ -535,18 +554,14 @@ impl<'a> Printer<'a> {
                     println!("{}", self.answer.trim_end());
                 }
             }
+            // The transcript is what the stream carried; the session is
+            // gone by the time the turn ends, so it cannot be read back.
             Mode::Transcript => {
-                let items = api.history(session).await.map_err(|error| {
-                    Failure::new("service", format!("could not read the transcript: {error}"))
-                })?;
-                let body = serde_json::to_string_pretty(&items).map_err(|error| {
-                    Failure::new(
-                        "serialize",
-                        format!("could not serialize the transcript: {error}"),
-                    )
-                })?;
-                let mut out = std::io::stdout();
-                writeln!(out, "{body}").map_err(|error| Failure::new("io", error.to_string()))?;
+                if !self.options.stream {
+                    for item in &self.items {
+                        println!("{item}");
+                    }
+                }
             }
             Mode::Raw => {}
         }
