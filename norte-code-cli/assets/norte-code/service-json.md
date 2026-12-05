@@ -106,7 +106,7 @@ the interface preferences from `cli.json`.
 | `agents.<index>.skills.paths.<index>` | string |  |  |  |
 | `agents.<index>.system_prompt` | string or null | `null` |  | A system prompt override; `None` uses the built-in default. |
 | `agents.<index>.tools` | object |  |  | Tool switches. |
-| `agents.<index>.tools.auto_turn_on_job_end` | boolean | `false` |  | Whether a finished job starts a turn by itself. |
+| `agents.<index>.tools.auto_turn_on_job_end` | boolean | `true` |  | Whether a finished job starts a turn by itself. |
 | `agents.<index>.tools.command_max_model_bytes` | integer | `131072` | >= 0 | Bytes of each `command` stream and summary that reach the model. |
 | `agents.<index>.tools.confinement` | object |  |  | How far a tool may reach. |
 | `agents.<index>.tools.confinement.sandbox` | object |  |  | Command sandbox settings. |

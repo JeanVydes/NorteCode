@@ -52,8 +52,8 @@ pub struct ToolsConfig {
     /// running, the report sits in the queue until the next one. With this on,
     /// the service starts a turn of its own the moment a job ends, so the
     /// model reads the result right away instead of when the next user
-    /// message happens to arrive. Off by default: it spends tokens without
-    /// being asked.
+    /// message happens to arrive. On by default: the result is already paid
+    /// for, and reading it late wastes the turn that produced it.
     pub auto_turn_on_job_end: bool,
     /// Exact tool names a new session may get. Empty leaves all otherwise
     /// available tools eligible; `disabled` always takes precedence.
@@ -84,7 +84,7 @@ impl Default for ToolsConfig {
             read_limits: ReadLimitsConfig::default(),
             confinement: ConfinementConfig::default(),
             plugin_messages: PluginMessagesConfig::default(),
-            auto_turn_on_job_end: false,
+            auto_turn_on_job_end: true,
             enabled: Vec::new(),
             disabled: Vec::new(),
         }
