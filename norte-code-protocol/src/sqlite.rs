@@ -971,7 +971,6 @@ impl SqliteStore {
     }
 }
 
-
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
     id      TEXT PRIMARY KEY,

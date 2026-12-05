@@ -15,7 +15,7 @@ mod grep;
 mod todo;
 
 pub use grep::{GrepArgs, GrepTool};
-pub use todo::{SubagentArgs, TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
+pub use todo::{TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
 
 use std::fmt::Write as _;
 use std::path::Path;

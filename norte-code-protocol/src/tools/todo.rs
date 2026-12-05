@@ -38,24 +38,6 @@ impl TodoStatus {
     }
 }
 
-/// Arguments for the `subagent` tool.
-///
-/// The args are what the model writes; the engine drives them like any other
-/// tool's. What a job does with them is the host's business —
-/// `service::subagents` registers one when `detach` says to.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SubagentArgs {
-    /// The one task, with everything the child needs. The child starts blank.
-    pub prompt: String,
-    /// The child session's title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Let the run go as a job rather than waiting for it.
-    #[serde(default)]
-    pub detach: bool,
-}
-
 /// Arguments for `todo`.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
