@@ -26,14 +26,6 @@ pub struct CliConfig {
     pub service_auth: Option<String>,
     /// Agent identifier sent when attaching to the service.
     pub agent_id: String,
-    /// How much of the conversation to show: `low` (the answer alone), `medium`
-    /// (also that tools run and that the model is thinking) or `high` (the
-    /// reasoning, what each tool was asked and what it returned).
-    ///
-    /// `--verbose` overrides it for one run. It is a string rather than an enum
-    /// so a value the client does not know is reported beside the ones it does,
-    /// instead of failing the whole file.
-    pub verbosity: String,
     /// What happens to a message typed while a turn is running: `reject`,
     /// `queue` or `interrupt`. An unknown value is reported beside the ones
     /// the client knows instead of failing the whole file, so the
@@ -125,7 +117,6 @@ impl Default for CliConfig {
             service_type: ServiceType::Local,
             service_auth: None,
             agent_id: "norte-code".to_owned(),
-            verbosity: "medium".to_owned(),
             queue_mode: "queue".to_owned(),
             diff_style: DiffStyle::default(),
             charts: ChartConfig::default(),

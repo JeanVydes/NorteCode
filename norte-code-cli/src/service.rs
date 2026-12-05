@@ -541,9 +541,6 @@ pub(crate) fn config() -> Result<(), String> {
                 if let Some(agent) = value.get("agent_id").and_then(|v| v.as_str()) {
                     output::print_kv("agent id", agent);
                 }
-                if let Some(verbosity) = value.get("verbosity").and_then(|v| v.as_str()) {
-                    output::print_kv("verbosity", verbosity);
-                }
             }
         }
     }

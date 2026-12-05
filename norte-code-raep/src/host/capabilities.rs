@@ -279,7 +279,6 @@ pub(crate) fn agent_profile_summary(
             enabled: skills.enabled,
             interop: skills.interop,
             allow_scripts: skills.allow_scripts,
-            honor_allowed_tools: skills.honor_allowed_tools,
             max_skills: skills.max_skills,
             extra_path_count: skills.paths.len(),
         },

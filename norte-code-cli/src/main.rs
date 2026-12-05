@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::all, clippy::pedantic)]
 
+mod config;
 mod mcps;
 mod output;
 mod plugins;
@@ -55,7 +56,10 @@ enum ServiceCommand {
     /// Print the catalogue.
     Catalog,
     /// Print the service configuration.
-    Config,
+    Config {
+        #[command(subcommand)]
+        command: Option<ConfigCommand>,
+    },
     /// Print the service log.
     Logs {
         /// Follow new lines.
@@ -90,6 +94,28 @@ enum ServiceCommand {
     /// Run the RAEP server in this process (internal).
     #[command(hide = true)]
     Serve,
+}
+
+/// Read, change and check `service.json`.
+#[derive(Subcommand)]
+enum ConfigCommand {
+    /// Print one value by path, such as `agents.0.tools.disabled`.
+    Get {
+        /// The path to read.
+        path: String,
+    },
+    /// Set one value by path; the file is written only when it still loads.
+    Set {
+        /// The path to write.
+        path: String,
+        /// The value, read as JSON and taken as a string when it is not JSON.
+        value: String,
+    },
+    /// Check that a file loads, without changing anything.
+    Validate {
+        /// The file to check; the user `service.json` when omitted.
+        file: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -164,13 +190,23 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Config => match service::config() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
+            ServiceCommand::Config { command } => {
+                let result = match command {
+                    None => service::config(),
+                    Some(ConfigCommand::Get { path }) => config::get(&path),
+                    Some(ConfigCommand::Set { path, value }) => config::set(&path, &value),
+                    Some(ConfigCommand::Validate { file }) => {
+                        config::validate_file(file.as_deref())
+                    }
+                };
+                match result {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("{} {error}", output::red("✗"));
+                        ExitCode::FAILURE
+                    }
                 }
-            },
+            }
             ServiceCommand::Logs { follow, lines } => {
                 let mut args = vec!["--lines".to_owned(), lines.to_string()];
                 if follow {

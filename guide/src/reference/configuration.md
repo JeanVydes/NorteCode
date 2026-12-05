@@ -306,7 +306,6 @@ limits.
 | `paths` | `[]` | Extra roots after the user root. |
 | `interop` | `true` | Read `.agents/skills` roots. |
 | `allow_scripts` | `false` | Register `skill_script`; outside the command sandbox. |
-| `honor_allowed_tools` | `false` | Accepted but not enforced. |
 | `max_skills` | `128` | Maximum valid skills. |
 | `limits.max_skill_file_bytes` | `1048576` | Largest `SKILL.md` accepted. |
 | `limits.max_body_bytes` | `65536` | Largest body returned by `skill`. |

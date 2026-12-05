@@ -9,7 +9,6 @@ fn the_ui_block_is_a_subset_and_says_nothing_by_default() {
     // the client already did.
     let loaded = CliConfig::from_json("{}").expect("empty cli");
     let config = loaded.config;
-    assert_eq!(config.verbosity, "medium");
     assert_eq!(config.diff_style, DiffStyle::Unified);
     assert_eq!(config.service_url, "http://127.0.0.1:8787");
     assert_eq!(config.service_type, ServiceType::Local);
@@ -85,22 +84,6 @@ fn the_diff_style_is_named_the_way_a_person_writes_it() {
     assert!(
         error.to_string().contains("diagonal"),
         "the error names the value: {error}"
-    );
-}
-
-#[test]
-fn verbosity_is_read_as_a_string_so_the_client_can_explain_a_bad_one() {
-    // The enum lives in the client, not here: the engine never reads this
-    // and a config crate that refused the value would make every host
-    // reimplement the message.
-    let loaded = CliConfig::from_json(r#"{"verbosity":"high"}"#).expect("high");
-    let config = loaded.config;
-    assert_eq!(config.verbosity, "high");
-    let loaded = CliConfig::from_json(r#"{"verbosity":"loud"}"#).expect("any string");
-    let config = loaded.config;
-    assert_eq!(
-        config.verbosity, "loud",
-        "the client is what refuses it, with the levels it knows"
     );
 }
 

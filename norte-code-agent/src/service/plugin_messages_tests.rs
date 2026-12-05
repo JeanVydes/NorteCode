@@ -93,6 +93,7 @@ fn a_disabled_global_switch_drops_every_message() {
     let session = norte::SessionId::new();
     let effects = HostEffects::user_message(draft("look"));
     let mut config = Config::default();
+    config.tools.plugin_messages.enabled = false;
     config.plugins.insert(
         PluginId::new("browser"),
         PluginPolicyConfig {

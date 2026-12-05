@@ -232,43 +232,6 @@ impl SkillRegistry {
         })
     }
 
-    /// Whether an active skill's experimental `allowed-tools` pre-approves a
-    /// call. This only ever turns an approval into an allow; a policy that
-    /// denies still wins when the decisions are combined.
-    #[must_use]
-    pub fn preapproves(
-        &self,
-        session: SessionId,
-        tool: &str,
-        arguments: &serde_json::Value,
-    ) -> bool {
-        let Some(active) = self.lock_active().get(&session).cloned() else {
-            return false;
-        };
-        for name in active {
-            let Some(skill) = self.skills.get(&name) else {
-                continue;
-            };
-            for entry in &skill.allowed_tools {
-                let allowed = match entry.as_str() {
-                    "Read" => tool == "read",
-                    "Write" => tool == "write",
-                    "Edit" => tool == "edit",
-                    "Bash" => tool == "command",
-                    entry if tool == "command" => entry
-                        .strip_prefix("Bash(")
-                        .and_then(|inner| inner.strip_suffix(')'))
-                        .is_some_and(|pattern| validation::bash_allows(pattern, arguments)),
-                    _ => false,
-                };
-                if allowed {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     /// The names active for a session.
     #[must_use]
     pub fn active(&self, session: Option<SessionId>) -> Vec<String> {

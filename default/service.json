@@ -78,7 +78,6 @@
         "paths": [],
         "interop": true,
         "allow_scripts": false,
-        "honor_allowed_tools": false,
         "max_skills": 128,
         "limits": {
           "max_skill_file_bytes": 1048576,
@@ -169,7 +168,6 @@
         "paths": [],
         "interop": true,
         "allow_scripts": false,
-        "honor_allowed_tools": false,
         "max_skills": 128,
         "limits": {
           "max_skill_file_bytes": 1048576,

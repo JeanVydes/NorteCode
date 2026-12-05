@@ -516,7 +516,7 @@ The old top-level `charts` settings are distinct from `ui.chart_*`.
 | `enabled` | array of strings | `[]` | Tool allowlist, by exact callable name. Empty keeps all otherwise available tools eligible. |
 | `disabled` | array of strings | `[]` | Tools omitted entirely from the schema and registry; always overrides `enabled`. |
 | `auto_turn_on_job_end` | boolean | `false` | Start a turn when a detached job ends and the session is idle. Otherwise the report waits for the next turn. |
-| `plugin_messages.enabled` | boolean | `false` | Allow plugin effects that inject user-role messages, subject to the per-plugin policy. |
+| `plugin_messages.enabled` | boolean | `true` | Allow plugin effects that inject user-role messages, subject to the per-plugin policy. |
 | `plugin_messages.max_messages_per_turn` | nonnegative integer | `2` | Maximum plugin messages per turn. |
 | `plugin_messages.max_bytes` | nonnegative integer | `1048576` | Maximum text and inline media bytes per plugin message. |
 | `plugin_messages.allow_media` | boolean | `false` | Permit media parts in such messages. |
@@ -640,7 +640,6 @@ skipped; `norte service logs` shows connection errors.
 | `paths` | array of paths | `[]` | Extra discovery roots, after the user root. |
 | `interop` | boolean | `true` | Also read `.agents/skills` interoperability roots. |
 | `allow_scripts` | boolean | `false` | Register `skill_script`. Scripts are not covered by the command sandbox. |
-| `honor_allowed_tools` | boolean | `false` | Accepted but not enforced; does not grant permissions. |
 | `max_skills` | integer `>= 1` | `128` | Maximum number of valid skills kept. |
 | `limits.max_skill_file_bytes` | integer `> 0` | `1048576` | Largest `SKILL.md` accepted. |
 | `limits.max_body_bytes` | integer `> 0` | `65536` | Largest body returned by `skill`. Must not exceed `max_skill_file_bytes`. |

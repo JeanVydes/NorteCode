@@ -139,7 +139,7 @@ pub struct PluginMessagesConfig {
 impl Default for PluginMessagesConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             max_messages_per_turn: DEFAULT_PLUGIN_MESSAGES_PER_TURN,
             max_bytes: DEFAULT_PLUGIN_MESSAGE_MAX_BYTES,
             allow_media: false,
@@ -215,8 +215,6 @@ pub struct SkillsConfig {
     pub interop: bool,
     /// Whether `skill_script` is registered. Off by default.
     pub allow_scripts: bool,
-    /// Whether a skill's `allowed-tools` may pre-approve calls. Off by default.
-    pub honor_allowed_tools: bool,
     /// The largest number of valid skills kept.
     pub max_skills: usize,
     /// Size and time bounds for skills and bundled scripts.
@@ -230,7 +228,6 @@ impl Default for SkillsConfig {
             paths: Vec::new(),
             interop: true,
             allow_scripts: false,
-            honor_allowed_tools: false,
             max_skills: 128,
             limits: SkillLimitsConfig::default(),
         }

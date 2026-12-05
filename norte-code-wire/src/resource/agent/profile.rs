@@ -187,9 +187,6 @@ pub struct AgentSkillsSummary {
     /// Whether bundled scripts can run.
     #[serde(default)]
     pub allow_scripts: bool,
-    /// Whether skills may pre-approve tools.
-    #[serde(default)]
-    pub honor_allowed_tools: bool,
     /// Maximum valid skills kept.
     #[serde(default)]
     pub max_skills: usize,

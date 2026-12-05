@@ -166,10 +166,6 @@ fn append_integrations(fields: &mut Vec<Field>, profile: &norte_code_wire::Agent
             profile.skills.extra_path_count
         ),
     ));
-    fields.push(Field::new(
-        "skill approvals",
-        enabled(profile.skills.honor_allowed_tools),
-    ));
     fields.push(Field::new("plugins", plugin_list(profile)));
     fields.push(Field::new("MCP servers", mcp_list(profile)));
     fields.push(Field::new(
