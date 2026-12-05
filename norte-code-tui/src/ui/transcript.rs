@@ -279,6 +279,9 @@ pub(crate) struct Transcript {
     /// Whether the view follows the tail as new content streams in.
     #[serde(skip)]
     follow_tail: bool,
+    /// The page before the oldest item, once the reader nears the top.
+    #[serde(skip)]
+    older: OlderPage,
     /// The transcript's area; mouse hit-testing is meaningless without it.
     #[serde(skip)]
     area: Rect,
@@ -329,6 +332,39 @@ pub(crate) struct Transcript {
     /// The one clipboard all copy paths write to.
     #[serde(skip)]
     clipboard: Arc<dyn crate::clipboard::Clipboard>,
+}
+
+/// The older page the reader scrolled back to, asked for once.
+#[derive(Default)]
+struct OlderPage {
+    /// Whether a page was already asked for and has not arrived.
+    requested: bool,
+    /// The turn that page ends before, waiting for the app to send it.
+    before: Option<String>,
+}
+
+impl OlderPage {
+    fn request(&mut self, oldest: Option<String>) {
+        if self.requested {
+            return;
+        }
+        if let Some(turn) = oldest {
+            self.requested = true;
+            self.before = Some(turn);
+        }
+    }
+
+    fn take(&mut self) -> Option<String> {
+        let turn = self.before.take();
+        if turn.is_none() {
+            self.requested = false;
+        }
+        turn
+    }
+
+    fn arrived(&mut self) {
+        self.requested = false;
+    }
 }
 
 #[derive(Default)]
@@ -438,6 +474,7 @@ impl Transcript {
             docs: Vec::new(),
             doc_theme: None,
             follow_tail: true,
+            older: OlderPage::default(),
             clipboard: crate::clipboard::system(),
         }
     }
@@ -1625,11 +1662,11 @@ impl Transcript {
         }
         match mouse.kind {
             MouseEventKind::ScrollUp => {
-                self.scroll(-3);
+                self.scroll(-1);
                 Outcome::Consumed
             }
             MouseEventKind::ScrollDown => {
-                self.scroll(3);
+                self.scroll(1);
                 Outcome::Consumed
             }
             MouseEventKind::Down(MouseButton::Left)
@@ -1899,12 +1936,85 @@ impl Transcript {
         self.follow_tail = self.first_visible >= self.max_offset();
     }
 
-    /// Scroll the stream by `delta` rows; negative scrolls toward the top.
-    pub(crate) fn scroll(&mut self, delta: isize) {
+    /// The turn of the oldest item on screen, the cursor for the page before it.
+    pub(crate) fn oldest_turn(&self) -> Option<String> {
+        self.items.iter().find_map(|item| match item {
+            Item::User { turn, .. } | Item::Assistant { turn, .. } => {
+                turn.map(|turn| format!("turn_{turn}"))
+            }
+            _ => None,
+        })
+    }
+
+    /// Asks for the page before the oldest item, once.
+    ///
+    /// The reader is near the top, so the page is fetched now and is there
+    /// when they arrive. The app takes the request and sends it.
+    fn request_older_page(&mut self) {
+        self.older.request(self.oldest_turn());
+    }
+
+    /// Takes the turn the reader scrolled back past, if any.
+    pub(crate) fn take_requested_before(&mut self) -> Option<String> {
+        self.older.take()
+    }
+
+    /// Flips the reading position and reports whether it landed on the top.
+    ///
+    /// The caller asks for an older page when it did: the whole history is not
+    /// fetched up front, only as far back as the reader goes.
+    pub(crate) fn scroll(&mut self, delta: isize) -> bool {
         let max = i64::from(self.max_offset());
         let next = i64::from(self.first_visible) + i64::try_from(delta).unwrap_or(0);
         self.first_visible = u16::try_from(next.clamp(0, max)).unwrap_or(u16::MAX);
         self.follow_tail = self.first_visible >= self.max_offset();
+        // Near enough to the top that the next wheel notch would hit it: the
+        // older page is asked for now, so it is there when the reader arrives.
+        let near = self.first_visible <= self.view_height.max(1);
+        if near {
+            self.request_older_page();
+        }
+        near
+    }
+
+    /// Adds an older page above what is shown, keeping the reader where they were.
+    ///
+    /// The page comes oldest first, as the host sends it, so it is prepended in
+    /// order. The view is shifted down by the height the page adds, so the line
+    /// the reader was looking at stays where it is.
+    pub(crate) fn prepend_history(&mut self, items: Vec<norte_code_wire::HistoryItem>) {
+        // The request is done, whatever came back: an empty page means the
+        // reader reached the start, and a short scroll there asks again only
+        // when a new request is made.
+        self.older.arrived();
+        if items.is_empty() {
+            return;
+        }
+        let mut older = Transcript::with_retention(self.retention);
+        let mut pending_calls = VecDeque::<String>::new();
+        for item in items {
+            older.append_history_item(item, &mut pending_calls);
+        }
+        let added = older.items.len();
+        older.items.append(&mut self.items);
+        self.items = older.items;
+        self.reset_render_cache();
+        // The reader stays on the same line: everything above grew by the page.
+        let theme = self.doc_theme.unwrap_or_default();
+        self.compute_heights(self.heights_width.max(1), theme);
+        let grew = self
+            .heights
+            .iter()
+            .take(added)
+            .fold(0u16, |total, height| total.saturating_add(*height));
+        // Keep the reader on the same line, and still near the top if they
+        // were: the page they asked for is now above them.
+        self.first_visible = self
+            .first_visible
+            .saturating_add(grew)
+            .min(self.max_offset());
+        self.trim_items();
+        self.dirty = true;
     }
 
     fn paint_items(

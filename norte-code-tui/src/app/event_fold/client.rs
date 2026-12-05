@@ -10,7 +10,7 @@ use crate::ui_model::{SessionAttachmentState, TurnState, UiModel};
 
 use super::super::DrainOutcome;
 use super::super::input::apply_key_intent;
-use super::history::{fold_history_event, fold_history_failure};
+use super::history::{fold_history_event, fold_history_failure, fold_older_history};
 use super::{fold, push_attachment_notice, toast};
 
 fn fold_scoped_event(
@@ -25,6 +25,7 @@ fn fold_scoped_event(
             true
         }
         ClientEvent::History(items) => fold_history_event(tree, model, items),
+        ClientEvent::OlderHistory(items) => fold_older_history(tree, items),
         ClientEvent::HistoryFailed { reason } => fold_history_failure(tree, model, &reason),
         ClientEvent::Detached { reason } => apply_detached(tree, model, &reason),
         ClientEvent::Reconnecting => {
@@ -318,6 +319,9 @@ pub(in crate::app) fn drain_server_events(
                 } else {
                     changed |= fold_parked_event(model, tree, &target, *event, commands);
                 }
+            }
+            Ok(ClientEvent::OlderHistory(items)) => {
+                changed = fold_older_history(tree, items) || changed;
             }
             Ok(ClientEvent::Attached {
                 session,

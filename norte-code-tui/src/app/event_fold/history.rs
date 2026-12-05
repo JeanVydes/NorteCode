@@ -15,6 +15,17 @@ pub(in crate::app) fn fold_history_event(
     true
 }
 
+/// Put an older page above what the transcript shows.
+pub(in crate::app) fn fold_older_history(
+    tree: &mut terminalui::Tree,
+    items: Vec<norte_code_wire::HistoryItem>,
+) -> bool {
+    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        stream.prepend_history(items);
+    }
+    true
+}
+
 /// Report a history fetch that failed; an empty stream beats a stale one.
 pub(in crate::app) fn fold_history_failure(
     tree: &mut terminalui::Tree,

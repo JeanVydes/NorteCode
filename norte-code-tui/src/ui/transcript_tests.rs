@@ -1418,3 +1418,82 @@ fn expanded_shell_row_keeps_the_command_while_running_and_after() {
         assert!(text.contains("$ echo hi"), "{state:?}: {text}");
     }
 }
+
+#[test]
+fn an_older_page_is_prepended_and_keeps_the_reading_position() {
+    let mut transcript = Transcript::new();
+    transcript.replace_history(vec![history_item("2", HistoryItemKind::User, "newer")]);
+    transcript.scroll(-1);
+
+    transcript.prepend_history(vec![history_item("1", HistoryItemKind::User, "older")]);
+
+    let texts: Vec<&str> = transcript
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["older", "newer"]);
+}
+
+#[test]
+fn nearing_the_top_asks_for_the_page_before_the_oldest_turn() {
+    let mut transcript = Transcript::new();
+    let mut first = history_item("1", HistoryItemKind::User, "first");
+    first.turn_id = Some("turn_3".into());
+    let mut items = vec![first];
+    for index in 2..80 {
+        items.push(history_item(
+            &index.to_string(),
+            HistoryItemKind::User,
+            "line",
+        ));
+    }
+    transcript.replace_history(items);
+    transcript.view_height = 10;
+    transcript.compute_heights(40, terminalui::Theme::default());
+
+    // Far from the top: nothing is asked for.
+    transcript.first_visible = 5_000;
+    assert!(!transcript.scroll(-1));
+    assert_eq!(transcript.take_requested_before(), None);
+
+    // Within one screen of it: the page before the oldest turn is asked once.
+    transcript.first_visible = 5;
+    assert!(transcript.scroll(-1));
+    assert_eq!(
+        transcript.take_requested_before().as_deref(),
+        Some("turn_3")
+    );
+    assert!(transcript.scroll(-1));
+    assert_eq!(transcript.take_requested_before(), None);
+}
+
+#[test]
+fn a_page_that_arrives_lets_the_top_ask_again() {
+    let mut transcript = Transcript::new();
+    let mut first = history_item("1", HistoryItemKind::User, "first");
+    first.turn_id = Some("turn_3".into());
+    let mut items = vec![first];
+    for index in 2..80 {
+        items.push(history_item(
+            &index.to_string(),
+            HistoryItemKind::User,
+            "line",
+        ));
+    }
+    transcript.replace_history(items);
+    transcript.view_height = 10;
+    transcript.compute_heights(40, terminalui::Theme::default());
+    transcript.first_visible = 5;
+    assert!(transcript.scroll(-1));
+    assert!(transcript.take_requested_before().is_some());
+
+    transcript.prepend_history(vec![history_item("0", HistoryItemKind::User, "older")]);
+
+    transcript.first_visible = 5;
+    assert!(transcript.scroll(-1));
+    assert!(transcript.take_requested_before().is_some());
+}

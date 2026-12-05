@@ -36,12 +36,30 @@ impl RestClient {
         &self,
         session: &str,
     ) -> Result<Vec<norte_code_wire::HistoryItem>, ApiError> {
+        self.history_before(session, None)
+            .await
+            .map(|page| page.items)
+    }
+
+    /// One page of a session's history, ending before `before_turn_id`.
+    ///
+    /// `has_more` says whether an older page remains, and the first item's turn
+    /// is the cursor for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport error or an answer the shape does not describe.
+    pub async fn history_before(
+        &self,
+        session: &str,
+        before_turn_id: Option<&str>,
+    ) -> Result<norte_code_wire::HistoryPage, ApiError> {
         let response = self
             .post_frame(
                 session,
                 FrameType::Standard(StandardFrameType::HistoryGet),
                 &norte_code_wire::HistoryGetRequest {
-                    before_turn_id: None,
+                    before_turn_id: before_turn_id.map(str::to_owned),
                     limit: Some(100),
                     include_rewound: false,
                 },
@@ -54,8 +72,14 @@ impl RestClient {
             .ok_or_else(|| {
                 ApiError::InvalidResponse("History page was not returned.".to_owned())
             })?;
-        crate::history_items(&page.payload)
-            .map_err(|error| ApiError::InvalidResponse(error.to_string()))
+        let items = crate::history_items(&page.payload)
+            .map_err(|error| ApiError::InvalidResponse(error.to_string()))?;
+        let has_more = page
+            .payload
+            .get("has_more")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        Ok(norte_code_wire::HistoryPage { items, has_more })
     }
 
     /// The session's background jobs.

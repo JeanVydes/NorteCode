@@ -124,6 +124,8 @@ pub(crate) enum ClientEvent {
     },
     /// The full history of the attached session, newest first.
     History(Vec<norte_code_wire::HistoryItem>),
+    /// An older page, to put above what is shown.
+    OlderHistory(Vec<norte_code_wire::HistoryItem>),
     /// Something the host did, worth telling the reader.
     Notice {
         /// The words.
@@ -254,6 +256,13 @@ pub(crate) enum UiCommand {
     FetchArtifacts(SessionKey),
     /// Refetch only the plans and jobs shown in the rail.
     RefreshRail(SessionKey),
+    /// Fetch the page of history before a turn, for a reader who scrolled up.
+    FetchOlderHistory {
+        /// The session.
+        session: SessionKey,
+        /// The first turn on screen; the older page ends before it.
+        before_turn_id: String,
+    },
     /// Release the stream owned by a closed tab.
     CloseSessionTab(SessionKey),
     RetrySessionStream(SessionKey),
@@ -1121,6 +1130,35 @@ async fn fetch_history(api: &Arc<RestClient>, session: &str, events: &Sender<Cli
     }
 }
 
+/// Fetch the page of history before a turn; best effort, failure is reported.
+async fn fetch_older_history(
+    api: &Arc<RestClient>,
+    session: &SessionKey,
+    before_turn_id: &str,
+    events: &Sender<ClientEvent>,
+) {
+    match api
+        .history_before(session.as_str(), Some(before_turn_id))
+        .await
+    {
+        Ok(page) => {
+            let _ = events
+                .send(ClientEvent::OlderHistory(page.items).for_session(session))
+                .await;
+        }
+        Err(error) => {
+            let _ = events
+                .send(
+                    ClientEvent::HistoryFailed {
+                        reason: ClientError::history(error),
+                    }
+                    .for_session(session),
+                )
+                .await;
+        }
+    }
+}
+
 fn retry_delay(reconnect: &ReconnectConfig, attempt: u32) -> Duration {
     Duration::from_millis((reconnect.retry_base_ms << attempt.min(6)).min(reconnect.retry_max_ms))
 }
@@ -1549,6 +1587,16 @@ async fn apply_command(
                 let api = Arc::clone(api);
                 let events = events.clone();
                 async move { refresh_rail(&api, &session, &events).await }
+            });
+        }
+        UiCommand::FetchOlderHistory {
+            session,
+            before_turn_id,
+        } => {
+            tokio::spawn({
+                let api = Arc::clone(api);
+                let events = events.clone();
+                async move { fetch_older_history(&api, &session, &before_turn_id, &events).await }
             });
         }
         UiCommand::CloseSessionTab(session) => return Some(StreamOutcome::CloseTab(session)),
