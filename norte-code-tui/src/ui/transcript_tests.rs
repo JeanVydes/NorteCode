@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use norte_code_client::config::RetentionConfig;
-use norte_code_wire::{HistoryItem, HistoryItemKind, HistorySpeaker};
+use norte_code_wire::{HistoryItem, HistoryItemKind, MessageRole};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use terminalui::Outcome;
@@ -82,7 +82,7 @@ fn replayed_history_keeps_upload_markers_in_the_user_text() {
         content: "see [Image #1] and [File #1]".to_owned(),
         created_at: 0,
         turn_id: None,
-        role: HistorySpeaker::User,
+        role: MessageRole::User,
         provenance: None,
     }]);
     assert!(matches!(
@@ -426,7 +426,7 @@ fn history_item(id: &str, kind: HistoryItemKind, content: &str) -> norte_code_wi
         content: content.to_string(),
         created_at: 0,
         turn_id: None,
-        role: norte_code_wire::HistorySpeaker::Tool,
+        role: norte_code_wire::MessageRole::Tool,
         provenance: None,
     }
 }
@@ -440,7 +440,7 @@ fn replayed_plugin_messages_show_their_origin() {
         content: "a screenshot".to_owned(),
         created_at: 0,
         turn_id: None,
-        role: HistorySpeaker::User,
+        role: MessageRole::User,
         provenance: Some(serde_json::json!({
             "origin": "plugin",
             "plugin_id": "browser",
@@ -643,7 +643,7 @@ fn replayed_edit_calls_keep_their_diff() {
             .to_string(),
         created_at: 0,
         turn_id: None,
-        role: norte_code_wire::HistorySpeaker::Tool,
+        role: norte_code_wire::MessageRole::Tool,
         provenance: None,
     }]);
     let Some(Item::Tool { diff, target, .. }) = transcript.items.first() else {
@@ -700,7 +700,7 @@ fn replayed_tool_results_attach_to_their_call() {
             content: "read {\n  \"path\": \"src/main.rs\"\n}".to_owned(),
             created_at: 0,
             turn_id: None,
-            role: HistorySpeaker::Tool,
+            role: MessageRole::Tool,
             provenance: None,
         },
         HistoryItem {
@@ -709,7 +709,7 @@ fn replayed_tool_results_attach_to_their_call() {
             content: "file contents".to_owned(),
             created_at: 1,
             turn_id: None,
-            role: HistorySpeaker::Tool,
+            role: MessageRole::Tool,
             provenance: None,
         },
     ]);

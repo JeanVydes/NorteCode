@@ -121,10 +121,7 @@ pub use models::{effective_reasoning, model_list};
 use norte_code_wire::Reasoning;
 pub use prompt::PromptSize;
 use types::{CANCEL_CLOSE_GRACE, CancelRegistration, Stats};
-pub use types::{
-    EventStream, ImportedHistoryItem, ImportedHistoryRole, McpServerStatus, ReloadedConfig,
-    SteerOutcome,
-};
+pub use types::{EventStream, ImportedHistoryItem, McpServerStatus, ReloadedConfig, SteerOutcome};
 
 /// The Norte Code service.
 pub struct Service {

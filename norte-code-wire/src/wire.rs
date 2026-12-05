@@ -646,20 +646,6 @@ pub enum ReplayedKind {
     Refusal,
 }
 
-/// Who spoke, as a history page renders an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HistorySpeaker {
-    /// The human.
-    User,
-    /// The model.
-    Assistant,
-    /// A tool result.
-    Tool,
-    /// A system event.
-    SystemEvent,
-}
-
 /// One item of a history page.
 ///
 /// The wire's plain form of one history entry: who spoke, what they said, and
@@ -681,7 +667,7 @@ pub struct HistoryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     /// Who spoke.
-    pub role: HistorySpeaker,
+    pub role: MessageRole,
     /// What the host knows about where the item came from, when it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<serde_json::Value>,
@@ -856,6 +842,20 @@ pub enum CompactionSetting {
         /// At least one.
         keep_recent: usize,
     },
+}
+
+/// The role a portable text history may carry.
+///
+/// The text bundle formats (export, import, the RAEP history page) restore only
+/// what a person or the model said; tool and system content is either
+/// reproducible or the host's own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextRole {
+    /// A user message.
+    User,
+    /// An assistant message.
+    Assistant,
 }
 
 /// The kind of one history item.

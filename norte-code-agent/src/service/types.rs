@@ -90,22 +90,12 @@ pub(super) struct CancelRegistration {
 /// How long a cancelled turn has to close itself before the service closes it.
 pub(super) const CANCEL_CLOSE_GRACE: u64 = 3;
 
-/// A role accepted when restoring portable history.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ImportedHistoryRole {
-    /// A user message.
-    User,
-    /// An assistant message.
-    Assistant,
-}
-
 /// One plain-text message restored from a portable RAEP history.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct ImportedHistoryItem {
     /// The original RAEP role. Portable imports preserve `user` and
     /// `assistant` rather than promoting untrusted tool or system content.
-    pub role: ImportedHistoryRole,
+    pub role: norte_code_wire::TextRole,
     /// Text content from the history item.
     pub content: String,
     /// Original turn identifier, when present.

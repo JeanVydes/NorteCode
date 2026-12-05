@@ -262,7 +262,7 @@ pub(super) fn imported_history_nodes(
     let mut current_turn_head = None;
     for (index, item) in items.into_iter().enumerate() {
         let source_turn = item.turn_id.clone().unwrap_or_else(|| {
-            if item.role == super::ImportedHistoryRole::User || current_source_turn.is_none() {
+            if item.role == norte_code_wire::TextRole::User || current_source_turn.is_none() {
                 format!("imported-{index}")
             } else {
                 current_source_turn.clone().unwrap_or_default()
@@ -279,7 +279,7 @@ pub(super) fn imported_history_nodes(
             current_turn = current_turn.saturating_add(1);
             current_source_turn = Some(source_turn);
         }
-        let message = if item.role == super::ImportedHistoryRole::User {
+        let message = if item.role == norte_code_wire::TextRole::User {
             norte::Message::user(item.content)
         } else {
             norte::Message::assistant(item.content)

@@ -125,7 +125,7 @@ pub(crate) struct ImportCommitRequest {
 
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct PortableHistoryItem {
-    pub(super) role: PortableHistoryRole,
+    pub(super) role: norte_code_wire::TextRole,
     pub(super) content: Value,
     #[serde(default)]
     pub(super) turn_id: Option<String>,
@@ -137,13 +137,6 @@ pub(crate) struct PortableHistoryItem {
     pub(super) provenance: Option<Value>,
     #[serde(default)]
     pub(super) rewound: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum PortableHistoryRole {
-    User,
-    Assistant,
 }
 
 /// The `SESSION_CONFIGURED` payload.

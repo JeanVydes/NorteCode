@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{HostError, PortableHistoryItem, PortableHistoryRole};
+use super::{HostError, PortableHistoryItem};
 
 pub(crate) fn parse_portable_history(
     bytes: &[u8],
@@ -45,12 +45,7 @@ pub(crate) fn parse_portable_history(
             }
         };
         items.push(norte_code_agent::service::ImportedHistoryItem {
-            role: match item.role {
-                PortableHistoryRole::User => norte_code_agent::service::ImportedHistoryRole::User,
-                PortableHistoryRole::Assistant => {
-                    norte_code_agent::service::ImportedHistoryRole::Assistant
-                }
-            },
+            role: item.role,
             content,
             turn_id: item.turn_id,
             timestamp: item.timestamp,

@@ -146,14 +146,14 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
             Some("source".to_owned()),
             vec![
                 norte_code_agent::service::ImportedHistoryItem {
-                    role: norte_code_agent::service::ImportedHistoryRole::User,
+                    role: norte_code_wire::TextRole::User,
                     content: "question".to_owned(),
                     turn_id: Some("turn_1".to_owned()),
                     timestamp: Some(1),
                     origin: Some(json!({"kind": "user"})),
                 },
                 norte_code_agent::service::ImportedHistoryItem {
-                    role: norte_code_agent::service::ImportedHistoryRole::Assistant,
+                    role: norte_code_wire::TextRole::Assistant,
                     content: "answer".to_owned(),
                     turn_id: Some("turn_1".to_owned()),
                     timestamp: Some(2),

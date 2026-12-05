@@ -60,7 +60,7 @@ pub(crate) struct HistoryItemPayload {
     #[serde(default)]
     pub(crate) turn_id: Option<String>,
     #[serde(default)]
-    pub(crate) role: Option<norte_code_wire::HistorySpeaker>,
+    pub(crate) role: Option<norte_code_wire::MessageRole>,
     #[serde(default)]
     pub(crate) kind: Option<norte_code_wire::HistoryItemKind>,
     #[serde(default)]
@@ -86,7 +86,7 @@ impl Default for HistoryContentPayload {
 
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct HistoryContentDetails {
-    pub(crate) role: norte_code_wire::HistorySpeaker,
+    pub(crate) role: norte_code_wire::MessageRole,
     pub(crate) content: String,
 }
 
@@ -96,17 +96,8 @@ impl HistoryItemPayload {
             HistoryContentPayload::Text(content) => (self.role, content),
             HistoryContentPayload::Structured(content) => (Some(content.role), content.content),
         };
-        let role = speaker.unwrap_or(norte_code_wire::HistorySpeaker::SystemEvent);
-        let kind = self.kind.unwrap_or(match role {
-            norte_code_wire::HistorySpeaker::User => norte_code_wire::HistoryItemKind::User,
-            norte_code_wire::HistorySpeaker::Assistant => {
-                norte_code_wire::HistoryItemKind::Assistant
-            }
-            norte_code_wire::HistorySpeaker::Tool => norte_code_wire::HistoryItemKind::Tool,
-            norte_code_wire::HistorySpeaker::SystemEvent => {
-                norte_code_wire::HistoryItemKind::SystemEvent
-            }
-        });
+        let role = speaker.unwrap_or(norte_code_wire::MessageRole::Unknown);
+        let kind = self.kind.unwrap_or_else(|| role.history_item());
         norte_code_wire::HistoryItem {
             id: self.id.unwrap_or_else(|| {
                 self.turn_id.as_ref().map_or_else(

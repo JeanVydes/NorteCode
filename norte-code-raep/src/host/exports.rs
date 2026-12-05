@@ -242,9 +242,9 @@ pub(crate) fn serialize_plain_text_history(
         // because it is reproducible from the call.
         let role = match (role, kind) {
             (norte_code_wire::MessageRole::User, norte_code_wire::ReplayedKind::Text) => {
-                ExportHistoryRole::User
+                norte_code_wire::TextRole::User
             }
-            (norte_code_wire::MessageRole::Assistant, _) => ExportHistoryRole::Assistant,
+            (norte_code_wire::MessageRole::Assistant, _) => norte_code_wire::TextRole::Assistant,
             // A user row that is not text has no counterpart in the bundle's
             // two roles; tool output is reproducible from the call; and the
             // system prompt is not the conversation. All of them are dropped

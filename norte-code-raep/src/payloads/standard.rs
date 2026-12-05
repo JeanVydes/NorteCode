@@ -186,21 +186,8 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             kind,
             text,
         } => {
-            let role = match role {
-                norte_code_wire::MessageRole::Tool => HistorySpeaker::Tool,
-                norte_code_wire::MessageRole::System
-                | norte_code_wire::MessageRole::Developer
-                | norte_code_wire::MessageRole::Unknown => HistorySpeaker::SystemEvent,
-                norte_code_wire::MessageRole::User => HistorySpeaker::User,
-                norte_code_wire::MessageRole::Assistant => HistorySpeaker::Assistant,
-            };
             let kind = match kind {
-                norte_code_wire::ReplayedKind::Text => match role {
-                    HistorySpeaker::Tool => "tool",
-                    HistorySpeaker::SystemEvent => "system_event",
-                    HistorySpeaker::User => "user",
-                    HistorySpeaker::Assistant => "assistant",
-                },
+                norte_code_wire::ReplayedKind::Text => role.history_label(),
                 norte_code_wire::ReplayedKind::Reasoning => "reasoning",
                 norte_code_wire::ReplayedKind::ToolCall => "tool_call",
                 norte_code_wire::ReplayedKind::ToolResult => "tool_result",
@@ -211,7 +198,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                     id: index.to_string(),
                     kind: kind.to_owned(),
                     content: payload(HistoryContent {
-                        role,
+                        role: *role,
                         content: text,
                     }),
                     created_at: 0,

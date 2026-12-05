@@ -127,17 +127,8 @@ struct McpListData {
 /// The `content` of a replayed history item.
 #[derive(Debug, Serialize)]
 struct HistoryContent<'a> {
-    role: HistorySpeaker,
+    role: norte_code_wire::MessageRole,
     content: &'a str,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum HistorySpeaker {
-    Tool,
-    SystemEvent,
-    User,
-    Assistant,
 }
 
 /// Who originated an accepted input, in the standard payload's spelling.

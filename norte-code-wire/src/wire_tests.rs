@@ -308,7 +308,7 @@ fn a_history_page_event_round_trips() {
                 content: "hello".to_owned(),
                 created_at: 1_700_000_000_000,
                 turn_id: Some("turn_1".to_owned()),
-                role: HistorySpeaker::User,
+                role: MessageRole::User,
                 provenance: Some(json!({"origin": "cli"})),
             }],
             has_more: true,
@@ -328,7 +328,7 @@ fn a_history_page_event_round_trips() {
             assert_eq!(item.content, "hello");
             assert_eq!(item.created_at, 1_700_000_000_000);
             assert_eq!(item.turn_id.as_deref(), Some("turn_1"));
-            assert_eq!(item.role, HistorySpeaker::User);
+            assert_eq!(item.role, MessageRole::User);
             assert_eq!(item.provenance, Some(json!({"origin": "cli"})));
         }
         other => panic!("expected a history page, got {other:?}"),

@@ -11,6 +11,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::HistoryItemKind;
+
 /// A stable identifier of a logical Norte Code session.
 ///
 /// It is Norte Code's own id, not the engine's: a compaction replaces the
@@ -317,6 +319,33 @@ pub enum MessageRole {
     Developer,
     /// A role this build does not know by name.
     Unknown,
+}
+
+impl MessageRole {
+    /// The name a history payload writes for this speaker.
+    ///
+    /// A system, developer or unknown message is one event of the host's own,
+    /// so all three read as `system_event`.
+    #[must_use]
+    pub const fn history_label(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+            Self::System | Self::Developer | Self::Unknown => "system_event",
+        }
+    }
+
+    /// The kind of history item a text part of this speaker is.
+    #[must_use]
+    pub const fn history_item(self) -> HistoryItemKind {
+        match self {
+            Self::User => HistoryItemKind::User,
+            Self::Assistant => HistoryItemKind::Assistant,
+            Self::Tool => HistoryItemKind::Tool,
+            Self::System | Self::Developer | Self::Unknown => HistoryItemKind::SystemEvent,
+        }
+    }
 }
 
 impl fmt::Display for MessageRole {

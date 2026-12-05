@@ -41,7 +41,7 @@ pub(crate) enum SessionStateStatus {
 
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct HistorySummaryItem {
-    pub(crate) role: norte_code_wire::HistorySpeaker,
+    pub(crate) role: norte_code_wire::MessageRole,
     pub(crate) kind: norte_code_wire::HistoryItemKind,
     pub(crate) content: String,
     pub(crate) turn_id: Option<String>,
@@ -65,25 +65,8 @@ pub(crate) struct HistoryItemView {
 }
 
 pub(crate) fn history_item_value(item: HistoryItemView) -> HistorySummaryItem {
-    let role = match item.role {
-        norte_code_wire::MessageRole::Tool => norte_code_wire::HistorySpeaker::Tool,
-        norte_code_wire::MessageRole::System
-        | norte_code_wire::MessageRole::Developer
-        | norte_code_wire::MessageRole::Unknown => norte_code_wire::HistorySpeaker::SystemEvent,
-        norte_code_wire::MessageRole::User => norte_code_wire::HistorySpeaker::User,
-        norte_code_wire::MessageRole::Assistant => norte_code_wire::HistorySpeaker::Assistant,
-    };
     let kind = match item.kind {
-        norte_code_wire::ReplayedKind::Text => match role {
-            norte_code_wire::HistorySpeaker::Tool => norte_code_wire::HistoryItemKind::Tool,
-            norte_code_wire::HistorySpeaker::SystemEvent => {
-                norte_code_wire::HistoryItemKind::SystemEvent
-            }
-            norte_code_wire::HistorySpeaker::User => norte_code_wire::HistoryItemKind::User,
-            norte_code_wire::HistorySpeaker::Assistant => {
-                norte_code_wire::HistoryItemKind::Assistant
-            }
-        },
+        norte_code_wire::ReplayedKind::Text => item.role.history_item(),
         norte_code_wire::ReplayedKind::Reasoning => norte_code_wire::HistoryItemKind::Reasoning,
         norte_code_wire::ReplayedKind::ToolCall => norte_code_wire::HistoryItemKind::ToolCall,
         norte_code_wire::ReplayedKind::ToolResult => norte_code_wire::HistoryItemKind::ToolResult,
@@ -99,7 +82,7 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> HistorySummaryItem {
         (item.text, false)
     };
     HistorySummaryItem {
-        role,
+        role: item.role,
         kind,
         content,
         turn_id: item.turn.map(|turn| format!("turn_{turn}")),
@@ -218,20 +201,13 @@ pub(crate) struct ImportCommittedPayload<'a> {
 
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct HistoryExportItem<'a> {
-    pub(crate) role: ExportHistoryRole,
+    pub(crate) role: norte_code_wire::TextRole,
     pub(crate) content: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) turn_id: Option<String>,
     pub(crate) timestamp: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) origin: Option<Value>,
-}
-
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ExportHistoryRole {
-    User,
-    Assistant,
 }
 
 #[derive(Debug, serde::Serialize)]
