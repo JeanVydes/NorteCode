@@ -5,16 +5,12 @@ description: Use and configure Norte Code. Covers the CLI and TUI entry points, 
 
 # Norte Code
 
-Norte Code is a terminal coding agent. A background service (a RAEP server) owns
-sessions, configuration, the provider catalogue and tool execution; the CLI and
-TUI are clients that attach to it over HTTP. `norte-code-cli` is the `norte`
-binary, `norte-code-tui` the terminal interface, `norte-code-agent` the
-service, `norte-code-protocol` the configuration and skill types,
-`norte-code-wire` the JSON shapes shared by both sides, and
-`norte-code-plugin-host` the plugin runtime.
+Norte Code is a terminal coding agent. A background service owns sessions,
+configuration, the provider catalogue and tool execution; the `norte` CLI and
+the TUI are clients that attach to it over HTTP.
 
 Do not invent a field, default, enum value, tool name or CLI flag. When this
-skill does not say, read the code or run `norte --help`.
+skill does not say, run `norte --help` or `norte service <command> --help`.
 
 ## CLI entry points
 
@@ -48,7 +44,7 @@ service restart or reload; `cli.json` is read when the client starts.
 | --- | --- |
 | `$XDG_CONFIG_HOME/norte-code/`, else `~/.config/norte-code/` (else `%APPDATA%\norte-code\` on Windows) | `service.json`, `cli.json`, `providers.json`, `models.json`, `secrets.json`, `skills/`, `plugins/` |
 | `<workspace>/.norte-code/service.json` | Project overlay, merged over the user `service.json` |
-| `<workspace>/.norte-code/cli.json` | Project client overlay; `CliConfig::load` supports it, the TUI does not load it |
+| `<workspace>/.norte-code/cli.json` | Project client overlay, read by the CLI but not by the TUI |
 | `$XDG_STATE_HOME/norte-code/`, else `~/.local/state/norte-code/` | `server.pid`, `server.log` |
 | `$XDG_DATA_HOME/norte-code/`, else `~/.local/share/norte-code/` (else `%APPDATA%`) | `sessions.db` and the replay log, upload index and pin migration output beside it |
 | `~/.config/norte-code/plugins/` | Installed plugins; `NORTE_CODE_PLUGINS` overrides the directory |
@@ -64,9 +60,18 @@ The service merges the user file and then the project overlay deeply: JSON
 objects merge key by key, arrays and scalars replace the user value. A project
 overlay array therefore replaces the whole global array, `agents` included.
 
+A key the schema does not define is a parse error, and so is a wrong type. Most
+numeric fields are range-checked when the file loads, and the service refuses to
+start with an invalid file: its message names the key and the reason, for
+example `tools.shell_limits.max_timeout_ms: must be between 1 and 86400000
+milliseconds`, or a complaint that an MCP server needs either a command or a
+URL. Run
+`norte service config` to print the merged result and `norte service doctor` to
+see whether it loads.
+
 ## service.json
 
-Top level (`ServiceConfig` in `norte-code-protocol/src/config/service.rs`):
+Top level:
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -79,7 +84,7 @@ When `agents` is absent the loader accepts a single-agent object at the root:
 its `name` becomes `default_agent` and `raep_limits` is still service-wide.
 Every field is optional unless stated.
 
-### Agent fields (`Agent` in config/agent.rs)
+### Agent fields
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -105,8 +110,8 @@ Every field is optional unless stated.
 | `skills` | object | see below | |
 | `mcpServers` | object | `{}` | MCP servers by name; each name may hold letters, digits, `-`, `_`, and not `__`. |
 
-`ui` is not a `service.json` field: `Agent::ui` is skipped by serde and the CLI
-reads `cli.json` instead.
+`ui` is not a `service.json` field: the agent's own `ui` block is ignored by the
+service, and the CLI reads the interface preferences from `cli.json`.
 
 ### Nested agent blocks
 
@@ -193,7 +198,8 @@ nothing), `max_skills` (integer >= 1, `128`), and `limits`:
 ### mcpServers
 
 Each entry is local (`command`, `args`, `env`) or remote (`url`, `headers`);
-exactly one of `command` and `url` is set for an enabled server. Fields:
+exactly one of `command` and `url` is set for an enabled server, and the service
+rejects a name with both or with neither. Fields:
 `command` (string, `""`), `url` (string or null, `null`), `args` (array, `[]`),
 `env` (object, `{}`), `headers` (object, `{}`), `enabled` (bool, `true`),
 `allow` (array, `[]`; empty means every tool), `deny` (array, `[]`; wins over
@@ -202,8 +208,7 @@ exactly one of `command` and `url` is set for an enabled server. Fields:
 
 ## providers.json
 
-`providers` is a map keyed by provider id (`Provider` and `Wire` in
-norte-code-wire/src/catalog.rs).
+`providers` is a map keyed by provider id.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -236,8 +241,7 @@ named, the order is `openai`, `anthropic`, `google`, `responses`.
 
 ## models.json
 
-`models` is an array; a model is identified by the pair (`id`, `provider_id`)
-(`Model` in norte-code-wire/src/catalog.rs).
+`models` is an array; a model is identified by the pair (`id`, `provider_id`).
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -283,9 +287,8 @@ up rather than copying an example.
 
 ## cli.json
 
-Read by the CLI and the TUI from `$XDG_CONFIG_HOME/norte-code/cli.json`
-(`CliConfig` in config/interface.rs). The TUI does not load the project
-overlay.
+Read by the CLI and the TUI from `$XDG_CONFIG_HOME/norte-code/cli.json`.
+The TUI does not load the project overlay.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -345,8 +348,8 @@ The TUI writes preference changes back into `ui` and preserves the other keys.
 
 ## Built-in tools
 
-Registered by the service in `norte-code-agent/src/service/tool_rules.rs`. The
-callable name is what `tools.enabled` and `tools.disabled` match.
+The service registers these. The callable name is what `tools.enabled` and
+`tools.disabled` match.
 
 | Name | Purpose and parameters |
 | --- | --- |
@@ -387,8 +390,7 @@ what it provides.
 
 ## Built-in slash commands
 
-From `norte-code-wire/src/builtin/slash.rs` (`BUILTIN_SLASH_COMMANDS`), in
-listing order: `/plugin`, `/host`, `/clear-data`, `/theme`, `/diff`, `/rail`,
+These names are built in, in listing order: `/plugin`, `/host`, `/clear-data`, `/theme`, `/diff`, `/rail`,
 `/tool-verbosity`, `/tool-grouping`, `/tool-output-expand`, `/charts-density`,
 `/charts-contrast`, `/charts-dot-size`, `/plans`, `/artifacts`, `/agent`,
 `/compact`, `/new`, `/models`, `/open`, `/reasoning`, `/queue`, `/debug`.
@@ -421,7 +423,7 @@ and is a flat object of provider id to key. It is written atomically with mode
 
 Key precedence: the provider's `environment_keys`, in order (first set and
 non-blank variable wins), then the host's cache, the OS keyring, and
-`secrets.json`. `norte-code-protocol/src/keys.rs` implements this. Select a model
+`secrets.json`. Select a model
 through `/model` or `/models` to be prompted for a missing key; the prompt is
 masked and the value is saved to the store. Keys are held in a redacted type
 and never enter a model event, a log or a child process.
