@@ -294,6 +294,10 @@ impl Service {
             Arc::clone(&self.plugin_messages),
             capabilities,
             read_limits.max_file_bytes,
+            self.secrets
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
         );
         self.register_tool(&mut tools, &selection, read.into_declaration())?;
         self.register_tool(&mut tools, &selection, WriteTool::new().into_declaration())?;

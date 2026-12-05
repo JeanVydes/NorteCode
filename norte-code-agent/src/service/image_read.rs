@@ -78,6 +78,7 @@ pub(super) struct ImageReadTool {
     messages: Arc<PluginMessages>,
     capabilities: Capabilities,
     max_file_bytes: u64,
+    secrets: Vec<String>,
 }
 
 impl ImageReadTool {
@@ -87,6 +88,7 @@ impl ImageReadTool {
         messages: Arc<PluginMessages>,
         capabilities: Capabilities,
         max_file_bytes: u64,
+        secrets: Vec<String>,
     ) -> Self {
         Self {
             text: ReadTool::new().with_limits(*limits),
@@ -94,6 +96,7 @@ impl ImageReadTool {
             messages,
             capabilities,
             max_file_bytes,
+            secrets,
         }
     }
 
@@ -233,8 +236,55 @@ impl AnyFunction for ImageReadTool {
             return self.image(context, &path_text, mime).await;
         }
         // The text path is Norte's own tool, called through the trait it
-        // implements on its typed surface.
-        norte::FnExecutor::call(&self.text, request).await
+        // implements on its typed surface. Its text is redacted: a file may
+        // quote a key, and the model must not read one back.
+        let output = norte::FnExecutor::call(&self.text, request).await?;
+        Ok(redact(output, &self.secrets))
+    }
+}
+
+/// Replaces every known secret in a tool output.
+///
+/// Longest first, so a short secret that is a prefix of a longer one cannot
+/// leave the longer one's tail in place.
+fn redact(mut output: ToolOutput, secrets: &[String]) -> ToolOutput {
+    for part in &mut output.parts {
+        if let norte::Part::Text(text) = part {
+            *text = norte::TextPart::new(redacted(&text.text, secrets));
+        }
+    }
+    if let Some(value) = output.structured.as_mut() {
+        redact_value(value, secrets);
+    }
+    output
+}
+
+fn redacted(text: &str, secrets: &[String]) -> String {
+    let mut clean = text.to_owned();
+    let mut ordered: Vec<&String> = secrets.iter().collect();
+    ordered.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    for secret in ordered {
+        if !secret.is_empty() {
+            clean = clean.replace(secret.as_str(), "[redacted]");
+        }
+    }
+    clean
+}
+
+fn redact_value(value: &mut serde_json::Value, secrets: &[String]) {
+    match value {
+        serde_json::Value::String(text) => *text = redacted(text, secrets),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_value(item, secrets);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values_mut() {
+                redact_value(item, secrets);
+            }
+        }
+        _ => {}
     }
 }
 

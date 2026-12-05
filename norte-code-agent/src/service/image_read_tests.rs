@@ -10,12 +10,21 @@ use super::{ImageReadTool, image_format};
 use crate::service::plugin_messages::PluginMessages;
 
 fn tool(capabilities: Capabilities, messages: Arc<PluginMessages>) -> ImageReadTool {
+    tool_with_secrets(capabilities, messages, Vec::new())
+}
+
+fn tool_with_secrets(
+    capabilities: Capabilities,
+    messages: Arc<PluginMessages>,
+    secrets: Vec<String>,
+) -> ImageReadTool {
     ImageReadTool::new(
         &ReadLimits::default(),
         Arc::new(InMemoryBlobStore::new()) as Arc<dyn BlobStore>,
         messages,
         capabilities,
         1024 * 1024,
+        secrets,
     )
 }
 
@@ -122,4 +131,27 @@ async fn a_text_file_still_reads_as_text() {
         .map(std::borrow::ToOwned::to_owned)
         .collect::<String>();
     assert!(text.contains("line one"), "{text}");
+}
+
+#[tokio::test]
+async fn a_key_in_a_file_comes_back_redacted() {
+    let messages = Arc::new(PluginMessages::default());
+    let tool = tool_with_secrets(
+        Capabilities::builder().input(Modality::Text).build(),
+        messages,
+        vec!["sk-live-123".to_owned()],
+    );
+    let path = scratch("env.txt", b"API_KEY=sk-live-123\n");
+    let output = tool
+        .execute(&ToolContext::new(), &serde_json::json!({ "path": path }))
+        .await
+        .expect("read");
+    let text = output
+        .parts
+        .iter()
+        .filter_map(norte::Part::as_text)
+        .map(std::borrow::ToOwned::to_owned)
+        .collect::<String>();
+    assert!(!text.contains("sk-live-123"), "{text}");
+    assert!(text.contains("[redacted]"), "{text}");
 }
