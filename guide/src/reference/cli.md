@@ -123,41 +123,28 @@ MCP servers are connected when the service starts, so restart it
 
 ## Chat commands
 
-A session reads commands from the same line editor. A command is recognised
-as soon as it starts with `/`; anything else is a message.
+A session reads commands from the same line editor. Anything that starts with
+`/` is a command; anything else is a message. The editor completes names and
+arguments in dimmed text, and Tab accepts.
 
 | Command | Meaning |
 | --- | --- |
-| `/help` | Show the command list. |
-| `/compact` | Summarise the session and continue on a new one. |
-| `/allow TOOL [session\|global]` | Allow a tool without asking. |
-| `/deny TOOL [session\|global]` | Refuse a tool without asking. |
-| `/tools` | List every tool the model can reach, with its rule state. |
-| `/reasoning SETTING [session\|message]` | Set the reasoning override. |
-| `/model PROVIDER/MODEL` | Switch the model at the next turn boundary. |
-| `/models` | Provider/model picker; typing filters, `Enter` expands, picking sets both. |
-| `/provider NAME` | Switch provider, keeping the model where it has one. |
-| `/sessions` | Session picker: new, last, or a saved one. |
-| `/refresh`, `/reload` | Re-read the client `cli.json`. Service configuration, providers, models, skills and MCP servers require `service restart`. |
-| `/restart` | Re-read config and rebuild the engine at the next turn boundary. |
-| `/mcp [list\|enable\|disable] [SERVER]` | List the MCP servers, or switch one. |
-| `/jobs [list\|check\|stop] [ID]` | Background jobs: list, inspect, or stop one. |
-| `/connection [list\|add\|remove] [PROVIDER]` | List, add or remove a saved provider key. |
-| `/rename [TITLE]` | Name the session. An untitled session is named from its first message by a model. |
-| `/debug` | Paths, model, catalogue, tools, servers. Never keys or URLs. |
-| `/telemetry` | Request ledger: this session, and every provider. |
-| `/menu`, `/back` | Every provider and its models, the session's own marked. |
-| `/plans` | List the session's saved plans. |
-| `/artifacts` | List the session's attachments, generated files, and plugin artifacts with their origin. |
-| `/plugins …` | Plugin commands, same as the subcommands above. |
-| `/delete` | Delete this session, with cost and telemetry, and leave. |
-| `/exit`, `/quit` | Leave the chat. |
-
-The editor suggests command names and arguments in dimmed text; Tab
-accepts. While a turn runs, `/allow`, `/deny`, `/reasoning`, `/model`,
-`/refresh`, `/help` and `/plugins …` act immediately; `/compact`,
-`/models`, `/menu` and `/exit` wait for the turn to finish. Any other text
-is steered into the running turn.
+| `/new [PROVIDER MODEL]` | Start a new session, optionally on a model. |
+| `/open SESSION` | Open a saved session by id. |
+| `/models [PROVIDER/MODEL]` | Open the model picker, or select one. |
+| `/models delete PROVIDER` | Delete a saved provider key, after confirming. |
+| `/reasoning [auto\|off\|EFFORT\|budget TOKENS]` | Set the reasoning mode for the session. |
+| `/queue [MODE]` | Set what a message typed mid-turn does: `steer`, `queue`, `interrupt` or `reject`. |
+| `/compact [set KEY VALUE]` | Compact now, or change `enabled`, `threshold`, `trigger` or `keep_recent`. |
+| `/agent [approve\|deny\|forget TOOL]` | Open the agent overlay, or edit one approval rule (`--agent=NAME` targets another profile). |
+| `/agent mcp [SERVER [enable\|disable]]` | List, toggle or edit one MCP server. |
+| `/plans`, `/artifacts` | Open the session's plans or artifacts. |
+| `/plugin ...` | Plugin commands, same as `norte service plugins`. |
+| `/host`, `/clear-data` | Show the host details, or erase operational data. |
+| `/theme`, `/diff`, `/rail` | Change the theme, the diff layout or the rail position. |
+| `/tool-verbosity`, `/tool-grouping`, `/tool-output-expand` | Tool display toggles. |
+| `/charts-density`, `/charts-contrast`, `/charts-dot-size` | Chart display settings. |
+| `/debug` | Performance overlay. |
 
 ## Exit status
 

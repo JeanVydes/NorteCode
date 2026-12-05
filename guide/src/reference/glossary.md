@@ -6,16 +6,16 @@ can do: `providers.json` and `models.json`. Never a source of prices.
 **Compaction** — Summarising a long transcript into a fresh engine session
 while keeping the same session key. The old session stays for audit.
 
-**Directory** — The root the file tools resolve against. It starts as the
-process's current directory; a leading argument to `norte-code` moves the
-process there before config is read. The footer names it.
+**Workspace** — The root the file tools resolve against: the directory the
+service process started in. `norte` restarts the local service in the current
+directory when no other TUI is open, and `norte tui` never changes it. The
+footer names it.
 
 **Effect journal** — Intent/finish records for effectful tools. A call
 still at intent on startup is refused rather than replayed.
 
-**Plan** — A Markdown proposal saved under
-`~/.local/norte-code/<session>/plans/`, approved by a person before it
-becomes `active`. See [Plans](../plans.md).
+**Plan** — A Markdown proposal saved in the session's plans directory,
+marked pending or canceled by a person. See [Plans](../plans.md).
 
 **Prompt** — The base system prompt plus the workspace's `AGENTS.md`,
 appended. The latter is untrusted and capped at 64 KiB.

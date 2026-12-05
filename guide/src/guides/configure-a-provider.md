@@ -1,14 +1,18 @@
 # Configure a provider
 
 There is no per-provider configuration. A provider is an entry in
-`providers.json`, a model is an entry in `models.json`, and the config only
+`providers.json`, a model is an entry in `models.json`, and the agent only
 says which pair a new session opens on:
 
 ```json
 {
-  "version": 1,
-  "default_provider": "openrouter",
-  "default_model": "anthropic/claude-sonnet-4"
+  "agents": [
+    {
+      "name": "norte-code",
+      "default_provider": "openrouter",
+      "default_model": "anthropic/claude-sonnet-4"
+    }
+  ]
 }
 ```
 
@@ -57,10 +61,11 @@ bundled: a missing file is written empty and the next error names it.
 }
 ```
 
-The three wire schemas are `openai` (chat completions, the shape every
-compatible vendor speaks), `anthropic` and `google`. `--wire` picks one;
-the preferred order is OpenAI, then Anthropic, then Google. The credential
-header follows from the schema and from nothing else.
+The wire schemas are `openai` (chat completions, the shape every compatible
+vendor speaks), `responses` (OpenAI Responses), `anthropic` and `google`.
+`norte service providers add-wire` picks one; when several exist and none is
+named, the order is OpenAI, Anthropic, Google, Responses. The credential
+header follows from the schema unless the wire sets `auth`.
 
 ## The key
 
@@ -69,8 +74,8 @@ set and non-blank wins), then from `secrets.json` beside the config
 (mode 0600, keyed by provider id). A provider that names none needs no key
 — that is what a local endpoint uses.
 
-If the key is still missing when you pick a model in `/model` or `/models`,
-a masked prompt asks for it and saves it. There is no plaintext key field
+If the key is still missing when you pick a model in `/models`, a masked
+prompt asks for it and saves it. There is no plaintext key field
 in `service.json`: the environment and the 0600 file are the sources.
 
 ## Common providers
@@ -84,11 +89,12 @@ pointing at `http://127.0.0.1:8080/v1` and the model in `models.json`.
 
 ## Why did it fail?
 
-- **No model selected** — pass `--model` or set `default_model`.
+- **No model selected** — set `default_provider` and `default_model`, or
+  pick one with `/models`.
 - **Unknown provider/model** — not in `providers.json` / `models.json`. The
   error lists what you have.
 - **Missing key** — the error names every variable it tried.
-- **Wrong wire** — `--debug` prints the effective model and wire, never the
+- **Wrong wire** — `/debug` prints the effective model and wire, never the
   base URL or the key.
 - **A typo in a file** — the error names the file, the line and every value
   that would have worked.

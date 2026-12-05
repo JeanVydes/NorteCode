@@ -8,13 +8,15 @@ Yes. The CLI is a stateless client. Start the local service with
 
 ## Is there a TUI?
 
-Yes. The terminal client is the interactive UI; `--jsonl` is the headless
-alternative.
+Yes. `norte` opens the TUI, and `norte tui` attaches it to a running
+service without restarting anything.
 
 ## Does it work with OpenRouter?
 
-Yes. OpenRouter is an OpenAI-compatible chat endpoint. Upstream routing goes
-through `--extension 'openai.chat:provider.order=["deepinfra"]'`.
+Yes. OpenRouter is an OpenAI-compatible chat endpoint: add it to
+`providers.json` with `"schema": "openai"`. Upstream routing is a vendor field,
+so it goes in the agent's `extensions` as
+`"openai.chat:provider": {"order": ["deepinfra"]}`.
 
 ## Does it compute costs?
 
@@ -32,5 +34,5 @@ remote crash reporting, update check or analytics.
 No. `tools.confinement.sandbox.enabled` defaults to `false`: the default is
 an argument gate, not OS isolation, so `shell` may reach outside the
 workspace. Enable it with `"tools": {"confinement": {"sandbox": {"enabled": true}}}`
-or `--sandbox` — see [Use the sandbox](guides/use-the-sandbox.md).
+in `service.json` — see [Use the sandbox](guides/use-the-sandbox.md).
 `skill_script` runs outside the command sandbox and stays opt-in.

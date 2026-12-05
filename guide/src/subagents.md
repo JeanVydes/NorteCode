@@ -1,64 +1,38 @@
 # Delegation
 
 `spawn_agent` creates a child session for a configured agent. The parent
-profile's `delegates` list is an allow-list; `subagent` selects its default
-child profile, and `agent_id` can choose another allowed profile. The child
-uses that profile's model, system prompt and disabled-tool policy. Its
-conversation starts with the task only, unless `context_mode: "summary"` asks
-for a bounded, redacted excerpt of the parent history.
+profile's `delegates` list is an allow-list, `default_subagent_delegation`
+picks the child profile when the call names none, and `agent_id` chooses
+another allowed one. The child uses that profile's model, system prompt and
+tool policy, and starts from the task alone unless `context_mode: "summary"`
+asks for a bounded excerpt of the parent history.
 
-Children have their own session id, history, tools and lifecycle. They can
-spawn further children up to the host's maximum delegation depth. Parent session `/allow` and `/deny` rules are inherited by each
-child, alongside the child profile's disabled-tool list.
+Children have their own session, history and tools, and can spawn further
+children up to `delegation.max_depth`. Parent `/allow` and `/deny` rules are
+inherited.
 
-## Detached runs
+## Working with a child
 
-With `detach: true`, `spawn_agent` returns a `job-N` while the child runs in a
-background task. `manage_jobs` can inspect or stop the job. When it finishes,
-the child result is recorded in the job and delivered to the parent as a
-message. Detached jobs are runtime tasks, not crash-recoverable work.
+| Tool | What it does |
+| --- | --- |
+| `spawn_agent` | Start a child and run its task. `detach: true` returns a job id instead of waiting. |
+| `list_agents` | The children and their states, plus the profiles this session may spawn. |
+| `inspect_agent` | One child's status, transcript, events or jobs. |
+| `message_agent` | Steer the current turn, queue a follow-up, or interrupt and replace it. |
+| `wait_agent` | Wait for a child to go idle or finish. |
+| `stop_agent` | Ask it to stop, with a grace period, or kill it. |
+| `delete_agent` | Delete a stopped child and its children. |
 
-## Messaging and lifecycle
+A detached child runs as a background job: `manage_jobs` lists, checks or
+stops it, and its result reaches the parent as a message when it ends.
 
-`message_agent` can steer the current turn, queue a follow-up turn, or
-interrupt the current turn before starting the follow-up. An idle child starts
-a new turn when messaged. `wait_agent` waits for idle or terminal state;
-`stop_agent` allows a grace period or cancels immediately. `list_agents` and
-`inspect_agent` expose the child state and available session details. Its
-`events` view returns bounded replayable message events from committed history,
-not every transient server event.
+## Lifetime
 
-The RAEP host advertises `X_NORTECODE_DELEGATION_BASIC` for the HTTP child
-session list. `GET /raep/v1/sessions/{session_id}/children` returns the
-parent's children and their typed runner state; the route enforces the same
-principal boundary as the parent session.
+`lifetime` is `turn` (the child closes after its first completed turn) or
+`session` (it stays available for more turns). An idle child is archived after
+`delegation.child_idle_ttl_s` seconds (48 hours by default); archiving keeps
+the transcript, and attaching or messaging it brings it back. Deleting a
+session deletes its whole descendant tree.
 
-`lifetime` accepts `turn` or `session`. A turn-lifetime child closes after its
-first completed turn, except while it is waiting for a correlated answer from
-its parent agent. Idle child sessions are archived after
-`delegation.child_idle_ttl_s` seconds from their last attach or work interaction
-(48 hours by default). Archiving preserves the transcript; attaching or sending
-work to the child clears the archived state. Deleting a session deletes its
-entire descendant tree, including child histories and their RAEP replay and
-upload records.
-
-Interactive per-call approval routing and client-tool access are not
-implemented. Replaying a `spawn_agent` call with the same parent and
-tool-call id reuses its recorded child and committed result; if that child is
-still active, the replay is rejected instead of starting duplicate work.
-
-`list_agents` also reports the agent profiles this session may spawn
-(`delegates`), so a parent does not need to guess which `agent_id` values are
-allowed. If it names an unallowed one anyway, the error names the allowed
-list too.
-
-## Handoff and takeover
-
-`handoff_agent` is not advertised because this host cannot switch the active
-agent in the middle of a turn. RAEP's `HANDOFF` frame is not supported.
-
-Client `takeover` on attach and delegation takeover are separate operations.
-The host accepts `DELEGATOR_CONTROL` suspend/release and holds messages while
-suspended. Controller takeover on attach does not yet displace the existing
-controller connection; its current tracking is session-wide rather than
-connection-specific.
+A child waiting for an answer from its parent uses `ask_delegator`; the parent
+answers with `message_agent` and the matching `reply_to_question_id`.

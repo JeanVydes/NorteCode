@@ -1,36 +1,30 @@
 # Norte Code
 
-**A terminal client for the Norte service.** The server owns configuration,
-catalogues, plugins, sessions and execution; the CLI reads `cli.json` and
-communicates with the service over RAEP.
+**A terminal client for the Norte service.** The service owns configuration,
+catalogues, plugins, sessions and execution; the `norte` CLI and the TUI talk
+to it over HTTP.
 
 ## Start here
 
-1. [Getting started](getting-started.md) — build it, name a model, run your
-   first prompt.
+1. [Getting started](getting-started.md) — install it, start the service,
+   name a model and run your first prompt.
 2. [Configure a provider](guides/configure-a-provider.md) — the two catalogue
    files and where your API key goes.
 
 ## Everyday use
 
-- [Plans](plans.md) — how the model proposes work for your approval, and how
-  to read and edit those proposals.
+- [Plans](plans.md) — proposals the model saves for your approval.
+- [Subagents](subagents.md) — how a session spawns, messages and stops children.
 - [Approve a tool](guides/approve-a-tool.md) — `/allow`, `/deny`, and what
   happens when a call is refused.
 - [Use the sandbox](guides/use-the-sandbox.md) — contain what `shell` can reach.
-- [Plugins](guides/plugins.md) — install, update and trust third-party plugins, including the catalogue plugin.
+- [Plugins](guides/plugins.md) — install, update and trust third-party plugins.
 
 ## Reference
 
 - [CLI](reference/cli.md) — every subcommand and flag.
 - [Configuration](reference/configuration.md) — every config key.
-- [Protocol](reference/protocol.md) — the request/event stream.
+- [Protocol](reference/protocol.md) — the request and event stream, for a
+  client of your own.
+- [Glossary](reference/glossary.md) — the words this guide uses.
 - [FAQ](faq.md) — server, TUI, costs, sandbox defaults.
-
-## What it is not
-
-- The CLI is stateless: start the local service with `norte service up`,
-  or point `cli.json` at a remote service.
-- Not a model catalogue of its own: models come from two files you own,
-  `providers.json` and `models.json`. Nothing is fetched or baked in.
-- Not a fork of its engine: if a change belongs in the engine, it goes there.

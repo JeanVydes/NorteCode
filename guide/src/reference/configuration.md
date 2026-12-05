@@ -26,8 +26,7 @@ Its service settings are:
 | `service_type` | `local` or `remote` | `local` | Whether lifecycle commands may manage a local process. |
 | `service_auth` | string or null | null | Raw bearer token, without the `Bearer` prefix. |
 | `agent_id` | string | `norte-code` | Agent identifier sent during RAEP attachment. |
-| `verbosity` | `low`, `medium` or `high` | `medium` | Output detail for the terminal client. |
-| `queue_mode` | `reject`, `queue` or `interrupt` | `queue` | Legacy setting; the TUI uses `ui.send_mode`. |
+| `queue_mode` | `reject`, `queue` or `interrupt` | `queue` | What a message typed mid-turn does. |
 | `norte_code_skill` | boolean | `true` | Install the managed skill; false removes it. |
 | `service` | object | absent | TUI-only `url` (required) and `token` (string or null); overrides flat URL/token for the TUI. |
 | `ui` | object | see below | TUI-specific preferences. |
@@ -79,7 +78,7 @@ Each agent has a unique nonempty `name` (schema default `norte-code`); `descript
 | --- | --- | --- | --- |
 | `version` | integer | `1` | Must be `1`. |
 | `default_provider`, `default_model` | string or null | null | Set both to a catalogue pair, or neither. |
-| `default_subagent_delegation` | string or null | null | Default child agent; must also be in `delegates`. `subagent` is a legacy alias. |
+| `default_subagent_delegation` | string or null | null | Default child agent; must also be in `delegates`.  |
 | `delegates` | array of agent ids | `[]` | Child profiles this agent may spawn. |
 | `compaction` | object | see below | Automatic compaction. |
 | `retry` | object | see below | Transient retry policy. |
