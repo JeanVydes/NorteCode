@@ -1480,3 +1480,21 @@ async fn plugin_widgets_are_returned_to_an_authenticated_client() {
         }]
     );
 }
+
+#[test]
+fn a_filter_splits_on_the_first_equals_that_is_not_a_comparison() {
+    assert_eq!(
+        super::split_filter("duration_ms>=60000"),
+        Some(("duration_ms", ">=60000"))
+    );
+    assert_eq!(
+        super::split_filter("duration_ms<=5"),
+        Some(("duration_ms", "<=5"))
+    );
+    assert_eq!(
+        super::split_filter("status=error"),
+        Some(("status", "error"))
+    );
+    assert_eq!(super::split_filter("model=gpt=4"), Some(("model", "gpt=4")));
+    assert_eq!(super::split_filter("nope"), None);
+}

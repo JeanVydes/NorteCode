@@ -317,7 +317,7 @@ impl TelemetryQuery {
     fn into_request(self) -> Result<norte_code_wire::request_query::RequestQuery, Response> {
         let mut filters = Vec::new();
         for word in self.filter {
-            let Some((column, value)) = word.split_once('=') else {
+            let Some((column, value)) = split_filter(&word) else {
                 return Err(invalid(&format!(
                     "`{word}` is not `column=value`; the columns are in `norte service telemetry --help`"
                 )));
@@ -341,6 +341,21 @@ impl TelemetryQuery {
             .validate()
             .map_err(|error| invalid(&error.to_string()))?;
         Ok(request)
+    }
+}
+
+/// Splits one filter word into its column and its value.
+///
+/// The value may start with `>=` or `<=`, so the separator is the first `=`
+/// that is not part of one of those: `duration_ms>=60000` is the column
+/// `duration_ms` and the value `>=60000`.
+fn split_filter(word: &str) -> Option<(&str, &str)> {
+    let at = word.find('=')?;
+    // The `=` of `>=` or `<=` belongs to the operator, which is part of the
+    // value, so the column ends before it.
+    match word.as_bytes().get(at.wrapping_sub(1)) {
+        Some(b'>' | b'<') => Some((&word[..at - 1], &word[at - 1..])),
+        _ => Some((&word[..at], &word[at + 1..])),
     }
 }
 
