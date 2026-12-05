@@ -282,14 +282,17 @@ fn the_enums_read_the_names_a_file_spells() {
     // The names are the contract with whoever writes the file, so they are
     // read as they are written and not as Rust spells them.
     let models: Models = serde_json::from_str(
-        r#"{"models":[{"id":"m","provider_id":"p","modalities":{"input":["text","file"]},
+        r#"{"models":[{"id":"m","provider_id":"p","modalities":{"input":["text","document"]},
             "supported_params":["tools","temperature","structured_output"],
             "reasoning":{"supported_efforts":["low","xhigh"]},
             "status":"deprecated"}]}"#,
     )
     .expect("models");
     let model = &models.models[0];
-    assert_eq!(model.modalities.input, vec![Modality::Text, Modality::File]);
+    assert_eq!(
+        model.modalities.input,
+        vec![Modality::Text, Modality::Document]
+    );
     assert!(model.supported_params.contains(&SupportedParam::Tools));
     assert!(
         model

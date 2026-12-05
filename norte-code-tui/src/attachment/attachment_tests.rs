@@ -23,7 +23,7 @@ fn model() -> UiModel {
         max_context: None,
         max_output: None,
         tools: false,
-        input: vec![Modality::Image, Modality::File],
+        input: vec![Modality::Image, Modality::Document],
         output: vec![Modality::Text],
         reasoning: ReasoningInfo::default(),
         deprecated: false,
@@ -44,7 +44,7 @@ fn an_unknown_model_is_refused() {
 #[test]
 fn a_model_without_image_input_is_refused() {
     let mut model = model();
-    model.models[0].input = vec![Modality::File];
+    model.models[0].input = vec![Modality::Document];
     assert!(matches!(
         validate(&model, &MimeType::png()),
         Err(AttachmentError::ModalityRejected { .. })

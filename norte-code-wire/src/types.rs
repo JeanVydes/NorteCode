@@ -394,29 +394,13 @@ impl fmt::Display for CompactionReason {
 
 /// One kind of content a model accepts or produces.
 ///
-/// It is the wire's own name for the three the ecosystem shares. The catalogue
-/// has its own enum and this is the one the wire carries: the protocol crate is
-/// free of Norte types and of the catalogue's, so the mapping between them
-/// happens in one place rather than a string crossing the wire and being parsed
-/// again at the other end.
+/// It is Norte's own enum, not a copy: the catalogue, the host and the clients
+/// all name the same type, so a modality the engine adds reaches every one of
+/// them at once instead of being mapped between two spellings.
 ///
-/// `File` is the wire's name for a document, which is what a PDF is; what a
-/// turn may produce is [`OutputModality`](crate::wire::OutputModality), whose
-/// document variant is spelled `document`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Modality {
-    /// Plain text.
-    Text,
-    /// An image.
-    Image,
-    /// Recorded audio.
-    Audio,
-    /// Recorded video.
-    Video,
-    /// A document, which is what a PDF is.
-    File,
-}
+/// `File` in a catalogue entry is Norte's `Document`, which is what a PDF is;
+/// what a turn may produce is [`OutputModality`](crate::wire::OutputModality).
+pub use norte::Modality;
 
 /// Where a provider's key comes from, as the host resolves it.
 ///

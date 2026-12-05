@@ -12,6 +12,10 @@ authors.workspace = true
 # and the terminal client can share exactly what the server speaks. Anything
 # that needs a socket, a database or a clock belongs in a crate that uses them.
 [dependencies]
+# The workspace entry turns on every provider adapter; the wire carries shapes
+# only, so it pins the same revision with no features and keeps the wasm build
+# free of the HTTP stack.
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8", default-features = false }
 norte-types = { workspace = true }
 base64 = { workspace = true }
 schemars = { workspace = true }

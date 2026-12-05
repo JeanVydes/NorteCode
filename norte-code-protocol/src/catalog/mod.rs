@@ -16,7 +16,7 @@ pub mod map;
 pub mod schema;
 pub mod source;
 
-pub use map::{capabilities, modality_of, reasoning};
+pub use map::{capabilities, reasoning};
 pub use schema::{
     Catalog, CatalogError, CatalogFile, WireEndpointError, load_catalog_files, load_catalog_raw,
     save_catalog_files,

@@ -43,7 +43,7 @@ impl AttachmentKind {
     pub(crate) const fn modality(self) -> Modality {
         match self {
             Self::Image => Modality::Image,
-            Self::File => Modality::File,
+            Self::File => Modality::Document,
             Self::Audio => Modality::Audio,
             Self::Video => Modality::Video,
         }

@@ -13,8 +13,8 @@ fn model() -> Model {
             output: Some(8_192),
         },
         modalities: Modalities {
-            input: vec![DeclaredModality::Text, DeclaredModality::Image],
-            output: vec![DeclaredModality::Text],
+            input: vec![Modality::Text, Modality::Image],
+            output: vec![Modality::Text],
         },
         supported_params: vec![SupportedParam::Tools, SupportedParam::Temperature],
         ..Model::default()

@@ -15,7 +15,6 @@ use norte::{
     StreamingGranularity, StructuredOutputMode, SupportedParam, ToolKind,
 };
 
-use norte_code_wire::Modality as DeclaredModality;
 use norte_code_wire::catalog::{Model, SupportedEffort, WireSchema};
 
 /// The Norte wire family and cache mode a catalogue schema implies.
@@ -87,33 +86,21 @@ pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
     // An empty input list means the file said nothing, and an entry that says
     // nothing is not an entry that refuses everything: a model that accepted no
     // part could not hold a conversation either, so text is assumed.
-    let input: Vec<Modality> = if model.modalities.input.is_empty() {
-        vec![Modality::Text]
+    let input = if model.modalities.input.is_empty() {
+        &[Modality::Text][..]
     } else {
-        model
-            .modalities
-            .input
-            .iter()
-            .copied()
-            .map(modality_of)
-            .collect()
+        &model.modalities.input
     };
     for modality in input {
-        builder = builder.input(modality);
+        builder = builder.input(*modality);
     }
-    let output: Vec<Modality> = if model.modalities.output.is_empty() {
-        vec![Modality::Text]
+    let output = if model.modalities.output.is_empty() {
+        &[Modality::Text][..]
     } else {
-        model
-            .modalities
-            .output
-            .iter()
-            .copied()
-            .map(modality_of)
-            .collect()
+        &model.modalities.output
     };
     for modality in output {
-        builder = builder.output(modality);
+        builder = builder.output(*modality);
     }
 
     for feature in features(model) {
@@ -155,18 +142,6 @@ fn features(model: &Model) -> Vec<Feature> {
         features.push(Feature::Logprobs);
     }
     features
-}
-
-/// Norte's modality for a catalogue one.
-#[must_use]
-pub fn modality_of(modality: DeclaredModality) -> Modality {
-    match modality {
-        DeclaredModality::Text => Modality::Text,
-        DeclaredModality::Image => Modality::Image,
-        DeclaredModality::Audio => Modality::Audio,
-        DeclaredModality::Video => Modality::Video,
-        DeclaredModality::File => Modality::Document,
-    }
 }
 
 /// The reasoning declaration a catalogue model carries.

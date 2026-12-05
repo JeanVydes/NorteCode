@@ -261,7 +261,7 @@ id without either shadowing the other, and an id may carry slashes of its own.
 | `release_date` | string or `null` | `null` | The release date. |
 | `last_updated` | string or `null` | `null` | The last update date. |
 | `open_weights` | boolean | `false` | Whether the weights are open. |
-| `modalities.input` | array of strings | `[]` | Accepted inputs: `text`, `image`, `audio`, `video`, `file` (`pdf` is a synonym). |
+| `modalities.input` | array of strings | `[]` | Accepted inputs: `text`, `image`, `audio`, `video`, `document`. |
 | `modalities.output` | array of strings | `[]` | Produced outputs, same names. |
 | `limit.context` | integer or `null` | `null` | The context window, in tokens. |
 | `limit.output` | integer or `null` | `null` | The largest output, in tokens. |

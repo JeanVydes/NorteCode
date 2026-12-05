@@ -9,9 +9,8 @@ fn managed_skill_is_created_preserved_and_removed() {
     sync_at(&root, true).expect("install");
     let dir = root.join(DIRECTORY);
     assert!(dir.join(MARKER).is_file());
-    assert!(dir.join("references/configuration.md").is_file());
-    assert!(dir.join("references/tui.md").is_file());
-    assert!(dir.join("references/service-catalog.md").is_file());
+    assert!(dir.join("SKILL.md").is_file());
+    assert!(!dir.join("references").exists());
     let registry = norte_code_protocol::skills::SkillRegistry::discover(
         std::slice::from_ref(&root),
         10,
@@ -28,6 +27,7 @@ fn managed_skill_is_created_preserved_and_removed() {
         fs::read_to_string(dir.join("SKILL.md")).expect("read"),
         "customized"
     );
+    assert!(!dir.join("references").exists());
     sync_at(&root, false).expect("remove");
     assert!(!dir.exists());
     fs::create_dir_all(&dir).expect("foreign directory");
