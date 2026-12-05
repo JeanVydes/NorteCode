@@ -130,6 +130,69 @@ impl Model for FlakyModel {
     }
 }
 
+/// A model that fails a planned number of requests, in order.
+///
+/// Each entry is how many consecutive failures the next request gets; a
+/// request past the plan answers normally. It counts requests, not messages,
+/// so one failure plan spans the whole turn that made them.
+struct FailsPerRequest {
+    inner: Arc<ScriptedModel>,
+    plan: std::sync::Mutex<Vec<usize>>,
+    seen: std::sync::Mutex<usize>,
+}
+
+impl FailsPerRequest {
+    fn new(inner: Arc<ScriptedModel>, plan: Vec<usize>) -> Self {
+        Self {
+            inner,
+            plan: std::sync::Mutex::new(plan),
+            seen: std::sync::Mutex::new(0),
+        }
+    }
+
+    fn failures_left(&self) -> usize {
+        let mut plan = self
+            .plan
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let left = plan.get(*seen).copied().unwrap_or(0);
+        if left > 0 {
+            plan[*seen] -= 1;
+        } else {
+            *seen += 1;
+        }
+        left
+    }
+}
+
+#[async_trait]
+impl Model for FailsPerRequest {
+    fn reference(&self) -> &ModelRef {
+        self.inner.reference()
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn continuity(&self) -> &dyn norte::ContinuityAdapter {
+        self.inner.continuity()
+    }
+
+    async fn stream(&self, request: ModelRequest) -> norte::Result<ModelStream> {
+        if self.failures_left() > 0 {
+            let error = norte::ProviderError::new(ProviderErrorKind::Transport, "slow down")
+                .with_retry_after(Duration::from_millis(1));
+            return Err(norte::Error::provider(error));
+        }
+        self.inner.stream(request).await
+    }
+}
+
 /// A model whose `stream()` never resolves, so a turn waits before the
 /// provider answers. The probe records that the request future was dropped.
 struct StallingModel {
@@ -1862,6 +1925,64 @@ async fn retries_report_increasing_attempts_and_backoff() {
             ..
         }))
     ));
+}
+
+#[tokio::test]
+async fn a_retry_count_belongs_to_one_request() {
+    // A turn that runs a tool makes two requests: the tool call, then the answer
+    // over its result. The first request fails twice and succeeds on its third;
+    // the second request fails once. Its retry is attempt one, because the count
+    // belongs to the request and not to the turn that served the previous one.
+    let reference = ModelRef::new(
+        ProviderId::new("test").expect("provider"),
+        ModelId::new("scripted").expect("model"),
+    );
+    let call = CallId::new();
+    let scripted = Arc::new(
+        ScriptedModel::new(reference)
+            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_text("done"),
+    );
+    let model = Arc::new(FailsPerRequest::new(Arc::clone(&scripted), vec![1, 2]));
+    let mut config = config();
+    config.retry.max_attempts = 2;
+    config.retry.max_delay_ms = 10;
+    config.retry.backoff_ms = 1;
+    let (service, _store) = persistent_service_with_config(config, model).await;
+    let session = service.start_session(None).await.expect("session");
+    let events = send(&service, &session, "work").await;
+    assert_eq!(attempts_of(&events), vec![1, 1, 2]);
+}
+
+async fn send(
+    service: &Arc<Service>,
+    session: &norte_code_wire::SessionKey,
+    text: &str,
+) -> Vec<ServerEvent> {
+    drain(
+        service,
+        ClientRequestKind::SendMessage {
+            session: Some(session.clone()),
+            text: text.to_owned(),
+            attachments: Vec::new(),
+            reasoning: None,
+            output: Vec::new(),
+            response_format: None,
+            metadata: None,
+            replay: false,
+        },
+    )
+    .await
+}
+
+fn attempts_of(events: &[ServerEvent]) -> Vec<u32> {
+    events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            ServerEventKind::RetryScheduled(retry) => Some(retry.attempt),
+            _ => None,
+        })
+        .collect()
 }
 
 #[tokio::test]

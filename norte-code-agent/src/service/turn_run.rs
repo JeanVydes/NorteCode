@@ -167,6 +167,11 @@ impl Service {
                     .await;
                     return Ok(());
                 }
+                if matches!(event, EngineEvent::GenerationCommitted { .. }) {
+                    // That request succeeded: the next one's failure is its first
+                    // attempt, not a continuation of this one's retries.
+                    retries = 0;
+                }
                 if matches!(event, EngineEvent::GenerationCommitted { .. })
                     && !self
                         .settle(&mut TurnContext {
@@ -241,7 +246,9 @@ impl Service {
                 failure_code = Some(error_code(error));
                 failure.get_or_insert_with(|| error.to_string());
             }
-
+            if outcome.is_ok() {
+                retries = 0;
+            }
             let cancelled = cancellation.is_cancelled();
             if interrupted || cancelled {
                 self.finish_turn(
