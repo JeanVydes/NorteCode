@@ -2,20 +2,17 @@
 
 ## Hechas
 
-- (ninguna aún)
+- R1 a R7 del plan de entropía, ver `PROGRESS.md`.
 
 ## Pendientes
 
-- R1: borrar `agent/src/runtime/store.rs`, `agent/src/runtime/memory.rs`,
-  `protocol/src/tools/todo.rs::SubagentArgs`, `agent/src/service/plans.rs::summary_spec`.
-- R2: un `MessageRole`, un `HistoryItemKind`, un `TextRole`; borrar `HistorySpeaker` y los roles
-  portables repetidos.
-- R3: `ForkInclude`, `ExportInclude`, `RewindWorkspace`, `CompactStrategy` y los cuerpos de request
-  al `wire`.
-- R4: un `Modality` dentro de `wire`; `TodoStatus` solo en `wire`.
-- R5: un payload por evento.
-- R6: `escape`, `read_limited`, `now_millis`, `atomic_write` únicas.
-- R7: test de contrato de unicidad y de dirección de dependencias; lista de comandos compartida.
+- `wire::ServerEventKind` lleva inline los campos que `wire::payload` declara como structs
+  (`SessionStats`, `ChildSessionStarted`, `ChildSessionUpdated`, `DelegatorStateChanged`): una
+  segunda representación del mismo evento. Convergerlas cambia la forma serializada del enum y
+  necesita migrar `raep`, `client` y `tui` en un solo commit grande.
+- `wire::JobInfo`, `wire::resource::JobSummary` y `wire::payload::JobEntry` describen un job con
+  campos solapados; falta decidir cuál es el canónico.
+- `client::api::types` aún declara `PinRequest`, que `remote/turns.rs` repite.
 
 ## Esperando decisión
 

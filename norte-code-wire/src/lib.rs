@@ -11,6 +11,7 @@
 //! catalog files) stays in `norte-code-protocol`.
 
 pub mod artifact;
+pub mod builtin;
 pub mod catalog;
 pub mod event;
 pub mod overview;

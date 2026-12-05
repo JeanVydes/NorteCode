@@ -128,7 +128,7 @@ impl CommandRegistry {
                 reason: "a plugin may only register commands under its own name".to_owned(),
             });
         }
-        if matches!(name, "compact" | "new" | "open" | "reasoning") {
+        if norte_code_wire::builtin::SlashCommand::is_reserved(name) {
             return Err(CommandRegistrationError::Reserved(name.to_owned()));
         }
         if spec.description.trim().is_empty() {

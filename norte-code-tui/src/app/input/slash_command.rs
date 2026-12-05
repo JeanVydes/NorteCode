@@ -151,6 +151,36 @@ impl CommandName {
         }
     }
 
+    /// The shared name of this command, which is what a plugin may not take.
+    #[cfg(test)]
+    pub(super) fn reserved(self) -> norte_code_wire::builtin::SlashCommand {
+        use norte_code_wire::builtin::SlashCommand as Builtin;
+        match self {
+            Self::PluginManager => Builtin::Plugin,
+            Self::Host => Builtin::Host,
+            Self::ClearData => Builtin::ClearData,
+            Self::Theme => Builtin::Theme,
+            Self::Diff => Builtin::Diff,
+            Self::Rail => Builtin::Rail,
+            Self::ToolVerbosity => Builtin::ToolVerbosity,
+            Self::ToolGrouping => Builtin::ToolGrouping,
+            Self::ToolOutput => Builtin::ToolOutputExpand,
+            Self::ChartDensity => Builtin::ChartsDensity,
+            Self::ChartContrast => Builtin::ChartsContrast,
+            Self::ChartDotSize => Builtin::ChartsDotSize,
+            Self::Plans => Builtin::Plans,
+            Self::Artifacts => Builtin::Artifacts,
+            Self::Agent => Builtin::Agent,
+            Self::Compact => Builtin::Compact,
+            Self::New => Builtin::New,
+            Self::Models => Builtin::Models,
+            Self::Open => Builtin::Open,
+            Self::Reasoning => Builtin::Reasoning,
+            Self::Queue => Builtin::Queue,
+            Self::Debug => Builtin::Debug,
+        }
+    }
+
     fn parse(label: &str) -> Option<Self> {
         COMMANDS
             .iter()

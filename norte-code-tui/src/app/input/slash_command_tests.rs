@@ -5,7 +5,7 @@ use norte_code_wire::{
     SessionSummary,
 };
 
-use super::{SlashCommand, SlashCommandError, is_path_input, parse, suggestions};
+use super::{COMMANDS, SlashCommand, SlashCommandError, is_path_input, parse, suggestions};
 use crate::app::input::slash_suggestions::Live;
 
 fn completions(
@@ -319,4 +319,31 @@ fn models_delete_names_the_provider_of_the_key() {
         parse("/models delete nope", None, &[], &[], &models),
         Err(SlashCommandError::UnknownProvider)
     ));
+}
+
+#[test]
+fn every_builtin_command_has_the_shared_name() {
+    for command in COMMANDS {
+        assert_eq!(
+            command.name.label(),
+            format!("/{}", command.name.reserved().slug()),
+            "the interface and the wire disagree about {}",
+            command.name.label()
+        );
+    }
+}
+
+#[test]
+fn the_shared_list_has_every_builtin_command() {
+    use norte_code_wire::builtin::BUILTIN_SLASH_COMMANDS;
+    let offered: Vec<_> = COMMANDS
+        .iter()
+        .map(|command| command.name.reserved())
+        .collect();
+    for command in BUILTIN_SLASH_COMMANDS {
+        assert!(
+            offered.contains(command),
+            "{command:?} is reserved but unused"
+        );
+    }
 }
