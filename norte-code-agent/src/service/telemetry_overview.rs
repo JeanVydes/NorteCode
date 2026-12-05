@@ -46,6 +46,11 @@ struct Acc {
 }
 
 /// Percentile by linear interpolation over an already sorted slice.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -102,6 +107,7 @@ fn reliable_decode_seconds(record: &RequestRecord) -> Option<f64> {
 }
 
 impl Acc {
+    #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
     fn add(&mut self, record: &RequestRecord) {
         self.requests = self.requests.saturating_add(1);
         self.turns.insert((record.session.clone(), record.turn));

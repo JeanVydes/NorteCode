@@ -101,7 +101,7 @@ impl Service {
                 Some(key.clone()),
                 ServerEventKind::CompactionFinished {
                     compacted: true,
-                    north_session: Some(compaction.fresh.to_string()),
+                    norte_session: Some(compaction.fresh.to_string()),
                     summary: Some(compaction.summary),
                     error: None,
                 },
@@ -112,7 +112,7 @@ impl Service {
                     Some(key.clone()),
                     ServerEventKind::CompactionFinished {
                         compacted: false,
-                        north_session: None,
+                        norte_session: None,
                         summary: None,
                         error: Some(error.to_string()),
                     },

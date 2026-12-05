@@ -80,7 +80,7 @@ pub(super) fn delete_session(tx: &Transaction<'_>, key: &str) -> Result<(), Faul
     )?;
     tx.execute(
         "INSERT OR IGNORE INTO removed_sessions
-         SELECT north FROM logical_sessions WHERE key = ?1
+         SELECT norte FROM logical_sessions WHERE key = ?1
          UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions WHERE key = ?1
          UNION SELECT json_extract(boundary.value, '$.session')
                FROM logical_sessions, json_each(stats, '$.turn_boundaries') AS boundary
@@ -105,7 +105,7 @@ pub(super) fn delete_session(tx: &Transaction<'_>, key: &str) -> Result<(), Faul
          )
          INSERT OR IGNORE INTO removed_sessions SELECT id FROM earlier;
          DELETE FROM removed_sessions WHERE id IN (
-             SELECT north FROM logical_sessions
+             SELECT norte FROM logical_sessions
              UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions
              UNION SELECT json_extract(boundary.value, '$.session')
                    FROM logical_sessions, json_each(stats, '$.turn_boundaries') AS boundary

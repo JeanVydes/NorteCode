@@ -86,7 +86,7 @@ pub(super) async fn compaction_ancestors(
         std::collections::HashMap::new();
     for entry in stored {
         if let Some(parent) = entry.compacted_from {
-            parents.insert(entry.north, parent);
+            parents.insert(entry.norte, parent);
         }
     }
     let mut chain = Vec::new();

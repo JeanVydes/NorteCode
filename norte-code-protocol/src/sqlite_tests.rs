@@ -41,7 +41,7 @@ async fn request_rows_keep_the_sandbox_flags() {
     let record = RequestRecord {
         id: "request".to_owned(),
         session: "session".to_owned(),
-        north_session: SessionId::new().to_string(),
+        norte_session: SessionId::new().to_string(),
         turn: 1,
         provider: "provider".to_owned(),
         model: "model".to_owned(),
@@ -119,7 +119,7 @@ async fn interrupted_streaming_sessions_become_idle() {
     store
         .save_session(&StoredSession {
             key: "session".to_owned(),
-            north: SessionId::new(),
+            norte: SessionId::new(),
             title: None,
             title_source: SessionTitleSource::User,
             provider: "provider".to_owned(),
@@ -314,7 +314,7 @@ async fn the_directory_round_trips_sessions() {
     let store = SqliteStore::in_memory().expect("open");
     let session = StoredSession {
         key: "abc".to_owned(),
-        north: SessionId::new(),
+        norte: SessionId::new(),
         title: Some("first".to_owned()),
         title_source: SessionTitleSource::User,
         provider: "openai".to_owned(),
@@ -343,7 +343,7 @@ async fn the_directory_round_trips_sessions() {
 fn rows_for(
     store: &SqliteStore,
     key: &str,
-    north: SessionId,
+    norte: SessionId,
     heads: &[NodeId],
 ) -> Vec<(&'static str, i64)> {
     let connection = store.lock();
@@ -352,7 +352,7 @@ fn rows_for(
             .query_row(sql, params![value], |row| row.get::<_, i64>(0))
             .expect("count")
     };
-    let north = north.to_string();
+    let norte = norte.to_string();
     let mut nodes = 0;
     for head in heads {
         nodes += count(
@@ -363,7 +363,7 @@ fn rows_for(
     vec![
         (
             "sessions",
-            count("SELECT count(*) FROM sessions WHERE id = ?1", &north),
+            count("SELECT count(*) FROM sessions WHERE id = ?1", &norte),
         ),
         ("nodes", nodes),
         (
@@ -376,18 +376,18 @@ fn rows_for(
         ),
         (
             "effects",
-            count("SELECT count(*) FROM effects WHERE session = ?1", &north),
+            count("SELECT count(*) FROM effects WHERE session = ?1", &norte),
         ),
     ]
 }
 
 /// Seeds a session's logical row and a two-node conversation under it,
 /// returning the node ids: the chain a delete walks back from the head.
-async fn seed_conversation(store: &SqliteStore, key: &str, north: SessionId) -> Vec<NodeId> {
+async fn seed_conversation(store: &SqliteStore, key: &str, norte: SessionId) -> Vec<NodeId> {
     store
         .save_session(&StoredSession {
             key: key.to_owned(),
-            north,
+            norte,
             title: Some(key.to_owned()),
             title_source: SessionTitleSource::User,
             provider: "openai".to_owned(),
@@ -405,7 +405,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, north: SessionId) -> 
 
     store
         .commit(Commit {
-            session_id: north,
+            session_id: norte,
             expected_version: None,
             nodes: Vec::new(),
             head: None,
@@ -418,7 +418,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, north: SessionId) -> 
     let first = Node::message(Message::user("hello"), None);
     store
         .commit(Commit {
-            session_id: north,
+            session_id: norte,
             expected_version: Some(1),
             nodes: vec![first.clone()],
             head: Some(first.id),
@@ -431,7 +431,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, north: SessionId) -> 
     let second = Node::message(Message::assistant("hi"), Some(first.id));
     store
         .commit(Commit {
-            session_id: north,
+            session_id: norte,
             expected_version: Some(2),
             nodes: vec![second.clone()],
             head: Some(second.id),
@@ -447,7 +447,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, north: SessionId) -> 
 /// Seeds one row in each table that outlives a session: the ledger, the
 /// telemetry row, the effect and the question. Some keyed by the logical
 /// key and some by the session id, which is the point.
-async fn seed_rows(store: &SqliteStore, key: &str, north: SessionId) {
+async fn seed_rows(store: &SqliteStore, key: &str, norte: SessionId) {
     use crate::costs::CostRecord;
 
     store
@@ -470,7 +470,7 @@ async fn seed_rows(store: &SqliteStore, key: &str, north: SessionId) {
         .record_request(&RequestRecord {
             id: format!("request-{key}"),
             session: key.to_owned(),
-            north_session: north.to_string(),
+            norte_session: norte.to_string(),
             turn: 1,
             provider: "provider".to_owned(),
             model: "model".to_owned(),
@@ -509,7 +509,7 @@ async fn seed_rows(store: &SqliteStore, key: &str, north: SessionId) {
         .await
         .expect("request");
     store
-        .effect_started(north, CallId::new(), "write", "epoch")
+        .effect_started(norte, CallId::new(), "write", "epoch")
         .expect("effect");
 }
 
@@ -522,10 +522,10 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
     // both spellings live in the `session` column of different tables, so
     // this seeds a row for each and checks that all of them are gone.
     let store = SqliteStore::in_memory().expect("open");
-    let north = SessionId::new();
-    let nodes = seed_conversation(&store, "doomed", north).await;
-    seed_rows(&store, "doomed", north).await;
-    let before = rows_for(&store, "doomed", north, &nodes);
+    let norte = SessionId::new();
+    let nodes = seed_conversation(&store, "doomed", norte).await;
+    seed_rows(&store, "doomed", norte).await;
+    let before = rows_for(&store, "doomed", norte, &nodes);
     assert!(
         before.iter().all(|(_, count)| *count > 0),
         "every table was seeded: {before:?}"
@@ -545,7 +545,7 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
         gone.iter().all(|session| session.key != "doomed"),
         "the deleted session is not in the list"
     );
-    let after = rows_for(&store, "doomed", north, &nodes);
+    let after = rows_for(&store, "doomed", norte, &nodes);
     assert!(
         after.iter().all(|(_, count)| *count == 0),
         "no table kept a row for it: {after:?}"
@@ -560,9 +560,9 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
 #[tokio::test]
 async fn clear_data_removes_sessions_metrics_and_blobs() {
     let store = SqliteStore::in_memory().expect("open");
-    let north = SessionId::new();
-    seed_conversation(&store, "first", north).await;
-    seed_rows(&store, "first", north).await;
+    let norte = SessionId::new();
+    seed_conversation(&store, "first", norte).await;
+    seed_rows(&store, "first", norte).await;
     let blob = store.put(b"attachment bytes").await.expect("store blob");
 
     store.clear_data().await.expect("clear all data");
@@ -582,7 +582,7 @@ async fn a_session_stored_before_the_directory_field_still_loads() {
     let store = SqliteStore::in_memory().expect("open");
     let older = StoredSession {
         key: "older".to_owned(),
-        north: SessionId::new(),
+        norte: SessionId::new(),
         title: None,
         title_source: SessionTitleSource::User,
         provider: "openai".to_owned(),

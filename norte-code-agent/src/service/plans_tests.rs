@@ -5,7 +5,7 @@ use norte_code_wire::{Phase, SessionTitleSource};
 fn stored_session(session: SessionId, key: &str) -> StoredSession {
     StoredSession {
         key: key.to_owned(),
-        north: session,
+        norte: session,
         title: None,
         title_source: SessionTitleSource::User,
         provider: "test".to_owned(),

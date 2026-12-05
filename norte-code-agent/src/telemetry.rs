@@ -191,11 +191,11 @@ impl Telemetry {
 
     /// Takes every completed request for a Norte session, oldest first.
     #[must_use]
-    pub fn take(&self, north: norte::SessionId) -> Vec<RequestRecord> {
+    pub fn take(&self, norte: norte::SessionId) -> Vec<RequestRecord> {
         let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
         let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *records)
             .into_iter()
-            .partition(|record| record.north_session == north.to_string());
+            .partition(|record| record.norte_session == norte.to_string());
         *records = kept.into();
         taken
     }
@@ -408,7 +408,7 @@ impl RequestMetadata {
         RequestRecord {
             id: Uuid::new_v4().to_string(),
             session: String::new(),
-            north_session: session.to_string(),
+            norte_session: session.to_string(),
             turn,
             provider: spec.provider.clone(),
             model: spec.model.clone(),

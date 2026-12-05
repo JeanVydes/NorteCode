@@ -190,7 +190,7 @@ pub(super) fn record_from(
         StoredStats::default()
     });
     SessionRecord {
-        id: entry.north,
+        id: entry.norte,
         title: entry.title,
         title_source: entry.title_source,
         spec,

@@ -255,11 +255,11 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             compacted: None,
             summary: None,
             error: None,
-            north_session: None,
+            norte_session: None,
         },
         ServerEventKind::CompactionFinished {
             compacted,
-            north_session,
+            norte_session,
             summary,
             error,
         } => CanonicalEvent::ContextUpdate {
@@ -268,7 +268,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             compacted: Some(*compacted),
             summary: summary.as_deref(),
             error: error.as_deref(),
-            north_session: north_session.as_deref(),
+            norte_session: norte_session.as_deref(),
         },
         ServerEventKind::BudgetWarning {
             scope,

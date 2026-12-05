@@ -494,7 +494,7 @@ fn extension_event(
                 .unwrap_or_else(|| finished.error.is_none() && finished.summary.is_some());
             Kind::CompactionFinished {
                 compacted,
-                north_session: None,
+                norte_session: None,
                 summary: finished.summary,
                 error: finished.error,
             }
@@ -889,7 +889,7 @@ pub(crate) fn server_event_from_frame(
                     CanonicalContextState::Finished => {
                         norte_code_wire::ServerEventKind::CompactionFinished {
                             compacted: decoded.compacted.unwrap_or(false),
-                            north_session: decoded.north_session,
+                            norte_session: decoded.norte_session,
                             summary: decoded.summary,
                             error: decoded.error,
                         }

@@ -67,7 +67,7 @@ impl Service {
         norte_code_protocol::sqlite::RequestRecord {
             id: uuid::Uuid::new_v4().to_string(),
             session: key.to_string(),
-            north_session: nid.to_string(),
+            norte_session: nid.to_string(),
             turn,
             provider,
             model,

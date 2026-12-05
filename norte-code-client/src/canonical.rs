@@ -400,7 +400,7 @@ pub(crate) struct CanonicalContextUpdate {
     #[serde(default)]
     pub(crate) compacted: Option<bool>,
     #[serde(default)]
-    pub(crate) north_session: Option<String>,
+    pub(crate) norte_session: Option<String>,
     #[serde(default)]
     pub(crate) summary: Option<String>,
     #[serde(default)]

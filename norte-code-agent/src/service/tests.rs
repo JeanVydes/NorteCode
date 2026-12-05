@@ -4342,7 +4342,7 @@ async fn persistent_service_with_config(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn automatic_compaction_creates_a_new_north_session_at_the_threshold() {
+async fn automatic_compaction_creates_a_new_norte_session_at_the_threshold() {
     let reference = ModelRef::new(
         ProviderId::new("test").expect("provider"),
         ModelId::new("scripted").expect("model"),
@@ -4400,16 +4400,16 @@ async fn automatic_compaction_creates_a_new_north_session_at_the_threshold() {
             }
             ServerEventKind::CompactionFinished {
                 compacted,
-                north_session,
+                norte_session,
                 ..
-            } => finished = Some((*compacted, north_session.clone())),
+            } => finished = Some((*compacted, norte_session.clone())),
             _ => {}
         }
     }
     assert!(started);
-    let (compacted, north) = finished.expect("compaction finished");
+    let (compacted, norte) = finished.expect("compaction finished");
     assert!(compacted);
-    let north = north.expect("new session id");
+    let norte = norte.expect("new session id");
     let after_first = store
         .sessions()
         .await
@@ -4417,7 +4417,7 @@ async fn automatic_compaction_creates_a_new_north_session_at_the_threshold() {
         .into_iter()
         .find(|session| session.key == key.as_str())
         .expect("stored session");
-    assert_eq!(after_first.north.to_string(), north);
+    assert_eq!(after_first.norte.to_string(), norte);
     let old = after_first.compacted_from.expect("compacted from");
     assert!(store.load(old).await.is_ok());
 
@@ -4458,7 +4458,7 @@ async fn automatic_compaction_creates_a_new_north_session_at_the_threshold() {
         .into_iter()
         .find(|session| session.key == key.as_str())
         .expect("stored session");
-    assert_eq!(after_second.north, after_first.north);
+    assert_eq!(after_second.norte, after_first.norte);
 }
 
 #[tokio::test]
@@ -4525,9 +4525,9 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
             }
             ServerEventKind::CompactionFinished {
                 compacted,
-                north_session,
+                norte_session,
                 ..
-            } => finished = Some((*compacted, north_session.clone())),
+            } => finished = Some((*compacted, norte_session.clone())),
             ServerEventKind::Delta {
                 delta: Delta::Text { text: chunk, .. },
                 ..
@@ -4539,11 +4539,11 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
         }
     }
     assert_eq!(started, 1, "{events:#?}");
-    let (compacted, north) = finished.expect("compaction finished");
+    let (compacted, norte) = finished.expect("compaction finished");
     assert!(compacted);
     assert_eq!(text, "done");
     assert_eq!(turn_finished, Some((norte_code_wire::Phase::Idle, true)));
-    let north = north.expect("new session id");
+    let norte = norte.expect("new session id");
     let stored = store
         .sessions()
         .await
@@ -4551,7 +4551,7 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
         .into_iter()
         .find(|session| session.key == key.as_str())
         .expect("stored session");
-    assert_eq!(stored.north.to_string(), north);
+    assert_eq!(stored.norte.to_string(), norte);
     let old = stored.compacted_from.expect("compacted from");
     assert!(store.load(old).await.is_ok());
 }
@@ -4625,7 +4625,7 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
         .find(|session| session.key == key.as_str())
         .expect("stored session");
     assert_eq!(stored.compacted_from, None);
-    assert!(store.load(stored.north).await.is_ok());
+    assert!(store.load(stored.norte).await.is_ok());
 }
 
 #[tokio::test]
@@ -4683,12 +4683,12 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
     let finished = events.iter().find_map(|event| match &event.kind {
         ServerEventKind::CompactionFinished {
             compacted,
-            north_session,
+            norte_session,
             ..
-        } => Some((*compacted, north_session.clone())),
+        } => Some((*compacted, norte_session.clone())),
         _ => None,
     });
-    let (compacted, north) = finished.expect("finished event");
+    let (compacted, norte) = finished.expect("finished event");
     assert!(compacted);
     // The summary travels with the event: it is what the fresh session was
     // seeded with, and it is the only way a client can show what the history
@@ -4713,10 +4713,10 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
         .into_iter()
         .find(|session| session.key == key.as_str())
         .expect("stored session");
-    assert_ne!(after.north, before.north);
-    assert_eq!(after.north.to_string(), north.expect("new id"));
-    assert_eq!(after.compacted_from, Some(before.north));
-    assert!(store.load(before.north).await.is_ok());
+    assert_ne!(after.norte, before.norte);
+    assert_eq!(after.norte.to_string(), norte.expect("new id"));
+    assert_eq!(after.compacted_from, Some(before.norte));
+    assert!(store.load(before.norte).await.is_ok());
 }
 
 #[tokio::test]
@@ -4782,7 +4782,7 @@ async fn a_failed_summary_leaves_the_session_unchanged() {
         .into_iter()
         .find(|session| session.key == key.as_str())
         .expect("stored session");
-    assert_eq!(after.north, before.north);
+    assert_eq!(after.norte, before.norte);
     assert_eq!(after.compacted_from, before.compacted_from);
 }
 
@@ -6714,15 +6714,15 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
     let (store, first) = sqlite_service(&path, Arc::clone(&model)).await;
     let created = drain(&first, ClientRequestKind::CreateSession { title: None }).await;
     let session = created[0].session.clone().expect("session");
-    let north = store
+    let norte = store
         .sessions()
         .await
         .expect("stored sessions")
         .first()
         .expect("one session")
-        .north;
+        .norte;
     store
-        .effect_started(north, call, "write", "crashed-process")
+        .effect_started(norte, call, "write", "crashed-process")
         .expect("intent");
     assert!(
         !target.exists(),

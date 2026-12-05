@@ -46,7 +46,7 @@ pub struct StoredSession {
     /// The stable client-facing key.
     pub key: String,
     /// The Norte session it maps to.
-    pub north: SessionId,
+    pub norte: SessionId,
     /// The user-visible title, when one was set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -168,7 +168,7 @@ pub struct RequestRecord {
     /// The logical session key.
     pub session: String,
     /// The Norte session the request belongs to.
-    pub north_session: String,
+    pub norte_session: String,
     /// The turn inside that session.
     pub turn: u64,
     /// The provider id.
@@ -674,6 +674,11 @@ impl SqliteStore {
             "provider",
             "TEXT NOT NULL DEFAULT ''",
         )?;
+        // The session id column was spelled `north` before the product settled
+        // on Norte. Both columns are renamed in place so an existing database
+        // keeps its rows: SQLite moves the data, not just the name.
+        rename_column(&connection, "logical_sessions", "north", "norte")?;
+        rename_column(&connection, "requests", "north_session", "norte_session")?;
         // Rows rebuilt from a committed message's usage used to be written as
         // `ok`, which put zero-duration samples in every latency average. They
         // are marked once; the metadata key is what identified them before the
@@ -799,7 +804,7 @@ impl SqliteStore {
             .run(move |connection| {
                 let sql = match (&session, &since) {
                     (Some(_), _) =>
-                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
                             duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
                             retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
                             input_tokens, output_tokens,
@@ -809,7 +814,7 @@ impl SqliteStore {
                             error_kind, retry_after_ms, sandbox, sandbox_network
                      FROM requests WHERE session = ?1 ORDER BY started_at, id",
                     (None, Some(_)) =>
-                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
                             duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
                             retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
                             input_tokens, output_tokens,
@@ -819,7 +824,7 @@ impl SqliteStore {
                             error_kind, retry_after_ms, sandbox, sandbox_network
                      FROM requests WHERE started_at >= ?1 ORDER BY started_at, id",
                     (None, None) =>
-                    "SELECT id, session, north_session, turn, provider, model, endpoint, started_at,
+                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
                             duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
                             retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
                             input_tokens, output_tokens,
@@ -896,7 +901,7 @@ impl SqliteStore {
                 let (
                     id,
                     session,
-                    north_session,
+                    norte_session,
                     turn,
                     provider,
                     model,
@@ -939,7 +944,7 @@ impl SqliteStore {
                 Ok(RequestRecord {
                     id,
                     session,
-                    north_session,
+                    norte_session,
                     turn: rust_u64(turn, "request turn")?,
                     provider,
                     model,
@@ -1004,6 +1009,29 @@ impl SqliteStore {
     }
 }
 
+/// Renames a column of a table created by an older schema, keeping its rows.
+///
+/// A database that already has the new name is left alone, so opening the same
+/// file twice is not an error.
+fn rename_column(
+    connection: &Connection,
+    table: &str,
+    from: &str,
+    to: &str,
+) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if columns.iter().any(|name| name == from) && !columns.iter().any(|name| name == to) {
+        connection.execute(
+            &format!("ALTER TABLE {table} RENAME COLUMN {from} TO {to}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Adds a column to a table created by an older schema.
 fn ensure_column(
     connection: &Connection,
@@ -1043,7 +1071,7 @@ CREATE TABLE IF NOT EXISTS blobs (
 );
 CREATE TABLE IF NOT EXISTS logical_sessions (
     key        TEXT PRIMARY KEY,
-    north      TEXT NOT NULL,
+    norte      TEXT NOT NULL,
     title      TEXT,
     provider   TEXT NOT NULL DEFAULT '',
     model      TEXT NOT NULL,
@@ -1085,7 +1113,7 @@ CREATE INDEX IF NOT EXISTS costs_session ON costs(session);
 CREATE TABLE IF NOT EXISTS requests (
     id                      TEXT PRIMARY KEY,
     session                 TEXT NOT NULL,
-    north_session           TEXT NOT NULL,
+    norte_session           TEXT NOT NULL,
     turn                    INTEGER NOT NULL,
     provider                TEXT NOT NULL,
     model                   TEXT NOT NULL,
@@ -1502,7 +1530,7 @@ impl SessionDirectory for SqliteStore {
             .run(|connection| {
                 let mut statement = connection
                     .prepare(
-                        "SELECT key, north, title, provider, model, created_at, phase, stats, data
+                        "SELECT key, norte, title, provider, model, created_at, phase, stats, data
                          FROM logical_sessions ORDER BY created_at DESC",
                     )
                     .map_err(Fault::from)?;
@@ -1528,11 +1556,11 @@ impl SessionDirectory for SqliteStore {
             .await?;
         rows.into_iter()
             .map(
-                |(key, north, title, provider, model, created_at, phase, stats, data)| {
+                |(key, norte, title, provider, model, created_at, phase, stats, data)| {
                     let extra: StoredSession = decode(&data, "stored session")?;
                     Ok(StoredSession {
                         key,
-                        north: north.parse()?,
+                        norte: norte.parse()?,
                         title,
                         title_source: extra.title_source,
                         provider,
@@ -1567,22 +1595,22 @@ impl SessionDirectory for SqliteStore {
             if let Some(old) = session.compacted_from {
                 connection.execute(
                     "INSERT OR IGNORE INTO session_compactions (session_id, previous_session_id) VALUES (?1, ?2)",
-                    params![session.north.to_string(), old.to_string()],
+                    params![session.norte.to_string(), old.to_string()],
                 )?;
             }
             let stats = encode(&session.stats, "session stats")?;
             let data = encode(&session, "stored session")?;
             connection
                 .execute(
-                    "INSERT INTO logical_sessions (key, north, title, provider, model, created_at, phase, stats, data)
+                    "INSERT INTO logical_sessions (key, norte, title, provider, model, created_at, phase, stats, data)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                     ON CONFLICT(key) DO UPDATE SET north = excluded.north, title = excluded.title,
+                     ON CONFLICT(key) DO UPDATE SET norte = excluded.norte, title = excluded.title,
                        provider = excluded.provider, model = excluded.model,
                        created_at = excluded.created_at,
                        phase = excluded.phase, stats = excluded.stats, data = excluded.data",
                     params![
                         session.key,
-                        session.north.to_string(),
+                        session.norte.to_string(),
                         session.title,
                         session.provider,
                         session.model,
@@ -1822,7 +1850,7 @@ impl SessionDirectory for SqliteStore {
             connection
                 .execute(
                     "INSERT INTO requests (
-                         id, session, north_session, turn, provider, model, endpoint, started_at,
+                         id, session, norte_session, turn, provider, model, endpoint, started_at,
                          duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
                          retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
                          input_tokens, output_tokens,
@@ -1837,7 +1865,7 @@ impl SessionDirectory for SqliteStore {
                      )
                      ON CONFLICT(id) DO UPDATE SET
                          session = excluded.session,
-                         north_session = excluded.north_session,
+                         norte_session = excluded.norte_session,
                          turn = excluded.turn,
                          provider = excluded.provider,
                          model = excluded.model,
@@ -1875,7 +1903,7 @@ impl SessionDirectory for SqliteStore {
                     params![
                         record.id,
                         record.session,
-                        record.north_session,
+                        record.norte_session,
                         sqlite_u64(record.turn),
                         record.provider,
                         record.model,
@@ -2002,7 +2030,7 @@ impl From<&RequestRecord> for norte_code_wire::TelemetryRecord {
         Self {
             id: row.id.clone(),
             session: row.session.clone(),
-            north_session: row.north_session.clone(),
+            norte_session: row.norte_session.clone(),
             turn: row.turn,
             provider: row.provider.clone(),
             model: row.model.clone(),
@@ -2061,7 +2089,7 @@ impl TryFrom<norte_code_wire::TelemetryRecord> for RequestRecord {
         Ok(Self {
             id: record.id,
             session: record.session,
-            north_session: record.north_session,
+            norte_session: record.norte_session,
             turn: record.turn,
             provider: record.provider,
             model: record.model,

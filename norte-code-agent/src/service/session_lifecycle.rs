@@ -41,7 +41,7 @@ impl Service {
             };
             let (phase, needs_repair) = self.read_phase(&entry).await;
             self.approval_rules.load_session(
-                entry.north,
+                entry.norte,
                 &entry.denied_tools,
                 &entry.allowed_tools,
             );
@@ -181,12 +181,12 @@ impl Service {
     /// rewrite the directory row.
     async fn read_phase(&self, entry: &StoredSession) -> (ProtocolPhase, bool) {
         let stored_phase = entry.phase;
-        let phase = match self.store.load(entry.north).await {
+        let phase = match self.store.load(entry.norte).await {
             Ok(session) if session.phase == crate::runtime::Phase::Streaming => {
                 // The store outlived the streaming that wrote it, so the turn
                 // is not coming back in this process: settle it and tell the
                 // caller to rewrite the directory row from the same fact.
-                let _ = self.settle_streaming_to_idle(entry.north).await;
+                let _ = self.settle_streaming_to_idle(entry.norte).await;
                 return (ProtocolPhase::Idle, true);
             }
             Ok(session) if session.phase == crate::runtime::Phase::AwaitingTool => {
@@ -228,7 +228,7 @@ impl Service {
     ) -> Result<StoredSession, ServiceError> {
         Ok(StoredSession {
             key: key.to_string(),
-            north: record.id,
+            norte: record.id,
             title: record.title.clone(),
             title_source: record.title_source,
             model: record

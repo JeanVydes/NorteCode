@@ -1198,7 +1198,7 @@ pub enum ServerEventKind {
         compacted: bool,
         /// The new Norte session id, when one was created.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        north_session: Option<String>,
+        norte_session: Option<String>,
         /// The summary the model produced, which is what the fresh session is
         /// seeded with. Sent so a client can show what the history was replaced
         /// by, which is the only way to judge a summary after the fact; a

@@ -255,11 +255,11 @@ async fn a_cancel_after_usage_keeps_the_provider_cost() {
     assert!(record.metadata.get("usage").is_some());
 }
 
-fn request_record(id: &str, north_session: &str) -> RequestRecord {
+fn request_record(id: &str, norte_session: &str) -> RequestRecord {
     serde_json::from_value(serde_json::json!({
         "id": id,
         "session": "logical",
-        "north_session": north_session,
+        "norte_session": norte_session,
         "turn": 1,
         "provider": "test",
         "model": "test",

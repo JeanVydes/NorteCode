@@ -164,7 +164,7 @@ impl PlanRepository {
             .await
             .map_err(|error| PlanError::UnknownSession(error.to_string()))?
             .into_iter()
-            .find(|stored| stored.north == session)
+            .find(|stored| stored.norte == session)
             .ok_or_else(|| PlanError::UnknownSession(session.to_string()))
     }
 

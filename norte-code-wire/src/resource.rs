@@ -311,7 +311,7 @@ pub struct TelemetryRecord {
     pub session: String,
     /// The engine session the request belongs to.
     #[serde(default)]
-    pub north_session: String,
+    pub norte_session: String,
     /// The turn inside that session.
     #[serde(default)]
     pub turn: u64,

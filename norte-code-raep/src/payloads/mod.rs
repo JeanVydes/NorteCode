@@ -400,7 +400,7 @@ enum CanonicalEvent<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        north_session: Option<&'a str>,
+        norte_session: Option<&'a str>,
     },
     /// A budget warning.
     BudgetWarning {
