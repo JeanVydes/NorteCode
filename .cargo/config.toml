@@ -1,0 +1,7 @@
+# Build defaults.
+#
+# A workspace build of this size runs several rustc processes at once, and a
+# machine with little memory swaps under all of them. Six jobs keeps the build
+# comfortable; raise it on a machine with more memory.
+[build]
+jobs = 6
