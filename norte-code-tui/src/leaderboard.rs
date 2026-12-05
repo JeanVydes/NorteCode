@@ -1,9 +1,5 @@
 //! Rankings derived from the shared telemetry report.
 
-use std::collections::BTreeSet;
-
-use norte_code_wire::TelemetryRecord;
-
 /// What the ranking orders by.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum LeaderboardGroup {
@@ -123,128 +119,6 @@ pub(crate) struct Leaderboard {
     pub(crate) rows: Vec<LeaderboardRow>,
 }
 
-/// Folds raw request rows into one ranking row. Only the record-based path
-/// uses it now: the page ranks the server's buckets.
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Default)]
-struct Accumulator {
-    requests: u64,
-    turns: BTreeSet<(String, u64)>,
-    input_tokens: u64,
-    output_tokens: u64,
-    cost_usd: f64,
-    duration_total: u64,
-    duration_samples: u64,
-    first_output_total: u64,
-    first_output_samples: u64,
-    first_text_total: u64,
-    first_text_samples: u64,
-    cache_read_tokens: u64,
-    input_samples: u64,
-    output_samples: u64,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl Accumulator {
-    fn record(&mut self, record: &TelemetryRecord) {
-        self.requests = self.requests.saturating_add(1);
-        self.turns.insert((record.session.clone(), record.turn));
-        if let Some(input) = record.input_tokens {
-            self.input_tokens = self.input_tokens.saturating_add(input);
-            self.input_samples = self.input_samples.saturating_add(1);
-            self.cache_read_tokens = self
-                .cache_read_tokens
-                .saturating_add(record.cache_read_tokens.unwrap_or(0));
-        }
-        if let Some(output) = record.output_tokens {
-            self.output_tokens = self.output_tokens.saturating_add(output);
-            self.output_samples = self.output_samples.saturating_add(1);
-        }
-        self.cost_usd += record.cost_usd.unwrap_or(0.0);
-        if record
-            .metadata
-            .get("source")
-            .and_then(serde_json::Value::as_str)
-            != Some("history")
-            && record.duration_ms > 0
-        {
-            self.duration_total = self.duration_total.saturating_add(record.duration_ms);
-            self.duration_samples = self.duration_samples.saturating_add(1);
-        }
-        if let Some(first_output) = record.first_token_ms {
-            self.first_output_total = self.first_output_total.saturating_add(first_output);
-            self.first_output_samples = self.first_output_samples.saturating_add(1);
-        }
-        if let Some(first_text) = record.first_text_ms {
-            self.first_text_total = self.first_text_total.saturating_add(first_text);
-            self.first_text_samples = self.first_text_samples.saturating_add(1);
-        }
-    }
-
-    fn into_row(
-        self,
-        name: String,
-        group: LeaderboardGroup,
-        subject: LeaderboardSubject,
-    ) -> LeaderboardRow {
-        let (metric_value, metric_samples) = match group {
-            LeaderboardGroup::Usage => (
-                if subject == LeaderboardSubject::Session {
-                    metric_number(self.input_tokens.saturating_add(self.output_tokens))
-                } else {
-                    metric_number(self.requests)
-                },
-                self.requests,
-            ),
-            LeaderboardGroup::Cost => (self.cost_usd, self.requests),
-            LeaderboardGroup::Input => (metric_number(self.input_tokens), self.input_samples),
-            LeaderboardGroup::Output => (metric_number(self.output_tokens), self.output_samples),
-            LeaderboardGroup::Latency => (
-                average(self.duration_total, self.duration_samples),
-                self.duration_samples,
-            ),
-            LeaderboardGroup::FirstOutput => (
-                average(self.first_output_total, self.first_output_samples),
-                self.first_output_samples,
-            ),
-            LeaderboardGroup::FirstText => (
-                average(self.first_text_total, self.first_text_samples),
-                self.first_text_samples,
-            ),
-            LeaderboardGroup::CacheRate => (
-                if self.input_tokens > 0 {
-                    (metric_number(self.cache_read_tokens) / metric_number(self.input_tokens))
-                        .clamp(0.0, 1.0)
-                } else {
-                    0.0
-                },
-                u64::from(self.input_tokens > 0),
-            ),
-        };
-        LeaderboardRow {
-            name,
-            requests: self.requests,
-            turns: u64::try_from(self.turns.len()).unwrap_or(u64::MAX),
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-            input_samples: self.input_samples,
-            output_samples: self.output_samples,
-            cost_usd: self.cost_usd,
-            metric_value,
-            metric_samples,
-        }
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn key(record: &TelemetryRecord, subject: LeaderboardSubject) -> &str {
-    match subject {
-        LeaderboardSubject::Model => record.resolved_model.as_deref().unwrap_or(&record.model),
-        LeaderboardSubject::Provider => &record.provider,
-        LeaderboardSubject::Session => &record.session,
-    }
-}
-
 impl Leaderboard {
     /// Builds one ranking from the overview's buckets, capped at the ten
     /// largest entries.
@@ -306,25 +180,6 @@ impl Leaderboard {
         Self::ranked(rows, group, subject)
     }
 
-    /// Builds one ranking from raw request rows, capped at the ten largest.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn build(
-        records: &[TelemetryRecord],
-        group: LeaderboardGroup,
-        subject: LeaderboardSubject,
-    ) -> Self {
-        let mut totals = std::collections::BTreeMap::<String, Accumulator>::new();
-        for record in records {
-            let entry = totals.entry(key(record, subject).to_owned()).or_default();
-            entry.record(record);
-        }
-        let rows: Vec<LeaderboardRow> = totals
-            .into_iter()
-            .map(|(name, value)| value.into_row(name, group, subject))
-            .collect();
-        Self::ranked(rows, group, subject)
-    }
-
     /// Sorts and caps the rows of one ranking.
     pub(crate) fn ranked(
         mut rows: Vec<LeaderboardRow>,
@@ -363,20 +218,6 @@ impl Leaderboard {
             rows,
         }
     }
-}
-
-fn average(total: u64, samples: u64) -> f64 {
-    if samples == 0 {
-        f64::INFINITY
-    } else {
-        metric_number(total) / metric_number(samples)
-    }
-}
-
-fn metric_number(value: u64) -> f64 {
-    #[allow(clippy::cast_precision_loss)]
-    let value = value as f64;
-    value
 }
 
 #[cfg(test)]

@@ -649,39 +649,6 @@ impl SqliteStore {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(assets::SCHEMA)?;
         connection.execute_batch(assets::MEDIA_VIEW)?;
-        ensure_column(&connection, "requests", "last_token_ms", "INTEGER")?;
-        ensure_column(&connection, "requests", "first_text_ms", "INTEGER")?;
-        ensure_column(&connection, "requests", "http_status", "INTEGER")?;
-        ensure_column(&connection, "requests", "retry_count", "INTEGER")?;
-        ensure_column(&connection, "requests", "stream_chunk_count", "INTEGER")?;
-        ensure_column(&connection, "requests", "max_inter_chunk_gap_ms", "INTEGER")?;
-        ensure_column(&connection, "requests", "resolved_model", "TEXT")?;
-        ensure_column(
-            &connection,
-            "requests",
-            "sandbox",
-            "INTEGER NOT NULL DEFAULT 0",
-        )?;
-        ensure_column(
-            &connection,
-            "requests",
-            "sandbox_network",
-            "INTEGER NOT NULL DEFAULT 0",
-        )?;
-        ensure_column(
-            &connection,
-            "logical_sessions",
-            "provider",
-            "TEXT NOT NULL DEFAULT ''",
-        )?;
-        // Rows rebuilt from a committed message's usage used to be written as
-        // `ok`, which put zero-duration samples in every latency average. They
-        // are marked once; the metadata key is what identified them before the
-        // status existed.
-        connection.execute(
-            "UPDATE requests SET status = 'reconstructed'\n             WHERE status = 'ok' AND metadata LIKE '%\"source\":\"history\"%'",
-            [],
-        )?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
@@ -1004,25 +971,6 @@ impl SqliteStore {
     }
 }
 
-/// Adds a column to a table created by an older schema.
-fn ensure_column(
-    connection: &Connection,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> rusqlite::Result<()> {
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !columns.iter().any(|name| name == column) {
-        connection.execute(
-            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
-            [],
-        )?;
-    }
-    Ok(())
-}
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (

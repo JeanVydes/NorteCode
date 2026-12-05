@@ -1,12 +1,10 @@
 //! Telemetry rolled up per session, for the sessions page.
 //!
-//! The fleet telemetry report carries the session id on every record, so the
-//! page can show each session's usage without a request per row.
+//! The overview already carries one bucket per session, so the page shows each
+//! session's usage without a request per row.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-use norte_code_wire::{RequestStatus, TelemetryRecord};
 
 /// Telemetry rollups shared by the sessions and telemetry views.
 pub(crate) type SharedUsage = Arc<BTreeMap<String, SessionUsage>>;
@@ -62,52 +60,6 @@ impl SessionUsage {
         models.truncate(limit);
         models
     }
-}
-
-/// Folds one request row into a session's usage. Only the row-based path
-/// uses it now: the page reads the server's buckets.
-#[cfg_attr(not(test), allow(dead_code))]
-fn add(usage: &mut SessionUsage, record: &TelemetryRecord) {
-    usage.requests = usage.requests.saturating_add(1);
-    // A rebuilt row counts its tokens but not its time: no provider call took it.
-    let rebuilt = matches!(record.status, RequestStatus::Reconstructed);
-    usage.input = usage.input.saturating_add(record.input_tokens.unwrap_or(0));
-    usage.output = usage
-        .output
-        .saturating_add(record.output_tokens.unwrap_or(0));
-    usage.cache_read = usage
-        .cache_read
-        .saturating_add(record.cache_read_tokens.unwrap_or(0));
-    usage.tools = usage
-        .tools
-        .saturating_add(u64::try_from(record.tool_calls.len()).unwrap_or(u64::MAX));
-    usage.turns.insert(record.turn);
-    let model_count = usage.models.entry(record.model.clone()).or_default();
-    *model_count = model_count.saturating_add(1);
-    match record.status {
-        RequestStatus::Error => usage.errors = usage.errors.saturating_add(1),
-        RequestStatus::Cancelled => usage.cancelled = usage.cancelled.saturating_add(1),
-        RequestStatus::Ok | RequestStatus::Reconstructed => {}
-    }
-    if rebuilt {
-        return;
-    }
-    usage.duration_ms = usage.duration_ms.saturating_add(record.duration_ms);
-    if let Some(cost) = record.cost_usd {
-        usage.cost += cost;
-        usage.has_cost = true;
-    }
-}
-
-/// Group every record by session in one pass; the sessions page uses this to
-/// enrich its rows without rescanning the report for each session.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn by_session(records: &[TelemetryRecord]) -> BTreeMap<String, SessionUsage> {
-    let mut grouped = BTreeMap::new();
-    for record in records {
-        add(grouped.entry(record.session.clone()).or_default(), record);
-    }
-    grouped
 }
 
 /// The same rollup built from the overview's session buckets.

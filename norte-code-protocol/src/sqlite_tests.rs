@@ -93,27 +93,6 @@ async fn request_rows_keep_the_sandbox_flags() {
 }
 
 #[tokio::test]
-async fn telemetry_columns_are_added_to_an_existing_request_table() {
-    let mut legacy_schema = SCHEMA.to_owned();
-    for column in [
-        "    first_text_ms           INTEGER,\n",
-        "    http_status             INTEGER,\n",
-        "    retry_count             INTEGER,\n",
-        "    stream_chunk_count      INTEGER,\n",
-        "    max_inter_chunk_gap_ms  INTEGER,\n",
-        "    resolved_model          TEXT,\n",
-    ] {
-        legacy_schema = legacy_schema.replace(column, "");
-    }
-    let connection = Connection::open_in_memory().expect("open");
-    connection
-        .execute_batch(&legacy_schema)
-        .expect("legacy schema");
-    let store = SqliteStore::from_connection(connection).expect("migrate");
-    assert_eq!(store.requests(None).await.expect("requests").len(), 0);
-}
-
-#[tokio::test]
 async fn interrupted_streaming_sessions_become_idle() {
     let store = SqliteStore::in_memory().expect("open");
     store

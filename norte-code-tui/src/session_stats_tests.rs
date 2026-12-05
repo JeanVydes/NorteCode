@@ -1,44 +1,38 @@
-//! Rolling telemetry records up into session usage.
+//! Rolling the overview's session buckets up into session usage.
 
-use norte_code_wire::{RequestStatus, TelemetryRecord};
+use std::collections::BTreeMap;
 
-use super::{SessionUsage, by_session};
+use norte_code_wire::{Bucket, Dist};
 
-fn record(session: &str, model: &str, turn: u64, input: u64, read: u64) -> TelemetryRecord {
-    TelemetryRecord {
-        session: session.to_owned(),
-        model: model.to_owned(),
-        turn,
-        input_tokens: Some(input),
-        cache_read_tokens: Some(read),
-        ..TelemetryRecord::default()
+use super::{SessionUsage, shared_by_buckets};
+
+fn bucket(session: &str, requests: u64, input: u64, read: u64, errors: u64, cost: f64) -> Bucket {
+    Bucket {
+        key: session.to_owned(),
+        requests,
+        input_tokens: input,
+        cache_read_tokens: read,
+        errors,
+        cost_usd: cost,
+        cost_reported: u64::from(cost > 0.0),
+        ..Bucket::default()
     }
 }
 
 #[test]
-fn only_the_sessions_records_are_counted() {
-    let records = vec![
-        record("a", "m1", 1, 100, 50),
-        record("b", "m1", 1, 100, 50),
-        record("a", "m2", 2, 200, 0),
-    ];
-    let usage = by_session(&records).remove("a").expect("session a");
-    assert_eq!(usage.requests, 2);
-    assert_eq!(usage.input, 300);
-    assert_eq!(usage.turns.len(), 2);
+fn every_session_bucket_becomes_one_entry() {
+    let usage = shared_by_buckets(&[
+        bucket("a", 2, 300, 50, 0, 0.0),
+        bucket("b", 1, 100, 50, 0, 0.0),
+    ]);
+    let a = usage.get("a").expect("session a");
+    assert_eq!(a.requests, 2);
+    assert_eq!(a.input, 300);
+    assert_eq!(b_requests(&usage), 1);
 }
 
-#[test]
-fn counters_saturate_when_reports_overflow() {
-    let records = vec![
-        record("a", "m", 1, u64::MAX, u64::MAX),
-        record("a", "m", 2, u64::MAX, u64::MAX),
-    ];
-
-    let usage = by_session(&records).remove("a").expect("session a");
-
-    assert_eq!(usage.input, u64::MAX);
-    assert_eq!(usage.cache_read, u64::MAX);
+fn b_requests(usage: &BTreeMap<String, SessionUsage>) -> u64 {
+    usage.get("b").map_or(0, |b| b.requests)
 }
 
 #[test]
@@ -53,25 +47,20 @@ fn cache_rate_is_the_share_of_prompt_served_from_cache() {
 }
 
 #[test]
-fn models_are_ranked_by_use() {
-    let records = vec![
-        record("a", "small", 1, 10, 0),
-        record("a", "big", 2, 10, 0),
-        record("a", "big", 3, 10, 0),
-    ];
-    let usage = by_session(&records).remove("a").expect("session a");
-    assert_eq!(usage.top_models(2), vec![("big", 2), ("small", 1)]);
-}
-
-#[test]
-fn tools_errors_and_cost_are_counted() {
-    let mut failed = record("a", "m", 1, 10, 0);
-    failed.tool_calls = vec!["read".to_owned(), "shell".to_owned()];
-    failed.status = RequestStatus::Error;
-    failed.cost_usd = Some(0.25);
-    let usage = by_session(&[failed]).remove("a").expect("session a");
-    assert_eq!(usage.tools, 2);
-    assert_eq!(usage.errors, 1);
-    assert_eq!(usage.cost, 0.25);
-    assert!(usage.has_cost);
+fn errors_cost_and_duration_come_from_the_bucket() {
+    let mut failed = bucket("a", 2, 10, 0, 1, 0.25);
+    failed.dist.insert(
+        "duration_ms".to_owned(),
+        Dist {
+            n: 2,
+            sum: 900.0,
+            ..Dist::default()
+        },
+    );
+    let usage = shared_by_buckets(&[failed]);
+    let a = usage.get("a").expect("session a");
+    assert_eq!(a.errors, 1);
+    assert_eq!(a.cost, 0.25);
+    assert!(a.has_cost);
+    assert_eq!(a.duration_ms, 900);
 }

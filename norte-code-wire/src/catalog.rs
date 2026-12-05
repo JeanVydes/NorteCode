@@ -332,7 +332,6 @@ pub struct Reasoning {
     /// The file may name it `budget_supported` or `supports_budget`: both were
     /// written by hand, and a name that silently meant nothing turned a model
     /// that takes a budget into one that reasons never.
-    #[serde(alias = "supports_budget")]
     pub budget_supported: bool,
 }
 
@@ -361,7 +360,6 @@ pub enum Modality {
     /// Recorded video.
     Video,
     /// A document, which is what a PDF is.
-    #[serde(alias = "pdf")]
     File,
 }
 

@@ -25,7 +25,6 @@ pub enum TokenChannel {
     Reasoning,
     /// Fragments of a tool call's JSON arguments. They are not answer text:
     /// a client that draws them as prose shows the person raw JSON.
-    #[serde(alias = "tool_arguments")]
     ToolArguments,
 }
 
@@ -241,7 +240,7 @@ pub struct CompactionFinished {
     #[serde(default)]
     pub error: Option<String>,
     /// Whether it happened.
-    #[serde(default, alias = "compacted")]
+    #[serde(default)]
     pub compacted: Option<bool>,
 }
 
@@ -382,7 +381,7 @@ pub struct DelegatorStateChanged {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct SessionForked {
     /// The session it was forked from.
-    #[serde(default, alias = "from")]
+    #[serde(default)]
     pub from_session_id: Option<String>,
     /// The turn it was forked at.
     #[serde(default)]

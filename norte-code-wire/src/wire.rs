@@ -651,16 +651,12 @@ pub enum ReplayedKind {
 #[serde(rename_all = "snake_case")]
 pub enum HistorySpeaker {
     /// The human.
-    #[serde(alias = "USER")]
     User,
     /// The model.
-    #[serde(alias = "ASSISTANT")]
     Assistant,
     /// A tool result.
-    #[serde(alias = "TOOL")]
     Tool,
     /// A system event.
-    #[serde(alias = "SYSTEM_EVENT")]
     SystemEvent,
 }
 

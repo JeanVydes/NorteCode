@@ -164,7 +164,7 @@ pub(crate) struct CanonicalSessionList {
 /// A canonical `session_forked` payload.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct CanonicalSessionForked {
-    #[serde(rename = "from_session_id", alias = "from")]
+    #[serde(rename = "from_session_id")]
     pub(crate) from: String,
     #[serde(default)]
     pub(crate) from_turn_id: Option<String>,

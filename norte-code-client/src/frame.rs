@@ -65,7 +65,7 @@ pub(crate) struct HistoryItemPayload {
     pub(crate) kind: Option<norte_code_wire::HistoryItemKind>,
     #[serde(default)]
     pub(crate) content: HistoryContentPayload,
-    #[serde(default, alias = "created_at")]
+    #[serde(default)]
     pub(crate) timestamp: i64,
     #[serde(default)]
     pub(crate) origin: Option<Value>,

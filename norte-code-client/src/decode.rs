@@ -438,7 +438,6 @@ pub(crate) fn standard_event_from_frame(
 
 #[derive(Debug, serde::Deserialize)]
 struct RetryScheduledExtension {
-    #[serde(alias = "turn")]
     turn_id: u64,
     attempt: u32,
     #[serde(default)]
@@ -449,7 +448,6 @@ struct RetryScheduledExtension {
 
 #[derive(Debug, serde::Deserialize)]
 struct RetryStartedExtension {
-    #[serde(alias = "turn")]
     turn_id: u64,
     attempt: u32,
 }

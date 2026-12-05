@@ -37,7 +37,6 @@ pub struct Agent {
     /// `None` keeps the parent session's profile. When set, the name must
     /// refer to another configured agent; that agent supplies the child
     /// defaults, and it must also appear in `delegates`.
-    #[serde(alias = "subagent")]
     pub default_subagent_delegation: Option<String>,
     /// Agent ids this profile may delegate to.
     ///

@@ -55,10 +55,10 @@ fn decodes_history_pages_with_flat_or_raep_content() {
                 "id": "0",
                 "kind": "assistant",
                 "content": {
-                    "role": "ASSISTANT",
+                    "role": "assistant",
                     "content": "RAEP history content"
                 },
-                "created_at": 10
+                "timestamp": 10
             }],
             "next": null
         }),

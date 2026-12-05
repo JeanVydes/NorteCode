@@ -1,39 +1,93 @@
-//! Rankings reflect the shared report and the selected tab.
+//! Rankings reflect the shared overview and the selected tab.
 
-use norte_code_wire::TelemetryRecord;
+use std::collections::BTreeMap;
+
+use norte_code_wire::{Bucket, Dist};
 
 use super::{Leaderboard, LeaderboardGroup, LeaderboardSubject};
 
-fn record(
-    session: &str,
-    turn: u64,
-    provider: &str,
-    model: &str,
-    input: Option<u64>,
-    output: Option<u64>,
-    cost: Option<f64>,
-) -> TelemetryRecord {
-    TelemetryRecord {
-        session: session.to_owned(),
-        turn,
-        provider: provider.to_owned(),
-        model: model.to_owned(),
+/// One bucket with the counters and distributions a ranking reads.
+#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+fn bucket(
+    key: &str,
+    requests: u64,
+    turns: u64,
+    input: u64,
+    output: u64,
+    cost: f64,
+    duration: Option<f64>,
+    ttft: Option<f64>,
+) -> Bucket {
+    let mut dist = BTreeMap::new();
+    if let Some(duration) = duration {
+        dist.insert(
+            "duration_ms".to_owned(),
+            Dist {
+                n: requests,
+                mean: duration,
+                ..Dist::default()
+            },
+        );
+    }
+    if let Some(ttft) = ttft {
+        dist.insert(
+            "ttft_ms".to_owned(),
+            Dist {
+                n: requests,
+                mean: ttft,
+                ..Dist::default()
+            },
+        );
+    }
+    if input > 0 {
+        dist.insert(
+            "input".to_owned(),
+            Dist {
+                n: requests,
+                mean: input as f64,
+                ..Dist::default()
+            },
+        );
+        dist.insert(
+            "cache_hit_pct".to_owned(),
+            Dist {
+                n: requests,
+                mean: 50.0,
+                ..Dist::default()
+            },
+        );
+    }
+    if output > 0 {
+        dist.insert(
+            "output".to_owned(),
+            Dist {
+                n: requests,
+                mean: output as f64,
+                ..Dist::default()
+            },
+        );
+    }
+    Bucket {
+        key: key.to_owned(),
+        requests,
+        turns,
         input_tokens: input,
         output_tokens: output,
         cost_usd: cost,
-        ..TelemetryRecord::default()
+        dist,
+        ..Bucket::default()
     }
 }
 
 #[test]
 fn model_usage_ranks_by_requests() {
-    let records = vec![
-        record("a", 1, "p", "small", Some(10), Some(2), Some(0.1)),
-        record("a", 2, "p", "large", Some(100), Some(50), Some(1.0)),
-        record("b", 1, "p", "small", Some(10), Some(2), Some(0.1)),
+    let buckets = vec![
+        bucket("small", 2, 2, 20, 4, 0.2, None, None),
+        bucket("large", 1, 1, 100, 50, 1.0, None, None),
     ];
 
-    let board = Leaderboard::build(&records, LeaderboardGroup::Usage, LeaderboardSubject::Model);
+    let board =
+        Leaderboard::from_buckets(&buckets, LeaderboardGroup::Usage, LeaderboardSubject::Model);
 
     assert_eq!(board.rows[0].name, "small");
     assert_eq!(board.rows[0].requests, 2);
@@ -41,28 +95,14 @@ fn model_usage_ranks_by_requests() {
 }
 
 #[test]
-fn token_totals_saturate_when_reports_overflow() {
-    let records = vec![
-        record("a", 1, "p", "m", Some(u64::MAX), Some(u64::MAX), None),
-        record("a", 2, "p", "m", Some(u64::MAX), Some(u64::MAX), None),
-    ];
-
-    let board = Leaderboard::build(&records, LeaderboardGroup::Usage, LeaderboardSubject::Model);
-
-    assert_eq!(board.rows[0].input_tokens, u64::MAX);
-    assert_eq!(board.rows[0].output_tokens, u64::MAX);
-}
-
-#[test]
 fn session_usage_combines_input_and_output_tokens() {
-    let records = vec![
-        record("few", 1, "p", "m", Some(10), Some(10), Some(0.1)),
-        record("many", 1, "p", "m", Some(100), Some(1), None),
-        record("many", 1, "p", "m", Some(100), Some(1), None),
+    let buckets = vec![
+        bucket("few", 1, 1, 10, 10, 0.1, None, None),
+        bucket("many", 2, 1, 200, 2, 0.0, None, None),
     ];
 
-    let board = Leaderboard::build(
-        &records,
+    let board = Leaderboard::from_buckets(
+        &buckets,
         LeaderboardGroup::Usage,
         LeaderboardSubject::Session,
     );
@@ -75,14 +115,13 @@ fn session_usage_combines_input_and_output_tokens() {
 
 #[test]
 fn provider_cost_sums_every_model() {
-    let records = vec![
-        record("a", 1, "cheap", "one", None, None, Some(0.1)),
-        record("a", 2, "cheap", "two", None, None, Some(0.2)),
-        record("b", 1, "dear", "three", None, None, Some(1.5)),
+    let buckets = vec![
+        bucket("cheap", 2, 2, 0, 0, 0.3, None, None),
+        bucket("dear", 1, 1, 0, 0, 1.5, None, None),
     ];
 
-    let board = Leaderboard::build(
-        &records,
+    let board = Leaderboard::from_buckets(
+        &buckets,
         LeaderboardGroup::Cost,
         LeaderboardSubject::Provider,
     );
@@ -95,15 +134,14 @@ fn provider_cost_sums_every_model() {
 
 #[test]
 fn latency_ranking_uses_measured_samples_and_puts_unknowns_last() {
-    let mut slow = record("a", 1, "provider", "slow", Some(10), Some(2), None);
-    slow.duration_ms = 400;
-    let mut fast = record("b", 1, "provider", "fast", Some(10), Some(2), None);
-    fast.duration_ms = 120;
-    let unknown = record("c", 1, "provider", "unknown", Some(10), Some(2), None);
-    let records = vec![slow, fast, unknown];
+    let buckets = vec![
+        bucket("slow", 1, 1, 10, 2, 0.0, Some(400.0), None),
+        bucket("fast", 1, 1, 10, 2, 0.0, Some(120.0), None),
+        bucket("unknown", 1, 1, 10, 2, 0.0, None, None),
+    ];
 
-    let board = Leaderboard::build(
-        &records,
+    let board = Leaderboard::from_buckets(
+        &buckets,
         LeaderboardGroup::Latency,
         LeaderboardSubject::Model,
     );
@@ -116,19 +154,34 @@ fn latency_ranking_uses_measured_samples_and_puts_unknowns_last() {
 
 #[test]
 fn input_and_output_rankings_use_their_own_counters() {
-    let records = vec![
-        record("a", 1, "p", "mostly input", Some(100), Some(2), None),
-        record("b", 1, "p", "mostly output", Some(3), Some(80), None),
+    let buckets = vec![
+        bucket("mostly input", 1, 1, 100, 2, 0.0, None, None),
+        bucket("mostly output", 1, 1, 3, 80, 0.0, None, None),
     ];
-    let input = Leaderboard::build(&records, LeaderboardGroup::Input, LeaderboardSubject::Model);
-    let output = Leaderboard::build(
-        &records,
+    let input =
+        Leaderboard::from_buckets(&buckets, LeaderboardGroup::Input, LeaderboardSubject::Model);
+    let output = Leaderboard::from_buckets(
+        &buckets,
         LeaderboardGroup::Output,
         LeaderboardSubject::Model,
     );
 
     assert_eq!(input.rows[0].name, "mostly input");
     assert_eq!(output.rows[0].name, "mostly output");
+}
+
+#[test]
+fn first_output_ranks_by_ttft() {
+    let buckets = vec![
+        bucket("late", 1, 1, 10, 2, 0.0, None, Some(900.0)),
+        bucket("early", 1, 1, 10, 2, 0.0, None, Some(120.0)),
+    ];
+    let board = Leaderboard::from_buckets(
+        &buckets,
+        LeaderboardGroup::FirstOutput,
+        LeaderboardSubject::Model,
+    );
+    assert_eq!(board.rows[0].name, "early");
 }
 
 #[test]
