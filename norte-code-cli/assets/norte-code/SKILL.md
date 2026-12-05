@@ -375,6 +375,19 @@ The service registers these. The callable name is what `tools.enabled` and
 
 MCP tools join the same registry as `mcp__<server>__<tool>`.
 
+Every built-in name, as a list to copy into `tools.enabled` or `tools.disabled`:
+
+```
+read write edit shell grep todo plan manage_jobs
+spawn_agent inspect_agent message_agent list_agents wait_agent stop_agent delete_agent ask_delegator
+skill skill_resource skill_script
+```
+
+`skill_script` appears only when `skills.allow_scripts` is true; the three
+`skill*` tools appear only when `skills.enabled` is true. The delegation tools
+are always registered, and `spawn_agent` is refused when the agent has no
+`delegates` or the session already sits at `delegation.max_depth`.
+
 ### Plugin tools
 
 Plugins can also supply tools. They are declared by the plugin and registered
