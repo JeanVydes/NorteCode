@@ -1,0 +1,493 @@
+//! One prompt, no interface: print the answer, the transcript or the raw frames.
+//!
+//! Errors go to stderr as one JSON object, so a caller reading stdout never
+//! mistakes a failure for the model's answer.
+
+use std::io::Write as _;
+
+use futures_util::StreamExt as _;
+
+use norte_code_client::{AgentClient as _, RemoteClient, RestClient};
+use norte_code_wire::{ServerEventKind, SessionKey};
+
+use crate::service;
+
+/// What the run prints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The model's final message, as text.
+    Answer,
+    /// The conversation as JSON: every item the session recorded.
+    Transcript,
+    /// Every RAEP frame the session sends, as JSON.
+    Raw,
+}
+
+/// How the run treats the session it uses.
+#[derive(Clone, Default)]
+pub struct Options {
+    /// Keep the session when the run ends; otherwise it is deleted.
+    pub persists: bool,
+    /// Send to this session instead of creating one.
+    pub session_id: Option<String>,
+    /// Print as the turn goes: tokens for the answer, one item per line for the
+    /// transcript, one frame per line for the raw stream. Without it, the run
+    /// prints the finished result once.
+    pub stream: bool,
+    /// Give up after this many seconds without a finished turn.
+    pub timeout_s: Option<u64>,
+    /// The agent to run as. It picks the agent of a new session and must
+    /// match the agent of an existing one.
+    pub agent: Option<String>,
+    /// The reasoning setting for this run: `auto`, `off`, an effort name, or
+    /// `budget:<tokens>`.
+    pub thinking: Option<String>,
+    /// The provider to switch to, with `model`.
+    pub provider: Option<String>,
+    /// The model to switch to.
+    pub model: Option<String>,
+}
+
+/// A failure, as the JSON stderr carries.
+pub struct Failure {
+    /// A stable machine name, such as `model_incompatible`.
+    pub kind: &'static str,
+    /// What a person reads.
+    pub message: String,
+    /// The session the run was using, when it had one.
+    pub session: Option<String>,
+}
+
+impl Failure {
+    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            session: None,
+        }
+    }
+
+    fn of(mut self, session: &str) -> Self {
+        self.session = Some(session.to_owned());
+        self
+    }
+
+    /// The object as one line of JSON.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({
+            "kind": self.kind,
+            "message": self.message,
+            "session": self.session,
+        })
+        .to_string()
+    }
+}
+
+/// Sends one prompt to a session and prints the result.
+pub fn run(prompt: &str, mode: Mode, options: &Options) -> Result<(), Failure> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            Failure::new("runtime", format!("could not start the runtime: {error}"))
+        })?;
+    runtime.block_on(run_prompt(prompt, mode, options))
+}
+
+async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), Failure> {
+    let url = service::service_url();
+    let token = service::service_auth();
+    let api = RestClient::new(&url, &token)
+        .map_err(|error| Failure::new("configuration", error.to_string()))?;
+    let (summary, created) = match options.session_id.as_deref() {
+        Some(id) => (
+            api.sessions()
+                .await
+                .map_err(|error| {
+                    Failure::new("service", format!("could not list the sessions: {error}"))
+                })?
+                .into_iter()
+                .find(|session| session.session_id == id)
+                .ok_or_else(|| Failure::new("session_not_found", format!("no session `{id}`")))?,
+            false,
+        ),
+        None => (
+            api.create_session(
+                options.agent.as_deref().unwrap_or(&service::agent_id()),
+                None,
+                None,
+            )
+            .await
+            .map_err(|error| {
+                Failure::new("service", format!("could not create a session: {error}"))
+            })?,
+            true,
+        ),
+    };
+    let session = summary.session_id.clone();
+    let current = summary.agent.as_ref().map(|agent| agent.id.clone());
+    if let (Some(requested), Some(current)) = (options.agent.as_deref(), current.as_deref())
+        && requested != current
+        && !created
+    {
+        return Err(Failure::new(
+            "agent_mismatch",
+            format!("the session runs agent `{current}`, not `{requested}`"),
+        )
+        .of(&session));
+    }
+    let agent = options
+        .agent
+        .clone()
+        .or(current)
+        .unwrap_or_else(service::agent_id);
+    let outcome = converse(
+        &api,
+        &url,
+        &token,
+        &agent,
+        &session,
+        summary.provider.as_deref(),
+        prompt,
+        mode,
+        options,
+    )
+    .await;
+    if created
+        && !options.persists
+        && let Err(error) = api.delete_session(&session).await
+    {
+        eprintln!("could not delete the session `{session}`: {error}");
+    }
+    outcome.map_err(|failure: Failure| failure.of(&session))
+}
+
+async fn converse(
+    api: &RestClient,
+    url: &str,
+    token: &str,
+    agent: &str,
+    session: &str,
+    provider: Option<&str>,
+    prompt: &str,
+    mode: Mode,
+    options: &Options,
+) -> Result<(), Failure> {
+    api.attach(session, agent).await.map_err(|error| {
+        Failure::new(
+            "attach",
+            format!("could not attach to the session: {error}"),
+        )
+    })?;
+    configure(api, session, provider, options).await?;
+    let client = RemoteClient::new(url, Some(token), Some(agent.to_owned()))
+        .map_err(|error| Failure::new("configuration", error.to_string()))?;
+    // The stream addresses the session by the agent that owns it, so the
+    // client has to know it before the first connection.
+    client.remember_session_agent(&norte_code_wire::SessionSummary {
+        session_id: session.to_owned(),
+        agent: Some(norte_code_wire::AgentRef {
+            id: agent.to_owned(),
+            version: String::new(),
+        }),
+        ..norte_code_wire::SessionSummary::default()
+    });
+    let mut stream = client.open_events(session).await.map_err(|error| {
+        Failure::new(
+            "stream",
+            format!("could not open the session stream: {error}"),
+        )
+    })?;
+    let mut printer = Printer::new(options, mode);
+    let deadline = options
+        .timeout_s
+        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let key = SessionKey::new(session.to_owned());
+    let mut turn_seen = false;
+    let mut sent = false;
+    loop {
+        let next = match deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match tokio::time::timeout(left, stream.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        printer.flush();
+                        return Err(Failure::new(
+                            "timeout",
+                            format!(
+                                "no finished turn after {}s",
+                                options.timeout_s.unwrap_or_default()
+                            ),
+                        ));
+                    }
+                }
+            }
+            None => stream.next().await,
+        };
+        let Some(event) = next else {
+            printer.flush();
+            return Err(Failure::new(
+                "stream_closed",
+                "the session stream closed before the turn finished",
+            ));
+        };
+        printer.frame(&event);
+        if event.session.as_ref() != Some(&key) {
+            continue;
+        }
+        match &event.kind {
+            ServerEventKind::InputAccepted(_)
+            | ServerEventKind::TurnStarted(_)
+            | ServerEventKind::TurnActive(_)
+            | ServerEventKind::TurnPhase(_) => turn_seen = true,
+            ServerEventKind::TurnFinished(_) | ServerEventKind::TurnStopped(_) => {
+                printer.flush();
+                break;
+            }
+            ServerEventKind::Error(error) => {
+                printer.flush();
+                return Err(Failure::new(
+                    "service",
+                    format!("{}: {}", error.code, error.message),
+                ));
+            }
+            ServerEventKind::ReasoningDowngraded(downgraded) => {
+                printer.flush();
+                return Err(Failure::new(
+                    "model_incompatible",
+                    downgraded.reason.clone(),
+                ));
+            }
+            _ => {}
+        }
+        printer.item(&event.kind);
+        if !sent {
+            // A headless run ends with this turn, so nothing would read a
+            // detached job's result: the instruction keeps the model from
+            // starting one.
+            let text = format!(
+                "{prompt}\n\nThis run is headless: nobody will read a detached job's result. Do not set `detach: true` on any tool call; wait for the work instead."
+            );
+            api.send_prompt(session, Some(&text), None, None, "queue")
+                .await
+                .map_err(|error| {
+                    Failure::new("rejected", format!("the message was rejected: {error}"))
+                })?;
+            sent = true;
+        }
+    }
+    if !turn_seen {
+        // The stream said nothing about a turn, so there is no answer to print.
+        return Err(Failure::new(
+            "no_turn",
+            "the session accepted the message but reported no turn",
+        ));
+    }
+    printer.finish(api, session).await
+}
+
+/// Applies the run's reasoning and model overrides to the session.
+async fn configure(
+    api: &RestClient,
+    session: &str,
+    provider: Option<&str>,
+    options: &Options,
+) -> Result<(), Failure> {
+    let key = SessionKey::new(session.to_owned());
+    if let Some((provider, model)) = model_pair(options, provider) {
+        api.command(
+            Some(session),
+            norte_code_wire::ClientRequestKind::SetModel {
+                session: key.clone(),
+                provider,
+                model,
+            },
+        )
+        .await
+        .map_err(|error| {
+            Failure::new(
+                "model_incompatible",
+                format!("the session did not take the model: {error}"),
+            )
+        })?;
+    }
+    if let Some(reasoning) = options.thinking.as_deref().map(thinking_value) {
+        api.command(
+            Some(session),
+            norte_code_wire::ClientRequestKind::SetReasoning {
+                session: key,
+                scope: norte_code_wire::ReasoningScope::Session,
+                reasoning,
+            },
+        )
+        .await
+        .map_err(|error| {
+            Failure::new(
+                "model_incompatible",
+                format!("the session did not take the reasoning: {error}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The provider and model a run asks for.
+///
+/// A model alone keeps the session's provider, so `--model` does not need
+/// `--provider` beside it, and a provider alone switches only the provider.
+fn model_pair(options: &Options, current_provider: Option<&str>) -> Option<(String, String)> {
+    match (options.provider.clone(), options.model.clone()) {
+        (provider, Some(model)) => Some((
+            provider
+                .or_else(|| current_provider.map(str::to_owned))
+                .unwrap_or_default(),
+            model,
+        )),
+        (Some(provider), None) => Some((provider, String::new())),
+        (None, None) => None,
+    }
+}
+
+/// The wire form of a reasoning setting.
+fn thinking_value(setting: &str) -> norte_code_wire::Reasoning {
+    match setting {
+        "auto" => norte_code_wire::Reasoning::Automatic,
+        "off" => norte_code_wire::Reasoning::Disabled,
+        other => match other.strip_prefix("budget:") {
+            Some(tokens) => norte_code_wire::Reasoning::Budget {
+                tokens: tokens.parse().unwrap_or(0),
+            },
+            None => norte_code_wire::Reasoning::Effort {
+                effort: other.to_owned(),
+            },
+        },
+    }
+}
+
+/// What the run prints as events arrive.
+///
+/// Streaming is what each mode does with one event: the answer appends its
+/// text, the transcript prints one item per event, and the raw mode prints the
+/// frame itself. Without streaming the printer keeps the result and the caller
+/// prints it once at the end.
+struct Printer<'a> {
+    options: &'a Options,
+    mode: Mode,
+    /// The assistant text seen so far.
+    answer: String,
+    /// Text waiting to be printed as one transcript item.
+    pending: String,
+    /// What `pending` is: `assistant`, `reasoning`.
+    pending_kind: &'static str,
+}
+
+impl<'a> Printer<'a> {
+    fn new(options: &'a Options, mode: Mode) -> Self {
+        Self {
+            options,
+            mode,
+            answer: String::new(),
+            pending: String::new(),
+            pending_kind: "assistant",
+        }
+    }
+
+    /// Handles one frame before it is classified.
+    fn frame(&mut self, event: &norte_code_wire::ServerEvent) {
+        if self.mode == Mode::Raw {
+            println!("{}", serde_json::to_string(event).unwrap_or_default());
+        }
+    }
+
+    /// Folds one event into what is printed.
+    fn item(&mut self, kind: &ServerEventKind) {
+        match kind {
+            ServerEventKind::Delta(delta) => match &delta.delta {
+                norte_code_wire::Delta::Text { text, .. } => {
+                    self.flush();
+                    self.pending_kind = "assistant";
+                    if self.mode == Mode::Answer && self.options.stream {
+                        print!("{text}");
+                        let _ = std::io::stdout().flush();
+                    }
+                    self.answer.push_str(text);
+                    self.pending.push_str(text);
+                }
+                norte_code_wire::Delta::Reasoning { text, .. } => {
+                    self.flush();
+                    self.pending_kind = "reasoning";
+                    self.pending.push_str(text);
+                }
+                _ => {}
+            },
+            ServerEventKind::ToolStarted(started) => {
+                self.flush();
+                self.line(serde_json::json!({
+                    "kind": "tool_call",
+                    "tool": started.tool,
+                    "call_id": started.call_id,
+                    "arguments": started.arguments,
+                }));
+            }
+            ServerEventKind::ToolFinished(finished) => {
+                self.flush();
+                self.line(serde_json::json!({
+                    "kind": "tool_result",
+                    "tool": finished.tool,
+                    "call_id": finished.call_id,
+                    "is_error": finished.is_error,
+                    "output": finished.output,
+                    "error": finished.error,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    /// Prints the text gathered so far as one transcript item.
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.pending);
+        self.line(serde_json::json!({"kind": self.pending_kind, "text": text}));
+        self.pending_kind = "assistant";
+    }
+
+    /// Prints one transcript item, when the mode streams them.
+    fn line(&self, value: serde_json::Value) {
+        if self.mode == Mode::Transcript && self.options.stream {
+            println!("{value}");
+        }
+    }
+
+    /// Prints the finished result.
+    async fn finish(mut self, api: &RestClient, session: &str) -> Result<(), Failure> {
+        self.flush();
+        match self.mode {
+            Mode::Answer => {
+                if self.options.stream {
+                    println!();
+                } else {
+                    println!("{}", self.answer.trim_end());
+                }
+            }
+            Mode::Transcript => {
+                let items = api.history(session).await.map_err(|error| {
+                    Failure::new("service", format!("could not read the transcript: {error}"))
+                })?;
+                let body = serde_json::to_string_pretty(&items).map_err(|error| {
+                    Failure::new(
+                        "serialize",
+                        format!("could not serialize the transcript: {error}"),
+                    )
+                })?;
+                let mut out = std::io::stdout();
+                writeln!(out, "{body}").map_err(|error| Failure::new("io", error.to_string()))?;
+            }
+            Mode::Raw => {}
+        }
+        Ok(())
+    }
+}

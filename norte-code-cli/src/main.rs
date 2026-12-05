@@ -12,6 +12,7 @@ mod config;
 mod mcps;
 mod output;
 mod plugins;
+mod prompt;
 mod providers;
 mod service;
 mod skill_install;
@@ -28,6 +29,42 @@ use std::process::ExitCode;
     about = "The single entry point for Norte Code"
 )]
 struct Cli {
+    /// One prompt, printed and exit: no interface.
+    #[arg(short = 'p', long = "prompt", value_name = "PROMPT")]
+    prompt: Option<String>,
+    /// With `--prompt`, print the transcript as JSON when the turn ends.
+    #[arg(long, requires = "prompt")]
+    transcript: bool,
+    /// With `--prompt`, keep the session when the run ends.
+    #[arg(long, requires = "prompt")]
+    persists: bool,
+    /// With `--prompt`, send to this session instead of creating one.
+    #[arg(long, value_name = "SESSION", requires = "prompt")]
+    session_id: Option<String>,
+    /// With `--prompt`, print as the turn goes: tokens for the answer, one item
+    /// per line for the transcript, one frame per line for the raw stream.
+    #[arg(long, requires = "prompt")]
+    stream: bool,
+    /// With `--prompt`, print every RAEP frame as JSON.
+    #[arg(long, requires = "prompt")]
+    raw: bool,
+    /// With `--prompt`, give up after this many seconds without a finished turn.
+    #[arg(long, value_name = "SECONDS", requires = "prompt")]
+    timeout: Option<u64>,
+    /// With `--prompt`, run as this agent: it picks the agent of a new session
+    /// and must match the agent of an existing one.
+    #[arg(long, value_name = "AGENT", requires = "prompt")]
+    agent: Option<String>,
+    /// With `--prompt`, the reasoning setting: `auto`, `off`, an effort name,
+    /// or `budget:<tokens>`.
+    #[arg(long, value_name = "SETTING", requires = "prompt")]
+    thinking: Option<String>,
+    /// With `--prompt`, the provider to switch the session to, with `--model`.
+    #[arg(long, value_name = "PROVIDER", requires = "prompt")]
+    provider: Option<String>,
+    /// With `--prompt`, the model to switch the session to.
+    #[arg(long, value_name = "MODEL", requires = "prompt")]
+    model: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -141,6 +178,32 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    if let Some(prompt) = cli.prompt {
+        let mode = if cli.raw {
+            prompt::Mode::Raw
+        } else if cli.transcript {
+            prompt::Mode::Transcript
+        } else {
+            prompt::Mode::Answer
+        };
+        let options = prompt::Options {
+            persists: cli.persists,
+            session_id: cli.session_id,
+            stream: cli.stream,
+            timeout_s: cli.timeout,
+            agent: cli.agent,
+            thinking: cli.thinking,
+            provider: cli.provider,
+            model: cli.model,
+        };
+        return match prompt::run(&prompt, mode, &options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("{}", failure.to_json());
+                ExitCode::FAILURE
+            }
+        };
+    }
     match cli.command {
         None => {
             if let Err(error) = norte_code_tui::lifecycle::run_with_lifecycle(

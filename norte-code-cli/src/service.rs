@@ -112,6 +112,37 @@ pub(crate) fn service_url() -> String {
     url
 }
 
+/// The bearer token `cli.json` holds, empty when there is none.
+pub(crate) fn service_auth() -> String {
+    let Some(path) = norte_code_protocol::config::user_cli_path() else {
+        return String::new();
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return String::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return String::new();
+    };
+    value
+        .get("service_auth")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The agent `cli.json` attaches as.
+pub(crate) fn agent_id() -> String {
+    let mut agent = "norte-code".to_owned();
+    if let Some(path) = norte_code_protocol::config::user_cli_path()
+        && let Ok(raw) = fs::read_to_string(&path)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(id) = value.get("agent_id").and_then(|v| v.as_str())
+    {
+        id.clone_into(&mut agent);
+    }
+    agent
+}
+
 pub(crate) fn probe(url: &str) -> bool {
     let Ok(client) = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(3))

@@ -26,5 +26,7 @@ to it over HTTP.
 - [Configuration](reference/configuration.md) — every config key.
 - [Protocol](reference/protocol.md) — the request and event stream, for a
   client of your own.
+- [Events](reference/events.md) — what each server event means, and which ones
+  end a turn or need an action.
 - [Glossary](reference/glossary.md) — the words this guide uses.
 - [FAQ](faq.md) — server, TUI, costs, sandbox defaults.

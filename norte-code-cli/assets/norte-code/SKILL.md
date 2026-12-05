@@ -53,11 +53,9 @@ A restart kills that session, the turn in flight and every child it spawned.
 
 Follow it in order for every configuration change.
 
-1. **Back up.** Copy the file you are about to change, or print its current
-   value first: `norte service config get <path>`.
-2. **Edit.** With `set`, the write happens only when the result still loads:
-   `norte service config set 'agents.0.tools.disabled=["shell"]'`.
-   It prints the changed lines. A manual edit works too.
+1. **Check the current value.** `norte service config get <path>` prints it, which is the only backup you need: a wrong `set` is refused, and the previous value is in the output.
+2. **Edit.** `norte service config set 'PATH=VALUE' [more...]` writes only when the result still loads, and prints the changed lines.
+   It creates a missing path, takes several assignments at once (a provider and its model are only valid together), and reads values as JSON, so a string keeps its quotes: `'name="subq"'`. A manual edit works too.
 3. **Validate the file on disk.** `norte service config validate [FILE]`
    checks the user `service.json` (or the file given), including keys the
    service would silently ignore. `norte service config` prints the file it

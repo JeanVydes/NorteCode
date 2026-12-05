@@ -6,15 +6,33 @@ interface. The service is what owns sessions, execution, catalogues and
 plugins; `norte` talks to it over HTTP.
 
 ```text
-norte [COMMAND]
+norte [OPTIONS] [COMMAND]
 ```
 
 ## Global options
 
 | Option | Meaning |
 | --- | --- |
+| `-p`, `--prompt PROMPT` | One prompt, printed, then exit: no interface. |
+| `--transcript` | With `--prompt`, print the conversation as JSON when the turn ends. |
+| `--persists` | With `--prompt`, keep the session. Without it the session is deleted. |
+| `--session-id SESSION` | With `--prompt`, send to this session instead of creating one. |
+| `--stream` | With `--prompt`, print as the turn goes: tokens for the answer, one item per line for the transcript, one frame per line for the raw stream. |
+| `--raw` | With `--prompt`, print every RAEP frame as JSON. |
+| `--timeout SECONDS` | With `--prompt`, give up after this long without a finished turn. |
+| `--agent AGENT` | With `--prompt`, run as this agent: it picks the agent of a new session and must match an existing one. |
+| `--thinking SETTING` | With `--prompt`, the reasoning: `auto`, `off`, an effort name, or `budget:<tokens>`. |
+| `--provider PROVIDER`, `--model MODEL` | With `--prompt`, switch the session's model first. Either alone works when the session already knows the other half. |
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Show this help. |
+
+A headless run prints the model's answer on stdout and nothing else. A failure
+is one JSON object on stderr (`kind`, `message`, `session`) with exit status 1,
+so a caller never mistakes an error for an answer:
+
+```sh
+norte -p "Summarize this crate" --agent explorer --stream --timeout 60
+```
 
 ## Subcommands
 

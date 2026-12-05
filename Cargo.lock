@@ -1558,6 +1558,7 @@ name = "norte-code-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "futures-util",
  "norte-code-agent",
  "norte-code-client",
  "norte-code-protocol",

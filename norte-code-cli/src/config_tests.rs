@@ -84,5 +84,8 @@ fn a_missing_key_is_created_so_a_new_entry_needs_no_manual_edit() {
     )
     .expect("assign");
 
-    assert_eq!(document["agents"][0]["mcpServers"]["docs"]["command"], "npx");
+    assert_eq!(
+        document["agents"][0]["mcpServers"]["docs"]["command"],
+        "npx"
+    );
 }
