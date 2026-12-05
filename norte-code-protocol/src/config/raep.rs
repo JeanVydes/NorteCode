@@ -31,7 +31,7 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 120_000;
 
 /// Capacity and retention limits owned by the RAEP host.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct RaepLimitsConfig {
     /// Frames kept for replay.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// A tool named in `deny` is refused, while a tool named in `allow` runs.
 /// Denial wins when a tool is in both lists. These are deliberately tool-wide:
 /// use `/allow` and `/deny` for session-scoped rules.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ApprovalsConfig {
     /// Tool names always allowed across sessions.

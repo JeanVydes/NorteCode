@@ -25,7 +25,7 @@ pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 120_000;
 pub const DEFAULT_MAX_SCRIPT_TIMEOUT_MS: u64 = 600_000;
 
 /// Bounds applied while discovering skills and running their scripts.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkillLimitsConfig {
     /// Largest `SKILL.md` accepted.

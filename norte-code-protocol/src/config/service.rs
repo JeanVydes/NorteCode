@@ -9,8 +9,9 @@ use super::loading::{invalid, merge, read_value};
 use super::{Agent, CONFIG_VERSION, ConfigError, RaepLimitsConfig};
 
 /// Server configuration containing the available agents.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
+#[schemars(rename = "ServiceConfig")]
 pub struct ServiceConfig {
     /// Schema revision. Must be [`CONFIG_VERSION`].
     pub version: u32,

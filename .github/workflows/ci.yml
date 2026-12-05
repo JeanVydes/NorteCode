@@ -29,3 +29,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      - name: Configuration tables
+        run: python3 tools/config_docs.py --check

@@ -29,6 +29,7 @@ mod plugins;
 mod provider_http;
 mod raep;
 mod read_limits;
+mod schema;
 mod service;
 mod skill_limits;
 mod tools;
@@ -64,6 +65,7 @@ pub use provider_http::{
 };
 pub use raep::RaepLimitsConfig;
 pub use read_limits::ReadLimitsConfig;
+pub use schema::{config_schema, schema_json};
 pub use service::ServiceConfig;
 pub use skill_limits::SkillLimitsConfig;
 pub use tools::{

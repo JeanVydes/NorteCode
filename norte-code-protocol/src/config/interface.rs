@@ -13,7 +13,7 @@ use super::loading::{merge, read_text, read_value};
 /// A subset of the configuration that only the interface reads: the engine
 /// never consults it, and a host with no interface — a script driving the
 /// service — is free to ignore the whole block.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CliConfig {
     /// Install the built-in Norte Code operations skill on CLI startup.
@@ -38,7 +38,9 @@ pub struct CliConfig {
 }
 
 /// The service type configured for the CLI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceType {
     /// The service is managed as a local process by lifecycle commands.
@@ -49,7 +51,7 @@ pub enum ServiceType {
 }
 
 /// The result of loading the client-only `cli.json` file.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, schemars::JsonSchema)]
 pub struct LoadedCli {
     /// The merged interface settings.
     pub config: CliConfig,
@@ -125,7 +127,7 @@ impl Default for CliConfig {
 }
 
 /// Visual settings shared by chart widgets.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ChartConfig {
     /// Contrast of the halftone ramp, from 0 to 100.
@@ -147,7 +149,9 @@ impl Default for ChartConfig {
 }
 
 /// Character scale for halftone chart marks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ChartDotSize {
     /// Fine single-cell dots.
@@ -160,7 +164,9 @@ pub enum ChartDotSize {
 }
 
 /// How the diff of an `edit` call is drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum DiffStyle {
     /// Removed and added lines interleaved, the way a patch reads: one column,

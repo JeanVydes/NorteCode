@@ -13,6 +13,10 @@ publish = false
 name = "norte"
 path = "src/main.rs"
 
+[[bin]]
+name = "norte-schema"
+path = "src/bin/schema.rs"
+
 [dependencies]
 norte-code-tui = { path = "../norte-code-tui" }
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }

@@ -45,7 +45,9 @@ impl fmt::Display for SessionKey {
 }
 
 /// The name a loaded plugin reports to the host.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct PluginId(String);
 

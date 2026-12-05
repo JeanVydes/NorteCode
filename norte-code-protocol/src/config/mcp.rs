@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// standard input and output and is what a server published on `npm` or `PyPI`
 /// expects, or a `url` to talk to over Streamable HTTP. Exactly one of the two
 /// is required.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct McpServerConfig {
     /// The program to run, for a local server.

@@ -18,12 +18,14 @@ use super::{
 };
 
 /// One server-owned agent definition.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
+#[schemars(rename = "Agent")]
 pub struct Agent {
     /// Schema revision. Must be [`CONFIG_VERSION`].
     pub version: u32,
     /// Stable identifier used by RAEP attachment.
+    #[schemars(length(min = 1))]
     pub name: String,
     /// Human-readable description.
     pub description: Option<String>,
