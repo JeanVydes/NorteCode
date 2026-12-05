@@ -341,34 +341,10 @@ impl<'a> From<&'a crate::ui_model::Preferences> for SavedPreferences<'a> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut attempt = 0u32;
-    loop {
-        let temporary = parent.join(format!(".cli.json.{}.{}.tmp", std::process::id(), attempt));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(mut file) => {
-                let result = (|| {
-                    file.set_permissions(fs::metadata(path)?.permissions())?;
-                    file.write_all(bytes)?;
-                    file.write_all(b"\n")?;
-                    file.sync_all()?;
-                    fs::rename(&temporary, path)
-                })();
-                if result.is_err() {
-                    let _ = fs::remove_file(&temporary);
-                }
-                return result;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
-        }
-    }
+    let mut body = bytes.to_vec();
+    body.push(b'\n');
+    norte_code_protocol::config::atomic_write_with(path, &body, false)
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 #[cfg(test)]

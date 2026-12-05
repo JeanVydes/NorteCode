@@ -185,12 +185,8 @@ fn load_service_json() -> Result<(std::path::PathBuf, serde_json::Value), String
 }
 
 fn atomic_write(path: &std::path::Path, body: &str) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, body).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("could not replace {}: {e}", path.display()))?;
-    Ok(())
+    norte_code_protocol::config::atomic_write_with(path, body.as_bytes(), false)
+        .map_err(|error| error.to_string())
 }
 
 fn parse_kv_list(items: &[String], what: &str) -> Result<BTreeMap<String, String>, String> {

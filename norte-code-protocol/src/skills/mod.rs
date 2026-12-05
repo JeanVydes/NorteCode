@@ -37,7 +37,7 @@ use crate::config::SkillLimitsConfig;
 /// to `workspace` unless absolute, and the project roots come last.
 mod discovery;
 mod tools;
-mod validation;
+pub(crate) mod validation;
 
 pub use discovery::*;
 pub use tools::*;

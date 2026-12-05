@@ -8,7 +8,7 @@ use norte_code_wire::SessionKey;
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
-    SharedChildren, answer, child_key, child_not_found, child_state_reason, clip, parent_key,
+    SharedChildren, answer, child_key, child_not_found, child_state_reason, clip_chars, parent_key,
     phase_of, registered_child_state, service_of,
 };
 use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
@@ -220,7 +220,7 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
                 index,
                 role,
                 kind,
-                text: clip(&text, 400),
+                text: clip_chars(&text, 400),
             }),
             _ => None,
         })
@@ -263,7 +263,7 @@ async fn inspect_transcript(
         .skip(from)
         .map(|message| {
             let text = norte::Message::text(message);
-            format!("{:?}: {}", message.role, clip(&text, 400))
+            format!("{:?}: {}", message.role, clip_chars(&text, 400))
         })
         .collect();
     let (items, truncated) = take_window(items, args, limit);

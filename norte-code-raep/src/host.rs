@@ -76,6 +76,7 @@ pub(crate) use jobs::job_finished_payload;
 #[cfg(test)]
 pub(crate) use jobs::job_output_from_index;
 pub(crate) use modalities::*;
+pub(crate) use norte_code_protocol::time::now_millis;
 pub(crate) use norte_code_wire::{
     ExportRequest, ForkRequest, HistoryGetRequest, JobListRequest, RewindRequest,
 };

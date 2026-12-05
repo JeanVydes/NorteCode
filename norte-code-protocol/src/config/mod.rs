@@ -52,7 +52,7 @@ pub use interface::{ChartConfig, ChartDotSize, CliConfig, DiffStyle, LoadedCli, 
 pub use key::ApiKey;
 pub use mcp::McpServerConfig;
 pub use mcp_limits::{DEFAULT_MCP_REQUEST_TIMEOUT_MS, McpLimitsConfig};
-pub(crate) use paths::atomic_write_with;
+pub use paths::atomic_write_with;
 pub use paths::{
     add_user_mcp_server, ensure_user_cli_config, ensure_user_service_config, forget_user_approval,
     project_cli_path, project_config_path, remove_user_mcp_server, resolve_user_config_path,

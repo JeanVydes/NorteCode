@@ -309,7 +309,7 @@ pub(super) fn bash_allows(pattern: &str, arguments: &serde_json::Value) -> bool 
     }
 }
 
-pub(super) fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for character in text.chars() {
         if (character.is_control() && character != '\n' && character != '\t') || is_bidi(character)
@@ -327,7 +327,7 @@ pub(super) fn escape(text: &str) -> String {
 /// These are Unicode format characters, not control characters. A skill body
 /// or resource with a right-to-left override could otherwise make the model
 /// read instructions the human cannot see.
-fn is_bidi(character: char) -> bool {
+pub(crate) fn is_bidi(character: char) -> bool {
     matches!(
         character,
         '\u{061c}'

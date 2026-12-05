@@ -92,7 +92,7 @@ async fn todo_replaces_the_list() {
 fn escape_hides_bidi_overrides() {
     let text = "safe\u{202e}txet_dexe\u{2066}safe\u{061c}\u{200b}hidden\u{feff}bom";
     let escaped = escape(text);
-    assert!(!escaped.chars().any(is_bidi));
+    assert!(!escaped.chars().any(crate::skills::validation::is_bidi));
     assert!(escaped.contains("\\u{202e}"));
     assert!(escaped.contains("\\u{2066}"));
     assert!(escaped.contains("\\u{61c}"));

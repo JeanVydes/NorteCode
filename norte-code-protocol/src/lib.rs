@@ -23,6 +23,7 @@ pub use norte_code_prompts as prompts;
 pub mod skills;
 pub mod sqlite;
 pub mod store;
+pub mod time;
 pub mod tools;
 
 pub use agent_commands::AgentCommand;

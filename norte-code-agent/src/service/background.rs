@@ -347,14 +347,6 @@ fn job_limits(limits: ShellLimits, request: &ShellRequest) -> JobLimits {
     }
 }
 
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| {
-            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 /// Whether a call's own output says it was let go of.
 fn detached(output: &ToolOutput) -> bool {
     output
@@ -456,7 +448,7 @@ impl ShellProgress {
             job_id: job_id.to_owned(),
             tool_call_id: self.call_id.to_string(),
             command: self.script.clone(),
-            started_at: now_millis(),
+            started_at: u64::try_from(norte_code_protocol::time::now_millis()).unwrap_or(u64::MAX),
             limits: self.job_limits.clone(),
         });
     }

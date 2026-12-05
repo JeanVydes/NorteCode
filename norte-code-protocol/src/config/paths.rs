@@ -176,12 +176,13 @@ fn atomic_write(path: &Path, body: &[u8]) -> Result<(), ConfigError> {
 /// `force_private` makes the result mode 0600 even when the target already
 /// existed with broader permissions. The secrets file uses it; a config file
 /// keeps the mode a person gave it.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::Write`] when the target is not a regular file or the
+/// temporary file cannot be written, synced or renamed into place.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn atomic_write_with(
-    path: &Path,
-    body: &[u8],
-    force_private: bool,
-) -> Result<(), ConfigError> {
+pub fn atomic_write_with(path: &Path, body: &[u8], force_private: bool) -> Result<(), ConfigError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     #[cfg(not(unix))]
     let _ = force_private;

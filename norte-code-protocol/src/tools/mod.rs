@@ -17,8 +17,9 @@ mod todo;
 pub use grep::{GrepArgs, GrepTool};
 pub use todo::{TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
 
-use std::fmt::Write as _;
 use std::path::Path;
+
+use crate::skills::validation::escape;
 
 use ignore::{Walk, WalkBuilder};
 
@@ -33,36 +34,6 @@ pub const MAX_LINE_WIDTH: usize = 500;
 /// Converts a request cap into a bounded one.
 fn cap(requested: Option<usize>, default: usize, ceiling: usize) -> usize {
     requested.unwrap_or(default).clamp(1, ceiling)
-}
-
-fn escape(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    for character in text.chars() {
-        if (character.is_control() && character != '\n' && character != '\t') || is_bidi(character)
-        {
-            let _ = write!(output, "\\u{{{:x}}}", u32::from(character));
-        } else {
-            output.push(character);
-        }
-    }
-    output
-}
-
-/// Whether a character can reorder or hide the rest of a line in a terminal.
-///
-/// These are Unicode format characters, not control characters, so the control
-/// check above does not catch them. A right-to-left override inside a grep
-/// result could otherwise make the model read text the human cannot see.
-fn is_bidi(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-    )
 }
 
 fn clip_line(line: &str) -> String {
