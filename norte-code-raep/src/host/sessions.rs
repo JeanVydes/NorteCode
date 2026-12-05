@@ -600,7 +600,7 @@ impl NorteCodeRaepHost {
             .lock()
             .await
             .session_agents
-            .insert(session_id.clone(), agent_id);
+            .insert(session_id.clone(), agent_id.clone());
         let resumed = self.replay_last_seq(&session_id).await?.unwrap_or(0);
         {
             let mut state = self.state.lock().await;
@@ -681,7 +681,11 @@ impl NorteCodeRaepHost {
                     ),
                     agent: session_agent_summary(
                         &service,
-                        &self.config.agent_id,
+                        // The agent that owns the session, not the host's
+                        // default one: a session of another profile is
+                        // served by its own service, and a client that reads
+                        // this id back would address the wrong one.
+                        &agent_id,
                         &self.config.server_version,
                         &SessionKey::new(session_id.clone()),
                         self.uploads_enabled(),

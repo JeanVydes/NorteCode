@@ -227,6 +227,15 @@ async fn converse(
         Some(seconds) => Some(seconds),
     };
     let mut printer = Printer::new(options, mode);
+    // What the session already held is part of the transcript, and it is read
+    // before the run while the session is still there. A new session holds
+    // nothing but its system prompt, which the history leaves out.
+    if mode == Mode::Transcript && options.session_id.is_some() {
+        match api.history(session).await {
+            Ok(history) => printer.seed(history),
+            Err(error) => printer.note(&format!("could not read the history: {error}")),
+        }
+    }
     // Ctrl-C and SIGTERM ask the host to cancel the turn, then end the run.
     let mut interrupt = Box::pin(async {
         let mut term =
@@ -262,19 +271,24 @@ async fn converse(
                 }
                 return Err(Failure::new("cancelled", "interrupted by the user"));
             }
-            next = stream.next() => match left {
-                Some(left) => match tokio::time::timeout(left, async { next }).await {
-                    Ok(next) => next,
-                    Err(_) => {
-                        printer.flush();
-                        let seconds = timeout_s.unwrap_or_default();
-                        return Err(Failure::new(
-                            "timeout",
-                            format!("the turn was silent for {seconds}s; the session is {session}"),
-                        ));
-                    }
+            // The timeout wraps the read itself, so a stream that sends
+            // nothing at all still runs out.
+            next = async { match left {
+                Some(left) => match tokio::time::timeout(left, stream.next()).await {
+                    Ok(next) => Ok(next),
+                    Err(_) => Err(()),
                 },
-                None => next,
+                None => Ok(stream.next().await),
+            } } => match next {
+                Ok(next) => next,
+                Err(()) => {
+                    printer.flush();
+                    let seconds = timeout_s.unwrap_or_default();
+                    return Err(Failure::new(
+                        "timeout",
+                        format!("the turn was silent for {seconds}s; the session is {session}"),
+                    ));
+                }
             },
         };
         deadline = timeout_s
@@ -438,6 +452,21 @@ fn thinking_value(setting: &str) -> norte_code_wire::Reasoning {
     }
 }
 
+/// The transcript name of a history item.
+fn history_kind(kind: norte_code_wire::HistoryItemKind) -> &'static str {
+    use norte_code_wire::HistoryItemKind;
+    match kind {
+        HistoryItemKind::User => "user",
+        HistoryItemKind::Assistant => "assistant",
+        HistoryItemKind::Tool => "tool",
+        HistoryItemKind::SystemEvent => "system",
+        HistoryItemKind::Reasoning => "reasoning",
+        HistoryItemKind::ToolCall => "tool_call",
+        HistoryItemKind::ToolResult => "tool_result",
+        HistoryItemKind::Refusal => "refusal",
+    }
+}
+
 /// What the run prints as events arrive.
 ///
 /// Streaming is what each mode does with one event: the answer appends its
@@ -469,6 +498,17 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Starts the transcript with what was on the session before this run.
+    fn seed(&mut self, history: Vec<norte_code_wire::HistoryItem>) {
+        for item in history {
+            self.line(serde_json::json!({
+                "kind": history_kind(item.kind),
+                "role": item.role,
+                "text": item.content,
+            }));
+        }
+    }
+
     /// Handles one frame before it is classified.
     fn frame(&mut self, event: &norte_code_wire::ServerEvent) {
         if self.mode == Mode::Raw {
@@ -476,12 +516,19 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Records a diagnostic as a transcript item.
+    fn note(&mut self, message: &str) {
+        self.line(serde_json::json!({"kind": "notice", "text": message}));
+    }
+
     /// Folds one event into what is printed.
     fn item(&mut self, kind: &ServerEventKind) {
         match kind {
             ServerEventKind::Delta(delta) => match &delta.delta {
                 norte_code_wire::Delta::Text { text, .. } => {
-                    self.flush();
+                    if self.pending_kind != "assistant" {
+                        self.flush();
+                    }
                     self.pending_kind = "assistant";
                     if self.mode == Mode::Answer && self.options.stream {
                         print!("{text}");
@@ -491,7 +538,9 @@ impl<'a> Printer<'a> {
                     self.pending.push_str(text);
                 }
                 norte_code_wire::Delta::Reasoning { text, .. } => {
-                    self.flush();
+                    if self.pending_kind != "reasoning" {
+                        self.flush();
+                    }
                     self.pending_kind = "reasoning";
                     self.pending.push_str(text);
                 }
@@ -522,16 +571,25 @@ impl<'a> Printer<'a> {
     }
 
     /// Prints the text gathered so far as one transcript item.
+    ///
+    /// While streaming, each delta is its own item, because the point of
+    /// streaming is to see them as they arrive. Otherwise the deltas of one
+    /// kind are joined into a single item.
     fn flush(&mut self) {
         if self.pending.is_empty() {
             return;
         }
         let text = std::mem::take(&mut self.pending);
-        self.line(serde_json::json!({"kind": self.pending_kind, "text": text}));
+        if self.options.stream {
+            for piece in text.split_inclusive('\n') {
+                self.line(serde_json::json!({"kind": self.pending_kind, "text": piece}));
+            }
+        } else {
+            self.line(serde_json::json!({"kind": self.pending_kind, "text": text}));
+        }
         self.pending_kind = "assistant";
     }
 
-    /// Prints one transcript item, when the mode streams them.
     /// Records one transcript item, and prints it when streaming.
     fn line(&mut self, value: serde_json::Value) {
         if self.mode != Mode::Transcript {

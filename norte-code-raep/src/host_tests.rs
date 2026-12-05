@@ -1461,6 +1461,8 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
 
     let attached = host.handle(attach(3)).await.expect("reattach");
     assert_eq!(attached[0].payload["agent"]["model"]["id"], "selected");
+    // The agent of the session is the one that answers, not the host's default.
+    assert_eq!(attached[0].payload["agent"]["id"], owner_name.as_str());
     let summary = host
         .session_summary(key.as_str(), "alice")
         .await
