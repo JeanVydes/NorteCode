@@ -35,7 +35,9 @@ pub struct Options {
     /// prints the finished result once.
     pub stream: bool,
     /// Give up after this many seconds without a finished turn.
-    pub timeout_s: Option<u64>,
+    ///
+    /// Zero means the default is used, which is what an unset flag gives.
+    pub timeout_s: u64,
     /// The agent to run as. It picks the agent of a new session and must
     /// match the agent of an existing one.
     pub agent: Option<String>,
@@ -47,6 +49,9 @@ pub struct Options {
     /// The model to switch to.
     pub model: Option<String>,
 }
+
+/// Seconds a run waits for a finished turn when the caller names none.
+pub const DEFAULT_TIMEOUT_S: u64 = 300;
 
 /// A failure, as the JSON stderr carries.
 pub struct Failure {
@@ -198,33 +203,34 @@ async fn converse(
             format!("could not open the session stream: {error}"),
         )
     })?;
+    let timeout_s = if options.timeout_s == 0 {
+        DEFAULT_TIMEOUT_S
+    } else {
+        options.timeout_s
+    };
     let mut printer = Printer::new(options, mode);
-    let deadline = options
-        .timeout_s
-        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let mut deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s);
     let key = SessionKey::new(session.to_owned());
     let mut turn_seen = false;
     let mut sent = false;
     loop {
-        let next = match deadline {
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                match tokio::time::timeout(left, stream.next()).await {
-                    Ok(next) => next,
-                    Err(_) => {
-                        printer.flush();
-                        return Err(Failure::new(
-                            "timeout",
-                            format!(
-                                "no finished turn after {}s",
-                                options.timeout_s.unwrap_or_default()
-                            ),
-                        ));
-                    }
-                }
+        // The clock restarts on every event: a turn that keeps reporting is
+        // alive, and only a silent one runs out. This is how a turn that never
+        // ends is cut short without waiting the whole timeout from the start.
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let next = match tokio::time::timeout(left, stream.next()).await {
+            Ok(next) => next,
+            Err(_) => {
+                printer.flush();
+                return Err(Failure::new(
+                    "timeout",
+                    format!(
+                        "the turn was silent for {timeout_s}s; the session is {session}"
+                    ),
+                ));
             }
-            None => stream.next().await,
         };
+        deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s);
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(
@@ -267,7 +273,7 @@ async fn converse(
             // detached job's result: the instruction keeps the model from
             // starting one.
             let text = format!(
-                "{prompt}\n\nThis run is headless: nobody will read a detached job's result. Do not set `detach: true` on any tool call; wait for the work instead."
+                "{prompt}\n\nThis run is headless: nobody will read a detached job's result, and no subagent can be managed after it. Do not call any subagent tool (spawn_agent, message_agent, wait_agent, inspect_agent, list_agents, stop_agent, delete_agent, ask_delegator) and do not set `detach: true` on any tool call. Do the work yourself and wait for it."
             );
             api.send_prompt(session, Some(&text), None, None, "queue")
                 .await
