@@ -448,6 +448,12 @@ impl Transcript {
         self.clipboard = clipboard;
     }
 
+    /// The items on screen, for a test outside this module.
+    #[cfg(test)]
+    pub(crate) fn items(&self) -> &[Item] {
+        &self.items
+    }
+
     /// Set the diff layout; a change rebuilds the cached row heights.
     pub(crate) fn set_diff_mode(&mut self, mode: crate::diff::DiffMode) {
         if self.diff_mode != mode {
@@ -603,9 +609,13 @@ impl Transcript {
                     });
                 let command = shell.as_ref().and_then(crate::shell::ShellArgs::command);
                 let is_shell = matches!(summary.as_str(), "shell" | "bash");
+                let delegation = serde_json::from_str::<serde_json::Value>(&arguments)
+                    .ok()
+                    .and_then(|value| crate::delegation::label(&summary, &value, None));
                 let target = edit
                     .as_ref()
                     .and_then(|edit| edit.path.clone())
+                    .or(delegation)
                     .or_else(|| command.map(str::to_owned));
                 let diff = edit
                     .as_ref()
@@ -1235,13 +1245,7 @@ impl Transcript {
             rect,
             ToolRow {
                 name,
-                // Expanded, the console below already shows the command, so
-                // the header drops it and gives the row its space back.
-                target: if *expanded && console.is_some() {
-                    None
-                } else {
-                    target.as_deref()
-                },
+                target: target.as_deref(),
                 state: *state,
                 meta: if *expanded { None } else { meta.as_deref() },
                 expanded: *expanded,

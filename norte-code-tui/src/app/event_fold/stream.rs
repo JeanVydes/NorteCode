@@ -177,6 +177,12 @@ fn fold_tool_started(
             .and_then(|edit| edit.path.clone())
             .or(target)
             .or_else(|| command.map(str::to_owned));
+        let target = crate::delegation::label(
+            tool,
+            arguments.unwrap_or(&serde_json::Value::Null),
+            Some(model.default_agent_id()),
+        )
+        .or(target);
         let console = if matches!(tool, "shell" | "bash") {
             command.map(|command| {
                 Box::new(
@@ -298,3 +304,7 @@ fn resume_turn(
         stream.start_thinking();
     }
 }
+
+#[cfg(test)]
+#[path = "stream_tests.rs"]
+mod tests;

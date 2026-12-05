@@ -1,0 +1,145 @@
+//! The delegation rows and the shell console a tool event produces.
+
+use norte_code_wire::ServerEventKind;
+use norte_code_wire::events::{ToolFinishedEvent, ToolStartedEvent};
+use serde_json::json;
+use terminalui::Tree;
+
+use super::fold_tool_event;
+use crate::ui;
+use crate::ui_model::UiModel;
+
+fn started(tool: &str, arguments: serde_json::Value) -> ServerEventKind {
+    ServerEventKind::ToolStarted(ToolStartedEvent {
+        turn: 1,
+        call_id: "call-1".to_owned(),
+        tool: tool.to_owned(),
+        arguments: Some(arguments),
+        source: None,
+        origin: None,
+    })
+}
+
+fn folded(kind: &ServerEventKind) -> (UiModel, Tree) {
+    let mut model = UiModel::detached();
+    model.tab = crate::ui_model::Tab::Chat;
+    let mut tree = ui::build_tree(&model);
+    let mut commands = None;
+    fold_tool_event(kind, &mut tree, &mut model, &mut commands);
+    (model, tree)
+}
+
+fn tool_target(tree: &mut Tree) -> Option<String> {
+    let transcript = tree.find_mut::<ui::Transcript>("stream").expect("stream");
+    transcript.items().iter().find_map(|item| match item {
+        ui::Item::Tool { target, .. } => target.clone(),
+        _ => None,
+    })
+}
+
+#[test]
+fn spawn_agent_row_names_the_profile_and_the_task() {
+    let (_, mut tree) = folded(&started(
+        "spawn_agent",
+        json!({"agent_id": "explorer", "task": "find the caller\nand report"}),
+    ));
+
+    assert_eq!(
+        tool_target(&mut tree).as_deref(),
+        Some("explorer · find the caller")
+    );
+}
+
+#[test]
+fn spawn_agent_row_falls_back_to_the_default_agent() {
+    let (_, mut tree) = folded(&started("spawn_agent", json!({"task": "do it"})));
+
+    assert_eq!(
+        tool_target(&mut tree).as_deref(),
+        Some("norte-code · do it")
+    );
+}
+
+#[test]
+fn message_agent_row_names_the_child_and_the_first_line() {
+    let (_, mut tree) = folded(&started(
+        "message_agent",
+        json!({"child_session_id": "child-1", "content": "keep going\nmore"}),
+    ));
+
+    assert_eq!(
+        tool_target(&mut tree).as_deref(),
+        Some("child-1 · keep going")
+    );
+}
+
+#[test]
+fn message_agent_row_reads_text_parts() {
+    let (_, mut tree) = folded(&started(
+        "message_agent",
+        json!({"child_session_id": "child-1", "content": [{"type": "text", "text": "hello"}]}),
+    ));
+
+    assert_eq!(tool_target(&mut tree).as_deref(), Some("child-1 · hello"));
+}
+
+#[test]
+fn wait_agent_row_names_only_the_child() {
+    let (_, mut tree) = folded(&started(
+        "wait_agent",
+        json!({"child_session_id": "child-1"}),
+    ));
+
+    assert_eq!(tool_target(&mut tree).as_deref(), Some("child-1"));
+}
+
+#[test]
+fn a_shell_call_shows_its_command_before_it_finishes() {
+    let (_, mut tree) = folded(&started("shell", json!({"script": "cargo test"})));
+
+    let transcript = tree.find_mut::<ui::Transcript>("stream").expect("stream");
+    let console = transcript
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            ui::Item::Tool { console, .. } => console.as_ref(),
+            _ => None,
+        })
+        .expect("console");
+    assert_eq!(console.command, "cargo test");
+}
+
+#[test]
+fn a_finished_shell_call_keeps_its_console() {
+    let (_, mut tree) = folded(&started("shell", json!({"script": "echo hi"})));
+    let mut model = UiModel::detached();
+    model.tab = crate::ui_model::Tab::Chat;
+    let mut commands = None;
+    fold_tool_event(
+        &ServerEventKind::ToolFinished(ToolFinishedEvent {
+            turn: 1,
+            call_id: "call-1".to_owned(),
+            tool: "shell".to_owned(),
+            is_error: false,
+            output: Some("hi".to_owned()),
+            error: None,
+            truncated: false,
+            detached: false,
+            duration_ms: 0,
+        }),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+
+    let transcript = tree.find_mut::<ui::Transcript>("stream").expect("stream");
+    let console = transcript
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            ui::Item::Tool { console, .. } => console.as_ref(),
+            _ => None,
+        })
+        .expect("console");
+    assert_eq!(console.command, "echo hi");
+}

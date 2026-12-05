@@ -909,6 +909,43 @@ fn attaching_a_new_session_keeps_the_optimistic_first_message() {
 }
 
 #[test]
+fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
+    let mut model = UiModel::detached();
+    model.tab = Tab::Chat;
+    let mut tree = ui::build_tree(&model);
+    let (sender, receiver) = mpsc::channel(8);
+    sender
+        .try_send(ClientEvent::Attached {
+            session: norte_code_wire::SessionSummary {
+                session_id: "child".to_owned(),
+                parent_session_id: Some("parent".to_owned()),
+                ..norte_code_wire::SessionSummary::default()
+            },
+            preserve_transcript: false,
+        })
+        .expect("attached event");
+    sender
+        .try_send(ClientEvent::History(vec![norte_code_wire::HistoryItem {
+            id: "item-1".to_owned(),
+            kind: norte_code_wire::HistoryItemKind::User,
+            content: "do the task".to_owned(),
+            created_at: 0,
+            turn_id: None,
+            role: norte_code_wire::MessageRole::User,
+            provenance: None,
+        }]))
+        .expect("history event");
+    let mut events = Some(receiver);
+    let mut commands = None;
+
+    drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+
+    let painted = painted_text(&mut tree, &model);
+    assert!(painted.contains("do the task"), "{painted}");
+    assert!(model.session().is_subagent);
+}
+
+#[test]
 fn moving_the_composer_cursor_keeps_up_and_down_for_text_navigation() {
     let mut model = UiModel::detached();
     model.tab = Tab::Chat;

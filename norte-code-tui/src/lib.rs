@@ -16,6 +16,7 @@ mod config;
 mod connection_hub;
 mod console_log;
 mod context;
+mod delegation;
 mod diff;
 mod frame_limiter;
 mod job_notice;

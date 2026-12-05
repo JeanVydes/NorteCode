@@ -455,6 +455,36 @@ fn replayed_plugin_messages_show_their_origin() {
 }
 
 #[test]
+fn replayed_delegation_calls_name_their_agent() {
+    let mut transcript = Transcript::new();
+    transcript.replace_history(vec![
+        history_item(
+            "1",
+            HistoryItemKind::ToolCall,
+            "spawn_agent {\n  \"agent_id\": \"explorer\",\n  \"task\": \"find the caller\"\n}",
+        ),
+        history_item(
+            "2",
+            HistoryItemKind::ToolCall,
+            "wait_agent {\n  \"child_session_id\": \"child-1\"\n}",
+        ),
+    ]);
+
+    let targets: Vec<Option<&str>> = transcript
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool { target, .. } => Some(target.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [Some("explorer · find the caller"), Some("child-1")]
+    );
+}
+
+#[test]
 fn replayed_shell_calls_keep_the_command_and_its_result() {
     let mut transcript = Transcript::new();
     transcript.replace_history(vec![
@@ -1360,4 +1390,31 @@ fn an_oversized_block_height_saturates() {
         ),
         u16::MAX
     );
+}
+#[test]
+fn expanded_shell_row_keeps_the_command_while_running_and_after() {
+    use terminalui::{Theme, Tree, node};
+
+    for state in [super::ToolState::Running, super::ToolState::Done] {
+        let mut transcript = Transcript::new();
+        transcript.push(Item::Tool {
+            call_id: "call-1".to_string(),
+            name: "shell".to_string(),
+            target: Some("echo hi".to_string()),
+            state,
+            expanded: true,
+            meta: None,
+            diff: None,
+            output: None,
+            error: None,
+            console: Some(Box::new(Console::new("echo hi"))),
+        });
+        let area = Rect::new(0, 0, 60, 10);
+        let mut tree = Tree::new(node("stream", transcript));
+        let mut buffer = Buffer::empty(area);
+        tree.render(area, &mut buffer, &Theme::default());
+        let text = buffer_text(&buffer, area);
+        assert!(text.contains("echo hi"), "{state:?}: {text}");
+        assert!(text.contains("$ echo hi"), "{state:?}: {text}");
+    }
 }

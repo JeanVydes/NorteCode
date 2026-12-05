@@ -534,6 +534,13 @@ impl UiModel {
         self.default_agent_model()
     }
 
+    /// The id of the agent a session attaches as, for a row that names none.
+    pub(crate) fn default_agent_id(&self) -> &str {
+        self.server_info
+            .as_ref()
+            .map_or("norte-code", |info| info.default_agent.as_str())
+    }
+
     fn default_agent_model(&self) -> Option<(&str, &str)> {
         let default_agent = &self.server_info.as_ref()?.default_agent;
         let agent = self

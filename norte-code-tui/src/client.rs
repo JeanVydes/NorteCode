@@ -825,10 +825,8 @@ async fn connection(
         };
         let session = attach_shared(&client, &events, summary, pending.is_some()).await;
         let client = Arc::clone(&client);
-        let api = Arc::clone(&api);
-        hub.mount(
-            &session,
-            events.clone(),
+        let mounted = hub.mount(&session, events.clone(), {
+            let api = Arc::clone(&api);
             move |target, stream_events, retry| {
                 Box::pin(run_session_stream(
                     target,
@@ -839,8 +837,15 @@ async fn connection(
                     pending,
                     retry,
                 ))
-            },
-        );
+            }
+        });
+        // A session whose stream is already open was switched to, not
+        // remounted: its stream keeps running, so the history on screen is
+        // refreshed here instead of waiting for a primed stream that will not
+        // come again.
+        if !mounted {
+            fetch_history(&api, session.as_str(), &events).await;
+        }
     }
     command_task.abort();
     rail_task.abort();

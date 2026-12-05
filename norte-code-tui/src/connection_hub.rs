@@ -40,8 +40,15 @@ impl ConnectionHub {
     /// Open a stream for a session that does not have one yet.
     ///
     /// `open` receives the session and the channel the stream reports on, and
-    /// returns the future that drives that stream for its whole life.
-    pub(crate) fn mount<F>(&mut self, session: &SessionKey, events: Sender<ClientEvent>, open: F)
+    /// returns the future that drives that stream for its whole life. Returns
+    /// whether a new stream was opened: a session that already has one keeps
+    /// it, and the caller then refreshes what is on screen itself.
+    pub(crate) fn mount<F>(
+        &mut self,
+        session: &SessionKey,
+        events: Sender<ClientEvent>,
+        open: F,
+    ) -> bool
     where
         F: FnOnce(SessionKey, Sender<ClientEvent>, Arc<Notify>) -> BoxFuture,
     {
@@ -57,7 +64,9 @@ impl ConnectionHub {
             let retry = Arc::new(Notify::new());
             let task = tokio::spawn(open(target, events, Arc::clone(&retry)));
             entry.insert(SessionStream { task, retry });
+            return true;
         }
+        false
     }
     pub(crate) fn retry(&self, session: &SessionKey) {
         if let Some(stream) = self.streams.get(session) {
