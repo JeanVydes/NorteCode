@@ -674,11 +674,6 @@ impl SqliteStore {
             "provider",
             "TEXT NOT NULL DEFAULT ''",
         )?;
-        // The session id column was spelled `north` before the product settled
-        // on Norte. Both columns are renamed in place so an existing database
-        // keeps its rows: SQLite moves the data, not just the name.
-        rename_column(&connection, "logical_sessions", "north", "norte")?;
-        rename_column(&connection, "requests", "north_session", "norte_session")?;
         // Rows rebuilt from a committed message's usage used to be written as
         // `ok`, which put zero-duration samples in every latency average. They
         // are marked once; the metadata key is what identified them before the
@@ -1007,29 +1002,6 @@ impl SqliteStore {
             })
             .collect()
     }
-}
-
-/// Renames a column of a table created by an older schema, keeping its rows.
-///
-/// A database that already has the new name is left alone, so opening the same
-/// file twice is not an error.
-fn rename_column(
-    connection: &Connection,
-    table: &str,
-    from: &str,
-    to: &str,
-) -> rusqlite::Result<()> {
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let columns = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if columns.iter().any(|name| name == from) && !columns.iter().any(|name| name == to) {
-        connection.execute(
-            &format!("ALTER TABLE {table} RENAME COLUMN {from} TO {to}"),
-            [],
-        )?;
-    }
-    Ok(())
 }
 
 /// Adds a column to a table created by an older schema.
