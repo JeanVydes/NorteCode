@@ -281,38 +281,6 @@ impl Service {
 /// show where the conversation was.
 const REPLAY_MESSAGES: usize = 100;
 
-/// A task as the tool's own state holds it, from the wire's copy.
-pub(super) fn to_todo_item(
-    info: &norte_code_wire::TodoInfo,
-) -> norte_code_protocol::tools::TodoItem {
-    use norte_code_protocol::tools::TodoStatus as Stored;
-    use norte_code_wire::TodoStatus as Wire;
-    norte_code_protocol::tools::TodoItem {
-        content: info.content.clone(),
-        status: match info.status {
-            Wire::Pending => Stored::Pending,
-            Wire::InProgress => Stored::InProgress,
-            Wire::Completed => Stored::Completed,
-        },
-    }
-}
-
-/// A task as the wire reports it, from the tool state's own copy.
-pub(super) fn from_todo_item(
-    item: &norte_code_protocol::tools::TodoItem,
-) -> norte_code_wire::TodoInfo {
-    use norte_code_protocol::tools::TodoStatus as Stored;
-    use norte_code_wire::TodoStatus as Wire;
-    norte_code_wire::TodoInfo {
-        content: item.content.clone(),
-        status: match item.status {
-            Stored::Pending => Wire::Pending,
-            Stored::InProgress => Wire::InProgress,
-            Stored::Completed => Wire::Completed,
-        },
-    }
-}
-
 /// The task list the session's last `todo` call left, read back from its call.
 ///
 /// The list lives in the model's own call, which is committed with the rest of

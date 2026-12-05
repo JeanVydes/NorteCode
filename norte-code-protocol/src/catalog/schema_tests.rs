@@ -1,8 +1,7 @@
 use super::*;
 use norte::SupportedParam;
-use norte_code_wire::catalog::{
-    Limit, Modalities, Modality, ModelStatus, SupportedEffort, Wire, WireSchema,
-};
+use norte_code_wire::Modality;
+use norte_code_wire::catalog::{Limit, Modalities, ModelStatus, SupportedEffort, Wire, WireSchema};
 
 /// A provider that serves one `OpenAI` wire, for a test that needs a shape
 /// and not a file.

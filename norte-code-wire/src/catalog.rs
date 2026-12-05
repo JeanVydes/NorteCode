@@ -341,26 +341,10 @@ pub struct Reasoning {
 pub struct Modalities {
     /// Accepted inputs.
     #[serde(deserialize_with = "list_or_empty")]
-    pub input: Vec<Modality>,
+    pub input: Vec<crate::Modality>,
     /// Produced outputs.
     #[serde(deserialize_with = "list_or_empty")]
-    pub output: Vec<Modality>,
-}
-
-/// One kind of content a model accepts or produces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Modality {
-    /// Plain text.
-    Text,
-    /// An image.
-    Image,
-    /// Recorded audio.
-    Audio,
-    /// Recorded video.
-    Video,
-    /// A document, which is what a PDF is.
-    File,
+    pub output: Vec<crate::Modality>,
 }
 
 /// Context and output token limits.

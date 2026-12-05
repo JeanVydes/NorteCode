@@ -26,8 +26,8 @@ fn model(id: &str, provider_id: &str) -> CatalogModel {
         canonical_slug: format!("{provider_id}/{id}"),
         name: id.to_owned(),
         modalities: norte_code_wire::catalog::Modalities {
-            input: vec![norte_code_wire::catalog::Modality::Text],
-            output: vec![norte_code_wire::catalog::Modality::Text],
+            input: vec![norte_code_wire::Modality::Text],
+            output: vec![norte_code_wire::Modality::Text],
         },
         ..CatalogModel::default()
     }

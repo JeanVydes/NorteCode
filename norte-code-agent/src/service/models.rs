@@ -12,8 +12,8 @@ use norte_code_protocol::catalog::{
 };
 use norte_code_wire::catalog::{Model, Provider};
 use norte_code_wire::{
-    Modality, ModelInfo, Reasoning as ProtocolReasoning, ReasoningInfo, ServerEvent,
-    ServerEventKind, SessionKey,
+    ModelInfo, Reasoning as ProtocolReasoning, ReasoningInfo, ServerEvent, ServerEventKind,
+    SessionKey,
 };
 
 use crate::ServiceError;
@@ -52,22 +52,8 @@ pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
             max_context: capabilities.max_context,
             max_output: capabilities.max_output,
             tools: capabilities.tool_kinds.contains(&ToolKind::Function),
-            input: entry
-                .model
-                .modalities
-                .input
-                .iter()
-                .copied()
-                .map(modality_of)
-                .collect(),
-            output: entry
-                .model
-                .modalities
-                .output
-                .iter()
-                .copied()
-                .map(modality_of)
-                .collect(),
+            input: entry.model.modalities.input.clone(),
+            output: entry.model.modalities.output.clone(),
             reasoning: ReasoningInfo {
                 supported: capabilities.reasoning.supported,
                 can_disable: capabilities.reasoning.can_disable,
@@ -80,17 +66,6 @@ pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
         });
     }
     models
-}
-
-/// The wire's name for a catalogue modality.
-fn modality_of(modality: norte_code_wire::catalog::Modality) -> Modality {
-    match modality {
-        norte_code_wire::catalog::Modality::Text => Modality::Text,
-        norte_code_wire::catalog::Modality::Image => Modality::Image,
-        norte_code_wire::catalog::Modality::Audio => Modality::Audio,
-        norte_code_wire::catalog::Modality::Video => Modality::Video,
-        norte_code_wire::catalog::Modality::File => Modality::File,
-    }
 }
 
 /// Resolves the effective reasoning setting without turning it into a Norte

@@ -16,7 +16,7 @@ use super::mapping::{configured_budget, to_phase};
 use super::models::resolve_reasoning;
 use super::{EventStream, Service, ServiceError};
 
-use super::turn_history::{compaction_ancestors, replay_events, restored_todos, to_todo_item};
+use super::turn_history::{compaction_ancestors, replay_events, restored_todos};
 use super::turn_media::unsupported_attachment;
 
 impl Service {
@@ -184,8 +184,7 @@ impl Service {
                 if let Ok(history) = engine.history(nid).await {
                     let todos = restored_todos(&history);
                     if !todos.is_empty() {
-                        self.todo
-                            .restore(nid, todos.iter().map(to_todo_item).collect());
+                        self.todo.restore(nid, todos.clone());
                         events.push(ServerEvent::new(
                             request_id,
                             Some(key.clone()),

@@ -3,40 +3,10 @@ use norte::{FnExecutor, Result, SessionId, ToolContext, ToolDeclaration, ToolOut
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub use norte_code_wire::{TodoInfo as TodoItem, TodoStatus};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-/// One item in the model's task list.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TodoItem {
-    /// What has to be done.
-    pub content: String,
-    /// Where it stands.
-    pub status: TodoStatus,
-}
-
-/// The state of one task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TodoStatus {
-    /// Not started.
-    Pending,
-    /// Being worked on.
-    InProgress,
-    /// Done.
-    Completed,
-}
-
-impl TodoStatus {
-    fn marker(self) -> &'static str {
-        match self {
-            Self::Pending => "[ ]",
-            Self::InProgress => "[~]",
-            Self::Completed => "[x]",
-        }
-    }
-}
 
 /// Arguments for `todo`.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -88,7 +58,7 @@ impl TodoState {
         self.lock().insert(session, todos);
     }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<Option<SessionId>, Vec<TodoItem>>> {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<Option<SessionId>, Vec<crate::tools::TodoItem>>> {
         self.lists.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -113,6 +83,14 @@ impl TodoTool {
     }
 }
 
+fn marker(status: TodoStatus) -> &'static str {
+    match status {
+        TodoStatus::Pending => "[ ]",
+        TodoStatus::InProgress => "[~]",
+        TodoStatus::Completed => "[x]",
+    }
+}
+
 fn render_todos(todos: &[TodoItem]) -> String {
     if todos.is_empty() {
         return "(the task list is empty)".to_owned();
@@ -123,7 +101,7 @@ fn render_todos(todos: &[TodoItem]) -> String {
         .count();
     let mut text = format!("{done}/{} done\n", todos.len());
     for todo in todos {
-        let _ = writeln!(text, "{} {}", todo.status.marker(), todo.content);
+        let _ = writeln!(text, "{} {}", marker(todo.status), todo.content);
     }
     text
 }

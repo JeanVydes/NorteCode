@@ -265,7 +265,7 @@ pub struct McpFailure {
 }
 
 /// One task in a session's list, as a client renders it.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TodoInfo {
     /// What the task says, as the model wrote it.
@@ -275,7 +275,7 @@ pub struct TodoInfo {
 }
 
 /// The state of one task.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TodoStatus {
     /// Not started.

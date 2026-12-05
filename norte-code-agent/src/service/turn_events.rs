@@ -18,7 +18,7 @@ use super::mapping::{
 use super::tooling::output_text;
 use super::turn_context::TurnContext;
 use super::turn_helpers::{budget_notice_kind, is_detached};
-use super::turn_history::from_todo_item;
+
 use super::{Service, Stats};
 
 impl Service {
@@ -160,7 +160,7 @@ impl Service {
                                 request_id,
                                 Some(key.clone()),
                                 ServerEventKind::SessionTodos {
-                                    todos: todos.iter().map(from_todo_item).collect(),
+                                    todos: todos.clone(),
                                 },
                             ),
                         )

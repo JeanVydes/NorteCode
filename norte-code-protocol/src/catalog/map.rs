@@ -15,7 +15,8 @@ use norte::{
     StreamingGranularity, StructuredOutputMode, SupportedParam, ToolKind,
 };
 
-use norte_code_wire::catalog::{Modality as DeclaredModality, Model, SupportedEffort, WireSchema};
+use norte_code_wire::Modality as DeclaredModality;
+use norte_code_wire::catalog::{Model, SupportedEffort, WireSchema};
 
 /// The Norte wire family and cache mode a catalogue schema implies.
 ///
