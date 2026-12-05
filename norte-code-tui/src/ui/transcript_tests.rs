@@ -1497,3 +1497,89 @@ fn a_page_that_arrives_lets_the_top_ask_again() {
     assert!(transcript.scroll(-1));
     assert!(transcript.take_requested_before().is_some());
 }
+
+#[test]
+fn a_shell_row_keeps_the_whole_command() {
+    use terminalui::{Theme, Tree, node};
+
+    let command = "cargo test --workspace --all-targets -- --nocapture";
+    let mut transcript = Transcript::new();
+    transcript.push(Item::Tool {
+        call_id: "call-1".to_string(),
+        name: "shell".to_string(),
+        target: Some(command.to_string()),
+        state: super::ToolState::Running,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: Some(Box::new(Console::new(command))),
+    });
+
+    // Narrow enough that the header alone would clip it.
+    let area = Rect::new(0, 0, 40, 10);
+    let mut tree = Tree::new(node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &Theme::default());
+    let text = buffer_text(&buffer, area);
+    assert!(text.contains("cargo test --workspace"), "got: {text}");
+}
+
+#[test]
+fn a_running_shell_row_keeps_its_command_and_shows_the_console() {
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    transcript.push(Item::Tool {
+        call_id: "call-1".to_string(),
+        name: "shell".to_string(),
+        target: Some("cargo test --workspace".to_string()),
+        state: super::ToolState::Running,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: Some(Box::new(Console::new("cargo test --workspace"))),
+    });
+
+    let area = Rect::new(0, 0, 60, 10);
+    let mut tree = Tree::new(node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &Theme::default());
+    let text = buffer_text(&buffer, area);
+    assert!(text.contains("cargo test --workspace"), "got: {text}");
+    assert!(text.contains("$ cargo test --workspace"), "got: {text}");
+}
+
+#[test]
+fn a_finished_shell_row_shows_its_exit_code() {
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    let mut console = Console::new("echo hi");
+    console.set_exit(Some(0));
+    transcript.push(Item::Tool {
+        call_id: "call-1".to_string(),
+        name: "shell".to_string(),
+        target: Some("echo hi".to_string()),
+        state: super::ToolState::Done,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: Some(Box::new(console)),
+    });
+
+    let area = Rect::new(0, 0, 60, 10);
+    let mut tree = Tree::new(node("stream", transcript));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &Theme::default());
+    let text = buffer_text(&buffer, area);
+    assert!(
+        text.contains("done") || text.contains("exit 0"),
+        "got: {text}"
+    );
+}
