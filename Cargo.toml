@@ -25,11 +25,11 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8", features = ["openai", "anthropic", "gemini", "tools", "media", "mcp", "http"] }
-norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8" }
-norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8" }
-norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8" }
-norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "14398a8" }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486", features = ["openai", "anthropic", "gemini", "tools", "media", "mcp", "http"] }
+norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
+norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
+norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
+norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }

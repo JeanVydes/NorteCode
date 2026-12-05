@@ -47,7 +47,7 @@ pub const MAX_OUTPUT: u64 = 10_000_000;
 /// the same models over more than one API surface — an OpenAI-compatible
 /// endpoint beside a native one — and which is in play is the wire's own
 /// `schema`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Providers {
     /// Provider id to provider.
@@ -55,7 +55,7 @@ pub struct Providers {
 }
 
 /// One provider.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Provider {
     /// The display name, as a person reads it.
@@ -75,7 +75,7 @@ pub struct Provider {
 }
 
 /// One API surface of a provider.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Wire {
     /// The full base URL requests go to, such as `https://api.openai.com/v1`.
@@ -93,6 +93,7 @@ pub struct Wire {
     pub auth: Option<AuthKind>,
     /// Deviations common to this wire endpoint.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(with = "Vec<norte_types::Quirk>")]
     pub quirks: Quirks,
     /// Extra static headers this wire sends on every request, such as a
     /// Workspace or Account id the vendor requires.
@@ -106,7 +107,7 @@ pub struct Wire {
 /// ecosystem converges on, and a vendor with a header of its own is a vendor
 /// this host does not reach over a compatible wire. Naming one is override and
 /// not default — a wire that says nothing carries what its schema implies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthKind {
     /// `Authorization: Bearer <key>`.
@@ -155,7 +156,9 @@ impl AuthKind {
 /// `OpenAI` is the chat completions surface, the one every compatible vendor
 /// speaks. `Responses` is the `OpenAI` Responses API — the same vendor over the
 /// wire Codex and `@ai-sdk/openai` speak.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum WireSchema {
     /// `OpenAI` chat completions, and every compatible vendor.
     ///
@@ -218,7 +221,7 @@ impl std::fmt::Display for WireSchema {
 /// to it, and two providers may serve the same model id without either
 /// shadowing the other. `id` is what the vendor expects in a request and
 /// `provider_id` is who to send it to, so the pair is the identity.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Models {
     /// The models, in the order the file lists them.
@@ -226,7 +229,7 @@ pub struct Models {
 }
 
 /// One model entry.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Model {
     /// The model id the provider expects, as in `gpt-4o` or
@@ -265,10 +268,12 @@ pub struct Model {
     /// The request fields the model accepts.
     ///
     /// A partial list confirms its entries and leaves other parameters unknown.
+    #[schemars(with = "Vec<SupportedParam>")]
     pub supported_params: Vec<SupportedParam>,
     /// Whether the parameter list is complete.
     pub supported_params_complete: bool,
     /// Wire-specific deviations for this provider's model.
+    #[schemars(with = "BTreeMap<WireSchema, Quirks>")]
     pub quirks: BTreeMap<WireSchema, Quirks>,
     /// What the provider charges, when it publishes it.
     ///
@@ -280,7 +285,7 @@ pub struct Model {
 }
 
 /// Where a model is in its life.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelStatus {
     /// Still served, and not recommended for new work.
@@ -299,7 +304,7 @@ impl std::fmt::Display for ModelStatus {
 }
 
 /// Per-token pricing, in USD, as the provider publishes it.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Pricing {
     /// USD per input token.
@@ -311,7 +316,7 @@ pub struct Pricing {
 }
 
 /// The reasoning controls the provider documents.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Reasoning {
     /// Whether the model always reasons.
@@ -336,19 +341,21 @@ pub struct Reasoning {
 }
 
 /// Input and output modalities.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Modalities {
     /// Accepted inputs.
     #[serde(deserialize_with = "list_or_empty")]
+    #[schemars(with = "Vec<crate::Modality>")]
     pub input: Vec<crate::Modality>,
     /// Produced outputs.
     #[serde(deserialize_with = "list_or_empty")]
+    #[schemars(with = "Vec<crate::Modality>")]
     pub output: Vec<crate::Modality>,
 }
 
 /// Context and output token limits.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Limit {
     /// The context window.
@@ -358,7 +365,9 @@ pub struct Limit {
 }
 
 /// A reasoning effort a provider accepts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SupportedEffort {
     /// Reasoning off, where the provider spells it as an effort.
