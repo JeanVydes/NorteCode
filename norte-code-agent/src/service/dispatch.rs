@@ -345,9 +345,7 @@ impl Service {
                 ))
             }
             Kind::CostReport { session } => Ok(self.cost_report(request_id, session.as_ref())),
-            Kind::ListTelemetry { session } => {
-                self.telemetry_report(request_id, session.as_ref()).await
-            }
+            Kind::ListTelemetry { query } => self.telemetry_report(request_id, &query).await,
             Kind::ListTelemetryOverview { window, recent } => {
                 self.telemetry_overview(request_id, window, recent).await
             }
@@ -463,16 +461,16 @@ impl Service {
     pub(crate) async fn telemetry_report(
         &self,
         request_id: u64,
-        session: Option<&SessionKey>,
+        query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<EventStream, ServiceError> {
         let records = self
             .directory
-            .requests(session.map(ToString::to_string).as_deref())
+            .requests_query(query)
             .await
             .map_err(|error| ServiceError::Telemetry(error.to_string()))?;
         Ok(single(
             request_id,
-            session.cloned(),
+            None,
             ServerEventKind::Telemetry(norte_code_wire::Telemetry {
                 records: records.iter().map(Into::into).collect(),
             }),

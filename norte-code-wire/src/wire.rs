@@ -501,8 +501,9 @@ pub enum ClientRequestKind {
     },
     /// Return provider request telemetry from the service host.
     ListTelemetry {
-        /// One session, or every session.
-        session: Option<SessionKey>,
+        /// The rows to return: filters, order and page.
+        #[serde(default)]
+        query: crate::RequestQuery,
     },
     /// Return the computed telemetry overview: totals, series and per
     /// provider, model and session buckets.

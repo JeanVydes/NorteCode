@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::costs::CostRecord;
+use crate::request_query::RequestQuerySql;
 use crate::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -371,6 +372,19 @@ pub trait SessionDirectory: Send + Sync {
     ///
     /// Propagates a database failure.
     async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>>;
+
+    /// The telemetry requests a query selects, in its own order and page.
+    ///
+    /// Every column can be filtered, ordered and paged, so the ledger never
+    /// has to be loaded whole to read one provider's slow requests.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a database failure, or names a column the query invented.
+    async fn requests_query(
+        &self,
+        query: &norte_code_wire::request_query::RequestQuery,
+    ) -> Result<Vec<RequestRecord>>;
     /// Records that a journaled tool is about to run.
     ///
     /// Synchronous because the engine calls it from the tool-metadata callback,
@@ -532,6 +546,38 @@ impl SessionDirectory for InMemoryDirectory {
             (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
         });
         Ok(records)
+    }
+
+    async fn requests_query(
+        &self,
+        query: &norte_code_wire::request_query::RequestQuery,
+    ) -> Result<Vec<RequestRecord>> {
+        query
+            .validate()
+            .map_err(|error| Error::Other(error.to_string()))?;
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut records: Vec<RequestRecord> = requests
+            .values()
+            .filter(|record| query.filters.iter().all(|filter| keeps(record, filter)))
+            .cloned()
+            .collect();
+        records.sort_by(|left, right| {
+            let mut order = std::cmp::Ordering::Equal;
+            for rule in &query.order {
+                order = order.then_with(|| compare(left, right, rule));
+            }
+            order.then_with(|| {
+                (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
+            })
+        });
+        let start = usize::try_from(query.offset.unwrap_or(0)).unwrap_or(usize::MAX);
+        let records = records.into_iter().skip(start);
+        Ok(match query.limit {
+            Some(limit) => records
+                .take(usize::try_from(limit).unwrap_or(usize::MAX))
+                .collect(),
+            None => records.collect(),
+        })
     }
 
     async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
@@ -722,47 +768,7 @@ impl SqliteStore {
         session: Option<String>,
         since: Option<String>,
     ) -> Result<Vec<RequestRecord>> {
-        /// One stored request, column by column.
-        type Row = (
-            String,
-            String,
-            String,
-            i64,
-            String,
-            String,
-            Option<String>,
-            String,
-            i64,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<String>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            i64,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            Option<f64>,
-            Option<String>,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<i64>,
-            i64,
-            i64,
-        );
-        let rows: Vec<Row> = self
+        let rows: Vec<RequestRow> = self
             .run(move |connection| {
                 let sql = match (&session, &since) {
                     (Some(_), _) =>
@@ -797,60 +803,19 @@ impl SqliteStore {
                      FROM requests ORDER BY started_at, id"
                 };
                 let mut statement = connection.prepare(sql).map_err(Fault::from)?;
-                let map = |row: &rusqlite::Row<'_>| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                        row.get(10)?,
-                        row.get(11)?,
-                        row.get(12)?,
-                        row.get(13)?,
-                        row.get(14)?,
-                        row.get(15)?,
-                        row.get(16)?,
-                        row.get(17)?,
-                        row.get(18)?,
-                        row.get(19)?,
-                        row.get(20)?,
-                        row.get(21)?,
-                        row.get(22)?,
-                        row.get(23)?,
-                        row.get(24)?,
-                        row.get(25)?,
-                        row.get(26)?,
-                        row.get(27)?,
-                        row.get(28)?,
-                        row.get(29)?,
-                        row.get(30)?,
-                        row.get(31)?,
-                        row.get(32)?,
-                        row.get(33)?,
-                        row.get(34)?,
-                        row.get(35)?,
-                        row.get(36)?,
-                    ))
-                };
                 let mapped = match (&session, &since) {
                     (Some(session), _) => statement
-                        .query_map(params![session], map)
+                        .query_map(params![session], request_row)
                         .map_err(Fault::from)?
                         .collect::<rusqlite::Result<Vec<_>>>()
                         .map_err(Fault::from)?,
                     (None, Some(since)) => statement
-                        .query_map(params![since], map)
+                        .query_map(params![since], request_row)
                         .map_err(Fault::from)?
                         .collect::<rusqlite::Result<Vec<_>>>()
                         .map_err(Fault::from)?,
                     (None, None) => statement
-                        .query_map([], map)
+                        .query_map([], request_row)
                         .map_err(Fault::from)?
                         .collect::<rusqlite::Result<Vec<_>>>()
                         .map_err(Fault::from)?,
@@ -858,116 +823,7 @@ impl SqliteStore {
                 Ok(mapped)
             })
             .await?;
-        rows.into_iter()
-            .map(|row| {
-                let (
-                    id,
-                    session,
-                    norte_session,
-                    turn,
-                    provider,
-                    model,
-                    endpoint,
-                    started_at,
-                    duration_ms,
-                    first_token_ms,
-                    first_text_ms,
-                    last_token_ms,
-                    http_status,
-                    retry_count,
-                    stream_chunk_count,
-                    max_inter_chunk_gap_ms,
-                    resolved_model,
-                    input_tokens,
-                    output_tokens,
-                    reasoning_tokens,
-                    cache_read_tokens,
-                    cache_write_tokens,
-                    estimated_input_tokens,
-                    cache_hit,
-                    tool_calls,
-                    reasoning,
-                    params,
-                    extensions,
-                    metadata,
-                    cost_usd,
-                    finish_reason,
-                    status,
-                    error,
-                    error_kind,
-                    retry_after_ms,
-                    sandbox,
-                    sandbox_network,
-                ) = row;
-                let status = RequestStatus::parse(&status, &id)?;
-                let token = |value: Option<i64>, what: &str| {
-                    value.map(|value| rust_u64(value, what)).transpose()
-                };
-                Ok(RequestRecord {
-                    id,
-                    session,
-                    norte_session,
-                    turn: rust_u64(turn, "request turn")?,
-                    provider,
-                    model,
-                    endpoint,
-                    started_at: started_at.parse().map_err(|error: chrono::ParseError| {
-                        Fault::Corrupt {
-                            what: "request started_at".to_owned(),
-                            reason: error.to_string(),
-                        }
-                    })?,
-                    duration_ms: rust_u64(duration_ms, "request duration")?,
-                    first_token_ms: token(first_token_ms, "first token")?,
-                    first_text_ms: token(first_text_ms, "first text")?,
-                    last_token_ms: token(last_token_ms, "last token")?,
-                    http_status: http_status
-                        .map(|value| {
-                            u16::try_from(value).map_err(|_| Fault::Corrupt {
-                                what: "HTTP status".to_owned(),
-                                reason: "outside u16 range".to_owned(),
-                            })
-                        })
-                        .transpose()?,
-                    retry_count: retry_count
-                        .map(|value| {
-                            u32::try_from(value).map_err(|_| Fault::Corrupt {
-                                what: "retry count".to_owned(),
-                                reason: "outside u32 range".to_owned(),
-                            })
-                        })
-                        .transpose()?,
-                    stream_chunk_count: token(stream_chunk_count, "stream chunk count")?,
-                    max_inter_chunk_gap_ms: token(max_inter_chunk_gap_ms, "maximum stream gap")?,
-                    resolved_model,
-                    input_tokens: token(input_tokens, "input tokens")?,
-                    output_tokens: token(output_tokens, "output tokens")?,
-                    reasoning_tokens: token(reasoning_tokens, "reasoning tokens")?,
-                    cache_read_tokens: token(cache_read_tokens, "cache read tokens")?,
-                    cache_write_tokens: token(cache_write_tokens, "cache write tokens")?,
-                    estimated_input_tokens: token(
-                        estimated_input_tokens,
-                        "estimated input tokens",
-                    )?,
-                    cache_hit: cache_hit != 0,
-                    tool_calls: decode(&tool_calls, "request tool calls")?,
-                    reasoning,
-                    sandbox: sandbox != 0,
-                    sandbox_network: sandbox_network != 0,
-                    params: decode(&params, "request params")?,
-                    extensions: decode(&extensions, "request extensions")?,
-                    metadata: decode(&metadata, "request metadata")?,
-                    cost_usd,
-                    finish_reason,
-                    status,
-                    error,
-                    error_kind,
-                    retry_after_ms: retry_after_ms
-                        .map(|value| rust_u64(value, "retry after"))
-                        .transpose()?,
-                })
-            })
-            .collect()
+        rows.into_iter().map(request_record).collect()
     }
 }
 
@@ -1617,6 +1473,40 @@ impl SessionDirectory for SqliteStore {
         self.requests_filtered(None, since.map(str::to_owned)).await
     }
 
+    async fn requests_query(
+        &self,
+        query: &norte_code_wire::request_query::RequestQuery,
+    ) -> Result<Vec<RequestRecord>> {
+        query
+            .validate()
+            .map_err(|error| Error::Other(error.to_string()))?;
+        let (where_, values) = query.where_clause();
+        let (page, page_values) = query.page_clause();
+        let sql = format!(
+            "SELECT {} FROM requests{where_}{}{page}",
+            request_columns(),
+            query.order_clause()
+        );
+        let mut bound: Vec<rusqlite::types::Value> = values
+            .into_iter()
+            .map(rusqlite::types::Value::Text)
+            .collect();
+        bound.extend(page_values.into_iter().map(|value| {
+            rusqlite::types::Value::Integer(i64::try_from(value).unwrap_or(i64::MAX))
+        }));
+        let rows: Vec<RequestRow> = self
+            .run(move |connection| {
+                let mut statement = connection.prepare(&sql).map_err(Fault::from)?;
+                statement
+                    .query_map(rusqlite::params_from_iter(bound), request_row)
+                    .map_err(Fault::from)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(Fault::from)
+            })
+            .await?;
+        rows.into_iter().map(request_record).collect()
+    }
+
     async fn record_cost(&self, record: &CostRecord) -> Result<()> {
         let record = record.clone();
         self.run(move |connection| {
@@ -2051,6 +1941,335 @@ impl TryFrom<norte_code_wire::TelemetryRecord> for RequestRecord {
             retry_after_ms: record.retry_after_ms,
         })
     }
+}
+
+/// The columns a request row selects, in the order [`request_row`] reads them.
+fn request_columns() -> &'static str {
+    "id, session, norte_session, turn, provider, model, endpoint, started_at, duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status, retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, estimated_input_tokens, cache_hit, tool_calls, reasoning, params, extensions, metadata, cost_usd, finish_reason, status, error, error_kind, retry_after_ms, sandbox, sandbox_network"
+}
+
+/// One stored request, column by column.
+type RequestRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    i64,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<f64>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    i64,
+    i64,
+);
+
+/// Reads one request row.
+fn request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+        row.get(9)?,
+        row.get(10)?,
+        row.get(11)?,
+        row.get(12)?,
+        row.get(13)?,
+        row.get(14)?,
+        row.get(15)?,
+        row.get(16)?,
+        row.get(17)?,
+        row.get(18)?,
+        row.get(19)?,
+        row.get(20)?,
+        row.get(21)?,
+        row.get(22)?,
+        row.get(23)?,
+        row.get(24)?,
+        row.get(25)?,
+        row.get(26)?,
+        row.get(27)?,
+        row.get(28)?,
+        row.get(29)?,
+        row.get(30)?,
+        row.get(31)?,
+        row.get(32)?,
+        row.get(33)?,
+        row.get(34)?,
+        row.get(35)?,
+        row.get(36)?,
+    ))
+}
+
+/// Turns one row into a record, or names what is corrupt.
+/// Whether a record passes one filter.
+fn keeps(record: &RequestRecord, filter: &norte_code_wire::request_query::Filter) -> bool {
+    use norte_code_wire::request_query::Match;
+    let text = field_text(record, &filter.column);
+    let number = field_number(record, &filter.column);
+    match &filter.match_ {
+        Match::Eq(value) => text.as_deref() == Some(value.as_str()) || number == value.parse().ok(),
+        Match::Prefix(value) => text.as_deref().is_some_and(|text| text.starts_with(value)),
+        Match::Contains(value) => text.as_deref().is_some_and(|text| text.contains(value)),
+        Match::Min(value) => match (number, value.parse::<f64>()) {
+            (Some(number), Ok(bound)) => number >= bound,
+            _ => text.as_deref().is_some_and(|text| text >= value.as_str()),
+        },
+        Match::Max(value) => match (number, value.parse::<f64>()) {
+            (Some(number), Ok(bound)) => number <= bound,
+            _ => text.as_deref().is_some_and(|text| text <= value.as_str()),
+        },
+        Match::In(values) => {
+            text.as_deref()
+                .is_some_and(|text| values.iter().any(|value| value == text))
+                || number.is_some_and(|number| {
+                    values
+                        .iter()
+                        .any(|value| value.parse::<f64>() == Ok(number))
+                })
+        }
+        Match::Null => text.is_none() && number.is_none(),
+        Match::NotNull => text.is_some() || number.is_some(),
+    }
+}
+
+/// The text value of one column, when it has one.
+fn field_text(record: &RequestRecord, column: &str) -> Option<String> {
+    Some(match column {
+        "id" => record.id.clone(),
+        "session" => record.session.clone(),
+        "norte_session" => record.norte_session.clone(),
+        "turn" => record.turn.to_string(),
+        "provider" => record.provider.clone(),
+        "model" => record.model.clone(),
+        "endpoint" => record.endpoint.clone()?,
+        "started_at" => record.started_at.to_rfc3339(),
+        "duration_ms" => record.duration_ms.to_string(),
+        "first_token_ms" => record.first_token_ms?.to_string(),
+        "first_text_ms" => record.first_text_ms?.to_string(),
+        "last_token_ms" => record.last_token_ms?.to_string(),
+        "http_status" => record.http_status?.to_string(),
+        "retry_count" => record.retry_count?.to_string(),
+        "stream_chunk_count" => record.stream_chunk_count?.to_string(),
+        "max_inter_chunk_gap_ms" => record.max_inter_chunk_gap_ms?.to_string(),
+        "resolved_model" => record.resolved_model.clone()?,
+        "input_tokens" => record.input_tokens?.to_string(),
+        "output_tokens" => record.output_tokens?.to_string(),
+        "reasoning_tokens" => record.reasoning_tokens?.to_string(),
+        "cache_read_tokens" => record.cache_read_tokens?.to_string(),
+        "cache_write_tokens" => record.cache_write_tokens?.to_string(),
+        "estimated_input_tokens" => record.estimated_input_tokens?.to_string(),
+        "cache_hit" => record.cache_hit.to_string(),
+        "tool_calls" => record.tool_calls.join(","),
+        "reasoning" => record.reasoning.clone()?,
+        "params" => record.params.to_string(),
+        "extensions" => record.extensions.to_string(),
+        "metadata" => record.metadata.to_string(),
+        "cost_usd" => record.cost_usd?.to_string(),
+        "finish_reason" => record.finish_reason.clone()?,
+        "status" => record.status.to_string(),
+        "error" => record.error.clone()?,
+        "error_kind" => record.error_kind.clone()?,
+        "retry_after_ms" => record.retry_after_ms?.to_string(),
+        "sandbox" => record.sandbox.to_string(),
+        "sandbox_network" => record.sandbox_network.to_string(),
+        _ => return None,
+    })
+}
+
+/// The numeric value of one column, when it is a number.
+#[allow(clippy::cast_precision_loss)]
+fn field_number(record: &RequestRecord, column: &str) -> Option<f64> {
+    match column {
+        "turn" => Some(record.turn as f64),
+        "duration_ms" => Some(record.duration_ms as f64),
+        "first_token_ms" => record.first_token_ms.map(|value| value as f64),
+        "first_text_ms" => record.first_text_ms.map(|value| value as f64),
+        "last_token_ms" => record.last_token_ms.map(|value| value as f64),
+        "http_status" => record.http_status.map(f64::from),
+        "retry_count" => record.retry_count.map(f64::from),
+        "stream_chunk_count" => record.stream_chunk_count.map(|value| value as f64),
+        "max_inter_chunk_gap_ms" => record.max_inter_chunk_gap_ms.map(|value| value as f64),
+        "input_tokens" => record.input_tokens.map(|value| value as f64),
+        "output_tokens" => record.output_tokens.map(|value| value as f64),
+        "reasoning_tokens" => record.reasoning_tokens.map(|value| value as f64),
+        "cache_read_tokens" => record.cache_read_tokens.map(|value| value as f64),
+        "cache_write_tokens" => record.cache_write_tokens.map(|value| value as f64),
+        "estimated_input_tokens" => record.estimated_input_tokens.map(|value| value as f64),
+        "cache_hit" => Some(f64::from(u8::from(record.cache_hit))),
+        "cost_usd" => record.cost_usd,
+        "retry_after_ms" => record.retry_after_ms.map(|value| value as f64),
+        "sandbox" => Some(f64::from(u8::from(record.sandbox))),
+        "sandbox_network" => Some(f64::from(u8::from(record.sandbox_network))),
+        _ => None,
+    }
+}
+
+/// Orders two records by one rule.
+fn compare(
+    left: &RequestRecord,
+    right: &RequestRecord,
+    rule: &norte_code_wire::request_query::Order,
+) -> std::cmp::Ordering {
+    let order = match (
+        field_number(left, &rule.column),
+        field_number(right, &rule.column),
+    ) {
+        (Some(left), Some(right)) => left
+            .partial_cmp(&right)
+            .unwrap_or(std::cmp::Ordering::Equal),
+        _ => match (
+            field_text(left, &rule.column),
+            field_text(right, &rule.column),
+        ) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (None, None) => std::cmp::Ordering::Equal,
+        },
+    };
+    if rule.descending {
+        order.reverse()
+    } else {
+        order
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn request_record(row: RequestRow) -> Result<RequestRecord> {
+    let (
+        id,
+        session,
+        norte_session,
+        turn,
+        provider,
+        model,
+        endpoint,
+        started_at,
+        duration_ms,
+        first_token_ms,
+        first_text_ms,
+        last_token_ms,
+        http_status,
+        retry_count,
+        stream_chunk_count,
+        max_inter_chunk_gap_ms,
+        resolved_model,
+        input_tokens,
+        output_tokens,
+        reasoning_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        estimated_input_tokens,
+        cache_hit,
+        tool_calls,
+        reasoning,
+        params,
+        extensions,
+        metadata,
+        cost_usd,
+        finish_reason,
+        status,
+        error,
+        error_kind,
+        retry_after_ms,
+        sandbox,
+        sandbox_network,
+    ) = row;
+    let status = RequestStatus::parse(&status, &id)?;
+    let token =
+        |value: Option<i64>, what: &str| value.map(|value| rust_u64(value, what)).transpose();
+    Ok(RequestRecord {
+        id,
+        session,
+        norte_session,
+        turn: rust_u64(turn, "request turn")?,
+        provider,
+        model,
+        endpoint,
+        started_at: started_at
+            .parse()
+            .map_err(|error: chrono::ParseError| Fault::Corrupt {
+                what: "request started_at".to_owned(),
+                reason: error.to_string(),
+            })?,
+        duration_ms: rust_u64(duration_ms, "request duration")?,
+        first_token_ms: token(first_token_ms, "first token")?,
+        first_text_ms: token(first_text_ms, "first text")?,
+        last_token_ms: token(last_token_ms, "last token")?,
+        http_status: http_status
+            .map(|value| {
+                u16::try_from(value).map_err(|_| Fault::Corrupt {
+                    what: "HTTP status".to_owned(),
+                    reason: "outside u16 range".to_owned(),
+                })
+            })
+            .transpose()?,
+        retry_count: retry_count
+            .map(|value| {
+                u32::try_from(value).map_err(|_| Fault::Corrupt {
+                    what: "retry count".to_owned(),
+                    reason: "outside u32 range".to_owned(),
+                })
+            })
+            .transpose()?,
+        stream_chunk_count: token(stream_chunk_count, "stream chunk count")?,
+        max_inter_chunk_gap_ms: token(max_inter_chunk_gap_ms, "maximum stream gap")?,
+        resolved_model,
+        input_tokens: token(input_tokens, "input tokens")?,
+        output_tokens: token(output_tokens, "output tokens")?,
+        reasoning_tokens: token(reasoning_tokens, "reasoning tokens")?,
+        cache_read_tokens: token(cache_read_tokens, "cache read tokens")?,
+        cache_write_tokens: token(cache_write_tokens, "cache write tokens")?,
+        estimated_input_tokens: token(estimated_input_tokens, "estimated input tokens")?,
+        cache_hit: cache_hit != 0,
+        tool_calls: decode(&tool_calls, "request tool calls")?,
+        reasoning,
+        sandbox: sandbox != 0,
+        sandbox_network: sandbox_network != 0,
+        params: decode(&params, "request params")?,
+        extensions: decode(&extensions, "request extensions")?,
+        metadata: decode(&metadata, "request metadata")?,
+        cost_usd,
+        finish_reason,
+        status,
+        error,
+        error_kind,
+        retry_after_ms: retry_after_ms
+            .map(|value| rust_u64(value, "retry after"))
+            .transpose()?,
+    })
 }
 
 #[cfg(test)]

@@ -102,8 +102,7 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SessionExport { session, .. }
         | ClientRequestKind::RunCommand { session, .. } => Some(session),
         ClientRequestKind::SendMessage { session, .. }
-        | ClientRequestKind::CostReport { session }
-        | ClientRequestKind::ListTelemetry { session } => session.as_ref(),
+        | ClientRequestKind::CostReport { session } => session.as_ref(),
         ClientRequestKind::CreateSession { .. }
         | ClientRequestKind::ListSessions
         | ClientRequestKind::ListModels
@@ -123,6 +122,7 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SetPluginEnabled { .. }
         | ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
+        | ClientRequestKind::ListTelemetry { .. }
         | ClientRequestKind::ListTelemetryOverview { .. }
         | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::SessionImport { .. }

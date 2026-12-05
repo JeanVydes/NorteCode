@@ -388,7 +388,9 @@ async fn extension_commands_return_remote_telemetry_and_tools() {
     let app = router(test_host(None));
     let request = ClientRequest {
         request_id: 1,
-        kind: ClientRequestKind::ListTelemetry { session: None },
+        kind: ClientRequestKind::ListTelemetry {
+            query: norte_code_wire::request_query::RequestQuery::default(),
+        },
     };
     let frame = Envelope::new(
         FrameType::Extension(crate::NorteCodeExtension::Command.as_str().to_owned()),

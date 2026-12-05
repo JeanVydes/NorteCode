@@ -683,3 +683,127 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
         .expect("delete second session");
     assert!(!store.contains(shared).await.expect("unreferenced blob"));
 }
+
+/// One stored request, with only what a query test reads set.
+fn request(id: &str, provider: &str, duration_ms: u64, status: RequestStatus) -> RequestRecord {
+    RequestRecord {
+        id: id.to_owned(),
+        session: "session".to_owned(),
+        norte_session: SessionId::new().to_string(),
+        turn: duration_ms,
+        provider: provider.to_owned(),
+        model: "model".to_owned(),
+        endpoint: None,
+        started_at: Utc::now(),
+        duration_ms,
+        first_token_ms: None,
+        first_text_ms: None,
+        last_token_ms: None,
+        http_status: None,
+        retry_count: None,
+        stream_chunk_count: None,
+        max_inter_chunk_gap_ms: None,
+        resolved_model: None,
+        input_tokens: None,
+        output_tokens: None,
+        reasoning_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        estimated_input_tokens: None,
+        cache_hit: false,
+        tool_calls: Vec::new(),
+        reasoning: None,
+        sandbox: false,
+        sandbox_network: false,
+        params: serde_json::Value::Null,
+        extensions: serde_json::Value::Null,
+        metadata: serde_json::Value::Null,
+        cost_usd: None,
+        finish_reason: None,
+        status,
+        error: None,
+        error_kind: None,
+        retry_after_ms: None,
+    }
+}
+
+fn query(
+    filters: &[(&str, &str)],
+    order: &[&str],
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> norte_code_wire::request_query::RequestQuery {
+    use norte_code_wire::request_query::{Filter, Match, Order, RequestQuery};
+    RequestQuery {
+        filters: filters
+            .iter()
+            .map(|(column, value)| Filter {
+                column: (*column).to_owned(),
+                match_: Match::parse(value),
+            })
+            .collect(),
+        order: order.iter().map(|word| Order::parse(word)).collect(),
+        limit,
+        offset,
+    }
+}
+
+#[tokio::test]
+async fn a_query_filters_orders_and_pages_the_ledger() {
+    let store = SqliteStore::in_memory().expect("open");
+    for (id, provider, duration, status) in [
+        ("a", "subq", 10, RequestStatus::Ok),
+        ("b", "subq", 30, RequestStatus::Error),
+        ("c", "codex", 20, RequestStatus::Ok),
+        ("d", "subq", 5, RequestStatus::Ok),
+    ] {
+        store
+            .record_request(&request(id, provider, duration, status))
+            .await
+            .expect("record");
+    }
+
+    let all = store
+        .requests_query(&query(&[], &[], None, None))
+        .await
+        .expect("query");
+    assert_eq!(all.len(), 4);
+
+    let subq = store
+        .requests_query(&query(&[("provider", "subq")], &[], None, None))
+        .await
+        .expect("query");
+    assert_eq!(subq.len(), 3);
+
+    let errors = store
+        .requests_query(&query(&[("status", "error")], &[], None, None))
+        .await
+        .expect("query");
+    assert_eq!(errors.len(), 1);
+
+    let slow = store
+        .requests_query(&query(&[("duration_ms", ">=20")], &[], None, None))
+        .await
+        .expect("query");
+    assert_eq!(slow.len(), 2);
+
+    let ordered = store
+        .requests_query(&query(&[], &["-duration_ms"], None, None))
+        .await
+        .expect("query");
+    let durations: Vec<u64> = ordered.iter().map(|row| row.duration_ms).collect();
+    assert_eq!(durations, [30, 20, 10, 5]);
+
+    let page = store
+        .requests_query(&query(&[], &["-duration_ms"], Some(2), Some(1)))
+        .await
+        .expect("query");
+    let ids: Vec<&str> = page.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["c", "a"]);
+
+    let capped = store
+        .requests_query(&query(&[], &[], Some(u64::MAX), None))
+        .await
+        .expect("query");
+    assert_eq!(capped.len(), 4);
+}

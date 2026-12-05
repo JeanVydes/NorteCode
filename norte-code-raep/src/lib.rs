@@ -16,6 +16,7 @@ mod payloads;
 mod plugin_host;
 pub mod plugin_manager;
 mod plugin_metadata;
+mod query;
 
 pub use commands::AgentCommand;
 pub use host::replay::ReplayLog;
@@ -283,14 +284,31 @@ fn allowed_origins() -> Vec<String> {
 
 /// Runs the RAEP server process until it is asked to stop.
 ///
+/// The address is the one [`run_server_at`] gets, from `--bind` or the
+/// environment.
+///
 /// # Errors
 ///
 /// Returns an error when the server cannot start.
 pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
+    run_server_at(None).await
+}
+
+/// Runs the RAEP server on `bind`, or on `NORTE_CODE_BIND`, or on the default.
+///
+/// # Errors
+///
+/// Returns an error when the address does not parse or cannot be bound.
+pub async fn run_server_at(
+    bind: Option<std::net::SocketAddr>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = prepare_router().await?;
-    let bind = std::env::var("NORTE_CODE_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
-        .parse::<SocketAddr>()?;
+    let bind = match bind {
+        Some(bind) => bind,
+        None => std::env::var("NORTE_CODE_BIND")
+            .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
+            .parse::<SocketAddr>()?,
+    };
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let actual_bind = listener.local_addr()?;
     if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {

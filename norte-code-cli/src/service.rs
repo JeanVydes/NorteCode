@@ -302,7 +302,7 @@ fn stop_service_process(pid: i32, lifecycle: &ServiceLifecycleConfig) {
 /// # Errors
 ///
 /// Returns an error when the server cannot bind or start.
-pub fn serve() -> Result<(), String> {
+pub fn serve(bind: Option<std::net::SocketAddr>) -> Result<(), String> {
     init_logging();
     let lifecycle = &runtime_config().service_lifecycle;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -311,7 +311,7 @@ pub fn serve() -> Result<(), String> {
         .build()
         .map_err(|e| format!("could not start the runtime: {e}"))?;
     runtime
-        .block_on(async { norte_code_raep::run_server().await })
+        .block_on(async { norte_code_raep::run_server_at(bind).await })
         .map_err(|e| format!("{e}"))
 }
 

@@ -2,7 +2,7 @@
 
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
-use norte_code_wire::{ClientRequest, ClientRequestKind, SessionKey};
+use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 
@@ -228,14 +228,13 @@ impl NorteCodeRaepHost {
     /// response cannot be serialized.
     pub async fn telemetry_report(
         &self,
-        session: Option<&str>,
+        query: &norte_code_wire::request_query::RequestQuery,
         principal: &str,
     ) -> Result<Value, HostError> {
-        let session_key = session.map(SessionKey::new);
         let request = ClientRequest {
             request_id: 0,
             kind: ClientRequestKind::ListTelemetry {
-                session: session_key,
+                query: query.clone(),
             },
         };
         let frame = Envelope::new(
@@ -289,7 +288,7 @@ impl NorteCodeRaepHost {
         }
         let request_count = records.len();
         Ok(payload(norte_code_wire::TelemetryReport {
-            session: session.map(str::to_owned),
+            session: None,
             records: records.iter().map(Into::into).collect(),
             summary: norte_code_wire::TelemetrySummary {
                 requests: u64::try_from(request_count).unwrap_or(u64::MAX),

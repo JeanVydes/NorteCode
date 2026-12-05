@@ -152,24 +152,30 @@ pub(crate) fn standard_event_from_frame(
             };
             match frame_kind {
                 FrameKind::TokenDelta => {
-                    let decoded: TokenDeltaPayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::payload::TokenDelta = from_payload(payload)?;
                     let delta = match decoded.channel {
-                        TokenDeltaChannel::Reasoning => norte_code_wire::Delta::Reasoning {
-                            index: decoded.index,
-                            text: decoded.delta,
-                        },
+                        norte_code_wire::payload::TokenChannel::Reasoning => {
+                            norte_code_wire::Delta::Reasoning {
+                                index: u32::try_from(decoded.index).unwrap_or(u32::MAX),
+                                text: decoded.delta,
+                            }
+                        }
                         // A call's arguments are not answer text: the frame
                         // says so, and a client that draws them as text is
                         // the bug this channel exists to prevent.
-                        TokenDeltaChannel::ToolArguments => norte_code_wire::Delta::ToolArguments {
-                            index: decoded.index,
-                            call_id: String::new(),
-                            arguments: decoded.delta,
-                        },
-                        TokenDeltaChannel::Text => norte_code_wire::Delta::Text {
-                            index: decoded.index,
-                            text: decoded.delta,
-                        },
+                        norte_code_wire::payload::TokenChannel::ToolArguments => {
+                            norte_code_wire::Delta::ToolArguments {
+                                index: u32::try_from(decoded.index).unwrap_or(u32::MAX),
+                                call_id: String::new(),
+                                arguments: decoded.delta,
+                            }
+                        }
+                        norte_code_wire::payload::TokenChannel::Text => {
+                            norte_code_wire::Delta::Text {
+                                index: u32::try_from(decoded.index).unwrap_or(u32::MAX),
+                                text: decoded.delta,
+                            }
+                        }
                     };
                     event(norte_code_wire::ServerEventKind::Delta(
                         norte_code_wire::DeltaEvent { turn, delta },
@@ -261,20 +267,20 @@ pub(crate) fn standard_event_from_frame(
                     }
                 }
                 FrameKind::ToolCallStarted => {
-                    let decoded: ToolCallStartedPayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::payload::ToolStarted = from_payload(payload)?;
                     event(norte_code_wire::ServerEventKind::ToolStarted(
                         norte_code_wire::ToolStartedEvent {
                             turn,
                             call_id: decoded.tool_call_id,
                             tool: decoded.tool_name,
-                            arguments: decoded.arguments,
+                            arguments: Some(decoded.arguments),
                             source: decoded.source,
                             origin: decoded.origin,
                         },
                     ))
                 }
                 FrameKind::ToolOutputDelta => {
-                    let decoded: ToolOutputDeltaPayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::payload::ToolOutput = from_payload(payload)?;
                     event(norte_code_wire::ServerEventKind::ToolOutput(
                         norte_code_wire::ToolOutputEvent {
                             turn,
@@ -287,7 +293,7 @@ pub(crate) fn standard_event_from_frame(
                     ))
                 }
                 FrameKind::ToolCallFinished => {
-                    let decoded: ToolCallFinishedPayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::payload::ToolFinished = from_payload(payload)?;
                     event(norte_code_wire::ServerEventKind::ToolFinished(
                         norte_code_wire::ToolFinishedEvent {
                             turn,
@@ -295,13 +301,14 @@ pub(crate) fn standard_event_from_frame(
                             // The finish frame carries the name the start announced, so
                             // the ending row can say which call ended. Older servers
                             // omitted it; fall back to empty rather than failing.
-                            tool: decoded.tool_name.unwrap_or_default(),
-                            is_error: decoded.status == ToolStatus::Error,
+                            tool: decoded.tool_name,
+                            is_error: decoded.status == norte_code_wire::payload::ToolStatus::Error,
                             error: None,
                             output: decoded.result_summary,
                             truncated: decoded.result_truncated,
-                            detached: decoded.status == ToolStatus::Cancelled,
-                            duration_ms: decoded.duration_ms,
+                            detached: decoded.status
+                                == norte_code_wire::payload::ToolStatus::Cancelled,
+                            duration_ms: decoded.duration_ms.unwrap_or_default(),
                         },
                     ))
                 }
@@ -1158,10 +1165,10 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::SessionExport { session, .. }
         | ClientRequestKind::RunCommand { session, .. } => Some(session),
         ClientRequestKind::SendMessage { session, .. }
-        | ClientRequestKind::CostReport { session }
-        | ClientRequestKind::ListTelemetry { session } => session.as_ref(),
+        | ClientRequestKind::CostReport { session } => session.as_ref(),
         ClientRequestKind::ListMcp
         | ClientRequestKind::RefreshMcp
+        | ClientRequestKind::ListTelemetry { .. }
         | ClientRequestKind::ListTelemetryOverview { .. }
         | ClientRequestKind::ConfigureAgent { .. }
         | ClientRequestKind::CreateSession { .. }

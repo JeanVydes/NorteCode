@@ -126,14 +126,17 @@ enum ServiceCommand {
         #[command(subcommand)]
         command: Option<mcps::Command>,
     },
-    /// Read the service's telemetry.
-    Telemetry {
-        #[command(subcommand)]
-        command: Option<telemetry::Command>,
-    },
+    /// Print the telemetry overview: totals, series and per-provider,
+    /// model and session buckets.
+    Telemetry(telemetry::OverviewArgs),
     /// Run the RAEP server in this process (internal).
     #[command(hide = true)]
-    Serve,
+    Serve {
+        /// The address to listen on, such as `127.0.0.1:8799`; the
+        /// `NORTE_CODE_BIND` variable or `127.0.0.1:8787` when omitted.
+        #[arg(long, value_name = "ADDR")]
+        bind: Option<std::net::SocketAddr>,
+    },
 }
 
 /// Read, change and check `service.json`.
@@ -316,14 +319,14 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Telemetry { command } => match telemetry::run(command) {
+            ServiceCommand::Telemetry(args) => match telemetry::run(&args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{} {}", output::red("✗"), error);
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Serve => match service::serve() {
+            ServiceCommand::Serve { bind } => match service::serve(bind) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{} {}", output::red("✗"), error);

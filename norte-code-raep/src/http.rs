@@ -255,15 +255,93 @@ async fn quota(State(host): State<Arc<NorteCodeRaepHost>>, headers: HeaderMap) -
     Json(host.quota(&principal).await).into_response()
 }
 
-#[derive(serde::Deserialize)]
 struct TelemetryQuery {
-    session: Option<String>,
+    /// `column=value`, repeatable; see `Match::parse` for the value forms.
+    filter: Vec<String>,
+    /// `column` or `-column`, repeatable.
+    order: Vec<String>,
+    /// Rows to return; no ceiling.
+    limit: Option<u64>,
+    /// Rows to skip.
+    offset: Option<u64>,
+}
+
+impl TelemetryQuery {
+    /// Reads the query string, keeping every repeated key.
+    ///
+    /// A form decoder rather than axum's `Query`, which deserializes a
+    /// repeated key into a sequence the URL cannot express.
+    fn parse(raw: Option<&str>) -> Result<Self, String> {
+        let mut query = Self {
+            filter: Vec::new(),
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+        };
+        for (key, value) in crate::query::pairs(raw.unwrap_or_default()) {
+            match key.as_ref() {
+                "filter" => query.filter.push(value),
+                "order" => query.order.push(value),
+                "limit" => {
+                    query.limit = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("limit `{value}` is not a number"))?,
+                    );
+                }
+                "offset" => {
+                    query.offset = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("offset `{value}` is not a number"))?,
+                    );
+                }
+                other => return Err(format!("unknown query parameter `{other}`")),
+            }
+        }
+        Ok(query)
+    }
 }
 
 #[derive(serde::Deserialize)]
 struct OverviewQuery {
     window: Option<String>,
     recent: Option<usize>,
+}
+
+impl TelemetryQuery {
+    /// Reads the query string into the request ledger query.
+    ///
+    /// A filter is `column=value`; a column that is not one of the ledger's is
+    /// refused with the ones that exist, so a typo does not read as no results.
+    fn into_request(self) -> Result<norte_code_wire::request_query::RequestQuery, Response> {
+        let mut filters = Vec::new();
+        for word in self.filter {
+            let Some((column, value)) = word.split_once('=') else {
+                return Err(invalid(&format!(
+                    "`{word}` is not `column=value`; the columns are in `norte service telemetry --help`"
+                )));
+            };
+            filters.push(norte_code_wire::request_query::Filter {
+                column: column.to_owned(),
+                match_: norte_code_wire::request_query::Match::parse(value),
+            });
+        }
+        let request = norte_code_wire::request_query::RequestQuery {
+            filters,
+            order: self
+                .order
+                .iter()
+                .map(|word| norte_code_wire::request_query::Order::parse(word))
+                .collect(),
+            limit: self.limit,
+            offset: self.offset,
+        };
+        request
+            .validate()
+            .map_err(|error| invalid(&error.to_string()))?;
+        Ok(request)
+    }
 }
 
 async fn telemetry_overview(
@@ -299,16 +377,21 @@ async fn telemetry_overview(
 async fn telemetry(
     State(host): State<Arc<NorteCodeRaepHost>>,
     headers: HeaderMap,
-    Query(query): Query<TelemetryQuery>,
+    uri: axum::http::Uri,
 ) -> Response {
     let principal = match principal(&host, &headers) {
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    match host
-        .telemetry_report(query.session.as_deref(), &principal)
-        .await
-    {
+    let query = match TelemetryQuery::parse(uri.query()) {
+        Ok(query) => query,
+        Err(message) => return invalid(&message),
+    };
+    let request = match query.into_request() {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
+    match host.telemetry_report(&request, &principal).await {
         Ok(report) => Json(report).into_response(),
         Err(error) => (
             StatusCode::UNPROCESSABLE_ENTITY,

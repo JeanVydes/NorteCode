@@ -7,7 +7,7 @@
 //! error with the URL in it, because the numbers would otherwise look like an
 //! empty history.
 
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, ValueEnum};
 
 mod completion;
 mod series;
@@ -17,21 +17,17 @@ use norte_code_wire::{
 
 use crate::output;
 
-#[derive(Subcommand, Debug)]
-pub(crate) enum Command {
-    /// Print the telemetry overview: totals, series and per-provider,
-    /// model and session buckets.
-    Overview {
-        /// How far back to look.
-        #[arg(long, value_enum, default_value_t = WindowArg::All)]
-        window: WindowArg,
-        /// How many recent requests to include.
-        #[arg(long)]
-        recent: Option<usize>,
-        /// Print the whole answer as JSON instead of a summary.
-        #[arg(long)]
-        json: bool,
-    },
+#[derive(Args, Debug)]
+pub(crate) struct OverviewArgs {
+    /// How far back to look.
+    #[arg(long, value_enum, default_value_t = WindowArg::All)]
+    window: WindowArg,
+    /// How many recent requests to include.
+    #[arg(long)]
+    recent: Option<usize>,
+    /// Print the whole answer as JSON instead of a summary.
+    #[arg(long)]
+    json: bool,
 }
 
 /// How far back an overview looks.
@@ -61,18 +57,8 @@ impl From<WindowArg> for TelemetryWindow {
     }
 }
 
-pub(crate) fn run(command: Option<Command>) -> Result<(), String> {
-    match command.unwrap_or(Command::Overview {
-        window: WindowArg::All,
-        recent: None,
-        json: false,
-    }) {
-        Command::Overview {
-            window,
-            recent,
-            json,
-        } => overview(window, recent, json),
-    }
+pub(crate) fn run(args: &OverviewArgs) -> Result<(), String> {
+    overview(args.window, args.recent, args.json)
 }
 
 fn overview(window: WindowArg, recent: Option<usize>, json: bool) -> Result<(), String> {

@@ -1,39 +1,33 @@
 //! Parsing and completion for the telemetry command.
 
-use clap::Parser;
+#[cfg(test)]
+use clap::{CommandFactory as _, Parser};
 
-use super::Command;
+#[cfg(test)]
+use super::OverviewArgs;
 #[cfg(test)]
 use super::WindowArg;
 #[cfg(test)]
-use clap::{CommandFactory, ValueEnum};
-
-/// The telemetry command as clap parses it on its own.
-///
-/// A subcommand enum is only a piece of a parser, so this names it as one to
-/// read its flags and to parse a line without the rest of `norte`.
-#[derive(Debug, Parser)]
-#[command(name = "telemetry", no_binary_name = true)]
-struct Telemetry {
-    #[command(subcommand)]
-    command: Command,
-}
-
-/// The words that complete `norte service telemetry`.
-#[cfg(test)]
-pub(crate) fn completions() -> Vec<&'static str> {
-    vec!["overview", "--window", "--recent", "--json"]
-}
+use clap::ValueEnum;
 
 /// Parses one telemetry command line, as a shell would split it.
 ///
 /// # Errors
 ///
 /// Returns the message clap wrote when the words do not form a command.
+/// The overview flags as clap parses them on their own.
 #[cfg(test)]
-pub(crate) fn parse(words: &[&str]) -> Result<Command, String> {
+#[derive(Debug, Parser)]
+#[command(name = "telemetry", no_binary_name = true)]
+struct Telemetry {
+    #[command(flatten)]
+    args: OverviewArgs,
+}
+
+#[cfg(test)]
+pub(crate) fn parse(words: &[&str]) -> Result<OverviewArgs, String> {
     Telemetry::try_parse_from(words.iter().copied())
-        .map(|parsed| parsed.command)
+        .map(|parsed| parsed.args)
         .map_err(|error| error.to_string())
 }
 

@@ -387,7 +387,9 @@ fn decodes_canonical_session_stats_and_jobs() {
 fn serializes_remote_service_requests_with_protocol_tags() {
     let request = ClientRequest {
         request_id: 7,
-        kind: ClientRequestKind::ListTelemetry { session: None },
+        kind: ClientRequestKind::ListTelemetry {
+            query: norte_code_wire::request_query::RequestQuery::default(),
+        },
     };
     let value = serde_json::to_value(request).expect("request serializes");
     assert_eq!(value["kind"]["type"], "list_telemetry");
