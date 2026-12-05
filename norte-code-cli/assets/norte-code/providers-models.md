@@ -13,13 +13,27 @@ typo fails the catalogue instead of being ignored.
 | Key | Type | Default | Allowed | Notes |
 | --- | --- | --- | --- | --- |
 | `providers` | object of keys to Provider | `{}` |  | Provider id to provider. |
+| `providers.<key>` | Provider |  |  |  |
+| `providers.<key>.doc` | string or null | `null` |  | A documentation URL. |
+| `providers.<key>.environment_keys` | array of string | `[]` |  | The environment variables that may hold this provider's key, in the order they are tried. |
+| `providers.<key>.environment_keys.<index>` | string |  |  |  |
+| `providers.<key>.name` | string | `""` |  | The display name, as a person reads it. |
+| `providers.<key>.wires` | array of Wire | `[]` |  | The API surfaces this provider serves. |
+| `providers.<key>.wires.<index>` | Wire |  |  |  |
+| `providers.<key>.wires.<index>.api` | string |  |  | The full base URL requests go to, such as `https://api.openai.com/v1`. |
+| `providers.<key>.wires.<index>.auth` | AuthKind or null |  | `bearer` or `x_api_key` or `x_goog_api_key` or `disabled` | The credential header this surface expects, when it is not the one the schema implies. |
+| `providers.<key>.wires.<index>.headers` | object of keys to string |  |  | Extra static headers this wire sends on every request, such as a Workspace or Account id the vendor requires. |
+| `providers.<key>.wires.<index>.headers.<key>` | string |  |  |  |
+| `providers.<key>.wires.<index>.quirks` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |  | Deviations common to this wire endpoint. |
+| `providers.<key>.wires.<index>.quirks.<index>` | Quirk |  | `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |
+| `providers.<key>.wires.<index>.schema` | string |  | `openai` or `anthropic` or `google` or `responses` | The request/answer shape a wire speaks. |
 
 ### Generated reference: models.json
 
 | Key | Type | Default | Allowed | Notes |
 | --- | --- | --- | --- | --- |
 | `models` | array of Model | `[]` |  | The models, in the order the file lists them. |
-| `models.<index>` | object |  |  | One model entry. |
+| `models.<index>` | Model |  |  |  |
 | `models.<index>.canonical_slug` | string | `""` |  | The canonical slug, as in `openai/gpt-4o`. |
 | `models.<index>.description` | string or null | `null` |  | A one-line description. |
 | `models.<index>.family` | string or null | `null` |  | The model family, as in `claude` or `gemini`. |
@@ -30,53 +44,42 @@ typo fails the catalogue instead of being ignored.
 | `models.<index>.limit.context` | integer or null | `null` | >= 0 | The context window. |
 | `models.<index>.limit.output` | integer or null | `null` | >= 0 | The output limit. |
 | `models.<index>.modalities` | object |  |  | Input and output modalities. |
-| `models.<index>.modalities.input` | array of Modality | `[]` |  | Accepted inputs. |
-| `models.<index>.modalities.output` | array of Modality | `[]` |  | Produced outputs. |
+| `models.<index>.modalities.input` | array of `text` or `image` or `audio` or `video` or `document` | `[]` |  | Accepted inputs. |
+| `models.<index>.modalities.input.<index>` | Modality |  | `text` or `image` or `audio` or `video` or `document` |  |
+| `models.<index>.modalities.output` | array of `text` or `image` or `audio` or `video` or `document` | `[]` |  | Produced outputs. |
+| `models.<index>.modalities.output.<index>` | Modality |  | `text` or `image` or `audio` or `video` or `document` |  |
 | `models.<index>.name` | string | `""` |  | The display name. |
 | `models.<index>.open_weights` | boolean | `false` |  | Whether the weights are open. |
-| `models.<index>.pricing` | Pricing | `null` |  | What the provider charges, when it publishes it. |
+| `models.<index>.pricing` | Pricing or null | `null` |  | What the provider charges, when it publishes it. |
 | `models.<index>.provider_id` | string | `""` |  | The provider that serves it, naming an entry of `providers.json`. |
-| `models.<index>.quirks` | object of keys to array of Quirk | `{}` |  | Wire-specific deviations for this provider's model. |
+| `models.<index>.quirks` | object of keys to array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` | `{}` |  | Wire-specific deviations for this provider's model. |
+| `models.<index>.quirks.<key>` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |  |  |
 | `models.<index>.reasoning` | object |  |  | The reasoning controls the provider documents. |
 | `models.<index>.reasoning.budget_supported` | boolean | `false` |  | Whether the provider takes a token budget instead of, or beside, an effort. |
-| `models.<index>.reasoning.default_effort` | SupportedEffort | `null` |  | The effort the provider uses when a request names none. |
+| `models.<index>.reasoning.default_effort` | SupportedEffort or null | `null` | `none` or `minimal` or `low` or `medium` or `high` or `xhigh` or `max` | The effort the provider uses when a request names none. |
 | `models.<index>.reasoning.default_enabled` | boolean | `false` |  | Whether reasoning is on unless a request turns it off. |
 | `models.<index>.reasoning.mandatory` | boolean | `false` |  | Whether the model always reasons. |
-| `models.<index>.reasoning.supported_efforts` | array of SupportedEffort | `[]` |  | The efforts the provider accepts. |
+| `models.<index>.reasoning.supported_efforts` | array of `none` or `minimal` or `low` or `medium` or `high` or `xhigh` or `max` | `[]` |  | The efforts the provider accepts. |
+| `models.<index>.reasoning.supported_efforts.<index>` | SupportedEffort |  | `none` or `minimal` or `low` or `medium` or `high` or `xhigh` or `max` |  |
 | `models.<index>.release_date` | string or null | `null` |  | The release date. |
-| `models.<index>.status` | ModelStatus | `null` |  | Where the model is in its life: `deprecated`, `beta`, or absent for a model in general use. |
-| `models.<index>.supported_params` | array of SupportedParam | `[]` |  | The request fields the model accepts. |
-| `models.<index>.supported_params.<index>` | any |  | temperature or top_p or top_k or min_p or top_a or frequency_penalty or presence_penalty or repetition_penalty or logit_bias or max_output_tokens or stop_sequences or seed or tools or tool_choice or logprobs or top_logprobs or reasoning or reasoning_effort or include_reasoning or response_format or structured_output or verbosity | A model request parameter declared by a host. |
+| `models.<index>.status` | ModelStatus or null | `null` | `deprecated` or `beta` | Where the model is in its life: `deprecated`, `beta`, or absent for a model in general use. |
+| `models.<index>.supported_params` | array of `temperature` or `top_p` or `top_k` or `min_p` or `top_a` or `frequency_penalty` or `presence_penalty` or `repetition_penalty` or `logit_bias` or `max_output_tokens` or `stop_sequences` or `seed` or `tools` or `tool_choice` or `logprobs` or `top_logprobs` or `reasoning` or `reasoning_effort` or `include_reasoning` or `response_format` or `structured_output` or `verbosity` | `[]` |  | The request fields the model accepts. |
+| `models.<index>.supported_params.<index>` | SupportedParam |  | `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `frequency_penalty`, `presence_penalty`, `repetition_penalty`, `logit_bias`, `max_output_tokens`, `stop_sequences`, `seed`, `tools`, `tool_choice`, `logprobs`, `top_logprobs`, `reasoning`, `reasoning_effort`, `include_reasoning`, `response_format`, `structured_output`, `verbosity` |  |
 | `models.<index>.supported_params_complete` | boolean | `false` |  | Whether the parameter list is complete. |
 <!-- end generated -->
 
-## Notes the schema cannot express
+## What the tables cannot say
 
-`wires`: `api` is the full base URL, HTTP or HTTPS with a host and no embedded
-credentials. `schema` is `openai` (chat completions), `responses` (OpenAI
-Responses), `anthropic` (Messages) or `google` (`generateContent`). When `auth`
-is absent the schema decides: `bearer` for `openai` and `responses`, `x_api_key`
-for `anthropic`, `x_goog_api_key` for `google`.
-
-`quirks` are restricted per wire: `openai` accepts `no_stream_usage` and
-`no_prompt_cache_key`; `responses` accepts `no_prompt_cache_key` and
-`no_prompt_cache_breakpoints`; `anthropic` accepts `no_prompt_cache_breakpoints`;
-`google` accepts none. A model may declare quirks only for a wire its provider
-serves.
+When `auth` is absent the wire schema decides the header: `bearer` for `openai`
+and `responses`, `x_api_key` for `anthropic`, `x_goog_api_key` for `google`.
 
 A provider may list each schema only once. When several wires exist and none is
 named, the order is `openai`, `anthropic`, `google`, `responses`.
 
-`modalities` take `text`, `image`, `audio`, `video` or `document` (a PDF is a
-document). `supported_params` is a closed set: `temperature`, `top_p`, `top_k`,
-`min_p`, `top_a`, `frequency_penalty`, `presence_penalty`, `repetition_penalty`,
-`logit_bias`, `max_output_tokens`, `stop_sequences`, `seed`, `tools`,
-`tool_choice`, `logprobs`, `top_logprobs`, `reasoning`, `reasoning_effort`,
-`include_reasoning`, `response_format`, `structured_output`, `verbosity`.
-
 The catalogue file is capped at 32 MiB. It must define at least one provider
 and one model, every model must name a configured provider, and each model
-identity must be unique.
+identity must be unique. A quirk a wire does not implement is an error naming
+it, and so is a model quirk for a wire its provider does not serve.
 
 Capabilities, limits and pricing of a real model are provider facts: look them
 up rather than copying an example.

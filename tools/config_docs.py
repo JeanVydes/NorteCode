@@ -68,34 +68,83 @@ def resolve(schemas: dict, node: dict) -> dict:
     return node
 
 
-def kind(node: dict) -> str:
+def kinds(node: dict, schemas: dict, seen: frozenset = frozenset()) -> list:
+    """Every type a node may hold, as words, following references."""
+    if isinstance(node, dict) and "$ref" in node:
+        name = node["$ref"].split("/")[-1]
+        if name in schemas:
+            return [name]
+    node = resolve(schemas, node)
     types = node.get("type")
     if isinstance(types, list):
-        types = [t for t in types if t != "null"]
-        if "null" in node["type"]:
-            return f"{'/'.join(types)} or null"
-        types = types[0] if types else "any"
-    if "anyOf" in node:
-        kinds = [kind(part) for part in node["anyOf"]]
-        return " or ".join(dict.fromkeys(k for k in kinds if k != "null")) or "any"
-    if "$ref" in node:
-        return node["$ref"].split("/")[-1]
+        return [" or ".join(str(part) for part in types)]
     if types == "array":
-        items = resolve({}, node.get("items", {}))
-        return f"array of {kind(items)}"
+        items = node.get("items", {})
+        literals = values(items, schemas)
+        if literals:
+            return [f"array of {' or '.join(f'`{value}`' for value in literals)}"]
+        return [f"array of {one(items, schemas, seen)}"]
     if types == "object" and "additionalProperties" in node:
-        value = node["additionalProperties"]
+        value = node.get("additionalProperties") or {}
         if isinstance(value, dict) and value:
-            return f"object of keys to {kind(resolve({}, value))}"
-        return "object"
-    return types or "any"
+            return [f"object of keys to {one(value, schemas, seen)}"]
+        return ["object"]
+    if types:
+        return [types]
+    for key in ("anyOf", "oneOf"):
+        if key in node:
+            out = []
+            for part in node[key]:
+                for kind in kinds(part, schemas, seen):
+                    if kind not in out:
+                        out.append(kind)
+            return out
+    # An enum with no named type still has one: the type of its literals.
+    literals = values(node, schemas)
+    if literals:
+        out = []
+        for literal in literals:
+            name = type(literal).__name__
+            name = {"str": "string", "int": "integer", "float": "number", "bool": "boolean"}[name]
+            if name not in out:
+                out.append(name)
+        return out
+    return ["any"]
 
 
-def allowed(node: dict) -> str:
-    if "enum" in node:
-        return ", ".join(f"`{value}`" for value in node["enum"])
+def one(node: dict, schemas: dict, seen: frozenset = frozenset()) -> str:
+    return " or ".join(kinds(node, schemas, seen))
+
+
+def kind(node: dict, schemas: dict) -> str:
+    return one(node, schemas)
+
+
+def values(node: dict, schemas: dict, seen: frozenset = frozenset()) -> list:
+    """Every literal value an enum node accepts, following references."""
+    node = resolve(schemas, node)
+    name = node.get("$ref", "")
+    if name and name in seen:
+        return []
+    seen = seen | {name} if name else seen
     if "const" in node:
-        return f"`{node['const']}`"
+        return [node["const"]]
+    if "enum" in node:
+        return list(node["enum"])
+    out = []
+    for key in ("oneOf", "anyOf"):
+        for part in node.get(key, []):
+            for value in values(part, schemas, seen):
+                if value not in out:
+                    out.append(value)
+    return out
+
+
+def allowed(node: dict, schemas: dict) -> str:
+    literals = values(node, schemas)
+    if literals:
+        return " or ".join(f"`{value}`" for value in literals) if len(literals) <= 8 else ", ".join(f"`{value}`" for value in literals)
+    node = resolve(schemas, node)
     parts = []
     if "minimum" in node:
         parts.append(f">= {node['minimum']}")
@@ -103,8 +152,6 @@ def allowed(node: dict) -> str:
         parts.append(f"<= {node['maximum']}")
     if "exclusiveMinimum" in node:
         parts.append(f"> {node['exclusiveMinimum']}")
-    if "oneOf" in node:
-        parts.append(" or ".join(str(part.get("const")) for part in node["oneOf"]))
     return ", ".join(parts)
 
 
@@ -129,6 +176,30 @@ def summary(node: dict) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
+def descend(schemas: dict, node: dict, path: str, rows: list, depth: int):
+    """The rows under one member: its fields, or the entries of a container."""
+    node = resolve(schemas, node)
+    if node.get("properties"):
+        walk(schemas, node, path, rows, depth)
+    elif isinstance(node.get("items"), dict):
+        field = f"{path}.<index>"
+        items = node["items"]
+        rows.append(
+            (field, kind(items, schemas), default(items), allowed(items, schemas), summary(items))
+        )
+        walk(schemas, items, field, rows, depth + 1)
+    elif isinstance(node.get("additionalProperties"), dict) and node["additionalProperties"]:
+        field = f"{path}.<key>"
+        entries = node["additionalProperties"]
+        rows.append(
+            (field, kind(entries, schemas), default(entries), allowed(entries, schemas), summary(entries))
+        )
+        walk(schemas, entries, field, rows, depth + 1)
+
+
+MAX_DEPTH = 6
+
+
 def walk(schemas: dict, node: dict, path: str, rows: list, depth: int = 0):
     node = resolve(schemas, node)
     for name, child in node.get("properties", {}).items():
@@ -137,29 +208,16 @@ def walk(schemas: dict, node: dict, path: str, rows: list, depth: int = 0):
         rows.append(
             (
                 field,
-                kind(child),
+                kind(child, schemas),
                 default(child),
-                allowed(child),
+                allowed(child, schemas),
                 summary(child),
             )
         )
         # A leaf set (an enum) is already described by its parent's row.
-        if depth < 3 and (child.get("properties") or child.get("items")):
-            walk(schemas, child, field, rows, depth + 1)
-    entries = node.get("additionalProperties")
-    if isinstance(entries, dict) and entries and path:
-        entries = resolve(schemas, entries)
-        field = f"{path}.<key>"
-        rows.append((field, kind(entries), default(entries), allowed(entries), summary(entries)))
-        if depth < 3:
-            walk(schemas, entries, field, rows, depth + 1)
-    items = node.get("items")
-    if isinstance(items, dict) and items and path:
-        items = resolve(schemas, items)
-        field = f"{path}.<index>"
-        rows.append((field, kind(items), default(items), allowed(items), summary(items)))
-        if depth < 3:
-            walk(schemas, items, field, rows, depth + 1)
+        if depth < MAX_DEPTH:
+            descend(schemas, child, field, rows, depth + 1)
+
 
 def table(schemas: dict, root: dict, prefix: str) -> str:
     rows: list = []

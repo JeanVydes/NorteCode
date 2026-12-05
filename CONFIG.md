@@ -157,16 +157,18 @@ by this file; use an extension for any other vendor field.
 | Key | Type | Default | Allowed | Notes |
 | --- | --- | --- | --- | --- |
 | `agents` | array of Agent | see below |  | Agents exposed by the service. |
-| `agents.<index>` | object |  |  | One server-owned agent definition. |
+| `agents.<index>` | Agent |  |  |  |
 | `agents.<index>.approvals` | object |  |  | Approval rules that outlive one session. |
 | `agents.<index>.approvals.allow` | array of string | `[]` |  | Tool names always allowed across sessions. |
+| `agents.<index>.approvals.allow.<index>` | string |  |  |  |
 | `agents.<index>.approvals.deny` | array of string | `[]` |  | Tool names always denied across sessions. |
+| `agents.<index>.approvals.deny.<index>` | string |  |  |  |
 | `agents.<index>.author` | string or null | `null` |  | Person or organization that publishes the agent. |
 | `agents.<index>.compaction` | object |  |  | Compaction settings. |
 | `agents.<index>.compaction.enabled` | boolean | `true` |  | Whether compaction may run. |
 | `agents.<index>.compaction.keep_recent` | integer | `6` | >= 0 | How many recent messages to keep verbatim. |
 | `agents.<index>.compaction.threshold` | number | `0.9` |  | The used-context fraction that triggers it. |
-| `agents.<index>.compaction.trigger` | any |  | idle or eager | When an automatic compaction may run. |
+| `agents.<index>.compaction.trigger` | string |  | `idle` or `eager` | When an automatic compaction may run. |
 | `agents.<index>.cost` | object |  |  | Cost display settings. |
 | `agents.<index>.cost.show` | boolean | `true` |  | Whether to show cost in the UI and the CLI. |
 | `agents.<index>.default_model` | string or null | `null` |  | The model a new session uses when none is named. |
@@ -183,11 +185,27 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.extensions` | object | `{}` |  | Vendor request extras, keyed `<wire-family>:<dotted.path>`. |
 | `agents.<index>.max_iterations` | integer or null | `null` | >= 0 | How many model iterations one turn may run, or `None` for no limit. |
 | `agents.<index>.mcpServers` | object of keys to McpServerConfig |  |  | MCP servers whose tools the agent may call. |
+| `agents.<index>.mcpServers.<key>` | McpServerConfig |  |  |  |
+| `agents.<index>.mcpServers.<key>.allow` | array of string | `[]` |  | The tools of this server that may reach the model. |
+| `agents.<index>.mcpServers.<key>.allow.<index>` | string |  |  |  |
+| `agents.<index>.mcpServers.<key>.args` | array of string | `[]` |  | Its arguments, in order. |
+| `agents.<index>.mcpServers.<key>.args.<index>` | string |  |  |  |
+| `agents.<index>.mcpServers.<key>.command` | string | `""` |  | The program to run, for a local server. |
+| `agents.<index>.mcpServers.<key>.deny` | array of string | `[]` |  | The tools of this server that never reach the model. |
+| `agents.<index>.mcpServers.<key>.deny.<index>` | string |  |  |  |
+| `agents.<index>.mcpServers.<key>.enabled` | boolean | `true` |  | Whether the server is started. Off lets an entry be kept without paying for its process on every run. |
+| `agents.<index>.mcpServers.<key>.env` | object of keys to string | `{}` |  | Extra environment variables for the child. |
+| `agents.<index>.mcpServers.<key>.env.<key>` | string |  |  |  |
+| `agents.<index>.mcpServers.<key>.headers` | object of keys to string | `{}` |  | The headers every request to a remote server carries. |
+| `agents.<index>.mcpServers.<key>.headers.<key>` | string |  |  |  |
+| `agents.<index>.mcpServers.<key>.url` | string or null | `null` |  | The endpoint, for a remote server. |
 | `agents.<index>.mcp_limits` | object |  |  | Limits shared by every configured MCP server. |
 | `agents.<index>.mcp_limits.request_timeout_ms` | integer | `60000` | >= 0 | Deadline for a handshake, tool listing or tool call. |
 | `agents.<index>.name` | string | `"norte-code"` |  | Stable identifier used by RAEP attachment. |
 | `agents.<index>.origin_url` | string or null | `null` |  | Optional URL of a remote JSON definition for this agent. |
 | `agents.<index>.plugins` | object of keys to PluginPolicyConfig |  |  | Plugin permissions, keyed by the name the plugin reports. |
+| `agents.<index>.plugins.<key>` | PluginPolicyConfig |  |  |  |
+| `agents.<index>.plugins.<key>.allow_user_messages` | boolean | `false` |  | Whether this plugin may request user-role messages. |
 | `agents.<index>.provider_http` | object |  |  | Transport bounds shared by every provider adapter. |
 | `agents.<index>.provider_http.connect_max_retries` | integer | `3` | >= 0 | Attempts made while establishing a connection. |
 | `agents.<index>.provider_http.connect_timeout_ms` | integer | `10000` | >= 0 | Deadline for one connection attempt. |
@@ -204,18 +222,48 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.skills.enabled` | boolean | `true` |  | Whether skills are discovered and their tools registered. |
 | `agents.<index>.skills.interop` | boolean | `true` |  | Also read the `.agents/skills` interoperability roots. |
 | `agents.<index>.skills.limits` | object |  |  | Bounds applied while discovering skills and running their scripts. |
+| `agents.<index>.skills.limits.default_resource_bytes` | integer | `262144` | >= 0 | Largest file returned by `skill_resource`. |
+| `agents.<index>.skills.limits.default_script_timeout_ms` | integer | `120000` | >= 0 | Timeout used when a script call asks for none. |
+| `agents.<index>.skills.limits.max_body_bytes` | integer | `65536` | >= 0 | Largest body returned by the `skill` tool. |
+| `agents.<index>.skills.limits.max_script_model_bytes` | integer | `32768` | >= 0 | Script output that reaches the model per stream. |
+| `agents.<index>.skills.limits.max_script_output_bytes` | integer | `1048576` | >= 0 | Script output kept per stream. |
+| `agents.<index>.skills.limits.max_script_timeout_ms` | integer | `600000` | >= 0 | Longest timeout a script call may ask for. |
+| `agents.<index>.skills.limits.max_shebang_bytes` | integer | `4096` | >= 0 | Longest shebang line accepted from a bundled script. |
+| `agents.<index>.skills.limits.max_skill_file_bytes` | integer | `1048576` | >= 0 | Largest `SKILL.md` accepted. |
+| `agents.<index>.skills.limits.recommended_lines` | integer | `500` | >= 0 | Line count after which a skill reports a warning. |
 | `agents.<index>.skills.max_skills` | integer | `128` | >= 0 | The largest number of valid skills kept. |
 | `agents.<index>.skills.paths` | array of string | `[]` |  | Extra discovery roots, in order, after the user root. |
+| `agents.<index>.skills.paths.<index>` | string |  |  |  |
 | `agents.<index>.system_prompt` | string or null | `null` |  | A system prompt override; `None` uses the built-in default. |
 | `agents.<index>.tools` | object |  |  | Tool switches. |
 | `agents.<index>.tools.auto_turn_on_job_end` | boolean | `false` |  | Whether a finished job starts a turn by itself. |
 | `agents.<index>.tools.command_max_model_bytes` | integer | `131072` | >= 0 | Bytes of each `command` stream and summary that reach the model. |
 | `agents.<index>.tools.confinement` | object |  |  | How far a tool may reach. |
+| `agents.<index>.tools.confinement.sandbox` | object |  |  | Command sandbox settings. |
+| `agents.<index>.tools.confinement.sandbox.enabled` | boolean | `false` |  | Whether `command` runs inside the platform sandbox. |
+| `agents.<index>.tools.confinement.sandbox.network` | boolean | `false` |  | Whether the sandboxed command may use the network. |
+| `agents.<index>.tools.confinement.sandbox.writable` | array of string | `[]` |  | Extra directories writable inside the sandbox, in addition to the workspace. Relative paths are resolved against the workspace; paths that do not exist are ignored. |
+| `agents.<index>.tools.confinement.sandbox.writable.<index>` | string |  |  |  |
+| `agents.<index>.tools.confinement.workspace_only` | boolean | `true` |  | Whether tool paths are confined to the workspace. |
 | `agents.<index>.tools.disabled` | array of string | `[]` |  | Tools a new session does not get, by the name the model would call them. |
+| `agents.<index>.tools.disabled.<index>` | string |  |  |  |
 | `agents.<index>.tools.enabled` | array of string | `[]` |  | Exact tool names a new session may get. Empty leaves all otherwise available tools eligible; `disabled` always takes precedence. |
+| `agents.<index>.tools.enabled.<index>` | string |  |  |  |
 | `agents.<index>.tools.plugin_messages` | object |  |  | Policy for user-role messages plugins ask the host to add. |
+| `agents.<index>.tools.plugin_messages.allow_media` | boolean | `false` |  | Whether a plugin message may carry media parts. |
+| `agents.<index>.tools.plugin_messages.enabled` | boolean | `true` |  | Whether any plugin message effect is applied. |
+| `agents.<index>.tools.plugin_messages.max_bytes` | integer | `1048576` | >= 0 | How large one message may be, counting text and inline media bytes. |
+| `agents.<index>.tools.plugin_messages.max_messages_per_turn` | integer | `2` | >= 0 | How many messages one turn may inject. |
 | `agents.<index>.tools.read_limits` | object |  |  | Size and output bounds for the `read` tool. |
+| `agents.<index>.tools.read_limits.max_file_bytes` | integer | `16777216` | >= 1 | Largest file the tool opens. |
+| `agents.<index>.tools.read_limits.max_line_width` | integer | `500` | >= 0 | Width at which a long line is cut. |
+| `agents.<index>.tools.read_limits.max_lines` | integer | `2000` | >= 0 | Number of lines returned by a read without a line range. |
+| `agents.<index>.tools.read_limits.max_matches` | integer | `200` | >= 0 | Number of matches returned by a regex read. |
+| `agents.<index>.tools.read_limits.max_output_bytes` | integer | `65536` | >= 1 | Largest text the tool returns. |
 | `agents.<index>.tools.shell_limits` | object |  |  | Runtime bounds for a shell call and the job it may become. |
+| `agents.<index>.tools.shell_limits.allow_indefinite` | boolean | `true` |  | Whether a request of `0` runs without a bound. |
+| `agents.<index>.tools.shell_limits.default_timeout_ms` | integer | `120000` | >= 0 | Bound used when the request asks for none, in milliseconds. |
+| `agents.<index>.tools.shell_limits.max_timeout_ms` | integer | `600000` | >= 0 | Ceiling for a requested bound, in milliseconds. |
 | `agents.<index>.tools.verbose_tool_output_chars` | integer | `4000` | >= 0 | Longest tool output the verbose client renderer shows. |
 | `agents.<index>.version` | integer | `1` | >= 0 | Schema revision. Must be [`CONFIG_VERSION`]. |
 | `default_agent` | string | `"norte-code"` |  | Agent selected for new RAEP attachments. |
@@ -242,11 +290,11 @@ by this file; use an extension for any other vendor field.
 | `charts` | object |  |  | Visual settings shared by chart widgets. |
 | `charts.contrast` | integer | `75` | >= 0, <= 255 | Contrast of the halftone ramp, from 0 to 100. |
 | `charts.density` | integer | `82` | >= 0, <= 255 | Probability that a candidate dot is drawn, from 0 to 100. |
-| `charts.dot_size` | any |  | small or medium or large | Character scale for halftone chart marks. |
-| `diff_style` | any |  | unified or split | How the diff of an `edit` call is drawn. |
+| `charts.dot_size` | string |  | `small` or `medium` or `large` | Character scale for halftone chart marks. |
+| `diff_style` | string |  | `unified` or `split` | How the diff of an `edit` call is drawn. |
 | `norte_code_skill` | boolean | `true` |  | Install the built-in Norte Code operations skill on CLI startup. |
 | `queue_mode` | string | `"queue"` |  | What happens to a message typed while a turn is running: `reject`, `queue` or `interrupt`. An unknown value is reported beside the ones the client knows instead of failing the whole file, so the renderer can name them. |
 | `service_auth` | string or null | `null` |  | Optional raw bearer token for the service. |
-| `service_type` | any |  | local or remote | The service type configured for the CLI. |
+| `service_type` | string |  | `local` or `remote` | The service type configured for the CLI. |
 | `service_url` | string | `"http://127.0.0.1:8787"` |  | The service endpoint used by the CLI. |
 <!-- end generated -->

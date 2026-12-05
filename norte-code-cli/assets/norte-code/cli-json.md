@@ -27,11 +27,11 @@ preference changes back into `ui` and preserves the other keys.
 | `charts` | object |  |  | Visual settings shared by chart widgets. |
 | `charts.contrast` | integer | `75` | >= 0, <= 255 | Contrast of the halftone ramp, from 0 to 100. |
 | `charts.density` | integer | `82` | >= 0, <= 255 | Probability that a candidate dot is drawn, from 0 to 100. |
-| `charts.dot_size` | any |  | small or medium or large | Character scale for halftone chart marks. |
-| `diff_style` | any |  | unified or split | How the diff of an `edit` call is drawn. |
+| `charts.dot_size` | string |  | `small` or `medium` or `large` | Character scale for halftone chart marks. |
+| `diff_style` | string |  | `unified` or `split` | How the diff of an `edit` call is drawn. |
 | `norte_code_skill` | boolean | `true` |  | Install the built-in Norte Code operations skill on CLI startup. |
 | `queue_mode` | string | `"queue"` |  | What happens to a message typed while a turn is running: `reject`, `queue` or `interrupt`. An unknown value is reported beside the ones the client knows instead of failing the whole file, so the renderer can name them. |
 | `service_auth` | string or null | `null` |  | Optional raw bearer token for the service. |
-| `service_type` | any |  | local or remote | The service type configured for the CLI. |
+| `service_type` | string |  | `local` or `remote` | The service type configured for the CLI. |
 | `service_url` | string | `"http://127.0.0.1:8787"` |  | The service endpoint used by the CLI. |
 <!-- end generated -->
