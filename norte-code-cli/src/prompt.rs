@@ -141,10 +141,12 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         )
         .of(&session));
     }
-    let agent = options
-        .agent
+    // The agent that owns the session is what the stream and the attach
+    // address, whatever `cli.json` says: a session of `explorer` is not
+    // reached by attaching as the default agent.
+    let agent = current
         .clone()
-        .or(current)
+        .or_else(|| options.agent.clone())
         .unwrap_or_else(service::agent_id);
     let outcome = converse(
         &api,
@@ -153,6 +155,7 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         &agent,
         &session,
         summary.provider.as_deref(),
+        summary.model.as_ref().map(|model| model.id.as_str()),
         prompt,
         mode,
         options,
@@ -174,6 +177,7 @@ async fn converse(
     agent: &str,
     session: &str,
     provider: Option<&str>,
+    model: Option<&str>,
     prompt: &str,
     mode: Mode,
     options: &Options,
@@ -184,7 +188,7 @@ async fn converse(
             format!("could not attach to the session: {error}"),
         )
     })?;
-    configure(api, session, provider, options).await?;
+    configure(api, session, provider, model, options).await?;
     let client = RemoteClient::new(url, Some(token), Some(agent.to_owned()))
         .map_err(|error| Failure::new("configuration", error.to_string()))?;
     // The stream addresses the session by the agent that owns it, so the
@@ -255,9 +259,19 @@ async fn converse(
             | ServerEventKind::TurnStarted(_)
             | ServerEventKind::TurnActive(_)
             | ServerEventKind::TurnPhase(_) => turn_seen = true,
-            ServerEventKind::TurnFinished(_) | ServerEventKind::TurnStopped(_) => {
+            ServerEventKind::TurnFinished(_) => {
                 printer.flush();
                 break;
+            }
+            ServerEventKind::TurnStopped(stopped) => {
+                printer.flush();
+                if stopped.reason == norte_code_wire::TURN_CANCELLED_REASON {
+                    return Err(Failure::new("cancelled", "the turn was cancelled"));
+                }
+                return Err(Failure::new(
+                    "stopped",
+                    format!("the turn stopped: {}", stopped.reason),
+                ));
             }
             ServerEventKind::Error(error) => {
                 printer.flush();
@@ -306,10 +320,11 @@ async fn configure(
     api: &RestClient,
     session: &str,
     provider: Option<&str>,
+    model: Option<&str>,
     options: &Options,
 ) -> Result<(), Failure> {
     let key = SessionKey::new(session.to_owned());
-    if let Some((provider, model)) = model_pair(options, provider) {
+    if let Some((provider, model)) = model_pair(options, provider, model) {
         api.command(
             Some(session),
             norte_code_wire::ClientRequestKind::SetModel {
@@ -350,16 +365,24 @@ async fn configure(
 ///
 /// A model alone keeps the session's provider, so `--model` does not need
 /// `--provider` beside it, and a provider alone switches only the provider.
-fn model_pair(options: &Options, current_provider: Option<&str>) -> Option<(String, String)> {
-    match (options.provider.clone(), options.model.clone()) {
-        (provider, Some(model)) => Some((
-            provider
-                .or_else(|| current_provider.map(str::to_owned))
-                .unwrap_or_default(),
-            model,
-        )),
-        (Some(provider), None) => Some((provider, String::new())),
-        (None, None) => None,
+fn model_pair(
+    options: &Options,
+    current_provider: Option<&str>,
+    current_model: Option<&str>,
+) -> Option<(String, String)> {
+    let provider = options
+        .provider
+        .clone()
+        .or_else(|| current_provider.map(str::to_owned));
+    let model = options
+        .model
+        .clone()
+        .or_else(|| current_model.map(str::to_owned));
+    // One half without the other is a pair the service could not resolve, and
+    // a change that names only a provider keeps the model it had.
+    match (provider, model) {
+        (Some(provider), Some(model)) => Some((provider, model)),
+        _ => None,
     }
 }
 
