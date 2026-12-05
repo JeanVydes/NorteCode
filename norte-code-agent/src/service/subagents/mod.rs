@@ -355,13 +355,13 @@ fn emit_child_update(
         service.emit_delegation(ServerEvent::new(
             0,
             Some(parent_key),
-            ServerEventKind::ChildSessionUpdated {
+            ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
                 child_session_id: child.as_str().to_owned(),
                 state,
                 reason: reason.to_owned(),
                 result: Some(child_result(outcome)),
                 output_schema_valid: outcome.output_schema_valid,
-            },
+            }),
         ));
         if let Some(message) = next_message {
             schedule_child_turn(
@@ -406,13 +406,13 @@ fn emit_child_state(
         service.emit_delegation(ServerEvent::new(
             0,
             Some(parent_key),
-            ServerEventKind::ChildSessionUpdated {
+            ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
                 child_session_id: child.as_str().to_owned(),
                 state,
                 reason: reason.to_owned(),
                 result: None,
                 output_schema_valid: None,
-            },
+            }),
         ));
     }
 }

@@ -208,12 +208,12 @@ impl Service {
         self.emit_delegation(ServerEvent {
             request_id: 0,
             session,
-            kind: ServerEventKind::JobFinished {
+            kind: ServerEventKind::JobFinished(norte_code_wire::JobFinishedEvent {
                 job,
                 triggered_new_turn,
                 new_turn_id,
                 injected_into_turn_id,
-            },
+            }),
         });
     }
     pub(crate) async fn run_reserved_job_turn(
@@ -239,8 +239,8 @@ impl Service {
         {
             Ok(mut stream) => {
                 while let Some(event) = stream.next().await {
-                    if !reported && let ServerEventKind::TurnStarted { turn } = &event.kind {
-                        let turn = *turn;
+                    if !reported && let ServerEventKind::TurnStarted(started) = &event.kind {
+                        let turn = started.turn;
                         self.job_auto_turns
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)

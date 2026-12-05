@@ -2,12 +2,14 @@
 
 use norte_code_wire::payload::{
     AgentChange, AgentChanged, BudgetNotice, ChildSessionStarted, ChildSessionUpdated,
-    CompactionFinished, DelegatorStateChanged, JobProgress, JobStarted, JobsStopped,
-    ReasoningDowngraded, SessionStats, SessionTodos, TokenChannel, TokenDelta, ToolFinished,
-    ToolOutput, ToolStarted, ToolStatus,
+    CompactionFinished, DelegatorStateChanged, JobProgress, JobStarted, TokenChannel, TokenDelta,
+    ToolFinished, ToolOutput, ToolStarted, ToolStatus,
 };
 use norte_code_wire::{CatalogKind, ServiceDataKind};
 use norte_code_wire::{Delta, JobInfo};
+use norte_code_wire::{
+    JobsStoppedEvent, ReasoningDowngradedEvent, SessionStatsEvent, SessionTodosEvent,
+};
 use raep_types::{ErrorPayload, HistoryItem, HistoryPage, StopReason, TurnState, TurnStateChanged};
 use serde::Serialize;
 use serde_json::Value;

@@ -14,13 +14,14 @@ pub(in crate::app) fn fold_error_event(
     model: &mut UiModel,
 ) -> bool {
     match kind {
-        ServerEventKind::Error {
-            code: norte_code_wire::ErrorCode::ReplayUnavailable,
-            message,
-        } => notice(tree, message.clone(), ui::Tone::Warn),
-        ServerEventKind::Error { message, .. }
-            if message.starts_with("RAEP sequence gap")
-                || message.contains("fell behind and dropped") =>
+        ServerEventKind::Error(error)
+            if error.code == norte_code_wire::ErrorCode::ReplayUnavailable =>
+        {
+            notice(tree, error.message.clone(), ui::Tone::Warn)
+        }
+        ServerEventKind::Error(error)
+            if error.message.starts_with("RAEP sequence gap")
+                || error.message.contains("fell behind and dropped") =>
         {
             // The reader resyncs on the next frame; not a turn failure.
             notice(
@@ -29,63 +30,61 @@ pub(in crate::app) fn fold_error_event(
                 ui::Tone::Neutral,
             )
         }
-        ServerEventKind::Error { message, .. } => stop_with_notice(
+        ServerEventKind::Error(error) => stop_with_notice(
             tree,
             model,
-            format!("host error · {message}"),
+            format!("host error · {}", error.message),
             ui::Tone::Error,
         ),
-        ServerEventKind::BudgetExceeded {
-            scope,
-            spent,
-            limit,
-            unit,
-            action,
-        } => stop_with_notice(
+        ServerEventKind::BudgetExceeded(exceeded) => stop_with_notice(
             tree,
             model,
-            format!("budget exceeded · {scope:?} · {spent:.2}/{limit:.2} {unit:?} · {action:?}"),
+            format!(
+                "budget exceeded · {:?} · {:.2}/{:.2} {:?} · {:?}",
+                exceeded.scope, exceeded.spent, exceeded.limit, exceeded.unit, exceeded.action
+            ),
             ui::Tone::Error,
         ),
-        ServerEventKind::BudgetWarning {
-            scope,
-            spent,
-            limit,
-            unit,
-        } => notice(
+        ServerEventKind::BudgetWarning(warning) => notice(
             tree,
-            format!("budget warning · {scope:?} · {spent:.2}/{limit:.2} {unit:?}"),
+            format!(
+                "budget warning · {:?} · {:.2}/{:.2} {:?}",
+                warning.scope, warning.spent, warning.limit, warning.unit
+            ),
             ui::Tone::Warn,
         ),
-        ServerEventKind::ModelQueued {
-            provider,
-            model: queued,
-        } => notice(
+        ServerEventKind::ModelQueued(queued) => notice(
             tree,
-            format!("model queued · {provider} · {queued}"),
+            format!("model queued · {} · {}", queued.provider, queued.model),
             ui::Tone::Neutral,
         ),
-        ServerEventKind::ModelChanged {
-            provider,
-            model: new_model,
-        } => fold_model_changed(tree, model, provider, new_model),
-        ServerEventKind::RetryScheduled {
-            attempt, reason, ..
-        } => {
+        ServerEventKind::ModelChanged(changed) => {
+            fold_model_changed(tree, model, &changed.provider, &changed.model)
+        }
+        ServerEventKind::RetryScheduled(retry) => {
             if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-                stream.push_retry(format!("retry {attempt} · {reason}"), ui::Tone::Warn);
+                stream.push_retry(
+                    format!("retry {} · {}", retry.attempt, retry.reason),
+                    ui::Tone::Warn,
+                );
             }
             true
         }
-        ServerEventKind::RetryStarted { attempt, .. } => {
+        ServerEventKind::RetryStarted(retry) => {
             if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-                stream.push_retry(format!("retry {attempt} running"), ui::Tone::Neutral);
+                stream.push_retry(
+                    format!("retry {} running", retry.attempt),
+                    ui::Tone::Neutral,
+                );
             }
             true
         }
-        ServerEventKind::ReasoningDowngraded { from, to, reason } => notice(
+        ServerEventKind::ReasoningDowngraded(downgraded) => notice(
             tree,
-            format!("reasoning {from} → {to} · {reason}"),
+            format!(
+                "reasoning {} → {} · {}",
+                downgraded.from, downgraded.to, downgraded.reason
+            ),
             ui::Tone::Warn,
         ),
         _ => false,

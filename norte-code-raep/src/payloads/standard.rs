@@ -13,8 +13,8 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             usage: None,
             error: None,
         })),
-        ServerEventKind::Delta { delta, .. } => {
-            let (text, index, channel) = match delta {
+        ServerEventKind::Delta(delta_event) => {
+            let (text, index, channel) = match &delta_event.delta {
                 Delta::Text { index, text } | Delta::Refusal { index, text } => {
                     (text.clone(), *index, TokenChannel::Text)
                 }
@@ -30,104 +30,70 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                 channel,
             }))
         }
-        ServerEventKind::ToolStarted {
-            call_id,
-            tool,
-            arguments,
-            source,
-            origin,
-            ..
-        } => {
-            let arguments = arguments
+        ServerEventKind::ToolStarted(started) => {
+            let arguments = started
+                .arguments
                 .as_ref()
                 .and_then(|arguments| arguments.as_object())
                 .cloned()
                 .unwrap_or_default();
-            let executor = if origin.is_some() {
+            let executor = if started.origin.is_some() {
                 norte_code_wire::ToolExecutor::Plugin
             } else {
                 norte_code_wire::ToolExecutor::Server
             };
             Some(payload(ToolStarted {
-                tool_call_id: call_id.clone(),
-                tool_name: tool.clone(),
+                tool_call_id: started.call_id.clone(),
+                tool_name: started.tool.clone(),
                 arguments: Value::Object(arguments),
-                source: source.clone(),
-                origin: origin.clone(),
+                source: started.source.clone(),
+                origin: started.origin.clone(),
                 executor,
                 attempt: 1,
             }))
         }
-        ServerEventKind::ToolFinished {
-            call_id,
-            tool,
-            is_error,
-            detached,
-            output,
-            error,
-            truncated,
-            duration_ms,
-            ..
-        } => {
-            let status = ToolStatus::from_outcome(*detached, *is_error);
-            let summary = error.clone().or_else(|| output.clone()).unwrap_or_default();
+        ServerEventKind::ToolFinished(finished) => {
+            let status = ToolStatus::from_outcome(finished.detached, finished.is_error);
+            let summary = finished
+                .error
+                .clone()
+                .or_else(|| finished.output.clone())
+                .unwrap_or_default();
             Some(payload(ToolFinished {
-                tool_call_id: call_id.clone(),
-                tool_name: tool.clone(),
+                tool_call_id: finished.call_id.clone(),
+                tool_name: finished.tool.clone(),
                 status,
-                duration_ms: Some(*duration_ms),
+                duration_ms: Some(finished.duration_ms),
                 result_summary: Some(summary),
-                result_truncated: *truncated,
+                result_truncated: finished.truncated,
             }))
         }
-        ServerEventKind::ToolOutput {
-            call_id,
-            tool,
-            stream,
-            text,
-            ..
-        } => Some(payload(ToolOutput {
-            tool_call_id: call_id.clone(),
-            tool_name: tool.clone(),
-            stream: *stream,
-            delta: text.clone(),
+        ServerEventKind::ToolOutput(output) => Some(payload(ToolOutput {
+            tool_call_id: output.call_id.clone(),
+            tool_name: output.tool.clone(),
+            stream: output.stream,
+            delta: output.text.clone(),
             index: 0,
         })),
-        ServerEventKind::JobStarted {
-            job_id,
-            tool_call_id,
-            command,
-            started_at,
-            limits,
-        } => Some(payload(JobStarted {
-            job_id: job_id.clone(),
-            tool_call_id: tool_call_id.clone(),
-            command: command.clone(),
+        ServerEventKind::JobStarted(started) => Some(payload(JobStarted {
+            job_id: started.job_id.clone(),
+            tool_call_id: started.tool_call_id.clone(),
+            command: started.command.clone(),
             detached: true,
-            started_at: *started_at,
-            limits: Some(limits.clone()),
+            started_at: started.started_at,
+            limits: Some(started.limits.clone()),
         })),
-        ServerEventKind::JobProgressDelta {
-            stream,
-            delta,
-            index,
-            ..
-        } => Some(payload(JobProgress {
-            stream: *stream,
-            delta: delta.clone(),
-            index: *index,
+        ServerEventKind::JobProgressDelta(progress) => Some(payload(JobProgress {
+            stream: progress.stream,
+            delta: progress.delta.clone(),
+            index: progress.index,
         })),
-        ServerEventKind::JobFinished {
-            job,
-            triggered_new_turn,
-            new_turn_id,
-            injected_into_turn_id,
-        } => {
-            let new_turn_id = new_turn_id.map(|turn| turn.to_string());
-            let injected_into_turn_id = injected_into_turn_id.map(|turn| turn.to_string());
+        ServerEventKind::JobFinished(finished) => {
+            let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
+            let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());
             Some(crate::host::job_finished_payload(
-                job,
-                *triggered_new_turn,
+                &finished.job,
+                finished.triggered_new_turn,
                 new_turn_id.as_deref(),
                 injected_into_turn_id.as_deref(),
             ))
@@ -142,27 +108,30 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             usage: None,
             error: None,
         })),
-        ServerEventKind::TurnStopped { reason } => Some(payload(match TurnStop::of(reason) {
-            TurnStop::Cancelled => TurnStateChanged {
-                state: TurnState::Cancelled,
-                stop_reason: Some(StopReason::Cancelled),
-                usage: None,
-                error: None,
-            },
-            TurnStop::Failed => TurnStateChanged {
-                state: TurnState::Failed,
-                stop_reason: Some(StopReason::Error),
-                usage: None,
-                error: Some(ErrorPayload {
-                    code: "INTERNAL".to_owned(),
-                    message: format!("turn stopped: {reason}"),
-                    retryable: Some(false),
-                    details: None,
-                }),
-            },
-        })),
-        ServerEventKind::JobList { jobs } => {
-            let jobs = jobs
+        ServerEventKind::TurnStopped(stopped) => {
+            Some(payload(match TurnStop::of(&stopped.reason) {
+                TurnStop::Cancelled => TurnStateChanged {
+                    state: TurnState::Cancelled,
+                    stop_reason: Some(StopReason::Cancelled),
+                    usage: None,
+                    error: None,
+                },
+                TurnStop::Failed => TurnStateChanged {
+                    state: TurnState::Failed,
+                    stop_reason: Some(StopReason::Error),
+                    usage: None,
+                    error: Some(ErrorPayload {
+                        code: "INTERNAL".to_owned(),
+                        message: format!("turn stopped: {}", stopped.reason),
+                        retryable: Some(false),
+                        details: None,
+                    }),
+                },
+            }))
+        }
+        ServerEventKind::JobList(listed) => {
+            let jobs = listed
+                .jobs
                 .iter()
                 .map(|job| {
                     let command = if job.script.is_empty() {
@@ -180,14 +149,9 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                 .collect::<Vec<_>>();
             Some(payload(norte_code_wire::JobList { jobs }))
         }
-        ServerEventKind::MessageReplayed {
-            index,
-            role,
-            kind,
-            text,
-        } => {
-            let kind = match kind {
-                norte_code_wire::ReplayedKind::Text => role.history_label(),
+        ServerEventKind::MessageReplayed(replayed) => {
+            let kind = match replayed.kind {
+                norte_code_wire::ReplayedKind::Text => replayed.role.history_label(),
                 norte_code_wire::ReplayedKind::Reasoning => "reasoning",
                 norte_code_wire::ReplayedKind::ToolCall => "tool_call",
                 norte_code_wire::ReplayedKind::ToolResult => "tool_result",
@@ -195,51 +159,49 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             };
             Some(payload(HistoryPage {
                 items: vec![HistoryItem {
-                    id: index.to_string(),
+                    id: replayed.index.to_string(),
                     kind: kind.to_owned(),
                     content: payload(HistoryContent {
-                        role: *role,
-                        content: text,
+                        role: replayed.role,
+                        content: &replayed.text,
                     }),
                     created_at: 0,
                 }],
                 next: None,
             }))
         }
-        ServerEventKind::Error { code, message } => Some(payload(ErrorPayload {
-            code: match serde_json::to_value(code)
+        ServerEventKind::Error(error) => Some(payload(ErrorPayload {
+            code: match serde_json::to_value(error.code)
                 .and_then(|value| serde_json::from_value::<String>(value.clone()))
             {
                 Ok(text) => text,
                 Err(_) => "INTERNAL".to_owned(),
             },
-            message: message.clone(),
+            message: error.message.clone(),
             retryable: Some(false),
             details: None,
         })),
-        ServerEventKind::InputAccepted { turn_id, queued } => {
-            Some(payload(UserInputAcceptedPayload {
-                turn_id,
-                origin: OriginPayload {
-                    kind: OriginKind::User,
-                    user_id: None,
-                    display_name: None,
-                },
-                content: Vec::new(),
-                position: queued.then_some(1),
-                replaces_turn_id: None,
-            }))
-        }
-        ServerEventKind::SteerApplied { ids, messages } => {
-            let mut content = Vec::with_capacity(messages.len());
-            for text in messages {
+        ServerEventKind::InputAccepted(accepted) => Some(payload(UserInputAcceptedPayload {
+            turn_id: &accepted.turn_id,
+            origin: OriginPayload {
+                kind: OriginKind::User,
+                user_id: None,
+                display_name: None,
+            },
+            content: Vec::new(),
+            position: accepted.queued.then_some(1),
+            replaces_turn_id: None,
+        })),
+        ServerEventKind::SteerApplied(applied) => {
+            let mut content = Vec::with_capacity(applied.messages.len());
+            for text in &applied.messages {
                 content.push(AcceptedPart {
                     kind: AcceptedContentKind::Text,
                     text,
                 });
             }
             Some(payload(UserInputAcceptedPayload {
-                turn_id: ids.first().map_or("", String::as_str),
+                turn_id: applied.ids.first().map_or("", String::as_str),
                 origin: OriginPayload {
                     kind: OriginKind::User,
                     user_id: None,
@@ -254,139 +216,98 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         // service's own events. Output parts are emitted by the host after it
         // stores `MediaPartCompleted`; `ProviderRetry`, `QuotaWarning`,
         // `ServerDraining` and `Presence` have no service-side source yet.
-        ServerEventKind::BudgetWarning {
-            scope,
-            unit,
-            spent,
-            limit,
-        } => Some(payload(BudgetNotice {
-            scope: (*scope).into(),
-            metric: *unit,
-            used: *spent,
-            limit: *limit,
+        ServerEventKind::BudgetWarning(warning) => Some(payload(BudgetNotice {
+            scope: warning.scope.into(),
+            metric: warning.unit,
+            used: warning.spent,
+            limit: warning.limit,
             action: None,
         })),
-        ServerEventKind::BudgetExceeded {
-            scope,
-            unit,
-            spent,
-            limit,
-            action,
-        } => Some(payload(BudgetNotice {
-            scope: (*scope).into(),
-            metric: *unit,
-            used: *spent,
-            limit: *limit,
-            action: Some(*action),
+        ServerEventKind::BudgetExceeded(exceeded) => Some(payload(BudgetNotice {
+            scope: exceeded.scope.into(),
+            metric: exceeded.unit,
+            used: exceeded.spent,
+            limit: exceeded.limit,
+            action: Some(exceeded.action),
         })),
-        ServerEventKind::RetryStarted { turn, attempt } => Some(payload(RetryStartedPayload {
-            turn_id: *turn,
-            attempt: *attempt,
+        ServerEventKind::RetryStarted(started) => Some(payload(RetryStartedPayload {
+            turn_id: started.turn,
+            attempt: started.attempt,
         })),
-        ServerEventKind::RetryScheduled {
-            turn,
-            attempt,
-            delay_ms,
-            reason,
-        } => Some(payload(RetryScheduledPayload {
-            turn_id: *turn,
-            attempt: *attempt,
-            delay_ms: *delay_ms,
-            reason,
+        ServerEventKind::RetryScheduled(scheduled) => Some(payload(RetryScheduledPayload {
+            turn_id: scheduled.turn,
+            attempt: scheduled.attempt,
+            delay_ms: scheduled.delay_ms,
+            reason: &scheduled.reason,
         })),
-        ServerEventKind::CompactionFinished {
-            compacted,
-            summary,
-            error,
-            ..
-        } => {
-            if *compacted {
+        ServerEventKind::CompactionFinished(finished) => {
+            if finished.compacted {
                 Some(payload(CompactionFinished {
                     trigger: norte_code_wire::CompactionTrigger::Auto,
-                    summary: summary.clone(),
-                    error: error.clone(),
+                    summary: finished.summary.clone(),
+                    error: finished.error.clone(),
                     compacted: Some(true),
                 }))
             } else {
                 None
             }
         }
-        ServerEventKind::SessionStats {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            cost_usd,
-            requests,
-            context_used,
-            context_window,
-        } => Some(payload(SessionStats {
-            input_tokens: *input_tokens,
-            output_tokens: *output_tokens,
-            cache_read_tokens: *cache_read_tokens,
-            cache_write_tokens: *cache_write_tokens,
-            cost_usd: *cost_usd,
-            requests: *requests,
-            context_used: *context_used,
-            context_window: *context_window,
+        ServerEventKind::SessionStats(stats) => Some(payload(SessionStatsEvent {
+            input_tokens: stats.input_tokens,
+            output_tokens: stats.output_tokens,
+            cache_read_tokens: stats.cache_read_tokens,
+            cache_write_tokens: stats.cache_write_tokens,
+            cost_usd: stats.cost_usd,
+            requests: stats.requests,
+            context_used: stats.context_used,
+            context_window: stats.context_window,
         })),
-        ServerEventKind::SessionTodos { todos } => Some(payload(SessionTodos {
-            todos: todos.clone(),
+        ServerEventKind::SessionTodos(todos) => Some(payload(SessionTodosEvent {
+            todos: todos.todos.clone(),
         })),
-        ServerEventKind::ModelChanged { provider, model }
-        | ServerEventKind::ModelQueued { provider, model } => Some(payload(AgentChanged {
+        ServerEventKind::ModelChanged(changed) => Some(payload(AgentChanged {
             from_agent: norte_code_wire::AgentRef::default(),
             to_agent: norte_code_wire::AgentRef {
-                id: provider.clone(),
-                version: model.clone(),
+                id: changed.provider.clone(),
+                version: changed.model.clone(),
             },
         })),
-        ServerEventKind::ReasoningDowngraded { from, to, reason } => {
-            Some(payload(ReasoningDowngraded {
-                from: from.clone(),
-                to: to.clone(),
-                reason: reason.clone(),
+        ServerEventKind::ModelQueued(changed) => Some(payload(AgentChanged {
+            from_agent: norte_code_wire::AgentRef::default(),
+            to_agent: norte_code_wire::AgentRef {
+                id: changed.provider.clone(),
+                version: changed.model.clone(),
+            },
+        })),
+        ServerEventKind::ReasoningDowngraded(downgraded) => {
+            Some(payload(ReasoningDowngradedEvent {
+                from: downgraded.from.clone(),
+                to: downgraded.to.clone(),
+                reason: downgraded.reason.clone(),
             }))
         }
-        ServerEventKind::JobsStopped { stopped } => {
-            Some(payload(JobsStopped { stopped: *stopped }))
-        }
-        ServerEventKind::ChildSessionStarted {
-            child_session_id,
-            agent_id,
-            tool_call_id,
-            lifetime,
-            task_summary,
-        } => Some(payload(ChildSessionStarted {
-            child_session_id: child_session_id.clone(),
-            agent_id: agent_id.clone(),
-            tool_call_id: tool_call_id.clone(),
-            lifetime: lifetime.clone(),
-            task_summary: task_summary.clone(),
+        ServerEventKind::JobsStopped(stopped) => Some(payload(JobsStoppedEvent {
+            stopped: stopped.stopped,
         })),
-        ServerEventKind::ChildSessionUpdated {
-            child_session_id,
-            state,
-            reason,
-            result,
-            output_schema_valid,
-        } => Some(payload(ChildSessionUpdated {
-            child_session_id: child_session_id.clone(),
-            state: *state,
-            reason: reason.clone(),
-            result: result.clone(),
-            output_schema_valid: *output_schema_valid,
+        ServerEventKind::ChildSessionStarted(started) => Some(payload(ChildSessionStarted {
+            child_session_id: started.child_session_id.clone(),
+            agent_id: started.agent_id.clone(),
+            tool_call_id: started.tool_call_id.clone(),
+            lifetime: started.lifetime.clone(),
+            task_summary: started.task_summary.clone(),
         })),
-        ServerEventKind::DelegatorStateChanged {
-            child_session_id,
-            delegator_suspended,
-            by,
-            queued_messages,
-        } => Some(payload(DelegatorStateChanged {
-            child_session_id: child_session_id.clone(),
-            suspended: *delegator_suspended,
-            by: by.clone(),
-            queued_messages: *queued_messages,
+        ServerEventKind::ChildSessionUpdated(updated) => Some(payload(ChildSessionUpdated {
+            child_session_id: updated.child_session_id.clone(),
+            state: updated.state,
+            reason: updated.reason.clone(),
+            result: updated.result.clone(),
+            output_schema_valid: updated.output_schema_valid,
+        })),
+        ServerEventKind::DelegatorStateChanged(changed) => Some(payload(DelegatorStateChanged {
+            child_session_id: changed.child_session_id.clone(),
+            delegator_suspended: changed.delegator_suspended,
+            by: changed.by.clone(),
+            queued_messages: changed.queued_messages,
         })),
         _ => None,
     }

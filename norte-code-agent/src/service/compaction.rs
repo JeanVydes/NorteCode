@@ -80,12 +80,12 @@ impl Service {
         let started = ServerEvent::new(
             request_id,
             Some(key.clone()),
-            ServerEventKind::CompactionStarted {
+            ServerEventKind::CompactionStarted(norte_code_wire::CompactionStarted {
                 reason: match reason {
                     "manual" => CompactionReason::Manual,
                     _ => CompactionReason::Threshold,
                 },
-            },
+            }),
         );
         let mut events = Vec::new();
         if let Some(sender) = sender {
@@ -99,23 +99,23 @@ impl Service {
             Ok(compaction) => events.push(ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::CompactionFinished {
+                ServerEventKind::CompactionFinished(norte_code_wire::CompactionFinishedEvent {
                     compacted: true,
                     norte_session: Some(compaction.fresh.to_string()),
                     summary: Some(compaction.summary),
                     error: None,
-                },
+                }),
             )),
             Err(error) => {
                 events.push(ServerEvent::new(
                     request_id,
                     Some(key.clone()),
-                    ServerEventKind::CompactionFinished {
+                    ServerEventKind::CompactionFinished(norte_code_wire::CompactionFinishedEvent {
                         compacted: false,
                         norte_session: None,
                         summary: None,
                         error: Some(error.to_string()),
-                    },
+                    }),
                 ));
             }
         }
@@ -172,14 +172,7 @@ impl Service {
     ) -> Result<super::EventStream, ServiceError> {
         self.require_record(&key)?;
         self.pin_turns(&key, &turn_ids, pinned).await?;
-        Ok(single(
-            request_id,
-            Some(key),
-            ServerEventKind::HistoryPage {
-                items: Vec::new(),
-                has_more: false,
-            },
-        ))
+        Ok(empty_history_page(request_id, key))
     }
 
     /// A rewind, as a stream of events.
@@ -194,14 +187,7 @@ impl Service {
         key: SessionKey,
     ) -> Result<super::EventStream, ServiceError> {
         self.require_record(&key)?;
-        Ok(single(
-            request_id,
-            Some(key),
-            ServerEventKind::HistoryPage {
-                items: Vec::new(),
-                has_more: false,
-            },
-        ))
+        Ok(empty_history_page(request_id, key))
     }
 
     /// One page of history, as a stream of events.
@@ -216,14 +202,7 @@ impl Service {
         key: SessionKey,
     ) -> Result<super::EventStream, ServiceError> {
         self.require_record(&key)?;
-        Ok(single(
-            request_id,
-            Some(key),
-            ServerEventKind::HistoryPage {
-                items: Vec::new(),
-                has_more: false,
-            },
-        ))
+        Ok(empty_history_page(request_id, key))
     }
 
     /// The algorithm: summarise with the old transcript as the prefix, then
@@ -463,6 +442,19 @@ impl Service {
         self.persist(key).await?;
         Ok(())
     }
+}
+
+/// One empty history page, the answer of the operations whose result the host
+/// builds itself.
+fn empty_history_page(request_id: u64, key: SessionKey) -> super::EventStream {
+    single(
+        request_id,
+        Some(key),
+        ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
+            items: Vec::new(),
+            has_more: false,
+        }),
+    )
 }
 
 /// The instruction that turns the old transcript into a handoff summary.

@@ -58,19 +58,23 @@ pub(super) fn replay_text(message: &Message) -> Vec<(norte_code_wire::ReplayedKi
 /// The event a budget notice becomes.
 pub(super) fn budget_notice_kind(notice: BudgetNotice) -> ServerEventKind {
     match notice {
-        BudgetNotice::Warning(warning) => ServerEventKind::BudgetWarning {
-            scope: warning.scope,
-            unit: warning.unit,
-            spent: warning.spent,
-            limit: warning.limit,
-        },
-        BudgetNotice::Exceeded(exceeded) => ServerEventKind::BudgetExceeded {
-            scope: exceeded.scope,
-            unit: exceeded.unit,
-            spent: exceeded.spent,
-            limit: exceeded.limit,
-            action: exceeded.action,
-        },
+        BudgetNotice::Warning(warning) => {
+            ServerEventKind::BudgetWarning(norte_code_wire::BudgetWarning {
+                scope: warning.scope,
+                unit: warning.unit,
+                spent: warning.spent,
+                limit: warning.limit,
+            })
+        }
+        BudgetNotice::Exceeded(exceeded) => {
+            ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
+                scope: exceeded.scope,
+                unit: exceeded.unit,
+                spent: exceeded.spent,
+                limit: exceeded.limit,
+                action: exceeded.action,
+            })
+        }
     }
 }
 

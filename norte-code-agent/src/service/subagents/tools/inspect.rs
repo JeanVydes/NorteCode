@@ -211,17 +211,16 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
     let events: Vec<ReplayEventView> = events
         .into_iter()
         .filter_map(|event| match event.kind {
-            norte_code_wire::ServerEventKind::MessageReplayed {
-                index,
-                role,
-                kind,
-                text,
-            } if index > from => Some(ReplayEventView {
-                index,
-                role,
-                kind,
-                text: clip_chars(&text, 400),
-            }),
+            norte_code_wire::ServerEventKind::MessageReplayed(replayed)
+                if replayed.index > from =>
+            {
+                Some(ReplayEventView {
+                    index: replayed.index,
+                    role: replayed.role,
+                    kind: replayed.kind,
+                    text: replayed.text,
+                })
+            }
             _ => None,
         })
         .collect();

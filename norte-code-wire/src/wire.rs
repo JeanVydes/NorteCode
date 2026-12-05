@@ -10,9 +10,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::resource::PlanSummary;
+use crate::TelemetryWindow;
+use crate::events::*;
+use crate::payload::{ChildSessionStarted, ChildSessionUpdated, DelegatorStateChanged};
 use crate::types::*;
-use crate::{MediaPart, TelemetryOverview, TelemetryRecord, TelemetryWindow};
 
 fn default_resume_replay() -> bool {
     true
@@ -1055,232 +1056,57 @@ pub struct ServerEvent {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum ServerEventKind {
     /// A session now exists.
-    SessionCreated {
-        /// Its label.
-        title: Option<String>,
-    },
+    SessionCreated(SessionCreated),
     /// The known sessions.
-    SessionList {
-        /// One entry per session.
-        sessions: Vec<SessionInfo>,
-    },
+    SessionList(SessionList),
     /// A session was deleted.
     SessionDeleted,
     /// A session was renamed.
-    SessionRenamed {
-        /// The new label.
-        title: String,
-    },
+    SessionRenamed(SessionRenamed),
     /// A session was copied.
-    SessionForked {
-        /// The session the copy was made from.
-        from: SessionKey,
-        /// The terminal turn copied into the fork.
-        #[serde(default)]
-        from_turn_id: Option<String>,
-        /// The title of the fork.
-        #[serde(default)]
-        title: Option<String>,
-    },
+    SessionForked(SessionForkedEvent),
     /// A turn started.
-    TurnStarted {
-        /// The turn number.
-        turn: u64,
-    },
+    TurnStarted(TurnStarted),
     /// A turn was already running when the client attached.
     ///
     /// Sent right after the replay of an attach, so a client that reconnects
     /// mid-turn restores the running turn instead of showing an idle session.
-    TurnActive {
-        /// The turn and what it is doing.
-        turn: ActiveTurnInfo,
-    },
+    TurnActive(TurnActive),
     /// The turn moved to a new live phase.
     ///
     /// The host reports the phases between a turn's start and its terminal
     /// state so a client can say what the turn is doing. They are not turn
     /// boundaries: `TurnFinished`/`TurnStopped` still end the turn.
-    TurnPhase {
-        /// The turn.
-        turn: u64,
-        /// What it is doing now.
-        phase: TurnPhaseName,
-    },
+    TurnPhase(TurnPhase),
     /// The host accepted a user input and named the turn it will run as.
-    InputAccepted {
-        /// The turn.
-        turn_id: String,
-        /// Whether it waits behind the turn already running.
-        #[serde(default)]
-        queued: bool,
-    },
+    InputAccepted(InputAccepted),
     /// A stream delta.
-    Delta {
-        /// The turn.
-        turn: u64,
-        /// The delta.
-        delta: Delta,
-    },
+    Delta(DeltaEvent),
     /// A complete generated media part, ready for durable host storage.
-    MediaPartCompleted {
-        /// The turn.
-        turn: u64,
-        /// The part's index in the assistant message.
-        index: u32,
-        /// The generated media and its metadata.
-        media: MediaPart,
-    },
+    MediaPartCompleted(MediaPartCompleted),
     /// A tool call started.
-    ToolStarted {
-        /// The turn.
-        turn: u64,
-        /// The call.
-        call_id: String,
-        /// The tool.
-        tool: String,
-        /// The arguments the call runs with, when they can be recovered.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        arguments: Option<serde_json::Value>,
-        /// The file's contents before an `edit`, when the host captured them.
-        ///
-        /// The host snapshots the target immediately before the executor runs,
-        /// so a preview can show the original lines even when the tool has
-        /// already written the file by the time the client renders the event.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<String>,
-        /// The plugin that declared this tool, when it came from one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        origin: Option<crate::payload::PluginToolOrigin>,
-    },
+    ToolStarted(ToolStartedEvent),
     /// A chunk of a running tool's output, as it arrives.
     ///
     /// A tool that streams — the shell executor does — reports what it reads
     /// while it reads it. The chunks are a view, not the result: the result is
     /// `ToolFinished`, and a client that ignores these only loses the live
     /// view.
-    ToolOutput {
-        /// The turn.
-        turn: u64,
-        /// The call the output belongs to.
-        call_id: String,
-        /// The tool.
-        tool: String,
-        /// Which stream the bytes came from: `stdout` or `stderr`.
-        stream: OutputStream,
-        /// The text, already redacted by the tool and decoded as UTF-8.
-        text: String,
-        /// Whether this chunk closes that stream.
-        #[serde(default)]
-        last: bool,
-    },
+    ToolOutput(ToolOutputEvent),
     /// A plugin asked the host to add a user-role message.
-    PluginMessageInjected {
-        /// The plugin that supplied the message.
-        plugin_id: PluginId,
-        /// The call whose tool result carried the effect.
-        call_id: String,
-        /// The number of parts in the injected message.
-        parts: usize,
-    },
+    PluginMessageInjected(PluginMessageInjected),
     /// The host refused a plugin's request for a user-role message.
-    PluginMessageRejected {
-        /// The plugin that supplied the message.
-        plugin_id: PluginId,
-        /// The call whose tool result carried the effect.
-        call_id: String,
-        /// Why the host refused it.
-        reason: PluginMessageRejection,
-    },
+    PluginMessageRejected(PluginMessageRejected),
     /// A tool call finished.
-    ToolFinished {
-        /// The turn.
-        turn: u64,
-        /// The call.
-        call_id: String,
-        /// The tool.
-        tool: String,
-        /// Whether the tool reported an error.
-        is_error: bool,
-        /// The error text the model saw, when the tool failed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-        /// The text the tool returned, when it succeeded and the host kept it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output: Option<String>,
-        /// Whether `output` was shortened for the wire.
-        #[serde(default)]
-        truncated: bool,
-        /// Whether the call was let go of rather than finished.
-        ///
-        /// A detached call is reported as an error like any other — it did not
-        /// run to the end, and the model is told so — but it did not fail: it
-        /// was asked to stop waiting. A client that draws every error as a
-        /// failure needs the difference, and reading it out of the text would be
-        /// guessing at a string the tool owns.
-        #[serde(default)]
-        detached: bool,
-        /// How long it ran, in milliseconds.
-        duration_ms: u64,
-    },
+    ToolFinished(ToolFinishedEvent),
     /// A model request was reconstructed: its usage and reported cost.
-    RequestReconstructed {
-        /// The turn.
-        turn: u64,
-        /// The request's index within the turn.
-        index: u64,
-        /// The tokens the provider reported.
-        usage: Usage,
-        /// The cost the provider reported, in USD.
-        cost_usd: Option<f64>,
-        /// Whether the answer's text was truncated by the output budget.
-        truncated: bool,
-        /// How long the request took, including streaming.
-        #[serde(default)]
-        duration_ms: u64,
-        /// Time to the first answer token, when one arrived.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        first_token_ms: Option<u64>,
-        /// Answer tokens per second of generation, when both are known.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tokens_per_second: Option<f64>,
-        /// Whether the provider served any prompt token from cache.
-        #[serde(default)]
-        cache_hit: bool,
-        /// The provider that served the request, when the host reports it.
-        ///
-        /// A session can switch models between turns, so the transcript's
-        /// footer names what actually answered each one rather than the
-        /// session's current model.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        provider: Option<String>,
-        /// The model that served the request, when the host reports it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        model: Option<String>,
-        /// Tools the model called while producing this message, in order.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tools: Vec<String>,
-    },
+    RequestReconstructed(RequestReconstructed),
     /// A commit landed.
-    Committed {
-        /// The turn.
-        turn: u64,
-        /// The session version the commit reached.
-        version: u64,
-    },
+    Committed(Committed),
     /// One past message of a session, sent when it is resumed so the client can
     /// show where the conversation was. Only the most recent messages are sent,
     /// and never across a compaction boundary.
-    MessageReplayed {
-        /// A monotonic index in the replay, starting at 1.
-        index: u64,
-        /// Who spoke.
-        role: MessageRole,
-        /// What kind of content this carries, so the client renders it as the
-        /// conversation originally drew it rather than as one block of text.
-        kind: ReplayedKind,
-        /// The content's text.
-        text: String,
-    },
+    MessageReplayed(MessageReplayed),
     /// The session's task list, as the last `todo` call left it.
     ///
     /// The list is the model's, written through the `todo` tool and part of the
@@ -1289,458 +1115,121 @@ pub enum ServerEventKind {
     /// is sent once in a resume's prefix, from the same call the model made, so
     /// the widget comes back with the session instead of starting empty until
     /// the model happens to write it again.
-    SessionTodos {
-        /// One entry per task, in the model's order.
-        todos: Vec<TodoInfo>,
-    },
+    SessionTodos(SessionTodosEvent),
     /// Compaction started.
-    CompactionStarted {
-        /// Why it started.
-        #[serde(default)]
-        reason: CompactionReason,
-    },
+    CompactionStarted(CompactionStarted),
     /// Compaction finished, possibly with a new Norte session behind the same
     /// logical one.
-    CompactionFinished {
-        /// Whether compaction happened.
-        compacted: bool,
-        /// The new Norte session id, when one was created.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        norte_session: Option<String>,
-        /// The summary the model produced, which is what the fresh session is
-        /// seeded with. Sent so a client can show what the history was replaced
-        /// by, which is the only way to judge a summary after the fact; a
-        /// client that does not care ignores it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        summary: Option<String>,
-        /// Why it failed, when it did. History is unchanged in that case.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
+    CompactionFinished(CompactionFinishedEvent),
     /// A budget crossed its warning threshold.
-    BudgetWarning {
-        /// What was measured.
-        scope: BudgetScope,
-        /// The unit the figures are in.
-        unit: BudgetUnit,
-        /// What was spent.
-        spent: f64,
-        /// The limit.
-        limit: f64,
-    },
+    BudgetWarning(BudgetWarning),
     /// A budget was exhausted.
-    BudgetExceeded {
-        /// What was measured.
-        scope: BudgetScope,
-        /// The unit the figures are in.
-        unit: BudgetUnit,
-        /// What was spent.
-        spent: f64,
-        /// The limit.
-        limit: f64,
-        /// What the service did about it.
-        action: BudgetAction,
-    },
+    BudgetExceeded(BudgetExceeded),
     /// The session's budget changed.
-    BudgetChanged {
-        /// The budget now in force, or `None` when it was cleared.
-        budget: Option<Budget>,
-    },
+    BudgetChanged(BudgetChanged),
     /// The session's accumulated usage, sent when a client attaches.
     ///
     /// A resume starts a fresh client, so its counters begin at zero; without
     /// this it would report the totals of the messages it happens to see rather
     /// than the ones the session already spent. Sent once, in the prefix of a
     /// resume, and never for an ordinary turn.
-    SessionStats {
-        /// Input tokens summed over the session's reported requests.
-        input_tokens: u64,
-        /// Output tokens summed over the session's reported requests.
-        output_tokens: u64,
-        /// Prompt tokens the provider served from its cache, summed.
-        #[serde(default)]
-        cache_read_tokens: u64,
-        /// Prompt tokens the provider wrote to its cache, summed.
-        #[serde(default)]
-        cache_write_tokens: u64,
-        /// Provider-reported cost, summed, in USD.
-        cost_usd: f64,
-        /// Model requests reported for usage.
-        requests: u64,
-        /// How much of the context window the current history occupies.
-        context_used: u64,
-        /// The context window, when the model declares one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        context_window: Option<u64>,
-    },
+    SessionStats(SessionStatsEvent),
     /// The running cost total changed.
-    CostUpdated {
-        /// The total the provider reported, in USD.
-        total_usd: f64,
-        /// How many requests are in the total.
-        requests: u64,
-    },
+    CostUpdated(CostUpdated),
     /// A response carried no cost.
-    CostNotReported {
-        /// How many requests so far carried no cost.
-        requests: u64,
-    },
+    CostNotReported(CostNotReported),
     /// Provider request telemetry from the service host.
-    Telemetry {
-        /// Request rows, oldest first.
-        records: Vec<TelemetryRecord>,
-    },
+    Telemetry(Telemetry),
     /// The computed telemetry overview: totals, series and per provider,
     /// model and session buckets, plus the newest requests.
-    TelemetryOverview {
-        /// Boxed: it dwarfs every other variant.
-        overview: Box<TelemetryOverview>,
-    },
+    TelemetryOverview(TelemetryOverviewEvent),
     /// Tool approval state from the service host.
-    ToolList {
-        /// Tool rules, sorted by tool name.
-        tools: Vec<ToolInfo>,
-    },
+    ToolList(ToolList),
     /// MCP server state from the service host.
-    McpList {
-        /// Connected servers.
-        servers: Vec<McpInfo>,
-        /// Servers that failed to start.
-        failures: Vec<McpFailure>,
-    },
+    McpList(McpList),
     /// The plugins installed on the remote host.
-    PluginList {
-        /// Plugin metadata.
-        plugins: Vec<PluginInfo>,
-    },
+    PluginList(PluginList),
     /// A plugin command finished running.
-    PluginCommandCompleted {
-        /// The command that ran.
-        command: String,
-        /// User-facing result text.
-        message: String,
-    },
+    PluginCommandCompleted(PluginCommandCompleted),
     /// A plugin operation reported a step.
     ///
     /// Installing clones a repository and builds a whole workspace, which can
     /// take minutes; a page that showed nothing until the end would look hung.
-    PluginProgress {
-        /// The operation under way: `install`, `update` or `remove`.
-        operation: String,
-        /// The step it reached.
-        step: u64,
-        /// How many steps the operation has.
-        total: u64,
-        /// What the step is doing, in a few words.
-        stage: String,
-    },
+    PluginProgress(PluginProgress),
     /// A plugin lifecycle operation completed.
-    PluginChanged {
-        /// Operation description.
-        operation: String,
-        /// Affected plugin name.
-        name: String,
-    },
+    PluginChanged(PluginChanged),
     /// The host ended the turn on purpose.
-    TurnStopped {
-        /// Why the turn ended.
-        reason: String,
-    },
+    TurnStopped(TurnStopped),
     /// The background jobs of one session.
-    JobList {
-        /// One entry per job, oldest first.
-        jobs: Vec<JobInfo>,
-    },
+    JobList(JobListEvent),
     /// Background jobs were stopped on request.
     ///
     /// It answers `StopJobs` rather than reporting a turn: stopping a job is
     /// not stopping the turn that started it, and a client that asked for one
     /// needs to know how many it reached.
-    JobsStopped {
-        /// How many jobs the request stopped.
-        stopped: usize,
-    },
+    JobsStopped(JobsStoppedEvent),
     /// A detached tool call became a background job.
-    JobStarted {
-        /// The job's stable id.
-        job_id: String,
-        /// The tool call that started it.
-        tool_call_id: String,
-        /// The command or task description.
-        command: String,
-        /// Unix timestamp in milliseconds when the job started.
-        #[serde(default)]
-        started_at: u64,
-        /// Effective runtime and output limits.
-        #[serde(default)]
-        limits: JobLimits,
-    },
+    JobStarted(JobStartedEvent),
     /// A detached job wrote a chunk of output.
-    JobProgressDelta {
-        /// The job the output belongs to.
-        job_id: String,
-        /// Which output stream produced the chunk.
-        stream: OutputStream,
-        /// The text in this chunk.
-        delta: String,
-        /// Byte offset in the job's combined output.
-        index: u64,
-    },
+    JobProgressDelta(JobProgressDelta),
     /// A background job reached a terminal state.
-    JobFinished {
-        /// Its final summary.
-        job: JobInfo,
-        /// Whether this result started a new turn.
-        triggered_new_turn: bool,
-        /// The turn started for this result, when one was started.
-        #[serde(default)]
-        new_turn_id: Option<u64>,
-        /// The active turn that received this result, when one was injected.
-        #[serde(default)]
-        injected_into_turn_id: Option<u64>,
-    },
+    JobFinished(JobFinishedEvent),
     /// The engine applied a steering message to the request already in flight.
-    SteerApplied {
-        /// The names of the messages that reached the request.
-        ids: Vec<String>,
-        /// The messages themselves, in the order they were applied.
-        ///
-        /// A client shows them where the conversation reached, so the text has
-        /// to travel with the notice: without it the client learns that its own
-        /// message landed but has nothing to print, and a message it never saw
-        /// (a finished job's report, which the human did not type) can only be
-        /// shown by the client that is told its text.
-        #[serde(default)]
-        messages: Vec<String>,
-    },
+    SteerApplied(SteerApplied),
     /// The session's model changed.
-    ModelChanged {
-        /// The provider that serves it.
-        provider: String,
-        /// The new model id.
-        model: String,
-    },
+    ModelChanged(ModelChanged),
     /// A model switch was accepted while the session was busy and will be
     /// applied at the next turn boundary.
-    ModelQueued {
-        /// The provider that will serve it.
-        provider: String,
-        /// The requested model id.
-        model: String,
-    },
+    ModelQueued(ModelQueued),
     /// The session's reasoning setting was lowered to fit the new model.
-    ReasoningDowngraded {
-        /// What was asked for.
-        from: String,
-        /// What was applied.
-        to: String,
-        /// Why.
-        reason: String,
-    },
+    ReasoningDowngraded(ReasoningDowngradedEvent),
     /// The catalogue was re-read: how many models it now carries.
-    CatalogUpdated {
-        /// How many models it carries.
-        models: usize,
-    },
+    CatalogUpdated(CatalogUpdated),
     /// A provider key was stored on the host.
-    SecretSaved {
-        /// The provider the key belongs to.
-        provider: String,
-    },
+    SecretSaved(SecretSaved),
     /// A provider key was removed from the host's key store.
-    SecretDeleted {
-        /// The provider the key belonged to.
-        provider: String,
-    },
+    SecretDeleted(SecretDeleted),
     /// The editable catalogue: the providers and models written in the files,
     /// with which of them came from a plugin and so cannot be edited here.
-    CatalogDetail {
-        /// One entry per provider, file and plugin alike.
-        providers: Vec<CatalogProviderInfo>,
-        /// One entry per model.
-        models: Vec<CatalogModelInfo>,
-    },
+    CatalogDetail(CatalogDetail),
     /// The plans of a session.
-    PlanList {
-        /// One entry per plan.
-        plans: Vec<PlanSummary>,
-    },
+    PlanList(PlanList),
     /// The models the catalogue knows.
-    ModelList {
-        /// One entry per model.
-        models: Vec<ModelInfo>,
-    },
+    ModelList(ModelList),
     /// The installed Agent Skills.
-    SkillList {
-        /// One entry per valid skill.
-        skills: Vec<SkillInfo>,
-        /// Skills that were skipped, with the reason.
-        warnings: Vec<String>,
-    },
+    SkillList(SkillList),
     /// The skills roots were re-scanned.
-    SkillsUpdated {
-        /// How many valid skills were found.
-        skills: usize,
-    },
+    SkillsUpdated(SkillsUpdated),
     /// The turn ended.
-    TurnFinished {
-        /// The turn.
-        turn: u64,
-        /// The session phase it ended in.
-        phase: Phase,
-        /// Whether the turn committed an assistant message.
-        committed: bool,
-        /// Whether the final text validated against the turn's
-        /// `response_format`, when one was requested.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output_schema_valid: Option<bool>,
-    },
+    TurnFinished(TurnFinished),
     /// A transient request failed and the host will retry it.
     ///
     /// The retry resumes the same session, so the user's message is not sent
     /// again. No `TurnFinished` follows until the retry succeeds or the host
     /// gives up.
-    RetryScheduled {
-        /// The turn.
-        turn: u64,
-        /// The retry that will run, starting at 1.
-        attempt: u32,
-        /// How long the host will wait before it retries.
-        delay_ms: u64,
-        /// Why the request failed, written for the person reading it.
-        reason: String,
-    },
+    RetryScheduled(RetryScheduled),
     /// The wait before a retry is over and the request is running again.
-    RetryStarted {
-        /// The turn.
-        turn: u64,
-        /// The retry that is starting, counting from one.
-        attempt: u32,
-    },
+    RetryStarted(RetryStarted),
     /// A request failed.
-    Error {
-        /// A machine-readable category.
-        code: ErrorCode,
-        /// A message written for the person reading it.
-        message: String,
-    },
+    Error(ErrorEvent),
     /// A session was exported (RFC 11.1).
-    SessionExportReady {
-        /// The export id.
-        export_id: String,
-        /// The bundle as JSON (this host does not build ZIP archives yet).
-        bundle: serde_json::Value,
-    },
+    SessionExportReady(SessionExportReady),
     /// A session was imported (RFC 11.2).
-    ImportResult {
-        /// The new session id.
-        session_id: String,
-        /// Old id → new id.
-        id_map: serde_json::Value,
-    },
+    ImportResult(ImportResult),
     /// A child session was started (RFC 8.2.10).
-    ChildSessionStarted {
-        /// The child session id.
-        child_session_id: String,
-        /// The child agent id.
-        agent_id: String,
-        /// The tool call that spawned it.
-        tool_call_id: String,
-        /// The delegation lifetime.
-        lifetime: String,
-        /// Task summary (up to 512 chars).
-        task_summary: String,
-    },
+    ChildSessionStarted(ChildSessionStarted),
     /// A child session changed state (RFC 8.2.10).
-    ChildSessionUpdated {
-        /// The child session id.
-        child_session_id: String,
-        /// The new child state.
-        state: crate::ChildState,
-        /// Why it changed.
-        reason: String,
-        /// The child's final result, when it reached a terminal state.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        result: Option<serde_json::Value>,
-        /// Whether the child's output validated against `output_schema`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output_schema_valid: Option<bool>,
-    },
+    ChildSessionUpdated(ChildSessionUpdated),
     /// Delegator state changed (RFC 8.2.11).
-    DelegatorStateChanged {
-        /// The child session id.
-        child_session_id: String,
-        /// Whether the delegator is suspended.
-        delegator_suspended: bool,
-        /// Who changed it: `client`, `server` or the parent agent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<String>,
-        /// Messages held while the delegator is suspended.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        queued_messages: Option<usize>,
-    },
+    DelegatorStateChanged(DelegatorStateChanged),
     /// One page of a session's history, answering [`ClientRequestKind::HistoryGet`].
-    HistoryPage {
-        /// The page's items, oldest first.
-        items: Vec<HistoryItem>,
-        /// Whether an earlier page remains.
-        has_more: bool,
-    },
+    HistoryPage(HistoryPage),
     /// History was rewound to a turn.
-    HistoryRewound {
-        /// The turn rewound to, in the wire's spelling.
-        to_turn_id: String,
-        /// Whether that turn itself was removed.
-        inclusive: bool,
-        /// The turns that were removed, oldest first.
-        rewound_turn_ids: Vec<String>,
-        /// The tool calls that ran in the removed turns, with their declared
-        /// side effects. Calls whose declaration is `side_effects: none` are
-        /// not repeated here.
-        side_effects: Vec<SideEffect>,
-        /// Whether the workspace was restored to the rewind point.
-        workspace_restored: bool,
-    },
+    HistoryRewound(HistoryRewoundEvent),
     /// A non-text output part started on a turn.
-    OutputPartStarted {
-        /// The turn.
-        turn: u64,
-        /// The output id (the host's `part_id`).
-        part_id: String,
-        /// The part index in the assistant message.
-        index: u32,
-        /// The modality in the wire's spelling.
-        modality: OutputModality,
-        /// The MIME type, when the part names one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mime_type: Option<String>,
-        /// Whether the bytes arrived with the stream.
-        streamed: bool,
-        /// How many bytes are expected, when known.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bytes_expected: Option<u64>,
-    },
+    OutputPartStarted(OutputPartStarted),
     /// A non-text output part finished on a turn.
-    OutputPartFinished {
-        /// The turn.
-        turn: u64,
-        /// The output id.
-        part_id: String,
-        /// The part index in the assistant message.
-        index: u32,
-        /// The modality in the wire's spelling.
-        modality: OutputModality,
-        /// How many bytes were stored.
-        bytes: u64,
-        /// The SHA-256 of the stored bytes.
-        sha256: String,
-        /// The blob id the bytes live in, when the service stored them.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        blob: Option<String>,
-        /// Why the part failed, when it did.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
+    OutputPartFinished(OutputPartFinished),
 }
 
 /// One piece of media travelling with a message.
@@ -1770,10 +1259,10 @@ impl ServerEvent {
         Self::new(
             request_id,
             session,
-            ServerEventKind::Error {
+            ServerEventKind::Error(ErrorEvent {
                 code,
                 message: message.into(),
-            },
+            }),
         )
     }
 }

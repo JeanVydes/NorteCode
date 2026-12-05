@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use norte_code_wire::events::*;
 use norte_code_wire::{PluginId, ServerEvent, ServerEventKind, SessionKey, UploadReceipt};
 use terminalui::{InputEvent, Theme, Tree, node};
 use tokio::sync::mpsc;
@@ -145,9 +146,9 @@ fn a_session_renamed_event_updates_the_list_and_attached_title() {
         &ServerEvent {
             request_id: 1,
             session: Some(key),
-            kind: ServerEventKind::SessionRenamed {
+            kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
-            },
+            }),
         },
         &mut tree,
         &mut model,
@@ -173,9 +174,9 @@ fn a_session_renamed_event_reaches_the_rail() {
         &ServerEvent {
             request_id: 1,
             session: Some(key),
-            kind: ServerEventKind::SessionRenamed {
+            kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
-            },
+            }),
         },
         &mut tree,
         &mut model,
@@ -260,12 +261,12 @@ fn a_turn_active_event_restores_the_running_turn() {
     let event = ServerEvent {
         request_id: 0,
         session: Some(SessionKey::new("session_1")),
-        kind: ServerEventKind::TurnActive {
+        kind: ServerEventKind::TurnActive(TurnActive {
             turn: norte_code_wire::ActiveTurnInfo {
                 turn_id: "turn_9".to_owned(),
                 phase: norte_code_wire::ActiveTurnPhase::ExecutingTool,
             },
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut None);
@@ -1025,12 +1026,12 @@ fn turn_finished() -> norte_code_wire::ServerEvent {
     norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::TurnFinished {
+        kind: norte_code_wire::ServerEventKind::TurnFinished(TurnFinished {
             turn: 1,
             phase: norte_code_wire::Phase::Idle,
             committed: true,
             output_schema_valid: None,
-        },
+        }),
     }
 }
 
@@ -1056,13 +1057,13 @@ fn a_started_job_appears_in_the_rail_model() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::JobStarted {
+        kind: norte_code_wire::ServerEventKind::JobStarted(JobStartedEvent {
             job_id: "job_1".to_owned(),
             tool_call_id: "call_1".to_owned(),
             command: "echo hello".to_owned(),
             started_at: 0,
             limits: norte_code_wire::JobLimits::default(),
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut commands);
@@ -1103,10 +1104,10 @@ fn a_model_changed_event_refreshes_the_rail_window() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(session),
-        kind: ServerEventKind::ModelChanged {
+        kind: ServerEventKind::ModelChanged(ModelChanged {
             provider: "nvidia".to_owned(),
             model: "savant".to_owned(),
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut commands);
@@ -1129,12 +1130,12 @@ fn a_session_todos_event_updates_the_rail_model() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::SessionTodos {
+        kind: norte_code_wire::ServerEventKind::SessionTodos(SessionTodosEvent {
             todos: vec![TodoInfo {
                 content: "write tests".to_owned(),
                 status: TodoStatus::InProgress,
             }],
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut commands);
@@ -1152,11 +1153,11 @@ fn a_plugin_message_event_is_drawn_in_the_transcript() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: ServerEventKind::PluginMessageInjected {
+        kind: ServerEventKind::PluginMessageInjected(PluginMessageInjected {
             plugin_id: PluginId::new("browser"),
             call_id: "call_1".to_owned(),
             parts: 2,
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut commands);
@@ -1174,11 +1175,11 @@ fn a_plugin_message_rejection_is_drawn_as_a_warning() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: ServerEventKind::PluginMessageRejected {
+        kind: ServerEventKind::PluginMessageRejected(PluginMessageRejected {
             plugin_id: PluginId::new("browser"),
             call_id: "call_1".to_owned(),
             reason: norte_code_wire::PluginMessageRejection::MediaNotAllowed,
-        },
+        }),
     };
 
     fold(&event, &mut tree, &mut model, &mut commands);
@@ -1603,7 +1604,7 @@ fn tool_finished(tool: &str, is_error: bool) -> norte_code_wire::ServerEvent {
     norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: ServerEventKind::ToolFinished {
+        kind: ServerEventKind::ToolFinished(ToolFinishedEvent {
             turn: 1,
             call_id: "call_1".to_owned(),
             tool: tool.to_owned(),
@@ -1613,7 +1614,7 @@ fn tool_finished(tool: &str, is_error: bool) -> norte_code_wire::ServerEvent {
             truncated: false,
             detached: false,
             duration_ms: 1,
-        },
+        }),
     }
 }
 
@@ -1942,25 +1943,30 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
     model.focus_session(&first);
     let mut tree = ui::build_tree(&model);
     let (sender, receiver) = mpsc::channel(8);
-    let delta = |text: &str| ServerEventKind::Delta {
-        turn: 3,
-        delta: norte_code_wire::Delta::Text {
-            index: 0,
-            text: text.to_owned(),
-        },
+    let delta = |text: &str| {
+        ServerEventKind::Delta(DeltaEvent {
+            turn: 3,
+            delta: norte_code_wire::Delta::Text {
+                index: 0,
+                text: text.to_owned(),
+            },
+        })
     };
     for (key, kind) in [
         (&first, delta("First tab response")),
-        (&second, ServerEventKind::TurnStarted { turn: 3 }),
+        (
+            &second,
+            ServerEventKind::TurnStarted(TurnStarted { turn: 3 }),
+        ),
         (&second, delta("Second tab response")),
         (
             &second,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 turn: 3,
                 phase: norte_code_wire::Phase::Idle,
                 committed: true,
                 output_schema_valid: None,
-            },
+            }),
         ),
     ] {
         let event = ServerEvent::new(0, Some(key.clone()), kind);

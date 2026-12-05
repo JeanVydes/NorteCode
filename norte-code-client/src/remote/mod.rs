@@ -482,18 +482,18 @@ impl RemoteClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for event in events {
             match &event.kind {
-                norte_code_wire::ServerEventKind::SessionList { sessions } => {
-                    for session in sessions {
+                norte_code_wire::ServerEventKind::SessionList(list) => {
+                    for session in &list.sessions {
                         cache.insert(session.session.as_str().to_owned(), session.clone());
                     }
                 }
-                norte_code_wire::ServerEventKind::SessionCreated { title } => {
+                norte_code_wire::ServerEventKind::SessionCreated(created) => {
                     if let Some(key) = &event.session {
                         cache.insert(
                             key.as_str().to_owned(),
                             norte_code_wire::SessionInfo {
                                 session: key.clone(),
-                                title: title.clone(),
+                                title: created.title.clone(),
                                 title_source: SessionTitleSource::User,
                                 provider: None,
                                 model: None,
@@ -509,53 +509,49 @@ impl RemoteClient {
                         );
                     }
                 }
-                norte_code_wire::ServerEventKind::SessionRenamed { title } => {
+                norte_code_wire::ServerEventKind::SessionRenamed(renamed) => {
                     if let Some(key) = &event.session
                         && let Some(info) = cache.get_mut(key.as_str())
                     {
-                        info.title = Some(title.clone());
+                        info.title = Some(renamed.title.clone());
                     }
                 }
-                norte_code_wire::ServerEventKind::ModelChanged { provider, model }
-                | norte_code_wire::ServerEventKind::ModelQueued { provider, model } => {
+                norte_code_wire::ServerEventKind::ModelChanged(changed) => {
                     if let Some(key) = &event.session
                         && let Some(info) = cache.get_mut(key.as_str())
                     {
-                        info.provider = Some(provider.clone());
-                        info.model = Some(model.clone());
+                        info.provider = Some(changed.provider.clone());
+                        info.model = Some(changed.model.clone());
                     }
                 }
-                norte_code_wire::ServerEventKind::SessionStats { .. } => {
+                norte_code_wire::ServerEventKind::ModelQueued(changed) => {
                     if let Some(key) = &event.session
-                        && let norte_code_wire::ServerEventKind::SessionStats {
-                            input_tokens,
-                            output_tokens,
-                            cache_read_tokens,
-                            cache_write_tokens,
-                            cost_usd,
-                            requests,
-                            context_used,
-                            context_window,
-                        } = &event.kind
+                        && let Some(info) = cache.get_mut(key.as_str())
                     {
+                        info.provider = Some(changed.provider.clone());
+                        info.model = Some(changed.model.clone());
+                    }
+                }
+                norte_code_wire::ServerEventKind::SessionStats(stats_event) => {
+                    if let Some(key) = &event.session {
                         stats.insert(
                             key.as_str().to_owned(),
                             RemoteSessionStats {
-                                input_tokens: *input_tokens,
-                                output_tokens: *output_tokens,
-                                cache_read_tokens: *cache_read_tokens,
-                                cache_write_tokens: *cache_write_tokens,
-                                cost_usd: *cost_usd,
-                                requests: *requests,
-                                context_used: *context_used,
-                                context_window: *context_window,
+                                input_tokens: stats_event.input_tokens,
+                                output_tokens: stats_event.output_tokens,
+                                cache_read_tokens: stats_event.cache_read_tokens,
+                                cache_write_tokens: stats_event.cache_write_tokens,
+                                cost_usd: stats_event.cost_usd,
+                                requests: stats_event.requests,
+                                context_used: stats_event.context_used,
+                                context_window: stats_event.context_window,
                             },
                         );
                     }
                 }
-                norte_code_wire::ServerEventKind::JobList { jobs: listed } => {
+                norte_code_wire::ServerEventKind::JobList(list) => {
                     if let Some(key) = &event.session {
-                        let mut bounded = listed.clone();
+                        let mut bounded = list.jobs.clone();
                         bounded.truncate(MAX_JOBS_PER_SESSION);
                         jobs.insert(key.as_str().to_owned(), bounded);
                     }

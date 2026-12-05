@@ -41,22 +41,22 @@ impl Service {
         );
         let stats = &mut *ctx.stats;
         let kind = match event {
-            EngineEvent::StreamDelta { delta, .. } => {
-                to_delta(delta).map(|delta| ServerEventKind::Delta {
+            EngineEvent::StreamDelta { delta, .. } => to_delta(delta).map(|delta| {
+                ServerEventKind::Delta(norte_code_wire::DeltaEvent {
                     turn: stats.turn,
                     delta,
                 })
-            }
+            }),
             EngineEvent::PartCompleted {
                 index,
                 part: Part::Media(media),
                 ..
             } => super::media_wire::media_part(media).map(|media| {
-                ServerEventKind::MediaPartCompleted {
+                ServerEventKind::MediaPartCompleted(norte_code_wire::MediaPartCompleted {
                     turn: stats.turn,
                     index: *index,
                     media,
-                }
+                })
             }),
             // A tool that streams reports as it reads. It rides the same
             // channel as the call's own events, so the client sees the output
@@ -70,18 +70,20 @@ impl Service {
                 ..
             } => {
                 let text = String::from_utf8_lossy(bytes).into_owned();
-                Some(ServerEventKind::ToolOutput {
-                    turn: stats.turn,
-                    call_id: call_id.to_string(),
-                    tool: tool.to_string(),
-                    stream: stream_label(*stream),
-                    // The tool redacted before it stored the bytes; the lossy
-                    // conversion is for a chunk that splits a code point, which
-                    // the reader already avoids by cutting on character
-                    // boundaries.
-                    text,
-                    last: *last,
-                })
+                Some(ServerEventKind::ToolOutput(
+                    norte_code_wire::ToolOutputEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        stream: stream_label(*stream),
+                        // The tool redacted before it stored the bytes; the lossy
+                        // conversion is for a chunk that splits a code point, which
+                        // the reader already avoids by cutting on character
+                        // boundaries.
+                        text,
+                        last: *last,
+                    },
+                ))
             }
             EngineEvent::ToolCallStarted { call_id, tool, .. } => {
                 let arguments = if let Some(arguments) = self.activity.started(call_id) {
@@ -93,14 +95,16 @@ impl Service {
                 let origin = self
                     .plugin_tool_origin(tool.as_str())
                     .map(|plugin| norte_code_wire::payload::PluginToolOrigin { plugin });
-                Some(ServerEventKind::ToolStarted {
-                    turn: stats.turn,
-                    call_id: call_id.to_string(),
-                    tool: tool.to_string(),
-                    arguments,
-                    source,
-                    origin,
-                })
+                Some(ServerEventKind::ToolStarted(
+                    norte_code_wire::ToolStartedEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        arguments,
+                        source,
+                        origin,
+                    },
+                ))
             }
             EngineEvent::ToolCallFinished {
                 call_id,
@@ -159,9 +163,9 @@ impl Service {
                             ServerEvent::new(
                                 request_id,
                                 Some(key.clone()),
-                                ServerEventKind::SessionTodos {
+                                ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
                                     todos: todos.clone(),
-                                },
+                                }),
                             ),
                         )
                         .await
@@ -169,17 +173,19 @@ impl Service {
                         return false;
                     }
                 }
-                Some(ServerEventKind::ToolFinished {
-                    turn: stats.turn,
-                    call_id: call_id.to_string(),
-                    tool: tool.to_string(),
-                    is_error: *is_error,
-                    error,
-                    output,
-                    truncated,
-                    detached,
-                    duration_ms: *duration_ms,
-                })
+                Some(ServerEventKind::ToolFinished(
+                    norte_code_wire::ToolFinishedEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        is_error: *is_error,
+                        error,
+                        output,
+                        truncated,
+                        detached,
+                        duration_ms: *duration_ms,
+                    },
+                ))
             }
             EngineEvent::CommitSucceeded { version, .. } => {
                 // The answer is committed, so the budget already knows what it
@@ -191,21 +197,22 @@ impl Service {
                         return false;
                     }
                 }
-                Some(ServerEventKind::Committed {
+                Some(ServerEventKind::Committed(norte_code_wire::Committed {
                     turn: stats.turn,
                     version: *version,
-                })
+                }))
             }
             EngineEvent::LayerShortCircuited { layer, .. } => {
                 if layer == "budget" {
-                    self.budget_stopped(key)
-                        .map(|status| ServerEventKind::BudgetExceeded {
+                    self.budget_stopped(key).map(|status| {
+                        ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
                             scope: status.scope,
                             unit: status.unit,
                             spent: status.spent,
                             limit: status.limit,
                             action: status.action,
                         })
+                    })
                 } else {
                     None
                 }
@@ -221,9 +228,11 @@ impl Service {
                 }
                 None
             }
-            EngineEvent::TurnStopped { reason, .. } => Some(ServerEventKind::TurnStopped {
-                reason: reason.clone(),
-            }),
+            EngineEvent::TurnStopped { reason, .. } => {
+                Some(ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
+                    reason: reason.clone(),
+                }))
+            }
             EngineEvent::InterceptionApplied { messages, .. } => {
                 // The engine applied the steering messages, so the durable copy
                 // in the session is no longer pending.
@@ -235,31 +244,37 @@ impl Service {
                 let texts: Vec<String> =
                     applied.iter().map(|steered| steered.text.clone()).collect();
                 self.clear_applied_steers(key, &applied).await;
-                Some(ServerEventKind::SteerApplied {
-                    ids,
-                    messages: texts,
-                })
+                Some(ServerEventKind::SteerApplied(
+                    norte_code_wire::SteerApplied {
+                        ids,
+                        messages: texts,
+                    },
+                ))
             }
             EngineEvent::PluginMessageInjected {
                 plugin_id,
                 call_id,
                 parts,
                 ..
-            } => Some(ServerEventKind::PluginMessageInjected {
-                plugin_id: plugin_id.clone(),
-                call_id: call_id.to_string(),
-                parts: *parts,
-            }),
+            } => Some(ServerEventKind::PluginMessageInjected(
+                norte_code_wire::PluginMessageInjected {
+                    plugin_id: plugin_id.clone(),
+                    call_id: call_id.to_string(),
+                    parts: *parts,
+                },
+            )),
             EngineEvent::PluginMessageRejected {
                 plugin_id,
                 call_id,
                 reason,
                 ..
-            } => Some(ServerEventKind::PluginMessageRejected {
-                plugin_id: plugin_id.clone(),
-                call_id: call_id.to_string(),
-                reason: *reason,
-            }),
+            } => Some(ServerEventKind::PluginMessageRejected(
+                norte_code_wire::PluginMessageRejected {
+                    plugin_id: plugin_id.clone(),
+                    call_id: call_id.to_string(),
+                    reason: *reason,
+                },
+            )),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -343,7 +358,7 @@ impl Service {
             let event = ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::RequestReconstructed {
+                ServerEventKind::RequestReconstructed(norte_code_wire::RequestReconstructed {
                     turn: stats.turn,
                     index: stats.requests,
                     usage: to_usage(&origin.usage),
@@ -356,7 +371,7 @@ impl Service {
                     tools: metrics.tools,
                     provider: (!telemetry.provider.is_empty()).then(|| telemetry.provider.clone()),
                     model: (!telemetry.model.is_empty()).then(|| telemetry.model.clone()),
-                },
+                }),
             );
             if !emit(tx, event).await {
                 stats.billed = history.len();

@@ -55,7 +55,7 @@ impl Service {
         Some(ServerEvent::new(
             request_id,
             Some(key.clone()),
-            ServerEventKind::SessionStats {
+            ServerEventKind::SessionStats(norte_code_wire::SessionStatsEvent {
                 input_tokens,
                 output_tokens,
                 cost_usd,
@@ -64,7 +64,7 @@ impl Service {
                 cache_write_tokens: cache_write,
                 context_used,
                 context_window: spec.capabilities.max_context,
-            },
+            }),
         ))
     }
 }
@@ -375,12 +375,12 @@ pub(super) async fn replay_events(
             out.push(ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::MessageReplayed {
+                ServerEventKind::MessageReplayed(norte_code_wire::MessageReplayed {
                     index,
                     role: role_name(message.role),
                     kind,
                     text,
-                },
+                }),
             ));
         }
     }

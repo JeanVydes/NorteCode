@@ -22,7 +22,8 @@ impl NorteCodeRaepHost {
                 .session
                 .as_ref()
                 .map_or_else(|| session_id.to_owned(), |key| key.as_str().to_owned());
-            if let ServerEventKind::TurnStarted { turn } = &event.kind {
+            if let ServerEventKind::TurnStarted(started) = &event.kind {
+                let turn = started.turn;
                 let mut state = self.state.lock().await;
                 let client_turn_id = match state.turns.take_pending(&event_session) {
                     Some(id) => id,
@@ -31,50 +32,47 @@ impl NorteCodeRaepHost {
                 };
                 state.turns.set_alias(
                     &event_session,
-                    *turn,
+                    turn,
                     client_turn_id.clone(),
                     self.config.idempotency_capacity,
                 );
                 state.turns.activate(&event_session, client_turn_id);
                 if let Some(requested) = state.turns.take_pending_output(&event_session) {
-                    state
-                        .turns
-                        .set_turn_output(&event_session, *turn, requested);
+                    state.turns.set_turn_output(&event_session, turn, requested);
                 }
                 drop(state);
             }
-            if let ServerEventKind::Delta {
-                delta: Delta::Media { .. },
-                ..
-            } = &event.kind
+            if let ServerEventKind::Delta(delta) = &event.kind
+                && matches!(delta.delta, Delta::Media { .. })
             {
                 continue;
             }
-            if let ServerEventKind::MediaPartCompleted { turn, index, media } = &event.kind {
+            if let ServerEventKind::MediaPartCompleted(completed) = &event.kind {
+                let (turn, index, media) = (completed.turn, completed.index, &completed.media);
                 let requested = self
                     .state
                     .lock()
                     .await
                     .turns
-                    .turn_output(&event_session, *turn)
+                    .turn_output(&event_session, turn)
                     .cloned()
                     .unwrap_or_default();
                 if requested.contains(&raep_modality_for_media(media.kind)) {
                     output.extend(
-                        self.emit_media_output(&event_session, *turn, *index, media)
+                        self.emit_media_output(&event_session, turn, index, media)
                             .await?,
                     );
                 }
                 continue;
             }
             let tool_state_change = match &event.kind {
-                ServerEventKind::ToolStarted { turn, .. } => {
-                    Some((*turn, raep_types::TurnState::ExecutingTool))
+                ServerEventKind::ToolStarted(started) => {
+                    Some((started.turn, raep_types::TurnState::ExecutingTool))
                 }
                 _ => None,
             };
             let finished_tool_turn = match &event.kind {
-                ServerEventKind::ToolFinished { turn, .. } => Some(*turn),
+                ServerEventKind::ToolFinished(finished) => Some(finished.turn),
                 _ => None,
             };
             if let Some((turn, state)) = tool_state_change {
@@ -97,7 +95,7 @@ impl NorteCodeRaepHost {
                 }
             }
             let (finished_turn, stopped_turn_id) = match &event.kind {
-                ServerEventKind::TurnFinished { turn, .. } => (Some(*turn), None),
+                ServerEventKind::TurnFinished(finished) => (Some(finished.turn), None),
                 ServerEventKind::TurnStopped { .. } => {
                     let state = self.state.lock().await;
                     let client_turn_id = state.turns.active(&event_session);

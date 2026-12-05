@@ -188,7 +188,9 @@ impl Service {
                         events.push(ServerEvent::new(
                             request_id,
                             Some(key.clone()),
-                            ServerEventKind::SessionTodos { todos },
+                            ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
+                                todos,
+                            }),
                         ));
                     }
                 }
@@ -217,18 +219,18 @@ impl Service {
                     ServerEvent::new(
                         request_id,
                         Some(key.clone()),
-                        ServerEventKind::TurnStarted { turn },
+                        ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
                     ),
                     ServerEvent::error(request_id, Some(key.clone()), code, message),
                     ServerEvent::new(
                         request_id,
                         Some(key.clone()),
-                        ServerEventKind::TurnFinished {
+                        ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
                             turn,
                             phase,
                             committed: false,
                             output_schema_valid: None,
-                        },
+                        }),
                     ),
                 ]));
                 return Ok(stream);
@@ -240,7 +242,7 @@ impl Service {
             leading.push(ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::TurnStarted { turn },
+                ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
             ));
             leading.extend(replay);
             let (tx, rx) = mpsc::channel::<ServerEvent>(256);

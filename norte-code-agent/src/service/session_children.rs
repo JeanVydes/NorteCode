@@ -88,13 +88,13 @@ impl Service {
         self.emit_delegation(ServerEvent::new(
             0,
             Some(parent),
-            ServerEventKind::ChildSessionStarted {
+            ServerEventKind::ChildSessionStarted(norte_code_wire::ChildSessionStarted {
                 child_session_id: key.as_str().to_owned(),
                 agent_id: agent_profile,
                 tool_call_id,
                 lifetime: lifetime.as_wire_str().to_owned(),
                 task_summary: task_summary.chars().take(512).collect(),
-            },
+            }),
         ));
         Ok(key)
     }

@@ -444,13 +444,16 @@ impl ShellProgress {
     }
 
     fn started(&self, job_id: &str) {
-        self.emit_service_event(ServerEventKind::JobStarted {
-            job_id: job_id.to_owned(),
-            tool_call_id: self.call_id.to_string(),
-            command: self.script.clone(),
-            started_at: u64::try_from(norte_code_protocol::time::now_millis()).unwrap_or(u64::MAX),
-            limits: self.job_limits.clone(),
-        });
+        self.emit_service_event(ServerEventKind::JobStarted(
+            norte_code_wire::JobStartedEvent {
+                job_id: job_id.to_owned(),
+                tool_call_id: self.call_id.to_string(),
+                command: self.script.clone(),
+                started_at: u64::try_from(norte_code_protocol::time::now_millis())
+                    .unwrap_or(u64::MAX),
+                limits: self.job_limits.clone(),
+            },
+        ));
     }
 
     /// Registers the job for a call that was not one when it started.
@@ -556,12 +559,14 @@ impl ProgressSink for ShellProgress {
                 if let Some(index) = self.jobs.write(self.call_id, &text)
                     && let Some(job_id) = self.job_id()
                 {
-                    self.emit_service_event(ServerEventKind::JobProgressDelta {
-                        job_id,
-                        stream: super::mapping::stream_label(progress.stream),
-                        delta: text,
-                        index,
-                    });
+                    self.emit_service_event(ServerEventKind::JobProgressDelta(
+                        norte_code_wire::JobProgressDelta {
+                            job_id,
+                            stream: super::mapping::stream_label(progress.stream),
+                            delta: text,
+                            index,
+                        },
+                    ));
                 }
             } else {
                 self.record_foreground(progress.stream, &text);

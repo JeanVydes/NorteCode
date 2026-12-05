@@ -146,9 +146,9 @@ impl Service {
         Ok(single(
             request_id,
             Some(key),
-            ServerEventKind::BudgetChanged {
+            ServerEventKind::BudgetChanged(norte_code_wire::BudgetChanged {
                 budget: Some(budget),
-            },
+            }),
         ))
     }
 

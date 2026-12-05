@@ -45,7 +45,9 @@ impl Service {
         Ok(super::mapping::single(
             request_id,
             None,
-            norte_code_wire::ServerEventKind::CatalogUpdated { models: 0 },
+            norte_code_wire::ServerEventKind::CatalogUpdated(norte_code_wire::CatalogUpdated {
+                models: 0,
+            }),
         ))
     }
 

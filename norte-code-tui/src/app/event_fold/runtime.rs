@@ -14,18 +14,12 @@ pub(in crate::app) fn fold_runtime_event(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {
-    if let ServerEventKind::PluginProgress {
-        operation,
-        step,
-        total,
-        stage,
-    } = kind
-    {
+    if let ServerEventKind::PluginProgress(progress) = kind {
         model.plugin_job = Some(crate::ui_model::PluginJob {
-            operation: operation.clone(),
-            step: *step,
-            total: *total,
-            stage: stage.clone(),
+            operation: progress.operation.clone(),
+            step: progress.step,
+            total: progress.total,
+            stage: progress.stage.clone(),
         });
         return;
     }
@@ -33,49 +27,40 @@ pub(in crate::app) fn fold_runtime_event(
         model.plugin_job = None;
         return;
     }
-    if let ServerEventKind::PlanList { plans } = kind {
-        model.session_mut().plans.clone_from(plans);
+    if let ServerEventKind::PlanList(listed) = kind {
+        model.session_mut().plans.clone_from(&listed.plans);
         return;
     }
-    if let ServerEventKind::JobList { jobs } = kind {
-        model.session_mut().jobs = jobs.iter().map(job_summary).collect();
+    if let ServerEventKind::JobList(listed) = kind {
+        model.session_mut().jobs = listed.jobs.iter().map(job_summary).collect();
         return;
     }
-    if let ServerEventKind::JobStarted {
-        job_id, command, ..
-    } = kind
-    {
-        fold_job_started(job_id, command, tree, model);
+    if let ServerEventKind::JobStarted(started) = kind {
+        fold_job_started(&started.job_id, &started.command, tree, model);
         return;
     }
-    if let ServerEventKind::JobFinished { job, .. } = kind {
-        fold_job_finished(job, tree, model);
+    if let ServerEventKind::JobFinished(finished) = kind {
+        fold_job_finished(&finished.job, tree, model);
         return;
     }
-    if let ServerEventKind::SessionStats {
-        context_used,
-        context_window,
-        ..
-    } = kind
-    {
-        fold_session_stats(*context_used, *context_window, model);
+    if let ServerEventKind::SessionStats(stats) = kind {
+        fold_session_stats(stats.context_used, stats.context_window, model);
         return;
     }
-    if let ServerEventKind::RequestReconstructed { usage, .. } = kind {
-        fold_request_usage(usage, model);
+    if let ServerEventKind::RequestReconstructed(request) = kind {
+        fold_request_usage(&request.usage, model);
         return;
     }
-    if let ServerEventKind::CompactionStarted { reason } = kind {
-        fold_compaction_started(*reason, tree);
+    if let ServerEventKind::CompactionStarted(started) = kind {
+        fold_compaction_started(started.reason, tree);
         return;
     }
-    if let ServerEventKind::CompactionFinished {
-        compacted,
-        summary,
-        error,
-        ..
-    } = kind
-    {
-        fold_compaction_finished(*compacted, summary.as_deref(), error.as_deref(), tree);
+    if let ServerEventKind::CompactionFinished(finished) = kind {
+        fold_compaction_finished(
+            finished.compacted,
+            finished.summary.as_deref(),
+            finished.error.as_deref(),
+            tree,
+        );
     }
 }

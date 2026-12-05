@@ -183,10 +183,10 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                     request_id: 0,
                     session: (!frame.session_id.is_empty())
                         .then(|| SessionKey::new(frame.session_id.clone())),
-                    kind: norte_code_wire::ServerEventKind::Error {
+                    kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
                         code: ErrorCode::ReplayUnavailable,
                         message: "Some events are no longer available; the session history needs to be reloaded.".to_owned(),
-                    },
+                    }),
                 },
                 seq,
                 turn_id: frame.turn_id.as_ref().map(ToString::to_string),
@@ -201,10 +201,12 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                         request_id: 0,
                         session: (!frame.session_id.is_empty())
                             .then(|| SessionKey::new(frame.session_id.clone())),
-                        kind: norte_code_wire::ServerEventKind::Error {
-                            code: ErrorCode::Internal,
-                            message: error.to_string(),
-                        },
+                        kind: norte_code_wire::ServerEventKind::Error(
+                            norte_code_wire::ErrorEvent {
+                                code: ErrorCode::Internal,
+                                message: error.to_string(),
+                            },
+                        ),
                     },
                     seq,
                     turn_id: frame.turn_id.as_ref().map(ToString::to_string),
@@ -227,7 +229,9 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                         request_id: 0,
                         session: (!frame.session_id.is_empty())
                             .then(|| SessionKey::new(frame.session_id.clone())),
-                        kind: norte_code_wire::ServerEventKind::TurnActive { turn: active },
+                        kind: norte_code_wire::ServerEventKind::TurnActive(
+                            norte_code_wire::TurnActive { turn: active },
+                        ),
                     },
                     seq,
                     turn_id: None,

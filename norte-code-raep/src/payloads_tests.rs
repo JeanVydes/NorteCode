@@ -1,17 +1,18 @@
 use norte_code_wire::ServerEventKind;
+use norte_code_wire::events::*;
 
 use super::*;
 
 #[test]
 fn tool_output_uses_canonical_job_payload_and_preserves_wire_event() {
-    let payload = canonical_event_payload(&ServerEventKind::ToolOutput {
+    let payload = canonical_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 3,
         call_id: "call-1".to_owned(),
         tool: "shell".to_owned(),
         stream: norte_code_wire::OutputStream::Stdout,
         text: "hello".to_owned(),
         last: true,
-    });
+    }));
 
     assert_eq!(payload["event"], "job_progress_delta");
     assert_eq!(payload["turn"], 3);
@@ -22,7 +23,7 @@ fn tool_output_uses_canonical_job_payload_and_preserves_wire_event() {
 
 #[test]
 fn a_plugin_tool_call_reports_its_origin() {
-    let standard = standard_event_payload(&ServerEventKind::ToolStarted {
+    let standard = standard_event_payload(&ServerEventKind::ToolStarted(ToolStartedEvent {
         turn: 4,
         call_id: "call-2".to_owned(),
         tool: "catalog_search".to_owned(),
@@ -31,12 +32,12 @@ fn a_plugin_tool_call_reports_its_origin() {
         origin: Some(norte_code_wire::payload::PluginToolOrigin {
             plugin: "catalog".to_owned(),
         }),
-    })
+    }))
     .expect("standard tool start");
     assert_eq!(standard["executor"], "plugin");
     assert_eq!(standard["origin"]["plugin"], "catalog");
 
-    let canonical = canonical_event_payload(&ServerEventKind::ToolStarted {
+    let canonical = canonical_event_payload(&ServerEventKind::ToolStarted(ToolStartedEvent {
         turn: 4,
         call_id: "call-2".to_owned(),
         tool: "catalog_search".to_owned(),
@@ -45,18 +46,18 @@ fn a_plugin_tool_call_reports_its_origin() {
         origin: Some(norte_code_wire::payload::PluginToolOrigin {
             plugin: "catalog".to_owned(),
         }),
-    });
+    }));
     assert_eq!(canonical["event"], "tool_call_started");
     assert_eq!(canonical["origin"]["plugin"], "catalog");
 }
 
 #[test]
 fn session_forked_uses_the_raep_turn_and_source_fields() {
-    let payload = canonical_event_payload(&ServerEventKind::SessionForked {
+    let payload = canonical_event_payload(&ServerEventKind::SessionForked(SessionForkedEvent {
         from: norte_code_wire::SessionKey::new("source"),
         from_turn_id: Some("turn_4".to_owned()),
         title: Some("branch".to_owned()),
-    });
+    }));
 
     assert_eq!(
         payload,
@@ -71,13 +72,13 @@ fn session_forked_uses_the_raep_turn_and_source_fields() {
 
 #[test]
 fn standard_payloads_match_the_raep_schemas() {
-    let budget = standard_event_payload(&ServerEventKind::BudgetExceeded {
+    let budget = standard_event_payload(&ServerEventKind::BudgetExceeded(BudgetExceeded {
         scope: norte_code_wire::BudgetScope::GlobalDaily,
         unit: norte_code_wire::BudgetUnit::Usd,
         spent: 4.5,
         limit: 5.0,
         action: norte_code_wire::BudgetAction::Stop,
-    })
+    }))
     .expect("standard budget payload");
     assert_eq!(
         budget,
@@ -90,14 +91,14 @@ fn standard_payloads_match_the_raep_schemas() {
         })
     );
 
-    let tool_output = standard_event_payload(&ServerEventKind::ToolOutput {
+    let tool_output = standard_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 2,
         call_id: "call-1".to_owned(),
         tool: "shell".to_owned(),
         stream: norte_code_wire::OutputStream::Stdout,
         text: "hello".to_owned(),
         last: false,
-    })
+    }))
     .expect("standard tool output");
     assert_eq!(
         tool_output,
@@ -109,13 +110,16 @@ fn standard_payloads_match_the_raep_schemas() {
             "index": 0
         })
     );
+}
 
-    let history = standard_event_payload(&ServerEventKind::MessageReplayed {
+#[test]
+fn history_page_payload_matches_the_raep_schema() {
+    let history = standard_event_payload(&ServerEventKind::MessageReplayed(MessageReplayed {
         index: 1,
         role: norte_code_wire::MessageRole::User,
         kind: norte_code_wire::ReplayedKind::Text,
         text: "hi".to_owned(),
-    })
+    }))
     .expect("standard history page");
     assert_eq!(
         history,
@@ -129,33 +133,34 @@ fn standard_payloads_match_the_raep_schemas() {
         })
     );
 
-    let child = standard_event_payload(&ServerEventKind::ChildSessionUpdated {
-        child_session_id: "child-1".to_owned(),
-        state: norte_code_wire::ChildState::Idle,
-        reason: "turn_finished".to_owned(),
-        result: Some(json!({
-            "status": "completed",
-            "summary": r#"{"answer":42}"#,
-            "output": {"answer": 42},
-            "output_schema_valid": true,
-        })),
-        output_schema_valid: Some(true),
-    })
-    .expect("child update");
+    let child =
+        standard_event_payload(&ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
+            child_session_id: "child-1".to_owned(),
+            state: norte_code_wire::ChildState::Idle,
+            reason: "turn_finished".to_owned(),
+            result: Some(json!({
+                "status": "completed",
+                "summary": r#"{"answer":42}"#,
+                "output": {"answer": 42},
+                "output_schema_valid": true,
+            })),
+            output_schema_valid: Some(true),
+        }))
+        .expect("child update");
     assert_eq!(child["result"]["output"]["answer"], 42);
     assert_eq!(child["result"]["output_schema_valid"], true);
     assert_eq!(child["output_schema_valid"], true);
 
-    let error = standard_event_payload(&ServerEventKind::Error {
+    let error = standard_event_payload(&ServerEventKind::Error(ErrorEvent {
         code: norte_code_wire::ErrorCode::Internal,
         message: "boom".to_owned(),
-    })
+    }))
     .expect("standard error");
     assert_eq!(error["message"], "boom");
     assert_eq!(error["retryable"], false);
     assert!(error["code"].is_string());
 
-    let jobs = standard_event_payload(&ServerEventKind::JobList {
+    let jobs = standard_event_payload(&ServerEventKind::JobList(JobListEvent {
         jobs: vec![norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "sleep 1".to_owned(),
@@ -168,7 +173,120 @@ fn standard_payloads_match_the_raep_schemas() {
             dropped: false,
             output_bytes_total: 0,
         }],
-    })
+    }))
+    .expect("standard job list");
+    assert_eq!(
+        jobs,
+        json!({
+            "jobs": [{"job_id": "job-1", "command": "sleep 1", "status": "RUNNING"}]
+        })
+    );
+}
+
+#[test]
+fn child_and_error_payloads_match_the_raep_schemas() {
+    let budget = standard_event_payload(&ServerEventKind::BudgetExceeded(BudgetExceeded {
+        scope: norte_code_wire::BudgetScope::GlobalDaily,
+        unit: norte_code_wire::BudgetUnit::Usd,
+        spent: 4.5,
+        limit: 5.0,
+        action: norte_code_wire::BudgetAction::Stop,
+    }))
+    .expect("standard budget payload");
+    assert_eq!(
+        budget,
+        json!({
+            "scope": "globaldaily",
+            "metric": "usd",
+            "used": 4.5,
+            "limit": 5.0,
+            "action": "stop"
+        })
+    );
+
+    let tool_output = standard_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
+        turn: 2,
+        call_id: "call-1".to_owned(),
+        tool: "shell".to_owned(),
+        stream: norte_code_wire::OutputStream::Stdout,
+        text: "hello".to_owned(),
+        last: false,
+    }))
+    .expect("standard tool output");
+    assert_eq!(
+        tool_output,
+        json!({
+            "tool_call_id": "call-1",
+            "tool_name": "shell",
+            "stream": "stdout",
+            "delta": "hello",
+            "index": 0
+        })
+    );
+
+    let history = standard_event_payload(&ServerEventKind::MessageReplayed(MessageReplayed {
+        index: 1,
+        role: norte_code_wire::MessageRole::User,
+        kind: norte_code_wire::ReplayedKind::Text,
+        text: "hi".to_owned(),
+    }))
+    .expect("standard history page");
+    assert_eq!(
+        history,
+        json!({
+            "items": [{
+                "id": "1",
+                "kind": "user",
+                "content": {"role": "user", "content": "hi"},
+                "created_at": 0
+            }]
+        })
+    );
+
+    let child =
+        standard_event_payload(&ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
+            child_session_id: "child-1".to_owned(),
+            state: norte_code_wire::ChildState::Idle,
+            reason: "turn_finished".to_owned(),
+            result: Some(json!({
+                "status": "completed",
+                "summary": r#"{"answer":42}"#,
+                "output": {"answer": 42},
+                "output_schema_valid": true,
+            })),
+            output_schema_valid: Some(true),
+        }))
+        .expect("child update");
+    assert_eq!(child["result"]["output"]["answer"], 42);
+    assert_eq!(child["result"]["output_schema_valid"], true);
+    assert_eq!(child["output_schema_valid"], true);
+
+    let error = standard_event_payload(&ServerEventKind::Error(ErrorEvent {
+        code: norte_code_wire::ErrorCode::Internal,
+        message: "boom".to_owned(),
+    }))
+    .expect("standard error");
+    assert_eq!(error["message"], "boom");
+    assert_eq!(error["retryable"], false);
+    assert!(error["code"].is_string());
+}
+
+#[test]
+fn job_list_payload_matches_the_raep_schema() {
+    let jobs = standard_event_payload(&ServerEventKind::JobList(JobListEvent {
+        jobs: vec![norte_code_wire::JobInfo {
+            id: "job-1".to_owned(),
+            label: "sleep 1".to_owned(),
+            script: String::new(),
+            state: norte_code_wire::JobState::Running,
+            exit_code: None,
+            timed_out: false,
+            elapsed_ms: 10,
+            output: String::new(),
+            dropped: false,
+            output_bytes_total: 0,
+        }],
+    }))
     .expect("standard job list");
     assert_eq!(
         jobs,
@@ -180,50 +298,51 @@ fn standard_payloads_match_the_raep_schemas() {
 
 #[test]
 fn standard_token_and_tool_payloads_match_the_raep_schemas() {
-    let delta = standard_event_payload(&ServerEventKind::Delta {
+    let delta = standard_event_payload(&ServerEventKind::Delta(DeltaEvent {
         turn: 2,
         delta: Delta::Text {
             index: 3,
             text: "hello".to_owned(),
         },
-    })
+    }))
     .expect("standard token delta");
     assert_eq!(
         delta,
         json!({"delta": "hello", "index": 3, "channel": "text"})
     );
 
-    let finished = standard_event_payload(&ServerEventKind::TurnFinished {
+    let finished = standard_event_payload(&ServerEventKind::TurnFinished(TurnFinished {
         turn: 2,
         phase: norte_code_wire::Phase::Idle,
         committed: true,
         output_schema_valid: None,
-    })
+    }))
     .expect("standard turn state");
     assert_eq!(
         finished,
         json!({"state": "COMPLETED", "stop_reason": "end_turn"})
     );
     assert_eq!(
-        standard_event_payload(&ServerEventKind::TurnStarted { turn: 2 }).expect("turn start"),
+        standard_event_payload(&ServerEventKind::TurnStarted(TurnStarted { turn: 2 }))
+            .expect("turn start"),
         json!({"state": "CALLING_PROVIDER"})
     );
-    let failed = standard_event_payload(&ServerEventKind::TurnStopped {
+    let failed = standard_event_payload(&ServerEventKind::TurnStopped(TurnStopped {
         reason: "provider_failure".to_owned(),
-    })
+    }))
     .expect("failed turn");
     assert_eq!(failed["state"], "FAILED");
     assert_eq!(failed["stop_reason"], "error");
     assert_eq!(failed["error"]["code"], "INTERNAL");
 
-    let started = standard_event_payload(&ServerEventKind::ToolStarted {
+    let started = standard_event_payload(&ServerEventKind::ToolStarted(ToolStartedEvent {
         turn: 2,
         call_id: "call-1".to_owned(),
         tool: "shell".to_owned(),
         arguments: Some(json!({"command": "ls"})),
         source: None,
         origin: None,
-    })
+    }))
     .expect("standard tool start");
     assert_eq!(
         started,
@@ -236,7 +355,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
         })
     );
 
-    let tool_finished = standard_event_payload(&ServerEventKind::ToolFinished {
+    let tool_finished = standard_event_payload(&ServerEventKind::ToolFinished(ToolFinishedEvent {
         turn: 2,
         call_id: "call-1".to_owned(),
         tool: "shell".to_owned(),
@@ -246,7 +365,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
         truncated: false,
         detached: false,
         duration_ms: 12,
-    })
+    }))
     .expect("standard tool finish");
     assert_eq!(
         tool_finished,
@@ -263,7 +382,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
 
 #[test]
 fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
-    let started = standard_event_payload(&ServerEventKind::JobStarted {
+    let started = standard_event_payload(&ServerEventKind::JobStarted(JobStartedEvent {
         job_id: "job-1".to_owned(),
         tool_call_id: "call-1".to_owned(),
         command: "make".to_owned(),
@@ -272,7 +391,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
             timeout_s: Some(120),
             max_output_bytes: Some(1_048_576),
         },
-    })
+    }))
     .expect("job started");
     assert_eq!(started["job_id"], "job-1");
     assert_eq!(started["tool_call_id"], "call-1");
@@ -284,19 +403,19 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
         json!({"timeout_s": 120, "max_output_bytes": 1_048_576})
     );
 
-    let progress = standard_event_payload(&ServerEventKind::JobProgressDelta {
+    let progress = standard_event_payload(&ServerEventKind::JobProgressDelta(JobProgressDelta {
         job_id: "job-1".to_owned(),
         stream: norte_code_wire::OutputStream::Stderr,
         delta: "warning\n".to_owned(),
         index: 17,
-    })
+    }))
     .expect("job progress");
     assert_eq!(
         progress,
         json!({"stream": "stderr", "delta": "warning\n", "index": 17})
     );
 
-    let finished = standard_event_payload(&ServerEventKind::JobFinished {
+    let finished = standard_event_payload(&ServerEventKind::JobFinished(JobFinishedEvent {
         job: JobInfo {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
@@ -312,7 +431,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
         triggered_new_turn: true,
         new_turn_id: Some(12),
         injected_into_turn_id: None,
-    })
+    }))
     .expect("job finished");
     assert_eq!(finished["status"], "COMPLETED");
     assert_eq!(finished["exit_code"], 0);
@@ -325,7 +444,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
 
 #[test]
 fn session_stats_carries_the_context_the_footer_needs() {
-    let payload = standard_event_payload(&ServerEventKind::SessionStats {
+    let payload = standard_event_payload(&ServerEventKind::SessionStats(SessionStatsEvent {
         input_tokens: 12_000,
         output_tokens: 340,
         cache_read_tokens: 9_600,
@@ -334,7 +453,7 @@ fn session_stats_carries_the_context_the_footer_needs() {
         requests: 3,
         context_used: 12_000,
         context_window: Some(200_000),
-    })
+    }))
     .expect("a stats payload");
 
     assert_eq!(payload["input_tokens"], 12_000);

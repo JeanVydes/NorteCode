@@ -357,9 +357,9 @@ impl Service {
         single(
             request_id,
             None,
-            ServerEventKind::ModelList {
+            ServerEventKind::ModelList(norte_code_wire::ModelList {
                 models: self.list_models(),
-            },
+            }),
         )
     }
 
@@ -418,7 +418,7 @@ impl Service {
         single(
             request_id,
             None,
-            ServerEventKind::CatalogDetail { providers, models },
+            ServerEventKind::CatalogDetail(norte_code_wire::CatalogDetail { providers, models }),
         )
     }
 
@@ -573,7 +573,7 @@ impl Service {
         Ok(single(
             request_id,
             None,
-            ServerEventKind::CatalogUpdated { models },
+            ServerEventKind::CatalogUpdated(norte_code_wire::CatalogUpdated { models }),
         ))
     }
 
@@ -593,7 +593,7 @@ impl Service {
             Ok(()) => Ok(single(
                 request_id,
                 Some(session),
-                ServerEventKind::ModelChanged { provider, model },
+                ServerEventKind::ModelChanged(norte_code_wire::ModelChanged { provider, model }),
             )),
             // A live turn owns the boundary. Accept the request now and keep it
             // durable; `start_turn` applies it when the session is idle.
@@ -610,7 +610,7 @@ impl Service {
                 Ok(single(
                     request_id,
                     Some(session),
-                    ServerEventKind::ModelQueued { provider, model },
+                    ServerEventKind::ModelQueued(norte_code_wire::ModelQueued { provider, model }),
                 ))
             }
             Err(error) => Err(error),
@@ -730,7 +730,7 @@ impl Service {
             Ok(()) => Ok(Some(ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::ModelChanged { provider, model },
+                ServerEventKind::ModelChanged(norte_code_wire::ModelChanged { provider, model }),
             ))),
             Err(ServiceError::Unsupported(_)) => Ok(None),
             Err(error) => Err(error),

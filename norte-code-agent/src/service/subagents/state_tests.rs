@@ -1,13 +1,13 @@
-use norte_code_wire::{ErrorCode, ServerEventKind};
+use norte_code_wire::{ErrorCode, ErrorEvent, ServerEventKind};
 
 use super::{format_child_turn_result, turn_error_detail};
 
 #[test]
 fn provider_failure_details_survive_child_turn_completion() {
-    let detail = turn_error_detail(&ServerEventKind::Error {
+    let detail = turn_error_detail(&ServerEventKind::Error(ErrorEvent {
         code: ErrorCode::Provider,
         message: "gateway returned 503".to_owned(),
-    })
+    }))
     .expect("error event detail");
 
     assert_eq!(detail, "provider: gateway returned 503");

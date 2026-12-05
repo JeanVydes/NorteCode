@@ -23,22 +23,22 @@ pub(in crate::app) fn fold_turn_event(
         }
         return;
     }
-    if let ServerEventKind::InputAccepted { turn_id, .. } = kind {
+    if let ServerEventKind::InputAccepted(accepted) = kind {
         model.session_mut().turn = TurnState::Connecting;
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
-            id: turn_id.clone(),
+            id: accepted.turn_id.clone(),
         });
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.start_thinking();
         }
         return;
     }
-    if let ServerEventKind::TurnActive { turn } = kind {
-        resume_turn(tree, model, turn.clone());
+    if let ServerEventKind::TurnActive(active) = kind {
+        resume_turn(tree, model, active.turn.clone());
         return;
     }
-    if let ServerEventKind::TurnPhase { phase, .. } = kind {
-        model.session_mut().turn = match phase {
+    if let ServerEventKind::TurnPhase(phase_event) = kind {
+        model.session_mut().turn = match phase_event.phase {
             norte_code_wire::TurnPhaseName::Queued
             | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Connecting,
             norte_code_wire::TurnPhaseName::ExecutingTool => TurnState::Streaming,
@@ -46,8 +46,8 @@ pub(in crate::app) fn fold_turn_event(
         };
         return;
     }
-    if let ServerEventKind::SteerApplied { ids, messages } = kind {
-        for (id, message) in ids.iter().zip(messages) {
+    if let ServerEventKind::SteerApplied(applied) = kind {
+        for (id, message) in applied.ids.iter().zip(&applied.messages) {
             // The person's own message is already in the transcript as they
             // typed it; only what they did not write is worth a notice.
             if id.starts_with("user:") || id.is_empty() {
@@ -72,54 +72,32 @@ pub(in crate::app) fn fold_tool_event(
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
-    if let ServerEventKind::ToolStarted {
-        tool,
-        call_id,
-        arguments,
-        source,
-        origin,
-        ..
-    } = kind
-    {
+    if let ServerEventKind::ToolStarted(started) = kind {
         fold_tool_started(
-            tool,
-            call_id,
-            arguments.as_ref(),
-            source.as_deref(),
-            origin.as_ref(),
+            &started.tool,
+            &started.call_id,
+            started.arguments.as_ref(),
+            started.source.as_deref(),
+            started.origin.as_ref(),
             tree,
             model,
         );
         return;
     }
-    if let ServerEventKind::ToolOutput {
-        call_id,
-        stream: output_stream,
-        text,
-        ..
-    } = kind
-    {
+    if let ServerEventKind::ToolOutput(output) = kind {
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-            stream.append_console_output(call_id, text, *output_stream);
+            stream.append_console_output(&output.call_id, &output.text, output.stream);
         }
         return;
     }
-    if let ServerEventKind::ToolFinished {
-        call_id,
-        tool,
-        is_error,
-        output,
-        error,
-        ..
-    } = kind
-    {
+    if let ServerEventKind::ToolFinished(finished) = kind {
         fold_tool_finished(
             ToolCompletion {
-                call_id,
-                tool,
-                is_error: *is_error,
-                output: output.as_deref(),
-                error: error.as_deref(),
+                call_id: &finished.call_id,
+                tool: &finished.tool,
+                is_error: finished.is_error,
+                output: finished.output.as_deref(),
+                error: finished.error.as_deref(),
             },
             tree,
             model,
@@ -127,8 +105,8 @@ pub(in crate::app) fn fold_tool_event(
         );
         return;
     }
-    if let ServerEventKind::Delta { delta, .. } = kind {
-        fold_delta(delta, tree, model);
+    if let ServerEventKind::Delta(delta_event) = kind {
+        fold_delta(&delta_event.delta, tree, model);
     }
 }
 

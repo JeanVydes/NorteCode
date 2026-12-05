@@ -6,25 +6,25 @@ use serde_json::Value;
 
 pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
     match kind {
-        ServerEventKind::TurnStarted { turn }
-        | ServerEventKind::Delta { turn, .. }
-        | ServerEventKind::MediaPartCompleted { turn, .. }
-        | ServerEventKind::ToolStarted { turn, .. }
-        | ServerEventKind::ToolOutput { turn, .. }
-        | ServerEventKind::ToolFinished { turn, .. }
-        | ServerEventKind::RequestReconstructed { turn, .. }
-        | ServerEventKind::TurnFinished { turn, .. }
-        | ServerEventKind::RetryScheduled { turn, .. }
-        | ServerEventKind::RetryStarted { turn, .. } => Some(*turn),
+        ServerEventKind::TurnStarted(started) => Some(started.turn),
+        ServerEventKind::Delta(delta) => Some(delta.turn),
+        ServerEventKind::MediaPartCompleted(completed) => Some(completed.turn),
+        ServerEventKind::ToolStarted(started) => Some(started.turn),
+        ServerEventKind::ToolOutput(output) => Some(output.turn),
+        ServerEventKind::ToolFinished(finished) => Some(finished.turn),
+        ServerEventKind::RequestReconstructed(request) => Some(request.turn),
+        ServerEventKind::TurnFinished(finished) => Some(finished.turn),
+        ServerEventKind::RetryScheduled(retry) => Some(retry.turn),
+        ServerEventKind::RetryStarted(retry) => Some(retry.turn),
         _ => None,
     }
 }
 
 pub(crate) fn job_id_for_event(kind: &ServerEventKind) -> Option<String> {
     match kind {
-        ServerEventKind::JobStarted { job_id, .. }
-        | ServerEventKind::JobProgressDelta { job_id, .. } => Some(job_id.clone()),
-        ServerEventKind::JobFinished { job, .. } => Some(job.id.clone()),
+        ServerEventKind::JobStarted(started) => Some(started.job_id.clone()),
+        ServerEventKind::JobProgressDelta(progress) => Some(progress.job_id.clone()),
+        ServerEventKind::JobFinished(finished) => Some(finished.job.id.clone()),
         _ => None,
     }
 }
@@ -172,12 +172,12 @@ pub(crate) fn plugin_progress_event(
     norte_code_wire::ServerEvent::new(
         0,
         None,
-        norte_code_wire::ServerEventKind::PluginProgress {
+        norte_code_wire::ServerEventKind::PluginProgress(norte_code_wire::PluginProgress {
             operation: operation.to_owned(),
             step: u64::try_from(step).unwrap_or(0),
             total: u64::try_from(total).unwrap_or(0),
             stage: stage.to_owned(),
-        },
+        }),
     )
 }
 

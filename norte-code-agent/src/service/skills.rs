@@ -68,10 +68,10 @@ impl Service {
         single(
             request_id,
             None,
-            ServerEventKind::SkillList {
+            ServerEventKind::SkillList(norte_code_wire::SkillList {
                 skills: infos,
                 warnings,
-            },
+            }),
         )
     }
 
@@ -81,7 +81,7 @@ impl Service {
         single(
             request_id,
             None,
-            ServerEventKind::SkillsUpdated { skills: count },
+            ServerEventKind::SkillsUpdated(norte_code_wire::SkillsUpdated { skills: count }),
         )
     }
 }

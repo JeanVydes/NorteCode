@@ -213,9 +213,9 @@ impl Service {
             ServerEvent::new(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::SessionRenamed {
+                ServerEventKind::SessionRenamed(norte_code_wire::SessionRenamed {
                     title: title.into_string(),
-                },
+                }),
             ),
         )
         .await;

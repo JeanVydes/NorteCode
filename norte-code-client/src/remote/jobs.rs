@@ -41,7 +41,7 @@ impl RemoteClient {
         Ok(events
             .into_iter()
             .find_map(|event| match event.kind {
-                ServerEventKind::JobList { jobs } => Some(jobs),
+                ServerEventKind::JobList(list) => Some(list.jobs),
                 _ => None,
             })
             .unwrap_or_default())
@@ -68,7 +68,7 @@ impl RemoteClient {
         events
             .into_iter()
             .find_map(|event| match event.kind {
-                ServerEventKind::JobFinished { job, .. } => Some(job),
+                ServerEventKind::JobFinished(finished) => Some(finished.job),
                 _ => None,
             })
             .ok_or_else(|| {

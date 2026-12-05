@@ -66,11 +66,11 @@ pub(in crate::app) fn fold(
         | ServerEventKind::CompactionFinished { .. }) => {
             fold_runtime_event(kind, tree, model);
         }
-        ServerEventKind::SessionTodos { todos } => {
-            model.session_mut().todos.clone_from(todos);
+        ServerEventKind::SessionTodos(todos) => {
+            model.session_mut().todos.clone_from(&todos.todos);
         }
-        ServerEventKind::SessionRenamed { title } => {
-            fold_session_renamed(event.session.as_ref(), title, model);
+        ServerEventKind::SessionRenamed(renamed) => {
+            fold_session_renamed(event.session.as_ref(), &renamed.title, model);
         }
         kind @ (ServerEventKind::PluginMessageInjected { .. }
         | ServerEventKind::PluginMessageRejected { .. }) => {
@@ -140,25 +140,21 @@ fn fold_session_renamed(
 
 fn fold_plugin_message_event(kind: &ServerEventKind, tree: &mut terminalui::Tree) {
     match kind {
-        ServerEventKind::PluginMessageInjected {
-            plugin_id, parts, ..
-        } => notice(
+        ServerEventKind::PluginMessageInjected(injected) => notice(
             tree,
             format!(
                 "plugin {} added a message with {} part(s)",
-                plugin_id.as_str(),
-                parts
+                injected.plugin_id.as_str(),
+                injected.parts
             ),
             ui::Tone::Neutral,
         ),
-        ServerEventKind::PluginMessageRejected {
-            plugin_id, reason, ..
-        } => notice(
+        ServerEventKind::PluginMessageRejected(rejected) => notice(
             tree,
             format!(
                 "plugin {} message rejected: {}",
-                plugin_id.as_str(),
-                reason.as_str()
+                rejected.plugin_id.as_str(),
+                rejected.reason.as_str()
             ),
             ui::Tone::Warn,
         ),

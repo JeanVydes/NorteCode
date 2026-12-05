@@ -307,9 +307,11 @@ impl NorteCodeRaepHost {
         request: ClientRequest,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let event = match request.kind {
-            ClientRequestKind::ListPlugins => ServerEventKind::PluginList {
-                plugins: crate::plugin_manager::plugin_info(),
-            },
+            ClientRequestKind::ListPlugins => {
+                ServerEventKind::PluginList(norte_code_wire::PluginList {
+                    plugins: crate::plugin_manager::plugin_info(),
+                })
+            }
             ClientRequestKind::RunCommand {
                 command, arguments, ..
             } => {
@@ -344,10 +346,10 @@ impl NorteCodeRaepHost {
                     .await
                     .map_err(|error| HostError::Service(error.to_string()))?
                     .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged {
+                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: "installed".to_owned(),
                     name: result,
-                }
+                })
             }
             ClientRequestKind::UpdatePlugins { name } => {
                 let result = tokio::task::spawn_blocking(move || {
@@ -357,10 +359,10 @@ impl NorteCodeRaepHost {
                 .map_err(|error| HostError::Service(error.to_string()))?
                 .map_err(HostError::Service)?;
                 let updated = summarize_plugin_updates(result).map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged {
+                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: "updated".to_owned(),
                     name: updated,
-                }
+                })
             }
             ClientRequestKind::RemovePlugin { name } => {
                 tokio::task::spawn_blocking({
@@ -370,10 +372,10 @@ impl NorteCodeRaepHost {
                 .await
                 .map_err(|error| HostError::Service(error.to_string()))?
                 .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged {
+                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: "removed".to_owned(),
                     name,
-                }
+                })
             }
             ClientRequestKind::SetPluginEnabled { name, enabled } => {
                 tokio::task::spawn_blocking({
@@ -383,10 +385,10 @@ impl NorteCodeRaepHost {
                 .await
                 .map_err(|error| HostError::Service(error.to_string()))?
                 .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged {
+                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: if enabled { "enabled" } else { "disabled" }.to_owned(),
                     name,
-                }
+                })
             }
             other => {
                 return Err(HostError::InvalidFrame(format!(
@@ -437,9 +439,11 @@ impl NorteCodeRaepHost {
         .await
         .map_err(|error| HostError::Service(error.to_string()))?
         .map_err(|error| HostError::Service(error.to_string()))?;
-        Ok(ServerEventKind::PluginCommandCompleted {
-            command,
-            message: output.message,
-        })
+        Ok(ServerEventKind::PluginCommandCompleted(
+            norte_code_wire::PluginCommandCompleted {
+                command,
+                message: output.message,
+            },
+        ))
     }
 }

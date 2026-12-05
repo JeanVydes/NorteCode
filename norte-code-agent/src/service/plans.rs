@@ -109,7 +109,7 @@ impl Service {
         Ok(single(
             request_id,
             Some(session),
-            ServerEventKind::PlanList { plans },
+            ServerEventKind::PlanList(norte_code_wire::PlanList { plans }),
         ))
     }
 }

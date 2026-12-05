@@ -1612,10 +1612,11 @@ async fn drive_stream(
             | norte_code_wire::ServerEventKind::Delta { .. } => recovery.turn_running = true,
             norte_code_wire::ServerEventKind::TurnFinished { .. }
             | norte_code_wire::ServerEventKind::TurnStopped { .. } => recovery.turn_running = false,
-            norte_code_wire::ServerEventKind::Error {
-                code: norte_code_wire::ErrorCode::ReplayUnavailable,
-                ..
-            } => recovery.history_needed = true,
+            norte_code_wire::ServerEventKind::Error(error)
+                if error.code == norte_code_wire::ErrorCode::ReplayUnavailable =>
+            {
+                recovery.history_needed = true;
+            }
             _ => {}
         }
         if events

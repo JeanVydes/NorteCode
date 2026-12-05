@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use norte_code_client::RestClient;
 use norte_code_wire::SessionKey;
+use norte_code_wire::events::*;
 use tokio::sync::mpsc;
 
 use super::{ClientEvent, StreamRecovery, drive_stream, retry_delay, send_prompt};
@@ -63,7 +64,7 @@ async fn a_stalled_session_does_not_block_events_from_another_session() {
             Box::pin(stream::iter([norte_code_wire::ServerEvent::new(
                 0,
                 Some(key.clone()),
-                norte_code_wire::ServerEventKind::TurnStarted { turn: 1 },
+                norte_code_wire::ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
             )]))
         };
         hub.mount(key, events_tx.clone(), move |target, events, _| {

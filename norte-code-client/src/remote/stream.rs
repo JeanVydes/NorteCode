@@ -364,7 +364,10 @@ impl ReaderState {
         ServerEvent {
             request_id: 0,
             session: Some(self.session.clone()),
-            kind: norte_code_wire::ServerEventKind::Error { code, message },
+            kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
+                code,
+                message,
+            }),
         }
     }
 }

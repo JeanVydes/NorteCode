@@ -171,7 +171,9 @@ pub(crate) fn standard_event_from_frame(
                             text: decoded.delta,
                         },
                     };
-                    event(norte_code_wire::ServerEventKind::Delta { turn, delta })
+                    event(norte_code_wire::ServerEventKind::Delta(
+                        norte_code_wire::DeltaEvent { turn, delta },
+                    ))
                 }
                 FrameKind::TurnStateChanged => {
                     // The payload is the spec's own `TurnStateChanged` struct: decode
@@ -180,22 +182,26 @@ pub(crate) fn standard_event_from_frame(
                     let changed: raep_types::TurnStateChanged = from_payload(payload)?;
                     match changed.state {
                         raep_types::TurnState::Queued => {
-                            event(norte_code_wire::ServerEventKind::TurnPhase {
-                                turn,
-                                phase: norte_code_wire::TurnPhaseName::Queued,
-                            })
+                            event(norte_code_wire::ServerEventKind::TurnPhase(
+                                norte_code_wire::TurnPhase {
+                                    turn,
+                                    phase: norte_code_wire::TurnPhaseName::Queued,
+                                },
+                            ))
                         }
                         raep_types::TurnState::Completed => {
                             // `phase`/`committed` are NorteCode's own and the
                             // standard frame does not carry them; a client that
                             // needs them asks history. Default to the only
                             // honest pair: idle and committed.
-                            event(norte_code_wire::ServerEventKind::TurnFinished {
-                                turn,
-                                phase: norte_code_wire::Phase::Idle,
-                                committed: true,
-                                output_schema_valid: None,
-                            })
+                            event(norte_code_wire::ServerEventKind::TurnFinished(
+                                norte_code_wire::TurnFinished {
+                                    turn,
+                                    phase: norte_code_wire::Phase::Idle,
+                                    committed: true,
+                                    output_schema_valid: None,
+                                },
+                            ))
                         }
                         raep_types::TurnState::Cancelled | raep_types::TurnState::Failed => {
                             // A failure carries the text the provider or the
@@ -221,69 +227,83 @@ pub(crate) fn standard_event_from_frame(
                                     }
                                     .to_owned()
                                 });
-                            event(norte_code_wire::ServerEventKind::TurnStopped { reason })
+                            event(norte_code_wire::ServerEventKind::TurnStopped(
+                                norte_code_wire::TurnStopped { reason },
+                            ))
                         }
                         // Between the boundaries the turn is doing something the
                         // client shows (waiting on the provider, running a tool,
                         // waiting for an approval). It is not an ending.
                         raep_types::TurnState::CallingProvider => {
-                            event(norte_code_wire::ServerEventKind::TurnPhase {
-                                turn,
-                                phase: norte_code_wire::TurnPhaseName::CallingProvider,
-                            })
+                            event(norte_code_wire::ServerEventKind::TurnPhase(
+                                norte_code_wire::TurnPhase {
+                                    turn,
+                                    phase: norte_code_wire::TurnPhaseName::CallingProvider,
+                                },
+                            ))
                         }
                         raep_types::TurnState::ExecutingTool => {
-                            event(norte_code_wire::ServerEventKind::TurnPhase {
-                                turn,
-                                phase: norte_code_wire::TurnPhaseName::ExecutingTool,
-                            })
+                            event(norte_code_wire::ServerEventKind::TurnPhase(
+                                norte_code_wire::TurnPhase {
+                                    turn,
+                                    phase: norte_code_wire::TurnPhaseName::ExecutingTool,
+                                },
+                            ))
                         }
                         raep_types::TurnState::AwaitingApproval => {
-                            event(norte_code_wire::ServerEventKind::TurnPhase {
-                                turn,
-                                phase: norte_code_wire::TurnPhaseName::AwaitingApproval,
-                            })
+                            event(norte_code_wire::ServerEventKind::TurnPhase(
+                                norte_code_wire::TurnPhase {
+                                    turn,
+                                    phase: norte_code_wire::TurnPhaseName::AwaitingApproval,
+                                },
+                            ))
                         }
                     }
                 }
                 FrameKind::ToolCallStarted => {
                     let decoded: ToolCallStartedPayload = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::ToolStarted {
-                        turn,
-                        call_id: decoded.tool_call_id,
-                        tool: decoded.tool_name,
-                        arguments: decoded.arguments,
-                        source: decoded.source,
-                        origin: decoded.origin,
-                    })
+                    event(norte_code_wire::ServerEventKind::ToolStarted(
+                        norte_code_wire::ToolStartedEvent {
+                            turn,
+                            call_id: decoded.tool_call_id,
+                            tool: decoded.tool_name,
+                            arguments: decoded.arguments,
+                            source: decoded.source,
+                            origin: decoded.origin,
+                        },
+                    ))
                 }
                 FrameKind::ToolOutputDelta => {
                     let decoded: ToolOutputDeltaPayload = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::ToolOutput {
-                        turn,
-                        call_id: decoded.tool_call_id,
-                        tool: decoded.tool_name,
-                        stream: decoded.stream,
-                        text: decoded.delta,
-                        last: false,
-                    })
+                    event(norte_code_wire::ServerEventKind::ToolOutput(
+                        norte_code_wire::ToolOutputEvent {
+                            turn,
+                            call_id: decoded.tool_call_id,
+                            tool: decoded.tool_name,
+                            stream: decoded.stream,
+                            text: decoded.delta,
+                            last: false,
+                        },
+                    ))
                 }
                 FrameKind::ToolCallFinished => {
                     let decoded: ToolCallFinishedPayload = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::ToolFinished {
-                        turn,
-                        call_id: decoded.tool_call_id,
-                        // The finish frame carries the name the start announced, so
-                        // the ending row can say which call ended. Older servers
-                        // omitted it; fall back to empty rather than failing.
-                        tool: decoded.tool_name.unwrap_or_default(),
-                        is_error: decoded.status == ToolStatus::Error,
-                        error: None,
-                        output: decoded.result_summary,
-                        truncated: decoded.result_truncated,
-                        detached: decoded.status == ToolStatus::Cancelled,
-                        duration_ms: decoded.duration_ms,
-                    })
+                    event(norte_code_wire::ServerEventKind::ToolFinished(
+                        norte_code_wire::ToolFinishedEvent {
+                            turn,
+                            call_id: decoded.tool_call_id,
+                            // The finish frame carries the name the start announced, so
+                            // the ending row can say which call ended. Older servers
+                            // omitted it; fall back to empty rather than failing.
+                            tool: decoded.tool_name.unwrap_or_default(),
+                            is_error: decoded.status == ToolStatus::Error,
+                            error: None,
+                            output: decoded.result_summary,
+                            truncated: decoded.result_truncated,
+                            detached: decoded.status == ToolStatus::Cancelled,
+                            duration_ms: decoded.duration_ms,
+                        },
+                    ))
                 }
                 FrameKind::UserInputAccepted => {
                     let decoded: norte_code_wire::UserInputAccepted = from_payload(payload)?;
@@ -293,15 +313,23 @@ pub(crate) fn standard_event_from_frame(
                     // would replace the running turn with one that never ends.
                     let accepted = envelope_turn_id.as_deref() == Some(decoded.turn_id.as_str());
                     if accepted {
-                        event(norte_code_wire::ServerEventKind::InputAccepted {
-                            turn_id: decoded.turn_id,
-                            queued: decoded.position.is_some(),
-                        })
+                        event(norte_code_wire::ServerEventKind::InputAccepted(
+                            norte_code_wire::InputAccepted {
+                                turn_id: decoded.turn_id,
+                                queued: decoded.position.is_some(),
+                            },
+                        ))
                     } else {
-                        event(norte_code_wire::ServerEventKind::SteerApplied {
-                            ids: vec![decoded.turn_id],
-                            messages: decoded.content.into_iter().map(|part| part.text).collect(),
-                        })
+                        event(norte_code_wire::ServerEventKind::SteerApplied(
+                            norte_code_wire::SteerApplied {
+                                ids: vec![decoded.turn_id],
+                                messages: decoded
+                                    .content
+                                    .into_iter()
+                                    .map(|part| part.text)
+                                    .collect(),
+                            },
+                        ))
                     }
                 }
                 FrameKind::HistoryPage => {
@@ -313,82 +341,86 @@ pub(crate) fn standard_event_from_frame(
                         .enumerate()
                         .map(|(index, item)| item.into_wire(index))
                         .collect();
-                    event(norte_code_wire::ServerEventKind::HistoryPage { items, has_more })
+                    event(norte_code_wire::ServerEventKind::HistoryPage(
+                        norte_code_wire::HistoryPage { items, has_more },
+                    ))
                 }
                 FrameKind::SessionForked => {
                     let decoded: norte_code_wire::SessionForked = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::SessionForked {
-                        from: norte_code_wire::SessionKey::new(
-                            decoded.from_session_id.unwrap_or_default(),
-                        ),
-                        from_turn_id: decoded.from_turn_id,
-                        title: decoded.title,
-                    })
+                    event(norte_code_wire::ServerEventKind::SessionForked(
+                        norte_code_wire::SessionForkedEvent {
+                            from: norte_code_wire::SessionKey::new(
+                                decoded.from_session_id.unwrap_or_default(),
+                            ),
+                            from_turn_id: decoded.from_turn_id,
+                            title: decoded.title,
+                        },
+                    ))
                 }
                 FrameKind::HistoryRewound => {
                     let decoded: HistoryRewoundPayload = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::HistoryRewound {
-                        to_turn_id: decoded.to_turn_id.unwrap_or_default(),
-                        inclusive: decoded.inclusive,
-                        rewound_turn_ids: decoded.rewound_turn_ids,
-                        side_effects: decoded
-                            .side_effects
-                            .into_iter()
-                            .map(HistorySideEffectPayload::into_wire)
-                            .collect(),
-                        workspace_restored: decoded.workspace_restored,
-                    })
+                    event(norte_code_wire::ServerEventKind::HistoryRewound(
+                        norte_code_wire::HistoryRewoundEvent {
+                            to_turn_id: decoded.to_turn_id.unwrap_or_default(),
+                            inclusive: decoded.inclusive,
+                            rewound_turn_ids: decoded.rewound_turn_ids,
+                            side_effects: decoded
+                                .side_effects
+                                .into_iter()
+                                .map(HistorySideEffectPayload::into_wire)
+                                .collect(),
+                            workspace_restored: decoded.workspace_restored,
+                        },
+                    ))
                 }
                 FrameKind::JobStarted => {
                     let decoded: norte_code_wire::JobStarted = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::JobStarted {
-                        job_id: decoded.job_id,
-                        tool_call_id: decoded.tool_call_id,
-                        command: decoded.command,
-                        started_at: decoded.started_at,
-                        limits: decoded.limits.unwrap_or_default(),
-                    })
+                    event(norte_code_wire::ServerEventKind::JobStarted(
+                        norte_code_wire::JobStartedEvent {
+                            job_id: decoded.job_id,
+                            tool_call_id: decoded.tool_call_id,
+                            command: decoded.command,
+                            started_at: decoded.started_at,
+                            limits: decoded.limits.unwrap_or_default(),
+                        },
+                    ))
                 }
                 FrameKind::JobProgressDelta => {
                     let decoded: norte_code_wire::JobProgress = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::JobProgressDelta {
-                        job_id: job_id.unwrap_or_default(),
-                        stream: decoded.stream,
-                        delta: decoded.delta,
-                        index: decoded.index,
-                    })
+                    event(norte_code_wire::ServerEventKind::JobProgressDelta(
+                        norte_code_wire::JobProgressDelta {
+                            job_id: job_id.unwrap_or_default(),
+                            stream: decoded.stream,
+                            delta: decoded.delta,
+                            index: decoded.index,
+                        },
+                    ))
                 }
                 FrameKind::JobFinished => {
                     let decoded: norte_code_wire::JobFinished = from_payload(payload)?;
                     let job = job_info(&decoded);
-                    event(norte_code_wire::ServerEventKind::JobFinished {
-                        job,
-                        triggered_new_turn: decoded.triggered_new_turn,
-                        new_turn_id: decoded.new_turn_id.and_then(|id| id.parse().ok()),
-                        injected_into_turn_id: decoded
-                            .injected_into_turn_id
-                            .and_then(|id| id.parse().ok()),
-                    })
+                    event(norte_code_wire::ServerEventKind::JobFinished(
+                        norte_code_wire::JobFinishedEvent {
+                            job,
+                            triggered_new_turn: decoded.triggered_new_turn,
+                            new_turn_id: decoded.new_turn_id.and_then(|id| id.parse().ok()),
+                            injected_into_turn_id: decoded
+                                .injected_into_turn_id
+                                .and_then(|id| id.parse().ok()),
+                        },
+                    ))
                 }
                 FrameKind::ChildSessionStarted => {
                     let started: norte_code_wire::ChildSessionStarted = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::ChildSessionStarted {
-                        child_session_id: started.child_session_id,
-                        agent_id: started.agent_id,
-                        tool_call_id: started.tool_call_id,
-                        lifetime: started.lifetime,
-                        task_summary: started.task_summary,
-                    })
+                    event(norte_code_wire::ServerEventKind::ChildSessionStarted(
+                        started,
+                    ))
                 }
                 FrameKind::ChildSessionUpdated => {
                     let updated: norte_code_wire::ChildSessionUpdated = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::ChildSessionUpdated {
-                        child_session_id: updated.child_session_id,
-                        state: updated.state,
-                        reason: updated.reason,
-                        result: updated.result,
-                        output_schema_valid: updated.output_schema_valid,
-                    })
+                    event(norte_code_wire::ServerEventKind::ChildSessionUpdated(
+                        updated,
+                    ))
                 }
                 FrameKind::JobListResult => {
                     let decoded: norte_code_wire::JobList = from_payload(payload)?;
@@ -417,17 +449,21 @@ pub(crate) fn standard_event_from_frame(
                             }
                         })
                         .collect();
-                    event(norte_code_wire::ServerEventKind::JobList { jobs })
+                    event(norte_code_wire::ServerEventKind::JobList(
+                        norte_code_wire::JobListEvent { jobs },
+                    ))
                 }
                 FrameKind::Error => {
                     let decoded: ErrorPayload = from_payload(payload)?;
                     let code = decoded.code.to_ascii_lowercase();
                     let code = serde_json::from_value(serde_json::Value::String(code))
                         .unwrap_or(norte_code_wire::ErrorCode::Internal);
-                    event(norte_code_wire::ServerEventKind::Error {
-                        code,
-                        message: decoded.message,
-                    })
+                    event(norte_code_wire::ServerEventKind::Error(
+                        norte_code_wire::ErrorEvent {
+                            code,
+                            message: decoded.message,
+                        },
+                    ))
                 }
                 FrameKind::Other => return Ok(None),
             }
@@ -469,71 +505,60 @@ fn extension_event(
     let tag = name.rsplit('.').next().unwrap_or(name);
     let kind = match tag {
         "session_todos" => {
-            let todos: norte_code_wire::SessionTodos = from_payload(payload)?;
-            Kind::SessionTodos { todos: todos.todos }
+            let todos: norte_code_wire::SessionTodosEvent = from_payload(payload)?;
+            Kind::SessionTodos(todos)
         }
         "session_stats" => {
-            let stats: norte_code_wire::SessionStats = from_payload(payload)?;
-            Kind::SessionStats {
-                input_tokens: stats.input_tokens,
-                output_tokens: stats.output_tokens,
-                cache_read_tokens: stats.cache_read_tokens,
-                cache_write_tokens: stats.cache_write_tokens,
-                cost_usd: stats.cost_usd,
-                requests: stats.requests,
-                context_used: stats.context_used,
-                context_window: stats.context_window,
-            }
+            let stats: norte_code_wire::SessionStatsEvent = from_payload(payload)?;
+            Kind::SessionStats(stats)
         }
         "compaction_finished" => {
             let finished: norte_code_wire::CompactionFinished = from_payload(payload)?;
             let compacted = finished
                 .compacted
                 .unwrap_or_else(|| finished.error.is_none() && finished.summary.is_some());
-            Kind::CompactionFinished {
+            Kind::CompactionFinished(norte_code_wire::CompactionFinishedEvent {
                 compacted,
                 norte_session: None,
                 summary: finished.summary,
                 error: finished.error,
-            }
+            })
         }
         "agent_changed" | "model_changed" => {
             let changed: norte_code_wire::AgentChanged = from_payload(payload)?;
             // The extension names the pair as the agent that takes over:
             // provider in `id`, model in `version`.
-            Kind::ModelChanged {
+            Kind::ModelChanged(norte_code_wire::ModelChanged {
                 provider: changed.to_agent.id,
                 model: changed.to_agent.version,
-            }
+            })
         }
         "model_queued" => {
             let changed: norte_code_wire::AgentChanged = from_payload(payload)?;
-            Kind::ModelQueued {
+            Kind::ModelQueued(norte_code_wire::ModelQueued {
                 provider: changed.to_agent.id,
                 model: changed.to_agent.version,
-            }
+            })
         }
         "jobs_stopped" => {
-            let stopped: norte_code_wire::JobsStopped = from_payload(payload)?;
-            Kind::JobsStopped {
-                stopped: stopped.stopped,
-            }
+            let stopped: norte_code_wire::JobsStoppedEvent = from_payload(payload)?;
+            Kind::JobsStopped(stopped)
         }
         "retry_scheduled" => {
             let decoded: RetryScheduledExtension = from_payload(payload)?;
-            Kind::RetryScheduled {
+            Kind::RetryScheduled(norte_code_wire::RetryScheduled {
                 turn: decoded.turn_id,
                 attempt: decoded.attempt,
                 delay_ms: decoded.delay_ms,
                 reason: decoded.reason,
-            }
+            })
         }
         "retry_started" => {
             let decoded: RetryStartedExtension = from_payload(payload)?;
-            Kind::RetryStarted {
+            Kind::RetryStarted(norte_code_wire::RetryStarted {
                 turn: decoded.turn_id,
                 attempt: decoded.attempt,
-            }
+            })
         }
         _ => return Ok(None),
     };
@@ -579,10 +604,10 @@ pub(crate) fn server_event_from_frame(
         Some(ServerEvent {
             request_id: 0,
             session: session.clone(),
-            kind: norte_code_wire::ServerEventKind::Error {
+            kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
                 code: norte_code_wire::ErrorCode::Internal,
                 message,
-            },
+            }),
         })
     };
 
@@ -591,89 +616,95 @@ pub(crate) fn server_event_from_frame(
         let kind = match canonical.kind {
             CanonicalKind::SessionCreated => {
                 let decoded: CanonicalSessionCreated = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionCreated {
+                norte_code_wire::ServerEventKind::SessionCreated(norte_code_wire::SessionCreated {
                     title: decoded.title,
-                }
+                })
             }
             CanonicalKind::SessionList => {
                 let decoded: CanonicalSessionList = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionList {
+                norte_code_wire::ServerEventKind::SessionList(norte_code_wire::SessionList {
                     sessions: decoded.sessions,
-                }
+                })
             }
             CanonicalKind::SessionDeleted => norte_code_wire::ServerEventKind::SessionDeleted,
             CanonicalKind::SessionForked => {
                 let decoded: CanonicalSessionForked = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionForked {
-                    from: norte_code_wire::SessionKey::new(decoded.from),
-                    from_turn_id: decoded.from_turn_id,
-                    title: decoded.title,
-                }
+                norte_code_wire::ServerEventKind::SessionForked(
+                    norte_code_wire::SessionForkedEvent {
+                        from: norte_code_wire::SessionKey::new(decoded.from),
+                        from_turn_id: decoded.from_turn_id,
+                        title: decoded.title,
+                    },
+                )
             }
             CanonicalKind::TurnStarted => {
                 let decoded: CanonicalTurnStarted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::TurnStarted { turn: decoded.turn }
+                norte_code_wire::ServerEventKind::TurnStarted(norte_code_wire::TurnStarted {
+                    turn: decoded.turn,
+                })
             }
             CanonicalKind::TokenDelta => {
                 let decoded: CanonicalTokenDelta = canonical.decode()?;
-                norte_code_wire::ServerEventKind::Delta {
+                norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
                     turn: decoded.turn,
                     delta: decoded.delta,
-                }
+                })
             }
             CanonicalKind::Committed => {
                 let decoded: CanonicalCommitted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::Committed {
+                norte_code_wire::ServerEventKind::Committed(norte_code_wire::Committed {
                     turn: decoded.turn,
                     version: decoded.version,
-                }
+                })
             }
             CanonicalKind::HistoryMessage => {
                 let decoded: CanonicalHistoryMessage = canonical.decode()?;
-                norte_code_wire::ServerEventKind::MessageReplayed {
-                    index: decoded.index,
-                    role: decoded.role,
-                    kind: decoded.kind,
-                    text: decoded.text,
-                }
+                norte_code_wire::ServerEventKind::MessageReplayed(
+                    norte_code_wire::MessageReplayed {
+                        index: decoded.index,
+                        role: decoded.role,
+                        kind: decoded.kind,
+                        text: decoded.text,
+                    },
+                )
             }
             CanonicalKind::SessionTodos => {
                 let decoded: CanonicalSessionTodos = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionTodos {
+                norte_code_wire::ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
                     todos: decoded.todos,
-                }
+                })
             }
             CanonicalKind::PlanList => {
                 let decoded: CanonicalPlanList = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PlanList {
+                norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
                     plans: decoded.plans,
-                }
+                })
             }
             CanonicalKind::ToolCallStarted => {
                 let decoded: CanonicalToolCallStarted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ToolStarted {
+                norte_code_wire::ServerEventKind::ToolStarted(norte_code_wire::ToolStartedEvent {
                     turn: decoded.turn,
                     call_id: decoded.call_id,
                     tool: decoded.tool,
                     arguments: decoded.arguments,
                     source: decoded.source,
                     origin: decoded.origin,
-                }
+                })
             }
             CanonicalKind::JobProgressDelta => {
                 let decoded: CanonicalJobProgressDelta = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ToolOutput {
+                norte_code_wire::ServerEventKind::ToolOutput(norte_code_wire::ToolOutputEvent {
                     turn: decoded.turn,
                     call_id: decoded.call_id,
                     tool: decoded.tool,
                     stream: decoded.stream,
                     text: decoded.text,
                     last: decoded.last,
-                }
+                })
             }
             CanonicalKind::ToolCallFinished => {
                 let decoded: CanonicalToolCallFinished = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ToolFinished {
+                norte_code_wire::ServerEventKind::ToolFinished(norte_code_wire::ToolFinishedEvent {
                     turn: decoded.turn,
                     call_id: decoded.call_id,
                     tool: decoded.tool,
@@ -683,89 +714,103 @@ pub(crate) fn server_event_from_frame(
                     truncated: decoded.truncated,
                     detached: decoded.detached,
                     duration_ms: decoded.duration_ms,
-                }
+                })
             }
             CanonicalKind::OutputPartFinished => {
                 let decoded: CanonicalOutputPartFinished = canonical.decode()?;
-                norte_code_wire::ServerEventKind::OutputPartFinished {
-                    turn: decoded.turn,
-                    part_id: decoded.part_id,
-                    index: decoded.index,
-                    modality: decoded.modality,
-                    bytes: decoded.bytes,
-                    sha256: decoded.sha256,
-                    blob: decoded.blob,
-                    error: decoded.error,
-                }
+                norte_code_wire::ServerEventKind::OutputPartFinished(
+                    norte_code_wire::OutputPartFinished {
+                        turn: decoded.turn,
+                        part_id: decoded.part_id,
+                        index: decoded.index,
+                        modality: decoded.modality,
+                        bytes: decoded.bytes,
+                        sha256: decoded.sha256,
+                        blob: decoded.blob,
+                        error: decoded.error,
+                    },
+                )
             }
             CanonicalKind::RequestCompleted => {
                 let decoded: CanonicalRequestCompleted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::RequestReconstructed {
-                    turn: decoded.turn,
-                    index: decoded.index,
-                    usage: decoded.usage,
-                    cost_usd: decoded.cost_usd,
-                    truncated: decoded.truncated,
-                    duration_ms: decoded.duration_ms,
-                    first_token_ms: decoded.first_token_ms,
-                    tokens_per_second: decoded.tokens_per_second,
-                    cache_hit: decoded.cache_hit,
-                    tools: decoded.tools,
-                    provider: decoded.provider,
-                    model: decoded.model,
-                }
+                norte_code_wire::ServerEventKind::RequestReconstructed(
+                    norte_code_wire::RequestReconstructed {
+                        turn: decoded.turn,
+                        index: decoded.index,
+                        usage: decoded.usage,
+                        cost_usd: decoded.cost_usd,
+                        truncated: decoded.truncated,
+                        duration_ms: decoded.duration_ms,
+                        first_token_ms: decoded.first_token_ms,
+                        tokens_per_second: decoded.tokens_per_second,
+                        cache_hit: decoded.cache_hit,
+                        tools: decoded.tools,
+                        provider: decoded.provider,
+                        model: decoded.model,
+                    },
+                )
             }
             CanonicalKind::UserInputAccepted => {
                 let decoded: CanonicalUserInputAccepted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SteerApplied {
+                norte_code_wire::ServerEventKind::SteerApplied(norte_code_wire::SteerApplied {
                     ids: decoded.ids,
                     messages: decoded.messages,
-                }
+                })
             }
             CanonicalKind::ProviderRetry => {
                 let decoded: CanonicalProviderRetry = canonical.decode()?;
                 match decoded.state {
-                    RetryState::Scheduled => norte_code_wire::ServerEventKind::RetryScheduled {
-                        turn: decoded.turn,
-                        attempt: decoded.attempt,
-                        delay_ms: decoded.delay_ms,
-                        reason: decoded.reason,
-                    },
-                    RetryState::Started => norte_code_wire::ServerEventKind::RetryStarted {
-                        turn: decoded.turn,
-                        attempt: decoded.attempt,
-                    },
+                    RetryState::Scheduled => norte_code_wire::ServerEventKind::RetryScheduled(
+                        norte_code_wire::RetryScheduled {
+                            turn: decoded.turn,
+                            attempt: decoded.attempt,
+                            delay_ms: decoded.delay_ms,
+                            reason: decoded.reason,
+                        },
+                    ),
+                    RetryState::Started => norte_code_wire::ServerEventKind::RetryStarted(
+                        norte_code_wire::RetryStarted {
+                            turn: decoded.turn,
+                            attempt: decoded.attempt,
+                        },
+                    ),
                 }
             }
             CanonicalKind::AgentChanged => {
                 let decoded: CanonicalAgentChanged = canonical.decode()?;
                 match decoded.change {
-                    AgentChange::ModelChanged => norte_code_wire::ServerEventKind::ModelChanged {
-                        provider: decoded.provider.unwrap_or_default(),
-                        model: decoded.model.unwrap_or_default(),
-                    },
-                    AgentChange::ModelQueued => norte_code_wire::ServerEventKind::ModelQueued {
-                        provider: decoded.provider.unwrap_or_default(),
-                        model: decoded.model.unwrap_or_default(),
-                    },
+                    AgentChange::ModelChanged => norte_code_wire::ServerEventKind::ModelChanged(
+                        norte_code_wire::ModelChanged {
+                            provider: decoded.provider.unwrap_or_default(),
+                            model: decoded.model.unwrap_or_default(),
+                        },
+                    ),
+                    AgentChange::ModelQueued => norte_code_wire::ServerEventKind::ModelQueued(
+                        norte_code_wire::ModelQueued {
+                            provider: decoded.provider.unwrap_or_default(),
+                            model: decoded.model.unwrap_or_default(),
+                        },
+                    ),
                     AgentChange::ReasoningDowngraded => {
-                        let details: norte_code_wire::payload::ReasoningDowngraded = decoded
+                        let details: norte_code_wire::ReasoningDowngradedEvent = decoded
                             .details
                             .map(serde_json::from_value)
                             .transpose()
                             .map_err(|error| {
                                 ClientError::new(format!("invalid reasoning downgrade: {error}"))
                             })?
-                            .unwrap_or(norte_code_wire::payload::ReasoningDowngraded {
+                            .unwrap_or(norte_code_wire::ReasoningDowngradedEvent {
                                 from: String::new(),
                                 to: String::new(),
                                 reason: String::new(),
                             });
-                        norte_code_wire::ServerEventKind::ReasoningDowngraded {
-                            from: details.from,
-                            to: details.to,
-                            reason: details.reason,
-                        }
+                        norte_code_wire::ServerEventKind::ReasoningDowngraded(
+                            norte_code_wire::ReasoningDowngradedEvent {
+                                from: details.from,
+                                to: details.to,
+                                reason: details.reason,
+                            },
+                        )
                     }
                     AgentChange::CatalogUpdated => {
                         let count: CatalogCount = decoded
@@ -776,16 +821,22 @@ pub(crate) fn server_event_from_frame(
                                 ClientError::new(format!("invalid catalogue update: {error}"))
                             })?
                             .unwrap_or_default();
-                        norte_code_wire::ServerEventKind::CatalogUpdated {
-                            models: count.models,
-                        }
+                        norte_code_wire::ServerEventKind::CatalogUpdated(
+                            norte_code_wire::CatalogUpdated {
+                                models: count.models,
+                            },
+                        )
                     }
-                    AgentChange::SecretSaved => norte_code_wire::ServerEventKind::SecretSaved {
-                        provider: decoded.provider.unwrap_or_default(),
-                    },
-                    AgentChange::SecretDeleted => norte_code_wire::ServerEventKind::SecretDeleted {
-                        provider: decoded.provider.unwrap_or_default(),
-                    },
+                    AgentChange::SecretSaved => norte_code_wire::ServerEventKind::SecretSaved(
+                        norte_code_wire::SecretSaved {
+                            provider: decoded.provider.unwrap_or_default(),
+                        },
+                    ),
+                    AgentChange::SecretDeleted => norte_code_wire::ServerEventKind::SecretDeleted(
+                        norte_code_wire::SecretDeleted {
+                            provider: decoded.provider.unwrap_or_default(),
+                        },
+                    ),
                     AgentChange::SkillsUpdated => {
                         let count: CatalogCount = decoded
                             .details
@@ -795,29 +846,33 @@ pub(crate) fn server_event_from_frame(
                                 ClientError::new(format!("invalid skills update: {error}"))
                             })?
                             .unwrap_or_default();
-                        norte_code_wire::ServerEventKind::SkillsUpdated {
-                            skills: count.skills,
-                        }
+                        norte_code_wire::ServerEventKind::SkillsUpdated(
+                            norte_code_wire::SkillsUpdated {
+                                skills: count.skills,
+                            },
+                        )
                     }
                 }
             }
             CanonicalKind::AgentCatalog => {
                 let decoded: CanonicalAgentCatalog = canonical.decode()?;
                 match decoded.kind {
-                    CatalogKind::Models => norte_code_wire::ServerEventKind::ModelList {
-                        models: serde_json::from_value(decoded.entries).map_err(|error| {
-                            ClientError::new(format!("invalid model list: {error}"))
-                        })?,
-                    },
+                    CatalogKind::Models => {
+                        norte_code_wire::ServerEventKind::ModelList(norte_code_wire::ModelList {
+                            models: serde_json::from_value(decoded.entries).map_err(|error| {
+                                ClientError::new(format!("invalid model list: {error}"))
+                            })?,
+                        })
+                    }
                     CatalogKind::Skills => {
                         let entries: SkillCatalogEntries = serde_json::from_value(decoded.entries)
                             .map_err(|error| {
                                 ClientError::new(format!("invalid skill list: {error}"))
                             })?;
-                        norte_code_wire::ServerEventKind::SkillList {
+                        norte_code_wire::ServerEventKind::SkillList(norte_code_wire::SkillList {
                             skills: entries.skills,
                             warnings: entries.warnings,
-                        }
+                        })
                     }
                     CatalogKind::Plans => {
                         // The host names the session's plans with the same
@@ -828,7 +883,9 @@ pub(crate) fn server_event_from_frame(
                             serde_json::from_value(decoded.entries).map_err(|error| {
                                 ClientError::new(format!("invalid plan list: {error}"))
                             })?;
-                        norte_code_wire::ServerEventKind::PlanList { plans }
+                        norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
+                            plans,
+                        })
                     }
                     CatalogKind::Providers => {
                         return Err(ClientError::new(
@@ -839,13 +896,13 @@ pub(crate) fn server_event_from_frame(
             }
             CanonicalKind::SessionRenamed => {
                 let decoded: CanonicalSessionRenamed = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionRenamed {
+                norte_code_wire::ServerEventKind::SessionRenamed(norte_code_wire::SessionRenamed {
                     title: decoded.title,
-                }
+                })
             }
             CanonicalKind::SessionStats => {
                 let decoded: CanonicalSessionStats = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionStats {
+                norte_code_wire::ServerEventKind::SessionStats(norte_code_wire::SessionStatsEvent {
                     input_tokens: decoded.input_tokens,
                     output_tokens: decoded.output_tokens,
                     cache_read_tokens: decoded.cache_read_tokens,
@@ -854,184 +911,210 @@ pub(crate) fn server_event_from_frame(
                     requests: decoded.requests,
                     context_used: decoded.context_used,
                     context_window: decoded.context_window,
-                }
+                })
             }
             CanonicalKind::JobList => {
                 let decoded: CanonicalJobList = canonical.decode()?;
-                norte_code_wire::ServerEventKind::JobList { jobs: decoded.jobs }
+                norte_code_wire::ServerEventKind::JobList(norte_code_wire::JobListEvent {
+                    jobs: decoded.jobs,
+                })
             }
             CanonicalKind::TurnStateChanged => {
                 let decoded: CanonicalTurnStateChanged = canonical.decode()?;
                 match decoded.state {
-                    CanonicalTurnState::Finished => {
-                        norte_code_wire::ServerEventKind::TurnFinished {
+                    CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
+                        norte_code_wire::TurnFinished {
                             turn: decoded.turn,
                             phase: decoded.phase.unwrap_or(norte_code_wire::Phase::Idle),
                             committed: decoded.committed.unwrap_or(true),
                             output_schema_valid: None,
-                        }
-                    }
-                    CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped {
-                        reason: decoded.reason.unwrap_or_default(),
-                    },
+                        },
+                    ),
+                    CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped(
+                        norte_code_wire::TurnStopped {
+                            reason: decoded.reason.unwrap_or_default(),
+                        },
+                    ),
                 }
             }
             CanonicalKind::ContextUpdate => {
                 let decoded: CanonicalContextUpdate = canonical.decode()?;
                 match decoded.state {
                     CanonicalContextState::Started => {
-                        norte_code_wire::ServerEventKind::CompactionStarted {
-                            reason: decoded.reason.unwrap_or_default(),
-                        }
+                        norte_code_wire::ServerEventKind::CompactionStarted(
+                            norte_code_wire::CompactionStarted {
+                                reason: decoded.reason.unwrap_or_default(),
+                            },
+                        )
                     }
                     CanonicalContextState::Finished => {
-                        norte_code_wire::ServerEventKind::CompactionFinished {
-                            compacted: decoded.compacted.unwrap_or(false),
-                            norte_session: decoded.norte_session,
-                            summary: decoded.summary,
-                            error: decoded.error,
-                        }
+                        norte_code_wire::ServerEventKind::CompactionFinished(
+                            norte_code_wire::CompactionFinishedEvent {
+                                compacted: decoded.compacted.unwrap_or(false),
+                                norte_session: decoded.norte_session,
+                                summary: decoded.summary,
+                                error: decoded.error,
+                            },
+                        )
                     }
                 }
             }
             CanonicalKind::BudgetWarning => {
                 let decoded: CanonicalBudgetWarning = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetWarning {
+                norte_code_wire::ServerEventKind::BudgetWarning(norte_code_wire::BudgetWarning {
                     scope: decoded.scope,
                     unit: decoded.unit,
                     spent: decoded.spent,
                     limit: decoded.limit,
-                }
+                })
             }
             CanonicalKind::BudgetExceeded => {
                 let decoded: CanonicalBudgetExceeded = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetExceeded {
+                norte_code_wire::ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
                     scope: decoded.scope,
                     unit: decoded.unit,
                     spent: decoded.spent,
                     limit: decoded.limit,
                     action: decoded.action,
-                }
+                })
             }
             CanonicalKind::BudgetChanged => {
                 let decoded: CanonicalBudgetChanged = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetChanged {
+                norte_code_wire::ServerEventKind::BudgetChanged(norte_code_wire::BudgetChanged {
                     budget: decoded.budget,
-                }
+                })
             }
             CanonicalKind::CostUpdated => {
                 let decoded: CanonicalCostUpdated = canonical.decode()?;
-                norte_code_wire::ServerEventKind::CostUpdated {
+                norte_code_wire::ServerEventKind::CostUpdated(norte_code_wire::CostUpdated {
                     total_usd: decoded.total_usd,
                     requests: decoded.requests,
-                }
+                })
             }
             CanonicalKind::CostNotReported => {
                 let decoded: CanonicalCostNotReported = canonical.decode()?;
-                norte_code_wire::ServerEventKind::CostNotReported {
-                    requests: decoded.requests,
-                }
+                norte_code_wire::ServerEventKind::CostNotReported(
+                    norte_code_wire::CostNotReported {
+                        requests: decoded.requests,
+                    },
+                )
             }
             CanonicalKind::PluginList => {
                 let decoded: CanonicalPluginList = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PluginList {
+                norte_code_wire::ServerEventKind::PluginList(norte_code_wire::PluginList {
                     plugins: decoded.plugins,
-                }
+                })
             }
             CanonicalKind::PluginCommandCompleted => {
                 let decoded: CanonicalPluginCommandCompleted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PluginCommandCompleted {
-                    command: decoded.command,
-                    message: decoded.message,
-                }
+                norte_code_wire::ServerEventKind::PluginCommandCompleted(
+                    norte_code_wire::PluginCommandCompleted {
+                        command: decoded.command,
+                        message: decoded.message,
+                    },
+                )
             }
             CanonicalKind::PluginChanged => {
                 let decoded: CanonicalPluginChanged = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PluginChanged {
+                norte_code_wire::ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: decoded.operation,
                     name: decoded.name,
-                }
+                })
             }
             CanonicalKind::PluginProgress => {
                 let decoded: CanonicalPluginProgress = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PluginProgress {
+                norte_code_wire::ServerEventKind::PluginProgress(norte_code_wire::PluginProgress {
                     operation: decoded.operation,
                     step: decoded.step,
                     total: decoded.total,
                     stage: decoded.stage,
-                }
+                })
             }
             CanonicalKind::ServiceData => {
                 let decoded: CanonicalServiceData = canonical.decode()?;
                 match decoded.kind {
-                    ServiceDataKind::Telemetry => norte_code_wire::ServerEventKind::Telemetry {
-                        records: serde_json::from_value(decoded.data).map_err(|error| {
-                            ClientError::new(format!("invalid telemetry payload: {error}"))
-                        })?,
-                    },
-                    ServiceDataKind::TelemetryOverview => {
-                        norte_code_wire::ServerEventKind::TelemetryOverview {
-                            overview: serde_json::from_value(decoded.data).map_err(|error| {
-                                ClientError::new(format!(
-                                    "invalid telemetry overview payload: {error}"
-                                ))
+                    ServiceDataKind::Telemetry => {
+                        norte_code_wire::ServerEventKind::Telemetry(norte_code_wire::Telemetry {
+                            records: serde_json::from_value(decoded.data).map_err(|error| {
+                                ClientError::new(format!("invalid telemetry payload: {error}"))
                             })?,
-                        }
+                        })
                     }
-                    ServiceDataKind::ToolList => norte_code_wire::ServerEventKind::ToolList {
-                        tools: serde_json::from_value(decoded.data).map_err(|error| {
-                            ClientError::new(format!("invalid tool list payload: {error}"))
-                        })?,
-                    },
+                    ServiceDataKind::TelemetryOverview => {
+                        norte_code_wire::ServerEventKind::TelemetryOverview(
+                            norte_code_wire::TelemetryOverviewEvent {
+                                overview: serde_json::from_value(decoded.data).map_err(
+                                    |error| {
+                                        ClientError::new(format!(
+                                            "invalid telemetry overview payload: {error}"
+                                        ))
+                                    },
+                                )?,
+                            },
+                        )
+                    }
+                    ServiceDataKind::ToolList => {
+                        norte_code_wire::ServerEventKind::ToolList(norte_code_wire::ToolList {
+                            tools: serde_json::from_value(decoded.data).map_err(|error| {
+                                ClientError::new(format!("invalid tool list payload: {error}"))
+                            })?,
+                        })
+                    }
                     ServiceDataKind::McpList => {
                         let data: norte_code_wire::McpListData =
                             serde_json::from_value(decoded.data).map_err(|error| {
                                 ClientError::new(format!("invalid MCP payload: {error}"))
                             })?;
-                        norte_code_wire::ServerEventKind::McpList {
+                        norte_code_wire::ServerEventKind::McpList(norte_code_wire::McpList {
                             servers: data.servers,
                             failures: data.failures,
-                        }
+                        })
                     }
                 }
             }
             CanonicalKind::ChildSessionStarted => {
                 let decoded: CanonicalChildSessionStarted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ChildSessionStarted {
-                    child_session_id: decoded.child_session_id,
-                    agent_id: decoded.agent_id,
-                    tool_call_id: decoded.tool_call_id,
-                    lifetime: decoded.lifetime,
-                    task_summary: decoded.task_summary,
-                }
+                norte_code_wire::ServerEventKind::ChildSessionStarted(
+                    norte_code_wire::ChildSessionStarted {
+                        child_session_id: decoded.child_session_id,
+                        agent_id: decoded.agent_id,
+                        tool_call_id: decoded.tool_call_id,
+                        lifetime: decoded.lifetime,
+                        task_summary: decoded.task_summary,
+                    },
+                )
             }
             CanonicalKind::ChildSessionUpdated => {
                 let decoded: CanonicalChildSessionUpdated = canonical.decode()?;
-                norte_code_wire::ServerEventKind::ChildSessionUpdated {
-                    child_session_id: decoded.child_session_id,
-                    state: decoded.state,
-                    reason: decoded.reason,
-                    result: decoded.result,
-                    output_schema_valid: decoded.output_schema_valid,
-                }
+                norte_code_wire::ServerEventKind::ChildSessionUpdated(
+                    norte_code_wire::ChildSessionUpdated {
+                        child_session_id: decoded.child_session_id,
+                        state: decoded.state,
+                        reason: decoded.reason,
+                        result: decoded.result,
+                        output_schema_valid: decoded.output_schema_valid,
+                    },
+                )
             }
             CanonicalKind::DelegatorStateChanged => {
                 let decoded: CanonicalDelegatorStateChanged = canonical.decode()?;
-                norte_code_wire::ServerEventKind::DelegatorStateChanged {
-                    child_session_id: decoded.child_session_id,
-                    delegator_suspended: decoded.delegator_suspended,
-                    by: decoded.by,
-                    queued_messages: decoded.queued_messages,
-                }
+                norte_code_wire::ServerEventKind::DelegatorStateChanged(
+                    norte_code_wire::DelegatorStateChanged {
+                        child_session_id: decoded.child_session_id,
+                        delegator_suspended: decoded.delegator_suspended,
+                        by: decoded.by,
+                        queued_messages: decoded.queued_messages,
+                    },
+                )
             }
             CanonicalKind::Error => {
                 let decoded: CanonicalError = canonical.decode()?;
                 let code = serde_json::from_value(decoded.code.clone())
                     .unwrap_or(norte_code_wire::ErrorCode::Internal);
-                norte_code_wire::ServerEventKind::Error {
+                norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
                     code,
                     message: decoded.message,
-                }
+                })
             }
             CanonicalKind::Other => {
                 return Err(ClientError::new(

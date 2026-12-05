@@ -7,145 +7,97 @@ use super::*;
 #[allow(clippy::too_many_lines)]
 pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
     let payload = match kind {
-        ServerEventKind::SessionCreated { title } => CanonicalEvent::SessionCreated { title },
-        ServerEventKind::SessionList { sessions } => CanonicalEvent::SessionList {
-            sessions: serialized(sessions),
+        ServerEventKind::SessionCreated(created) => CanonicalEvent::SessionCreated {
+            title: &created.title,
+        },
+        ServerEventKind::SessionList(listed) => CanonicalEvent::SessionList {
+            sessions: serialized(&listed.sessions),
         },
         ServerEventKind::SessionDeleted => CanonicalEvent::SessionDeleted,
-        ServerEventKind::SessionRenamed { title } => CanonicalEvent::SessionRenamed { title },
-        ServerEventKind::SessionForked {
-            from,
-            from_turn_id,
-            title,
-        } => CanonicalEvent::SessionForked {
-            from_session_id: from.as_str(),
-            from_turn_id: from_turn_id.as_deref(),
-            title: title.as_deref(),
+        ServerEventKind::SessionRenamed(renamed) => CanonicalEvent::SessionRenamed {
+            title: &renamed.title,
         },
-        ServerEventKind::TurnStarted { turn } => CanonicalEvent::TurnStarted { turn: *turn },
-        ServerEventKind::Delta { turn, delta } => CanonicalEvent::TokenDelta {
-            turn: *turn,
-            delta: serialized(delta),
+        ServerEventKind::SessionForked(forked) => CanonicalEvent::SessionForked {
+            from_session_id: forked.from.as_str(),
+            from_turn_id: forked.from_turn_id.as_deref(),
+            title: forked.title.as_deref(),
         },
-        ServerEventKind::ToolStarted {
-            turn,
-            call_id,
-            tool,
-            arguments,
-            source,
-            origin,
-        } => CanonicalEvent::ToolCallStarted {
-            turn: *turn,
-            call_id,
-            tool,
-            arguments,
-            source,
-            origin,
+        ServerEventKind::TurnStarted(started) => CanonicalEvent::TurnStarted { turn: started.turn },
+        ServerEventKind::Delta(delta) => CanonicalEvent::TokenDelta {
+            turn: delta.turn,
+            delta: serialized(&delta.delta),
         },
-        ServerEventKind::ToolOutput {
-            turn,
-            call_id,
-            tool,
-            stream,
-            text,
-            last,
-        } => CanonicalEvent::JobProgressDelta {
-            turn: *turn,
-            call_id,
-            tool,
-            stream: serialized(stream),
-            text,
-            last: *last,
+        ServerEventKind::ToolStarted(started) => CanonicalEvent::ToolCallStarted {
+            turn: started.turn,
+            call_id: &started.call_id,
+            tool: &started.tool,
+            arguments: &started.arguments,
+            source: &started.source,
+            origin: &started.origin,
         },
-        ServerEventKind::ToolFinished {
-            turn,
-            call_id,
-            tool,
-            is_error,
-            error,
-            output,
-            truncated,
-            detached,
-            duration_ms,
-        } => CanonicalEvent::ToolCallFinished {
-            turn: *turn,
-            call_id,
-            tool,
-            is_error: *is_error,
-            error,
-            output,
-            truncated: *truncated,
-            detached: *detached,
-            duration_ms: *duration_ms,
+        ServerEventKind::ToolOutput(output) => CanonicalEvent::JobProgressDelta {
+            turn: output.turn,
+            call_id: &output.call_id,
+            tool: &output.tool,
+            stream: serialized(output.stream),
+            text: &output.text,
+            last: output.last,
         },
-        ServerEventKind::PluginMessageInjected {
-            plugin_id,
-            call_id,
-            parts,
-        } => CanonicalEvent::PluginMessageInjected {
-            plugin_id: plugin_id.as_str(),
-            call_id,
-            parts: *parts,
+        ServerEventKind::ToolFinished(finished) => CanonicalEvent::ToolCallFinished {
+            turn: finished.turn,
+            call_id: &finished.call_id,
+            tool: &finished.tool,
+            is_error: finished.is_error,
+            error: &finished.error,
+            output: &finished.output,
+            truncated: finished.truncated,
+            detached: finished.detached,
+            duration_ms: finished.duration_ms,
         },
-        ServerEventKind::PluginMessageRejected {
-            plugin_id,
-            call_id,
-            reason,
-        } => CanonicalEvent::PluginMessageRejected {
-            plugin_id: plugin_id.as_str(),
-            call_id,
-            reason: reason.as_str(),
+        ServerEventKind::PluginMessageInjected(injected) => CanonicalEvent::PluginMessageInjected {
+            plugin_id: injected.plugin_id.as_str(),
+            call_id: &injected.call_id,
+            parts: injected.parts,
         },
-        ServerEventKind::JobList { jobs } => CanonicalEvent::JobList {
-            jobs: serialized(jobs),
+        ServerEventKind::PluginMessageRejected(rejected) => CanonicalEvent::PluginMessageRejected {
+            plugin_id: rejected.plugin_id.as_str(),
+            call_id: &rejected.call_id,
+            reason: rejected.reason.as_str(),
         },
-        ServerEventKind::JobsStopped { stopped } => {
-            CanonicalEvent::JobsStopped { stopped: *stopped }
-        }
-        ServerEventKind::JobStarted {
-            job_id,
-            tool_call_id,
-            command,
-            started_at,
-            limits,
-        } => CanonicalEvent::JobStarted {
-            job_id,
-            tool_call_id,
-            command,
-            started_at: *started_at,
-            limits,
+        ServerEventKind::JobList(listed) => CanonicalEvent::JobList {
+            jobs: serialized(&listed.jobs),
         },
-        ServerEventKind::JobProgressDelta {
-            job_id,
-            stream,
-            delta,
-            index,
-        } => CanonicalEvent::DetachedJobProgress {
-            job_id,
-            stream: serialized(stream),
-            delta,
-            index: *index,
+        ServerEventKind::JobsStopped(stopped) => CanonicalEvent::JobsStopped {
+            stopped: stopped.stopped,
         },
-        ServerEventKind::JobFinished {
-            job,
-            triggered_new_turn,
-            new_turn_id,
-            injected_into_turn_id,
-        } => {
-            let new_turn_id = new_turn_id.map(|turn| turn.to_string());
-            let injected_into_turn_id = injected_into_turn_id.map(|turn| turn.to_string());
+        ServerEventKind::JobStarted(started) => CanonicalEvent::JobStarted {
+            job_id: &started.job_id,
+            tool_call_id: &started.tool_call_id,
+            command: &started.command,
+            started_at: started.started_at,
+            limits: &started.limits,
+        },
+        ServerEventKind::JobProgressDelta(progress) => CanonicalEvent::DetachedJobProgress {
+            job_id: &progress.job_id,
+            stream: serialized(progress.stream),
+            delta: &progress.delta,
+            index: progress.index,
+        },
+        ServerEventKind::JobFinished(finished) => {
+            let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
+            let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());
             CanonicalEvent::JobFinished {
-                job_id: &job.id,
-                job,
-                triggered_new_turn: *triggered_new_turn,
+                job_id: &finished.job.id,
+                job: &finished.job,
+                triggered_new_turn: finished.triggered_new_turn,
                 new_turn_id,
                 injected_into_turn_id,
             }
         }
-        ServerEventKind::TurnActive { turn } => CanonicalEvent::TurnStateChanged {
-            turn: turn.turn_id.parse().ok(),
+        ServerEventKind::TurnActive(active) => CanonicalEvent::TurnStateChanged {
+            turn: active.turn.turn_id.parse().ok(),
             state: TurnStateChangedPayload {
-                state: match turn.phase {
+                state: match active.turn.phase {
                     norte_code_wire::ActiveTurnPhase::Accepted
                     | norte_code_wire::ActiveTurnPhase::CallingProvider => {
                         CanonicalTurnState::CallingProvider
@@ -159,10 +111,10 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 reason: None,
             },
         },
-        ServerEventKind::TurnPhase { turn, phase } => CanonicalEvent::TurnStateChanged {
-            turn: Some(*turn),
+        ServerEventKind::TurnPhase(phase_event) => CanonicalEvent::TurnStateChanged {
+            turn: Some(phase_event.turn),
             state: TurnStateChangedPayload {
-                state: match phase {
+                state: match phase_event.phase {
                     norte_code_wire::TurnPhaseName::Queued => CanonicalTurnState::Queued,
                     norte_code_wire::TurnPhaseName::CallingProvider => {
                         CanonicalTurnState::CallingProvider
@@ -179,390 +131,298 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 reason: None,
             },
         },
-        ServerEventKind::InputAccepted { turn_id, .. } => CanonicalEvent::UserInputAccepted {
-            ids: vec![turn_id.clone()],
+        ServerEventKind::InputAccepted(accepted) => CanonicalEvent::UserInputAccepted {
+            ids: vec![accepted.turn_id.clone()],
             messages: Vec::new(),
         },
-        ServerEventKind::TurnFinished {
-            turn,
-            phase,
-            committed,
-            ..
-        } => CanonicalEvent::TurnStateChanged {
-            turn: Some(*turn),
+        ServerEventKind::TurnFinished(finished) => CanonicalEvent::TurnStateChanged {
+            turn: Some(finished.turn),
             state: TurnStateChangedPayload {
                 state: CanonicalTurnState::Finished,
-                phase: Some(*phase),
-                committed: Some(*committed),
+                phase: Some(finished.phase),
+                committed: Some(finished.committed),
                 reason: None,
             },
         },
-        ServerEventKind::TurnStopped { reason } => CanonicalEvent::TurnStateChanged {
+        ServerEventKind::TurnStopped(stopped) => CanonicalEvent::TurnStateChanged {
             turn: None,
             state: TurnStateChangedPayload {
                 state: CanonicalTurnState::Stopped,
                 phase: None,
                 committed: None,
-                reason: Some(reason.clone()),
+                reason: Some(stopped.reason.clone()),
             },
         },
-        ServerEventKind::RequestReconstructed {
-            turn,
-            index,
-            usage,
-            cost_usd,
-            truncated,
-            duration_ms,
-            first_token_ms,
-            tokens_per_second,
-            cache_hit,
-            tools,
-            provider,
-            model,
-        } => CanonicalEvent::RequestCompleted {
-            turn: *turn,
-            index: *index,
-            usage: serialized(usage),
-            cost_usd: *cost_usd,
-            truncated: *truncated,
-            duration_ms: *duration_ms,
-            first_token_ms: *first_token_ms,
-            tokens_per_second: *tokens_per_second,
-            cache_hit: *cache_hit,
-            tools,
-            provider: provider.clone(),
-            model: model.clone(),
+        ServerEventKind::RequestReconstructed(request) => CanonicalEvent::RequestCompleted {
+            turn: request.turn,
+            index: request.index,
+            usage: serialized(&request.usage),
+            cost_usd: request.cost_usd,
+            truncated: request.truncated,
+            duration_ms: request.duration_ms,
+            first_token_ms: request.first_token_ms,
+            tokens_per_second: request.tokens_per_second,
+            cache_hit: request.cache_hit,
+            tools: &request.tools,
+            provider: request.provider.clone(),
+            model: request.model.clone(),
         },
-        ServerEventKind::Committed { turn, version } => CanonicalEvent::Committed {
-            turn: *turn,
-            version: *version,
+        ServerEventKind::Committed(committed) => CanonicalEvent::Committed {
+            turn: committed.turn,
+            version: committed.version,
         },
-        ServerEventKind::MessageReplayed {
-            index,
-            role,
-            kind,
-            text,
-        } => CanonicalEvent::HistoryMessage {
-            index: *index,
-            role: *role,
-            kind: *kind,
-            text,
+        ServerEventKind::MessageReplayed(replayed) => CanonicalEvent::HistoryMessage {
+            index: replayed.index,
+            role: replayed.role,
+            kind: replayed.kind,
+            text: &replayed.text,
         },
-        ServerEventKind::SessionTodos { todos } => CanonicalEvent::SessionTodos { todos },
-        ServerEventKind::CompactionStarted { reason } => CanonicalEvent::ContextUpdate {
+        ServerEventKind::SessionTodos(todos) => CanonicalEvent::SessionTodos {
+            todos: &todos.todos,
+        },
+        ServerEventKind::CompactionStarted(started) => CanonicalEvent::ContextUpdate {
             state: CompactionState::Started,
-            reason: Some(serialized(reason)),
+            reason: Some(serialized(started.reason)),
             compacted: None,
             summary: None,
             error: None,
             norte_session: None,
         },
-        ServerEventKind::CompactionFinished {
-            compacted,
-            norte_session,
-            summary,
-            error,
-        } => CanonicalEvent::ContextUpdate {
+        ServerEventKind::CompactionFinished(finished) => CanonicalEvent::ContextUpdate {
             state: CompactionState::Finished,
             reason: None,
-            compacted: Some(*compacted),
-            summary: summary.as_deref(),
-            error: error.as_deref(),
-            norte_session: norte_session.as_deref(),
+            compacted: Some(finished.compacted),
+            summary: finished.summary.as_deref(),
+            error: finished.error.as_deref(),
+            norte_session: finished.norte_session.as_deref(),
         },
-        ServerEventKind::BudgetWarning {
-            scope,
-            unit,
-            spent,
-            limit,
-        } => CanonicalEvent::BudgetWarning {
-            scope: (*scope).into(),
-            unit: *unit,
-            spent: *spent,
-            limit: *limit,
+        ServerEventKind::BudgetWarning(warning) => CanonicalEvent::BudgetWarning {
+            scope: warning.scope.into(),
+            unit: warning.unit,
+            spent: warning.spent,
+            limit: warning.limit,
         },
-        ServerEventKind::BudgetExceeded {
-            scope,
-            unit,
-            spent,
-            limit,
-            action,
-        } => CanonicalEvent::BudgetExceeded {
-            scope: (*scope).into(),
-            unit: *unit,
-            spent: *spent,
-            limit: *limit,
-            action: *action,
+        ServerEventKind::BudgetExceeded(exceeded) => CanonicalEvent::BudgetExceeded {
+            scope: exceeded.scope.into(),
+            unit: exceeded.unit,
+            spent: exceeded.spent,
+            limit: exceeded.limit,
+            action: exceeded.action,
         },
-        ServerEventKind::BudgetChanged { budget } => CanonicalEvent::BudgetChanged {
-            budget: budget.as_ref(),
+        ServerEventKind::BudgetChanged(changed) => CanonicalEvent::BudgetChanged {
+            budget: changed.budget.as_ref(),
         },
-        ServerEventKind::SessionStats {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            cost_usd,
-            requests,
-            context_used,
-            context_window,
-        } => CanonicalEvent::SessionStats {
-            input_tokens: *input_tokens,
-            output_tokens: *output_tokens,
-            cache_read_tokens: *cache_read_tokens,
-            cache_write_tokens: *cache_write_tokens,
-            cost_usd: *cost_usd,
-            requests: *requests,
-            context_used: *context_used,
-            context_window: *context_window,
+        ServerEventKind::SessionStats(stats) => CanonicalEvent::SessionStats {
+            input_tokens: stats.input_tokens,
+            output_tokens: stats.output_tokens,
+            cache_read_tokens: stats.cache_read_tokens,
+            cache_write_tokens: stats.cache_write_tokens,
+            cost_usd: stats.cost_usd,
+            requests: stats.requests,
+            context_used: stats.context_used,
+            context_window: stats.context_window,
         },
-        ServerEventKind::CostUpdated {
-            total_usd,
-            requests,
-        } => CanonicalEvent::CostUpdated {
-            total_usd: *total_usd,
-            requests: *requests,
+        ServerEventKind::CostUpdated(updated) => CanonicalEvent::CostUpdated {
+            total_usd: updated.total_usd,
+            requests: updated.requests,
         },
-        ServerEventKind::CostNotReported { requests } => CanonicalEvent::CostNotReported {
-            requests: *requests,
+        ServerEventKind::CostNotReported(not_reported) => CanonicalEvent::CostNotReported {
+            requests: not_reported.requests,
         },
-        ServerEventKind::PluginList { plugins } => CanonicalEvent::PluginList {
-            plugins: serialized(plugins),
+        ServerEventKind::PluginList(listed) => CanonicalEvent::PluginList {
+            plugins: serialized(&listed.plugins),
         },
-        ServerEventKind::PluginCommandCompleted { command, message } => {
-            CanonicalEvent::PluginCommandCompleted { command, message }
+        ServerEventKind::PluginCommandCompleted(completed) => {
+            CanonicalEvent::PluginCommandCompleted {
+                command: &completed.command,
+                message: &completed.message,
+            }
         }
-        ServerEventKind::PluginChanged { operation, name } => {
-            CanonicalEvent::PluginChanged { operation, name }
-        }
-        ServerEventKind::PluginProgress {
-            operation,
-            step,
-            total,
-            stage,
-        } => CanonicalEvent::PluginProgress {
-            operation,
-            step: *step,
-            total: *total,
-            stage,
+        ServerEventKind::PluginChanged(changed) => CanonicalEvent::PluginChanged {
+            operation: &changed.operation,
+            name: &changed.name,
         },
-        ServerEventKind::SteerApplied { ids, messages } => CanonicalEvent::UserInputAccepted {
-            ids: ids.clone(),
-            messages: messages.clone(),
+        ServerEventKind::PluginProgress(progress) => CanonicalEvent::PluginProgress {
+            operation: &progress.operation,
+            step: progress.step,
+            total: progress.total,
+            stage: &progress.stage,
         },
-        ServerEventKind::ModelChanged { provider, model } => CanonicalEvent::AgentChanged {
+        ServerEventKind::SteerApplied(applied) => CanonicalEvent::UserInputAccepted {
+            ids: applied.ids.clone(),
+            messages: applied.messages.clone(),
+        },
+        ServerEventKind::ModelChanged(changed) => CanonicalEvent::AgentChanged {
             change: AgentChange::ModelChanged,
-            provider: Some(provider),
-            model: Some(model),
+            provider: Some(&changed.provider),
+            model: Some(&changed.model),
             details: None,
         },
-        ServerEventKind::ModelQueued { provider, model } => CanonicalEvent::AgentChanged {
+        ServerEventKind::ModelQueued(changed) => CanonicalEvent::AgentChanged {
             change: AgentChange::ModelQueued,
-            provider: Some(provider),
-            model: Some(model),
+            provider: Some(&changed.provider),
+            model: Some(&changed.model),
             details: None,
         },
-        ServerEventKind::ReasoningDowngraded { from, to, reason } => CanonicalEvent::AgentChanged {
+        ServerEventKind::ReasoningDowngraded(downgraded) => CanonicalEvent::AgentChanged {
             change: AgentChange::ReasoningDowngraded,
             provider: None,
             model: None,
-            details: Some(payload(norte_code_wire::payload::ReasoningDowngraded {
-                from: from.clone(),
-                to: to.clone(),
-                reason: reason.clone(),
+            details: Some(payload(norte_code_wire::ReasoningDowngradedEvent {
+                from: downgraded.from.clone(),
+                to: downgraded.to.clone(),
+                reason: downgraded.reason.clone(),
             })),
         },
-        ServerEventKind::CatalogUpdated { models } => CanonicalEvent::AgentChanged {
+        ServerEventKind::CatalogUpdated(updated) => CanonicalEvent::AgentChanged {
             change: AgentChange::CatalogUpdated,
             provider: None,
             model: None,
-            details: Some(payload(CatalogUpdatedDetails { models: *models })),
+            details: Some(payload(CatalogUpdatedDetails {
+                models: updated.models,
+            })),
         },
-        ServerEventKind::SecretSaved { provider } => CanonicalEvent::AgentChanged {
+        ServerEventKind::SecretSaved(saved) => CanonicalEvent::AgentChanged {
             change: AgentChange::SecretSaved,
-            provider: Some(provider.as_str()),
+            provider: Some(saved.provider.as_str()),
             model: None,
             details: None,
         },
-        ServerEventKind::SecretDeleted { provider } => CanonicalEvent::AgentChanged {
+        ServerEventKind::SecretDeleted(deleted) => CanonicalEvent::AgentChanged {
             change: AgentChange::SecretDeleted,
-            provider: Some(provider.as_str()),
+            provider: Some(deleted.provider.as_str()),
             model: None,
             details: None,
         },
-        ServerEventKind::CatalogDetail { providers, models } => CanonicalEvent::AgentCatalog {
+        ServerEventKind::CatalogDetail(detail) => CanonicalEvent::AgentCatalog {
             kind: CatalogKind::Providers,
             entries: payload(CatalogDetailPayload {
-                providers: providers.clone(),
-                models: models.clone(),
+                providers: detail.providers.clone(),
+                models: detail.models.clone(),
             }),
         },
-        ServerEventKind::PlanList { plans } => CanonicalEvent::AgentCatalog {
+        ServerEventKind::PlanList(listed) => CanonicalEvent::AgentCatalog {
             kind: CatalogKind::Plans,
-            entries: serialized(plans),
+            entries: serialized(&listed.plans),
         },
-        ServerEventKind::ModelList { models } => CanonicalEvent::AgentCatalog {
+        ServerEventKind::ModelList(listed) => CanonicalEvent::AgentCatalog {
             kind: CatalogKind::Models,
-            entries: serialized(models),
+            entries: serialized(&listed.models),
         },
-        ServerEventKind::SkillList { skills, warnings } => CanonicalEvent::AgentCatalog {
+        ServerEventKind::SkillList(listed) => CanonicalEvent::AgentCatalog {
             kind: CatalogKind::Skills,
             entries: payload(SkillCatalogEntries {
-                skills: skills.clone(),
-                warnings: warnings.clone(),
+                skills: listed.skills.clone(),
+                warnings: listed.warnings.clone(),
             }),
         },
-        ServerEventKind::SkillsUpdated { skills } => CanonicalEvent::AgentChanged {
+        ServerEventKind::SkillsUpdated(updated) => CanonicalEvent::AgentChanged {
             change: AgentChange::SkillsUpdated,
             provider: None,
             model: None,
-            details: Some(payload(SkillsUpdatedDetails { skills: *skills })),
+            details: Some(payload(SkillsUpdatedDetails {
+                skills: updated.skills,
+            })),
         },
-        ServerEventKind::RetryScheduled {
-            turn,
-            attempt,
-            delay_ms,
-            reason,
-        } => CanonicalEvent::ProviderRetry {
-            turn: *turn,
+        ServerEventKind::RetryScheduled(scheduled) => CanonicalEvent::ProviderRetry {
+            turn: scheduled.turn,
             state: ProviderRetryState::Scheduled,
-            attempt: *attempt,
-            delay_ms: Some(*delay_ms),
-            reason: Some(reason),
+            attempt: scheduled.attempt,
+            delay_ms: Some(scheduled.delay_ms),
+            reason: Some(&scheduled.reason),
         },
-        ServerEventKind::RetryStarted { turn, attempt } => CanonicalEvent::ProviderRetry {
-            turn: *turn,
+        ServerEventKind::RetryStarted(started) => CanonicalEvent::ProviderRetry {
+            turn: started.turn,
             state: ProviderRetryState::Started,
-            attempt: *attempt,
+            attempt: started.attempt,
             delay_ms: None,
             reason: None,
         },
-        ServerEventKind::Error { code, message } => CanonicalEvent::Error { code, message },
-        ServerEventKind::Telemetry { records } => CanonicalEvent::ServiceData {
+        ServerEventKind::Error(error) => CanonicalEvent::Error {
+            code: &error.code,
+            message: &error.message,
+        },
+        ServerEventKind::Telemetry(telemetry) => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::Telemetry,
-            data: serialized(records),
+            data: serialized(&telemetry.records),
         },
-        ServerEventKind::TelemetryOverview { overview } => CanonicalEvent::ServiceData {
+        ServerEventKind::TelemetryOverview(overview) => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::TelemetryOverview,
-            data: serialized(overview),
+            data: serialized(&overview.overview),
         },
-        ServerEventKind::ToolList { tools } => CanonicalEvent::ServiceData {
+        ServerEventKind::ToolList(listed) => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::ToolList,
-            data: serialized(tools),
+            data: serialized(&listed.tools),
         },
-        ServerEventKind::McpList { servers, failures } => CanonicalEvent::ServiceData {
+        ServerEventKind::McpList(listed) => CanonicalEvent::ServiceData {
             kind: ServiceDataKind::McpList,
             data: payload(norte_code_wire::McpListData {
-                servers: servers.clone(),
-                failures: failures.clone(),
+                servers: listed.servers.clone(),
+                failures: listed.failures.clone(),
             }),
         },
-        ServerEventKind::SessionExportReady { export_id, bundle } => {
-            CanonicalEvent::SessionExportReady {
-                export_id,
-                bundle: serialized(bundle),
-            }
-        }
-        ServerEventKind::ImportResult { session_id, id_map } => CanonicalEvent::ImportResult {
-            session_id,
-            id_map: serialized(id_map),
+        ServerEventKind::SessionExportReady(ready) => CanonicalEvent::SessionExportReady {
+            export_id: &ready.export_id,
+            bundle: serialized(&ready.bundle),
         },
-        ServerEventKind::ChildSessionStarted {
-            child_session_id,
-            agent_id,
-            tool_call_id,
-            lifetime,
-            task_summary,
-        } => CanonicalEvent::ChildSessionStarted {
-            child_session_id,
-            agent_id,
-            tool_call_id,
-            lifetime,
-            task_summary,
+        ServerEventKind::ImportResult(imported) => CanonicalEvent::ImportResult {
+            session_id: &imported.session_id,
+            id_map: serialized(&imported.id_map),
         },
-        ServerEventKind::ChildSessionUpdated {
-            child_session_id,
-            state,
-            reason,
-            result,
-            output_schema_valid,
-        } => CanonicalEvent::ChildSessionUpdated {
-            child_session_id,
-            state,
-            reason,
-            result: result.as_ref(),
-            output_schema_valid: output_schema_valid.unwrap_or(false),
+        ServerEventKind::ChildSessionStarted(started) => CanonicalEvent::ChildSessionStarted {
+            child_session_id: &started.child_session_id,
+            agent_id: &started.agent_id,
+            tool_call_id: &started.tool_call_id,
+            lifetime: &started.lifetime,
+            task_summary: &started.task_summary,
         },
-        ServerEventKind::DelegatorStateChanged {
-            child_session_id,
-            delegator_suspended,
-            by,
-            queued_messages,
-        } => CanonicalEvent::DelegatorStateChanged {
-            child_session_id,
-            delegator_suspended: *delegator_suspended,
-            by: by.as_deref().unwrap_or(""),
-            queued_messages: queued_messages.unwrap_or(0),
+        ServerEventKind::ChildSessionUpdated(updated) => CanonicalEvent::ChildSessionUpdated {
+            child_session_id: &updated.child_session_id,
+            state: &updated.state,
+            reason: &updated.reason,
+            result: updated.result.as_ref(),
+            output_schema_valid: updated.output_schema_valid.unwrap_or(false),
         },
-        ServerEventKind::MediaPartCompleted { turn, index, media } => {
-            CanonicalEvent::MediaPartCompleted {
-                turn: *turn,
-                index: *index,
-                media,
-            }
-        }
-        ServerEventKind::HistoryPage { items, has_more } => CanonicalEvent::HistoryPage {
-            items: serialized(items),
-            has_more: *has_more,
+        ServerEventKind::DelegatorStateChanged(changed) => CanonicalEvent::DelegatorStateChanged {
+            child_session_id: &changed.child_session_id,
+            delegator_suspended: changed.delegator_suspended,
+            by: changed.by.as_deref().unwrap_or(""),
+            queued_messages: changed.queued_messages.unwrap_or(0),
         },
-        ServerEventKind::HistoryRewound {
-            to_turn_id,
-            inclusive,
-            rewound_turn_ids,
-            side_effects,
-            workspace_restored,
-        } => CanonicalEvent::HistoryRewound {
-            to_turn_id,
-            inclusive: *inclusive,
-            rewound_turn_ids: serialized(rewound_turn_ids),
-            side_effects: serialized(side_effects),
-            workspace_restored: *workspace_restored,
+        ServerEventKind::MediaPartCompleted(completed) => CanonicalEvent::MediaPartCompleted {
+            turn: completed.turn,
+            index: completed.index,
+            media: &completed.media,
         },
-        ServerEventKind::OutputPartStarted {
-            turn,
-            part_id,
-            index,
-            modality,
-            mime_type,
-            streamed,
-            bytes_expected,
-        } => CanonicalEvent::OutputPartStarted {
-            turn: *turn,
-            part_id,
-            index: *index,
-            modality: serialized(modality),
-            mime_type: mime_type.clone(),
-            streamed: *streamed,
-            bytes_expected: *bytes_expected,
+        ServerEventKind::HistoryPage(page) => CanonicalEvent::HistoryPage {
+            items: serialized(&page.items),
+            has_more: page.has_more,
         },
-        ServerEventKind::OutputPartFinished {
-            turn,
-            part_id,
-            index,
-            modality,
-            bytes,
-            sha256,
-            blob,
-            error,
-        } => CanonicalEvent::OutputPartFinished {
-            turn: *turn,
-            part_id,
-            index: *index,
-            modality: serialized(modality),
-            bytes: *bytes,
-            sha256,
-            blob: blob.clone(),
-            error: error.clone(),
+        ServerEventKind::HistoryRewound(rewound) => CanonicalEvent::HistoryRewound {
+            to_turn_id: &rewound.to_turn_id,
+            inclusive: rewound.inclusive,
+            rewound_turn_ids: serialized(&rewound.rewound_turn_ids),
+            side_effects: serialized(&rewound.side_effects),
+            workspace_restored: rewound.workspace_restored,
+        },
+        ServerEventKind::OutputPartStarted(started) => CanonicalEvent::OutputPartStarted {
+            turn: started.turn,
+            part_id: &started.part_id,
+            index: started.index,
+            modality: serialized(started.modality),
+            mime_type: started.mime_type.clone(),
+            streamed: started.streamed,
+            bytes_expected: started.bytes_expected,
+        },
+        ServerEventKind::OutputPartFinished(finished) => CanonicalEvent::OutputPartFinished {
+            turn: finished.turn,
+            part_id: &finished.part_id,
+            index: finished.index,
+            modality: serialized(finished.modality),
+            bytes: finished.bytes,
+            sha256: &finished.sha256,
+            blob: finished.blob.clone(),
+            error: finished.error.clone(),
         },
     };
     serialized(payload)

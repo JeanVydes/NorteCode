@@ -301,7 +301,7 @@ fn a_history_page_event_round_trips() {
     let event = ServerEvent::new(
         1,
         Some(SessionKey::new("s")),
-        ServerEventKind::HistoryPage {
+        ServerEventKind::HistoryPage(HistoryPage {
             items: vec![HistoryItem {
                 id: "1".to_owned(),
                 kind: HistoryItemKind::User,
@@ -312,14 +312,14 @@ fn a_history_page_event_round_trips() {
                 provenance: Some(json!({"origin": "cli"})),
             }],
             has_more: true,
-        },
+        }),
     );
     let json = serde_json::to_string(&event).expect("serialize a history page");
     assert!(json.contains(r#""event":"history_page""#));
     assert!(json.contains(r#""role":"user""#));
     let back: ServerEvent = serde_json::from_str(&json).expect("a history page reads back");
     match back.kind {
-        ServerEventKind::HistoryPage { items, has_more } => {
+        ServerEventKind::HistoryPage(HistoryPage { items, has_more }) => {
             assert!(has_more);
             assert_eq!(items.len(), 1);
             let item = &items[0];
@@ -438,21 +438,21 @@ fn a_plugin_message_event_round_trips() {
     let event = ServerEvent::new(
         9,
         Some(SessionKey::new("s")),
-        ServerEventKind::PluginMessageInjected {
+        ServerEventKind::PluginMessageInjected(PluginMessageInjected {
             plugin_id: PluginId::new("browser"),
             call_id: "call_1".to_owned(),
             parts: 2,
-        },
+        }),
     );
     let json = serde_json::to_string(&event).expect("serialize a plugin message event");
     assert!(json.contains(r#""event":"plugin_message_injected""#));
     let back: ServerEvent = serde_json::from_str(&json).expect("a plugin message event reads back");
     match back.kind {
-        ServerEventKind::PluginMessageInjected {
+        ServerEventKind::PluginMessageInjected(PluginMessageInjected {
             plugin_id,
             call_id,
             parts,
-        } => {
+        }) => {
             assert_eq!(plugin_id, PluginId::new("browser"));
             assert_eq!(call_id, "call_1");
             assert_eq!(parts, 2);
@@ -466,17 +466,17 @@ fn a_plugin_command_completion_round_trips() {
     let event = ServerEvent::new(
         9,
         Some(SessionKey::new("s")),
-        ServerEventKind::PluginCommandCompleted {
+        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted {
             command: "deploy".to_owned(),
             message: "deployed to staging".to_owned(),
-        },
+        }),
     );
     let json = serde_json::to_string(&event).expect("serialize a plugin command completion");
     assert!(json.contains(r#""event":"plugin_command_completed""#));
     let back: ServerEvent =
         serde_json::from_str(&json).expect("a plugin command completion reads back");
     match back.kind {
-        ServerEventKind::PluginCommandCompleted { command, message } => {
+        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted { command, message }) => {
             assert_eq!(command, "deploy");
             assert_eq!(message, "deployed to staging");
         }
@@ -489,11 +489,11 @@ fn a_plugin_message_rejection_round_trips() {
     let event = ServerEvent::new(
         10,
         Some(SessionKey::new("s")),
-        ServerEventKind::PluginMessageRejected {
+        ServerEventKind::PluginMessageRejected(PluginMessageRejected {
             plugin_id: PluginId::new("browser"),
             call_id: "call_1".to_owned(),
             reason: PluginMessageRejection::MediaNotAllowed,
-        },
+        }),
     );
     let json = serde_json::to_string(&event).expect("serialize a plugin message rejection");
     assert!(json.contains(r#""event":"plugin_message_rejected""#));
@@ -501,11 +501,11 @@ fn a_plugin_message_rejection_round_trips() {
     let back: ServerEvent =
         serde_json::from_str(&json).expect("a plugin message rejection reads back");
     match back.kind {
-        ServerEventKind::PluginMessageRejected {
+        ServerEventKind::PluginMessageRejected(PluginMessageRejected {
             plugin_id,
             call_id,
             reason,
-        } => {
+        }) => {
             assert_eq!(plugin_id, PluginId::new("browser"));
             assert_eq!(call_id, "call_1");
             assert_eq!(reason, PluginMessageRejection::MediaNotAllowed);

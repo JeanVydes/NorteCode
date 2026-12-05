@@ -52,8 +52,8 @@ impl RestClient {
         let accepted_turn = response.events.iter().find_map(|event| {
             match crate::decode_frame(event).ok().flatten() {
                 Some(decoded) => match decoded.event.kind {
-                    norte_code_wire::ServerEventKind::InputAccepted { turn_id, .. } => {
-                        TurnId::new(turn_id).ok()
+                    norte_code_wire::ServerEventKind::InputAccepted(accepted) => {
+                        TurnId::new(accepted.turn_id).ok()
                     }
                     _ => None,
                 },
@@ -90,9 +90,9 @@ impl RestClient {
             .iter()
             .filter_map(|event| crate::decode_frame(event).ok().flatten())
             .find_map(|decoded| match decoded.event.kind {
-                norte_code_wire::ServerEventKind::HistoryRewound {
-                    rewound_turn_ids, ..
-                } => Some(rewound_turn_ids),
+                norte_code_wire::ServerEventKind::HistoryRewound(rewound) => {
+                    Some(rewound.rewound_turn_ids)
+                }
                 _ => None,
             })
             .unwrap_or_default())

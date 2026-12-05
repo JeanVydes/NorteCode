@@ -259,7 +259,7 @@ async fn assistant_response_since(
 
 fn turn_error_detail(kind: &ServerEventKind) -> Option<String> {
     match kind {
-        ServerEventKind::Error { code, message } => Some(format!("{code}: {message}")),
+        ServerEventKind::Error(error) => Some(format!("{}: {}", error.code, error.message)),
         _ => None,
     }
 }

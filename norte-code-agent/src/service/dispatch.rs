@@ -191,15 +191,15 @@ impl Service {
                 Ok(single(
                     request_id,
                     Some(key),
-                    ServerEventKind::SessionCreated { title },
+                    ServerEventKind::SessionCreated(norte_code_wire::SessionCreated { title }),
                 ))
             }
             Kind::ListSessions => Ok(single(
                 request_id,
                 None,
-                ServerEventKind::SessionList {
+                ServerEventKind::SessionList(norte_code_wire::SessionList {
                     sessions: self.list_sessions(),
-                },
+                }),
             )),
             Kind::ForkSession {
                 session,
@@ -222,11 +222,11 @@ impl Service {
                 Ok(single(
                     request_id,
                     Some(key),
-                    ServerEventKind::SessionForked {
+                    ServerEventKind::SessionForked(norte_code_wire::SessionForkedEvent {
                         from: session,
                         from_turn_id,
                         title,
-                    },
+                    }),
                 ))
             }
             Kind::RenameSession { session, title } => {
@@ -234,7 +234,7 @@ impl Service {
                 Ok(single(
                     request_id,
                     Some(session),
-                    ServerEventKind::SessionRenamed { title },
+                    ServerEventKind::SessionRenamed(norte_code_wire::SessionRenamed { title }),
                 ))
             }
             Kind::DeleteSession { session } => {
@@ -324,7 +324,7 @@ impl Service {
                 Ok(Box::pin(futures_util::stream::iter([ServerEvent::new(
                     request_id,
                     Some(session),
-                    ServerEventKind::JobsStopped { stopped },
+                    ServerEventKind::JobsStopped(norte_code_wire::JobsStoppedEvent { stopped }),
                 )])))
             }
             Kind::DetachTurn { session } => {
@@ -338,13 +338,13 @@ impl Service {
                 Ok(Box::pin(futures_util::stream::iter([ServerEvent::new(
                     request_id,
                     Some(session),
-                    ServerEventKind::TurnStopped {
+                    ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
                         reason: if detached {
                             "the running call was detached; its process keeps going".to_owned()
                         } else {
                             "there was no running call to detach".to_owned()
                         },
-                    },
+                    }),
                 )])))
             }
             Kind::ListJobs { session } => {
@@ -355,9 +355,9 @@ impl Service {
                 Ok(single(
                     request_id,
                     Some(session),
-                    ServerEventKind::JobList {
+                    ServerEventKind::JobList(norte_code_wire::JobListEvent {
                         jobs: jobs.iter().map(job_info).collect(),
-                    },
+                    }),
                 ))
             }
             Kind::CostReport { session } => Ok(self.cost_report(request_id, session.as_ref())),
@@ -450,7 +450,7 @@ impl Service {
                 Ok(single(
                     request_id,
                     None,
-                    ServerEventKind::SecretSaved { provider },
+                    ServerEventKind::SecretSaved(norte_code_wire::SecretSaved { provider }),
                 ))
             }
             Kind::DeleteSecret { provider } => {
@@ -461,7 +461,7 @@ impl Service {
                 Ok(single(
                     request_id,
                     None,
-                    ServerEventKind::SecretDeleted { provider },
+                    ServerEventKind::SecretDeleted(norte_code_wire::SecretDeleted { provider }),
                 ))
             }
             Kind::ListPlugins
@@ -472,10 +472,10 @@ impl Service {
             | Kind::SetPluginEnabled { .. } => Ok(single(
                 request_id,
                 None,
-                ServerEventKind::Error {
+                ServerEventKind::Error(norte_code_wire::ErrorEvent {
                     code: norte_code_wire::ErrorCode::InvalidRequest,
                     message: "plugin lifecycle is managed by the RAEP host".to_owned(),
-                },
+                }),
             )),
         }
     }
@@ -493,9 +493,9 @@ impl Service {
         Ok(single(
             request_id,
             session.cloned(),
-            ServerEventKind::Telemetry {
+            ServerEventKind::Telemetry(norte_code_wire::Telemetry {
                 records: records.iter().map(Into::into).collect(),
-            },
+            }),
         ))
     }
 
@@ -524,9 +524,9 @@ impl Service {
         Ok(single(
             request_id,
             None,
-            ServerEventKind::TelemetryOverview {
+            ServerEventKind::TelemetryOverview(norte_code_wire::TelemetryOverviewEvent {
                 overview: Box::new(overview),
-            },
+            }),
         ))
     }
     pub(crate) fn tool_list_event(
@@ -551,7 +551,7 @@ impl Service {
         single(
             request_id,
             session.cloned(),
-            ServerEventKind::ToolList { tools },
+            ServerEventKind::ToolList(norte_code_wire::ToolList { tools }),
         )
     }
     pub(crate) fn mcp_list_event(&self, request_id: u64) -> EventStream {
@@ -574,7 +574,7 @@ impl Service {
         single(
             request_id,
             None,
-            ServerEventKind::McpList { servers, failures },
+            ServerEventKind::McpList(norte_code_wire::McpList { servers, failures }),
         )
     }
     pub(crate) fn cost_report(&self, request_id: u64, session: Option<&SessionKey>) -> EventStream {
@@ -597,16 +597,18 @@ impl Service {
         let mut events = vec![ServerEvent::new(
             request_id,
             session.cloned(),
-            ServerEventKind::CostUpdated {
+            ServerEventKind::CostUpdated(norte_code_wire::CostUpdated {
                 total_usd: cost,
                 requests,
-            },
+            }),
         )];
         if unpriced > 0 {
             events.push(ServerEvent::new(
                 request_id,
                 session.cloned(),
-                ServerEventKind::CostNotReported { requests: unpriced },
+                ServerEventKind::CostNotReported(norte_code_wire::CostNotReported {
+                    requests: unpriced,
+                }),
             ));
         }
         Box::pin(futures_util::stream::iter(events))

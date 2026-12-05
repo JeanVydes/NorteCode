@@ -373,12 +373,12 @@ impl Service {
                     ServerEvent::new(
                         request_id,
                         Some(key.clone()),
-                        ServerEventKind::RetryScheduled {
+                        ServerEventKind::RetryScheduled(norte_code_wire::RetryScheduled {
                             turn,
                             attempt: retries + 1,
                             delay_ms,
                             reason,
-                        },
+                        }),
                     ),
                 )
                 .await
@@ -430,10 +430,10 @@ impl Service {
                     ServerEvent::new(
                         request_id,
                         Some(key.clone()),
-                        ServerEventKind::RetryStarted {
+                        ServerEventKind::RetryStarted(norte_code_wire::RetryStarted {
                             turn,
                             attempt: retries,
-                        },
+                        }),
                     ),
                 )
                 .await
@@ -663,12 +663,12 @@ impl Service {
             ServerEvent::new(
                 ctx.request_id,
                 Some(ctx.key.clone()),
-                ServerEventKind::TurnFinished {
+                ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
                     turn: ctx.stats.turn,
                     phase,
                     committed,
                     output_schema_valid: ctx.output_schema_valid,
-                },
+                }),
             ),
         )
         .await

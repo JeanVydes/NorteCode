@@ -68,10 +68,7 @@ async fn an_unrecoverable_gap_is_reported_and_the_stream_can_continue() {
     let warning = replay.next().await.expect("gap warning");
     assert!(matches!(
         warning.kind,
-        ServerEventKind::Error {
-            code: norte_code_wire::ErrorCode::ReplayUnavailable,
-            ..
-        }
+        ServerEventKind::Error(error) if error.code == norte_code_wire::ErrorCode::ReplayUnavailable
     ));
     assert!(replay.next().await.is_some());
     assert_eq!(client.last_seq("session-1"), Some(3));
@@ -122,10 +119,7 @@ async fn a_restarted_host_can_stream_again_from_a_lower_sequence() {
         .expect("new stream");
     assert!(matches!(
         next.next().await.map(|event| event.kind),
-        Some(ServerEventKind::Error {
-            code: norte_code_wire::ErrorCode::ReplayUnavailable,
-            ..
-        })
+        Some(ServerEventKind::Error(error)) if error.code == norte_code_wire::ErrorCode::ReplayUnavailable
     ));
     assert!(matches!(
         next.next().await.map(|event| event.kind),

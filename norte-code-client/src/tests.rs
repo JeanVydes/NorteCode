@@ -30,10 +30,10 @@ fn decodes_a_standard_payload() {
         .expect("standard token delta event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::Delta {
+        norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
             turn: 7,
             delta: norte_code_wire::Delta::Text { index: 2, ref text }
-        } if text == "canonical"
+        }) if text == "canonical"
     ));
 }
 
@@ -78,8 +78,8 @@ fn decodes_history_pages_with_flat_or_raep_content() {
             .expect("history page event");
         assert!(matches!(
             event.kind,
-            norte_code_wire::ServerEventKind::HistoryPage { ref items, .. }
-                if items.len() == 1 && items[0].content == expected
+            norte_code_wire::ServerEventKind::HistoryPage(ref page)
+                if page.items.len() == 1 && page.items[0].content == expected
         ));
     }
 }
@@ -107,9 +107,9 @@ fn decodes_history_origin_as_provenance() {
 
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::HistoryPage { ref items, .. }
-            if items.len() == 1
-                && items[0].provenance
+        norte_code_wire::ServerEventKind::HistoryPage(ref page)
+            if page.items.len() == 1
+                && page.items[0].provenance
                     == Some(serde_json::json!({"plugin_id": "browser", "call_id": "call_1"}))
     ));
 }
@@ -146,8 +146,7 @@ fn keeps_an_accepted_turn_and_a_steer_report_apart() {
         .expect("accepted event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::InputAccepted { ref turn_id, queued: false }
-            if turn_id == "turn_1"
+        norte_code_wire::ServerEventKind::InputAccepted(ref accepted) if accepted.turn_id == "turn_1" && !accepted.queued
     ));
 
     // The host reports applied steering on the same frame type, with the
@@ -159,8 +158,8 @@ fn keeps_an_accepted_turn_and_a_steer_report_apart() {
         .expect("steer event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::SteerApplied { ref ids, ref messages }
-            if ids == &["turn_1".to_owned()] && messages == &["hello".to_owned()]
+        norte_code_wire::ServerEventKind::SteerApplied(ref steered)
+            if steered.ids == ["turn_1".to_owned()] && steered.messages == ["hello".to_owned()]
     ));
 }
 
@@ -181,8 +180,8 @@ fn decodes_a_standard_tool_start() {
         .expect("standard tool start event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::ToolStarted { turn: 3, ref call_id, ref tool, .. }
-            if call_id == "call-1" && tool == "shell"
+        norte_code_wire::ServerEventKind::ToolStarted(ref started)
+            if started.turn == 3 && started.call_id == "call-1" && started.tool == "shell"
     ));
 }
 
@@ -280,8 +279,8 @@ fn decodes_the_legacy_model_changed_extension() {
         .expect("legacy model changed event payload");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::ModelChanged { provider, model }
-            if provider == "tokenlab" && model == "MiniCPM-V-4.7-35B-A3B"
+        norte_code_wire::ServerEventKind::ModelChanged(ref changed)
+            if changed.provider == "tokenlab" && changed.model == "MiniCPM-V-4.7-35B-A3B"
     ));
 }
 
@@ -297,8 +296,8 @@ fn decodes_the_legacy_model_queued_extension() {
         .expect("legacy model queued event payload");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::ModelQueued { provider, model }
-            if provider == "tokenlab" && model == "Qwen3.8-27B"
+        norte_code_wire::ServerEventKind::ModelQueued(ref changed)
+            if changed.provider == "tokenlab" && changed.model == "Qwen3.8-27B"
     ));
 }
 
@@ -336,8 +335,8 @@ fn decodes_canonical_service_data_without_the_compatibility_extension() {
         .expect("canonical service event event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::ToolList { ref tools }
-            if tools[0].name == "read"
+        norte_code_wire::ServerEventKind::ToolList(ref listed)
+            if listed.tools[0].name == "read"
     ));
 }
 
@@ -363,11 +362,8 @@ fn decodes_canonical_session_stats_and_jobs() {
         .expect("canonical stats event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::SessionStats {
-            context_used: 14,
-            context_window: Some(100),
-            ..
-        }
+        norte_code_wire::ServerEventKind::SessionStats(ref stats)
+            if stats.context_used == 14 && stats.context_window == Some(100)
     ));
 
     let jobs = frame(
@@ -383,7 +379,7 @@ fn decodes_canonical_session_stats_and_jobs() {
         .expect("canonical jobs event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::JobList { ref jobs } if jobs.is_empty()
+        norte_code_wire::ServerEventKind::JobList(ref listed) if listed.jobs.is_empty()
     ));
 }
 
@@ -531,10 +527,10 @@ fn reads_a_standard_frame_by_its_wire_type() {
     assert_eq!(events.len(), 1);
     assert!(matches!(
         events[0].event.kind,
-        norte_code_wire::ServerEventKind::Delta {
+        norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
             delta: norte_code_wire::Delta::Text { ref text, .. },
             ..
-        } if text == "hi"
+        }) if text == "hi"
     ));
 }
 
@@ -554,8 +550,7 @@ fn keeps_a_multibyte_character_split_across_chunks() {
     assert_eq!(drained.len(), 1);
     assert!(matches!(
         drained[0].0.as_ref().unwrap().kind,
-        norte_code_wire::ServerEventKind::SessionCreated { title: Some(ref title) }
-            if title == "café"
+        norte_code_wire::ServerEventKind::SessionCreated(ref created) if created.title.as_deref() == Some("café")
     ));
 }
 #[test]
@@ -575,12 +570,8 @@ fn decodes_bare_retry_extension_payloads() {
         .expect("retry scheduled event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::RetryScheduled {
-            turn: 4,
-            attempt: 2,
-            delay_ms: 1500,
-            ref reason
-        } if reason == "Rate limit exceeded"
+        norte_code_wire::ServerEventKind::RetryScheduled(ref retry)
+            if retry.turn == 4 && retry.attempt == 2 && retry.delay_ms == 1500 && retry.reason == "Rate limit exceeded"
     ));
 
     let started = frame(
@@ -596,10 +587,8 @@ fn decodes_bare_retry_extension_payloads() {
         .expect("retry started event");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::RetryStarted {
-            turn: 4,
-            attempt: 2
-        }
+        norte_code_wire::ServerEventKind::RetryStarted(ref retry)
+            if retry.turn == 4 && retry.attempt == 2
     ));
 }
 
@@ -615,8 +604,9 @@ fn surfaces_unsupported_bare_extension_as_protocol_error() {
         .expect("protocol error event value");
     assert!(matches!(
         event.kind,
-        norte_code_wire::ServerEventKind::Error { code: norte_code_wire::ErrorCode::Internal, ref message }
-            if message.contains("unsupported RAEP extension event")
+        norte_code_wire::ServerEventKind::Error(ref error)
+            if error.code == norte_code_wire::ErrorCode::Internal
+                && error.message.contains("unsupported RAEP extension event")
     ));
 }
 
@@ -649,7 +639,8 @@ fn decodes_the_plans_the_host_sends_as_an_agent_catalog() {
         .expect("a plans event");
 
     match event.kind {
-        norte_code_wire::ServerEventKind::PlanList { plans } => {
+        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
+            let plans = &listed.plans;
             assert_eq!(plans.len(), 1);
             assert_eq!(plans[0].id, "plan-1");
         }
@@ -670,8 +661,12 @@ fn an_empty_plan_list_still_decodes() {
         .expect("a plans event");
 
     match event.kind {
-        norte_code_wire::ServerEventKind::PlanList { plans } => {
-            assert!(plans.is_empty(), "expected no plans, got {plans:?}");
+        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
+            assert!(
+                listed.plans.is_empty(),
+                "expected no plans, got {:?}",
+                listed.plans
+            );
         }
         other => panic!("expected a plan list, got {other:?}"),
     }
@@ -705,9 +700,7 @@ fn a_truncated_attachment_requests_history_recovery() {
     let events = take_sse_events(&mut buffer);
     assert!(matches!(
         events.first().map(|event| &event.event.kind),
-        Some(norte_code_wire::ServerEventKind::Error {
-            code: norte_code_wire::ErrorCode::ReplayUnavailable,
-            ..
-        })
+        Some(norte_code_wire::ServerEventKind::Error(error))
+            if error.code == norte_code_wire::ErrorCode::ReplayUnavailable
     ));
 }

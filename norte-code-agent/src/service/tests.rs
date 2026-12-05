@@ -16,6 +16,7 @@ use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
 use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
+use norte_code_wire::events::*;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
@@ -317,10 +318,10 @@ async fn mcp_status_is_available_through_the_service_wire() {
     let events = drain(&service, ClientRequestKind::ListMcp).await;
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::McpList {
+        ServerEventKind::McpList (McpList {
             ref servers,
             ref failures
-        } if servers.is_empty() && failures.is_empty()
+        }) if servers.is_empty() && failures.is_empty()
     )));
 }
 
@@ -663,20 +664,20 @@ async fn concurrent_messages_on_one_session_are_serialized() {
         assert!(
             events.iter().any(|event| matches!(
                 event.kind,
-                ServerEventKind::TurnFinished {
+                ServerEventKind::TurnFinished(TurnFinished {
                     committed: true,
                     ..
-                }
+                })
             )),
             "each concurrent request should commit: {events:?}"
         );
         assert!(
             !events.iter().any(|event| matches!(
                 event.kind,
-                ServerEventKind::Error {
+                ServerEventKind::Error(ErrorEvent {
                     code: ErrorCode::Conflict,
                     ..
-                }
+                })
             )),
             "serialized turns must not report a conflict: {events:?}"
         );
@@ -709,14 +710,14 @@ async fn a_turn_streams_text_and_commits() {
         assert_eq!(event.request_id, 7);
         assert!(event.session.is_some());
         match &event.kind {
-            ServerEventKind::Delta {
+            ServerEventKind::Delta(DeltaEvent {
                 delta: Delta::Text { text: chunk, .. },
                 ..
-            } => text.push_str(chunk),
-            ServerEventKind::RequestReconstructed { .. } => requests += 1,
-            ServerEventKind::TurnFinished {
+            }) => text.push_str(chunk),
+            ServerEventKind::RequestReconstructed(RequestReconstructed { .. }) => requests += 1,
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: done, ..
-            } => committed = *done,
+            }) => committed = *done,
             _ => {}
         }
     }
@@ -725,15 +726,15 @@ async fn a_turn_streams_text_and_commits() {
     assert!(committed);
     assert!(matches!(
         events.first().map(|event| &event.kind),
-        Some(ServerEventKind::TurnStarted { .. })
+        Some(ServerEventKind::TurnStarted(TurnStarted { .. }))
     ));
     let started = events
         .iter()
-        .position(|event| matches!(event.kind, ServerEventKind::TurnStarted { .. }))
+        .position(|event| matches!(event.kind, ServerEventKind::TurnStarted(TurnStarted { .. })))
         .expect("the prepared turn starts");
     let first_delta = events
         .iter()
-        .position(|event| matches!(event.kind, ServerEventKind::Delta { .. }))
+        .position(|event| matches!(event.kind, ServerEventKind::Delta(DeltaEvent { .. })))
         .expect("the turn streams");
     assert!(started < first_delta, "the turn starts before its answer");
 }
@@ -884,12 +885,12 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         .expect("receiver remains open");
     assert!(matches!(
         event.kind,
-        ServerEventKind::JobFinished {
+        ServerEventKind::JobFinished(JobFinishedEvent {
             triggered_new_turn: false,
             new_turn_id: None,
             injected_into_turn_id: Some(7),
             ..
-        }
+        })
     ));
 
     let stored = tokio::time::timeout(Duration::from_secs(2), async {
@@ -979,12 +980,12 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         .expect("receiver remains open");
     assert!(matches!(
         event.kind,
-        ServerEventKind::JobFinished {
+        ServerEventKind::JobFinished(JobFinishedEvent {
             triggered_new_turn: true,
             new_turn_id: Some(2),
             injected_into_turn_id: None,
             ..
-        }
+        })
     ));
 }
 
@@ -1228,10 +1229,10 @@ mod streaming_regressions {
             let text: Vec<&str> = events
                 .iter()
                 .filter_map(|event| match &event.kind {
-                    ServerEventKind::Delta {
+                    ServerEventKind::Delta(DeltaEvent {
                         delta: Delta::Text { text, .. },
                         ..
-                    } => Some(text.as_str()),
+                    }) => Some(text.as_str()),
                     _ => None,
                 })
                 .collect();
@@ -1242,10 +1243,10 @@ mod streaming_regressions {
                     .iter()
                     .filter(|event| matches!(
                         event.kind,
-                        ServerEventKind::TurnFinished {
+                        ServerEventKind::TurnFinished(TurnFinished {
                             committed: true,
                             ..
-                        }
+                        })
                     ))
                     .count(),
                 1,
@@ -1254,7 +1255,7 @@ mod streaming_regressions {
             assert!(
                 !events
                     .iter()
-                    .any(|event| matches!(event.kind, ServerEventKind::Error { .. })),
+                    .any(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
                 "streaming succeeds: {events:?}"
             );
             let key = events[0].session.as_ref().expect("session");
@@ -1326,13 +1327,16 @@ mod streaming_regressions {
             let key = loop {
                 let event = events.next().await.expect("the first delta must arrive");
                 assert!(
-                    !matches!(event.kind, ServerEventKind::TurnFinished { .. }),
+                    !matches!(
+                        event.kind,
+                        ServerEventKind::TurnFinished(TurnFinished { .. })
+                    ),
                     "the provider has not finished"
                 );
-                if let ServerEventKind::Delta {
+                if let ServerEventKind::Delta(DeltaEvent {
                     delta: Delta::Text { text, .. },
                     ..
-                } = event.kind
+                }) = event.kind
                 {
                     assert_eq!(text, "first");
                     break event.session.expect("session");
@@ -1346,10 +1350,10 @@ mod streaming_regressions {
                 rest.iter()
                     .filter(|event| matches!(
                         event.kind,
-                        ServerEventKind::TurnFinished {
+                        ServerEventKind::TurnFinished(TurnFinished {
                             committed: false,
                             ..
-                        }
+                        })
                     ))
                     .count(),
                 1,
@@ -1362,7 +1366,7 @@ mod streaming_regressions {
             assert!(
                 !rest
                     .iter()
-                    .any(|event| matches!(event.kind, ServerEventKind::Error { .. })),
+                    .any(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
                 "cancellation is not a provider failure: {rest:?}"
             );
             let (nid, spec, _) = service.require_record(&key).expect("record");
@@ -1530,12 +1534,12 @@ async fn a_transient_failure_retries_the_same_session() {
     let retries: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RetryScheduled {
+            ServerEventKind::RetryScheduled(RetryScheduled {
                 attempt,
                 delay_ms,
                 reason,
                 ..
-            } => Some((*attempt, *delay_ms, reason.clone())),
+            }) => Some((*attempt, *delay_ms, reason.clone())),
             _ => None,
         })
         .collect();
@@ -1546,7 +1550,7 @@ async fn a_transient_failure_retries_the_same_session() {
     let started: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RetryStarted { attempt, .. } => Some(*attempt),
+            ServerEventKind::RetryStarted(RetryStarted { attempt, .. }) => Some(*attempt),
             _ => None,
         })
         .collect();
@@ -1554,14 +1558,14 @@ async fn a_transient_failure_retries_the_same_session() {
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event.kind, ServerEventKind::Error { .. }))
+            .any(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. })))
     );
     let mut text = String::new();
     for event in &events {
-        if let ServerEventKind::Delta {
+        if let ServerEventKind::Delta(DeltaEvent {
             delta: Delta::Text { text: chunk, .. },
             ..
-        } = &event.kind
+        }) = &event.kind
         {
             text.push_str(chunk);
         }
@@ -1581,10 +1585,10 @@ async fn a_transient_failure_retries_the_same_session() {
     );
     assert!(matches!(
         events.last().map(|event| &event.kind),
-        Some(ServerEventKind::TurnFinished {
+        Some(ServerEventKind::TurnFinished(TurnFinished {
             committed: true,
             ..
-        })
+        }))
     ));
 }
 
@@ -1639,7 +1643,10 @@ async fn cancelling_a_turn_stops_a_running_command() {
             if let Some(session) = event.session {
                 key = Some(session);
             }
-            if matches!(event.kind, ServerEventKind::ToolStarted { .. }) {
+            if matches!(
+                event.kind,
+                ServerEventKind::ToolStarted(ToolStartedEvent { .. })
+            ) {
                 break;
             }
         }
@@ -1660,8 +1667,10 @@ async fn cancelling_a_turn_stops_a_running_command() {
         .await
         .expect("the cancelled turn settles");
     assert!(
-        rest.iter()
-            .any(|event| matches!(event.kind, ServerEventKind::TurnFinished { .. })),
+        rest.iter().any(|event| matches!(
+            event.kind,
+            ServerEventKind::TurnFinished(TurnFinished { .. })
+        )),
         "a cancelled command must let the turn finish"
     );
 }
@@ -1704,7 +1713,7 @@ async fn cancelling_a_turn_before_its_first_token_stops_it() {
             if let Some(session) = event.session {
                 key = Some(session);
             }
-            if matches!(event.kind, ServerEventKind::TurnStarted { .. }) {
+            if matches!(event.kind, ServerEventKind::TurnStarted(TurnStarted { .. })) {
                 break;
             }
         }
@@ -1730,10 +1739,10 @@ async fn cancelling_a_turn_before_its_first_token_stops_it() {
     assert!(
         rest.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: false,
                 ..
-            }
+            })
         )),
         "the turn ends cancelled: {rest:?}"
     );
@@ -1791,8 +1800,10 @@ async fn cancelling_immediately_after_a_message_stops_the_turn() {
         .expect("the cancelled turn settles");
 
     assert!(
-        rest.iter()
-            .any(|event| matches!(event.kind, ServerEventKind::TurnFinished { .. })),
+        rest.iter().any(|event| matches!(
+            event.kind,
+            ServerEventKind::TurnFinished(TurnFinished { .. })
+        )),
         "the turn ends cancelled: {rest:?}"
     );
     let (nid, spec, _) = service.require_record(&key).expect("record");
@@ -1848,9 +1859,9 @@ async fn retries_report_increasing_attempts_and_backoff() {
     let retries: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RetryScheduled {
+            ServerEventKind::RetryScheduled(RetryScheduled {
                 attempt, delay_ms, ..
-            } => Some((*attempt, *delay_ms)),
+            }) => Some((*attempt, *delay_ms)),
             _ => None,
         })
         .collect();
@@ -1858,17 +1869,17 @@ async fn retries_report_increasing_attempts_and_backoff() {
     let started: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RetryStarted { attempt, .. } => Some(*attempt),
+            ServerEventKind::RetryStarted(RetryStarted { attempt, .. }) => Some(*attempt),
             _ => None,
         })
         .collect();
     assert_eq!(started, vec![1, 2]);
     assert!(matches!(
         events.last().map(|event| &event.kind),
-        Some(ServerEventKind::TurnFinished {
+        Some(ServerEventKind::TurnFinished(TurnFinished {
             committed: true,
             ..
-        })
+        }))
     ));
 }
 
@@ -1904,24 +1915,23 @@ async fn a_permanent_failure_is_not_retried() {
     )
     .await;
 
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event.kind, ServerEventKind::RetryScheduled { .. }))
-    );
+    assert!(!events.iter().any(|event| matches!(
+        event.kind,
+        ServerEventKind::RetryScheduled(RetryScheduled { .. })
+    )));
     assert_eq!(
         events
             .iter()
-            .filter(|event| matches!(event.kind, ServerEventKind::Error { .. }))
+            .filter(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. })))
             .count(),
         1
     );
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::TurnFinished {
+        ServerEventKind::TurnFinished(TurnFinished {
             committed: false,
             ..
-        }
+        })
     )));
     assert!(scripted.requests().is_empty());
 }
@@ -2020,7 +2030,7 @@ async fn a_resume_sends_the_task_list_the_session_last_had() {
     )
     .await;
     let todos = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::SessionTodos { todos } => Some(todos.clone()),
+        ServerEventKind::SessionTodos(SessionTodosEvent { todos }) => Some(todos.clone()),
         _ => None,
     });
     let todos = todos.expect("a resume sends the list the session last had");
@@ -2061,7 +2071,10 @@ async fn a_session_can_be_named_by_the_prefix_the_footer_shows() {
     )
     .await;
     assert!(
-        matches!(listed[0].kind, ServerEventKind::SessionRenamed { .. }),
+        matches!(
+            listed[0].kind,
+            ServerEventKind::SessionRenamed(SessionRenamed { .. })
+        ),
         "the footer's eight characters name the session: {listed:#?}"
     );
 
@@ -2169,10 +2182,10 @@ async fn a_failed_turn_leaves_the_session_able_to_switch_models() {
         .expect("the failed turn still names its session");
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::TurnFinished {
+        ServerEventKind::TurnFinished(TurnFinished {
             committed: false,
             ..
-        }
+        })
     )));
 
     // The switch goes through: and, being a boundary switch, applies now
@@ -2187,7 +2200,10 @@ async fn a_failed_turn_leaves_the_session_able_to_switch_models() {
     )
     .await;
     assert!(
-        matches!(changed[0].kind, ServerEventKind::ModelChanged { .. }),
+        matches!(
+            changed[0].kind,
+            ServerEventKind::ModelChanged(ModelChanged { .. })
+        ),
         "a failed turn must not leave the session busy: {changed:#?}"
     );
     let (_, spec, _) = service.require_record(&key).expect("record");
@@ -2259,7 +2275,7 @@ async fn a_reopened_session_with_an_unavailable_model_remains_selectable() {
     .await;
     assert!(matches!(
         changed[0].kind,
-        ServerEventKind::ModelChanged { .. }
+        ServerEventKind::ModelChanged(ModelChanged { .. })
     ));
     assert_eq!(
         reopened
@@ -2639,11 +2655,11 @@ async fn sessions_are_created_listed_and_renamed() {
     let key = created[0].session.clone().expect("session");
     assert!(matches!(
         created[0].kind,
-        ServerEventKind::SessionCreated { .. }
+        ServerEventKind::SessionCreated(SessionCreated { .. })
     ));
 
     let listed = drain(&service, ClientRequestKind::ListSessions).await;
-    let ServerEventKind::SessionList { sessions } = &listed[0].kind else {
+    let ServerEventKind::SessionList(SessionList { sessions }) = &listed[0].kind else {
         panic!("expected a list");
     };
     assert_eq!(sessions.len(), 1);
@@ -2659,7 +2675,7 @@ async fn sessions_are_created_listed_and_renamed() {
     .await;
     assert!(matches!(
         renamed[0].kind,
-        ServerEventKind::SessionRenamed { .. }
+        ServerEventKind::SessionRenamed(SessionRenamed { .. })
     ));
 }
 
@@ -2753,7 +2769,7 @@ async fn a_fork_copies_the_history_under_a_new_engine_session() {
     .await;
     assert!(matches!(
         forked[0].kind,
-        ServerEventKind::SessionForked { .. }
+        ServerEventKind::SessionForked(SessionForkedEvent { .. })
     ));
     let fork_key = forked[0].session.clone().expect("fork session");
     assert_ne!(fork_key, source_key);
@@ -2816,10 +2832,10 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
     .await;
     assert!(matches!(
         &included[0].kind,
-        ServerEventKind::SessionForked {
+        ServerEventKind::SessionForked (SessionForkedEvent {
             from_turn_id: Some(turn),
             ..
-        } if turn == "turn_1"
+        }) if turn == "turn_1"
     ));
     let included_key = included[0].session.clone().expect("included fork");
     let (included_id, included_spec, _) = service
@@ -2944,11 +2960,10 @@ async fn rewind_keeps_removed_text_history_readable_without_model_context() {
         },
     )
     .await;
-    assert!(
-        next_turn
-            .iter()
-            .any(|event| matches!(event.kind, ServerEventKind::TurnStarted { turn: 3 }))
-    );
+    assert!(next_turn.iter().any(|event| matches!(
+        event.kind,
+        ServerEventKind::TurnStarted(TurnStarted { turn: 3 })
+    )));
 }
 
 #[tokio::test]
@@ -3038,10 +3053,10 @@ async fn two_sessions_run_turns_concurrently() {
     for events in [first, second] {
         assert!(events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: true,
                 ..
-            }
+            })
         )));
     }
 }
@@ -3050,7 +3065,7 @@ async fn two_sessions_run_turns_concurrently() {
 async fn models_are_listed_with_their_catalogue_limits() {
     let service = service();
     let events = drain(&service, ClientRequestKind::ListModels).await;
-    let ServerEventKind::ModelList { models } = &events[0].kind else {
+    let ServerEventKind::ModelList(ModelList { models }) = &events[0].kind else {
         panic!("expected a model list");
     };
     assert_eq!(models.len(), 2);
@@ -3085,10 +3100,10 @@ async fn a_session_can_switch_models_at_a_boundary() {
     .await;
     assert!(matches!(
         changed[0].kind,
-        ServerEventKind::ModelChanged { .. }
+        ServerEventKind::ModelChanged(ModelChanged { .. })
     ));
     let listed = drain(&service, ClientRequestKind::ListSessions).await;
-    let ServerEventKind::SessionList { sessions } = &listed[0].kind else {
+    let ServerEventKind::SessionList(SessionList { sessions }) = &listed[0].kind else {
         panic!("expected a list");
     };
     assert_eq!(sessions[0].provider.as_deref(), Some("test"));
@@ -3142,7 +3157,7 @@ async fn a_stored_session_reopens_on_the_pair_it_was_saved_with() {
     .await;
     assert!(matches!(
         changed[0].kind,
-        ServerEventKind::ModelChanged { .. }
+        ServerEventKind::ModelChanged(ModelChanged { .. })
     ));
 
     // The row holds the two apart.
@@ -3768,16 +3783,16 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event.kind, ServerEventKind::Error { .. })),
+            .any(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
         "the turn must not fail because of a switch it cannot apply"
     );
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: true,
                 ..
-            }
+            })
         )),
         "and the turn commits"
     );
@@ -3877,12 +3892,18 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
     )
     .await;
 
-    let changed = second
-        .iter()
-        .any(|event| matches!(event.kind, ServerEventKind::ModelChanged { .. }));
-    let compacted = second
-        .iter()
-        .any(|event| matches!(event.kind, ServerEventKind::CompactionStarted { .. }));
+    let changed = second.iter().any(|event| {
+        matches!(
+            event.kind,
+            ServerEventKind::ModelChanged(ModelChanged { .. })
+        )
+    });
+    let compacted = second.iter().any(|event| {
+        matches!(
+            event.kind,
+            ServerEventKind::CompactionStarted(CompactionStarted { .. })
+        )
+    });
     assert!(compacted, "the boundary compacted");
     assert!(changed, "and the queued switch was reported too");
 }
@@ -3987,7 +4008,7 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
     .await;
 
     let stopped = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::TurnStopped { reason } => Some(reason.clone()),
+        ServerEventKind::TurnStopped(TurnStopped { reason }) => Some(reason.clone()),
         _ => None,
     });
     assert_eq!(
@@ -3998,17 +4019,17 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: false,
                 ..
-            }
+            })
         )),
         "and the turn ends with nothing committed"
     );
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event.kind, ServerEventKind::Error { .. })),
+            .any(|event| matches!(event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
         "a deliberate stop is not a failure"
     );
     assert_eq!(model.request_count(), 0, "the turn made no request");
@@ -4016,7 +4037,7 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
     // here would refuse every later `/model` with a queued switch that no
     // boundary could apply.
     let finished = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::TurnFinished { phase, .. } => Some(*phase),
+        ServerEventKind::TurnFinished(TurnFinished { phase, .. }) => Some(*phase),
         _ => None,
     });
     assert_eq!(finished, Some(norte_code_wire::Phase::Idle));
@@ -4075,7 +4096,7 @@ async fn a_stop_after_the_input_is_appended_leaves_the_session_idle() {
         .expect("session");
     assert_eq!(
         events.iter().find_map(|event| match &event.kind {
-            ServerEventKind::TurnFinished { phase, .. } => Some(*phase),
+            ServerEventKind::TurnFinished(TurnFinished { phase, .. }) => Some(*phase),
             _ => None,
         }),
         Some(norte_code_wire::Phase::Idle),
@@ -4100,7 +4121,7 @@ async fn a_stop_after_the_input_is_appended_leaves_the_session_idle() {
     .await;
     assert!(matches!(
         changed[0].kind,
-        ServerEventKind::ModelChanged { .. }
+        ServerEventKind::ModelChanged(ModelChanged { .. })
     ));
 }
 
@@ -4178,17 +4199,18 @@ async fn the_budget_stops_the_next_request_every_time() {
         )
         .await;
         assert!(
-            events
-                .iter()
-                .any(|event| matches!(event.kind, ServerEventKind::BudgetExceeded { .. })),
+            events.iter().any(|event| matches!(
+                event.kind,
+                ServerEventKind::BudgetExceeded(BudgetExceeded { .. })
+            )),
             "the budget stops the request after the one it paid for"
         );
         assert!(events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: false,
                 ..
-            }
+            })
         )));
     }
 }
@@ -4394,15 +4416,15 @@ async fn automatic_compaction_creates_a_new_norte_session_at_the_threshold() {
     let mut finished = None;
     for event in &first {
         match &event.kind {
-            ServerEventKind::CompactionStarted { reason } => {
+            ServerEventKind::CompactionStarted(CompactionStarted { reason }) => {
                 assert_eq!(*reason, CompactionReason::Threshold);
                 started = true;
             }
-            ServerEventKind::CompactionFinished {
+            ServerEventKind::CompactionFinished(CompactionFinishedEvent {
                 compacted,
                 norte_session,
                 ..
-            } => finished = Some((*compacted, norte_session.clone())),
+            }) => finished = Some((*compacted, norte_session.clone())),
             _ => {}
         }
     }
@@ -4439,14 +4461,14 @@ async fn automatic_compaction_creates_a_new_norte_session_at_the_threshold() {
     let mut text = String::new();
     for event in &second {
         match &event.kind {
-            ServerEventKind::CompactionStarted { .. }
-            | ServerEventKind::CompactionFinished { .. } => {
+            ServerEventKind::CompactionStarted(CompactionStarted { .. })
+            | ServerEventKind::CompactionFinished(CompactionFinishedEvent { .. }) => {
                 panic!("the second turn did not need another compaction");
             }
-            ServerEventKind::Delta {
+            ServerEventKind::Delta(DeltaEvent {
                 delta: Delta::Text { text: chunk, .. },
                 ..
-            } => text.push_str(chunk),
+            }) => text.push_str(chunk),
             _ => {}
         }
     }
@@ -4519,22 +4541,22 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
     let mut turn_finished = None;
     for event in &events {
         match &event.kind {
-            ServerEventKind::CompactionStarted { reason } => {
+            ServerEventKind::CompactionStarted(CompactionStarted { reason }) => {
                 assert_eq!(*reason, CompactionReason::Threshold);
                 started += 1;
             }
-            ServerEventKind::CompactionFinished {
+            ServerEventKind::CompactionFinished(CompactionFinishedEvent {
                 compacted,
                 norte_session,
                 ..
-            } => finished = Some((*compacted, norte_session.clone())),
-            ServerEventKind::Delta {
+            }) => finished = Some((*compacted, norte_session.clone())),
+            ServerEventKind::Delta(DeltaEvent {
                 delta: Delta::Text { text: chunk, .. },
                 ..
-            } => text.push_str(chunk),
-            ServerEventKind::TurnFinished {
+            }) => text.push_str(chunk),
+            ServerEventKind::TurnFinished(TurnFinished {
                 phase, committed, ..
-            } => turn_finished = Some((*phase, *committed)),
+            }) => turn_finished = Some((*phase, *committed)),
             _ => {}
         }
     }
@@ -4604,18 +4626,18 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
         .expect("session");
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::CompactionFinished {
+        ServerEventKind::CompactionFinished(CompactionFinishedEvent {
             compacted: false,
             error: Some(_),
             ..
-        }
+        })
     )));
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::TurnFinished {
+        ServerEventKind::TurnFinished(TurnFinished {
             committed: false,
             ..
-        }
+        })
     )));
     let stored = store
         .sessions()
@@ -4681,11 +4703,11 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
     )
     .await;
     let finished = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::CompactionFinished {
+        ServerEventKind::CompactionFinished(CompactionFinishedEvent {
             compacted,
             norte_session,
             ..
-        } => Some((*compacted, norte_session.clone())),
+        }) => Some((*compacted, norte_session.clone())),
         _ => None,
     });
     let (compacted, norte) = finished.expect("finished event");
@@ -4696,7 +4718,9 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
     let summary = events
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::CompactionFinished { summary, .. } => summary.clone(),
+            ServerEventKind::CompactionFinished(CompactionFinishedEvent { summary, .. }) => {
+                summary.clone()
+            }
             _ => None,
         })
         .expect("the summary reaches the client");
@@ -4704,7 +4728,7 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
     // The events told the truth in order: it started, then it finished.
     assert!(matches!(
         events[0].kind,
-        ServerEventKind::CompactionStarted { .. }
+        ServerEventKind::CompactionStarted(CompactionStarted { .. })
     ));
     let after = store
         .sessions()
@@ -4769,11 +4793,11 @@ async fn a_failed_summary_leaves_the_session_unchanged() {
     .await;
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::CompactionFinished {
+        ServerEventKind::CompactionFinished(CompactionFinishedEvent {
             compacted: false,
             error: Some(_),
             ..
-        }
+        })
     )));
     let after = store
         .sessions()
@@ -5022,9 +5046,11 @@ async fn a_reconstructed_request_carries_its_tools_and_timing() {
     let requests: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RequestReconstructed {
-                tools, duration_ms, ..
-            } => Some((tools.clone(), *duration_ms)),
+            ServerEventKind::RequestReconstructed(RequestReconstructed {
+                tools,
+                duration_ms,
+                ..
+            }) => Some((tools.clone(), *duration_ms)),
             _ => None,
         })
         .collect();
@@ -5106,16 +5132,21 @@ async fn two_tools_in_one_answer_produce_one_request_summary() {
     let requests: Vec<u64> = events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::RequestReconstructed { index, tools, .. } => {
-                Some((*index, tools.len()))
-            }
+            ServerEventKind::RequestReconstructed(RequestReconstructed {
+                index, tools, ..
+            }) => Some((*index, tools.len())),
             _ => None,
         })
         .map(|(index, _)| index)
         .collect();
     let calls = events
         .iter()
-        .filter(|event| matches!(&event.kind, ServerEventKind::ToolStarted { .. }))
+        .filter(|event| {
+            matches!(
+                &event.kind,
+                ServerEventKind::ToolStarted(ToolStartedEvent { .. })
+            )
+        })
         .count();
     assert_eq!(calls, 2, "the model asked for two reads and both ran");
     assert_eq!(
@@ -5186,7 +5217,7 @@ async fn the_cost_ledger_records_every_request_with_reported_or_missing_cost() {
     .await;
     assert!(second.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::RequestReconstructed { cost_usd: None, .. }
+        ServerEventKind::RequestReconstructed(RequestReconstructed { cost_usd: None, .. })
     )));
     let costs = store.costs(Some(key.as_str())).await.expect("costs");
     assert_eq!(costs.len(), 2);
@@ -5247,23 +5278,23 @@ async fn a_session_budget_stops_the_next_request() {
     .await;
     let exceeded = events
         .iter()
-        .filter(|event| matches!(event.kind, ServerEventKind::BudgetExceeded { .. }))
+        .filter(|event| matches!(event.kind, ServerEventKind::BudgetExceeded(_)))
         .count();
     assert_eq!(exceeded, 1, "the stop is reported once");
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::BudgetExceeded {
+        ServerEventKind::BudgetExceeded(BudgetExceeded {
             scope: norte_code_wire::BudgetScope::Session,
             action: norte_code_wire::BudgetAction::Stop,
             ..
-        }
+        })
     )));
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::TurnFinished {
+        ServerEventKind::TurnFinished(TurnFinished {
             committed: false,
             ..
-        }
+        })
     )));
     let key = events[0].session.clone().expect("session");
     let changed = drain(
@@ -5280,7 +5311,7 @@ async fn a_session_budget_stops_the_next_request() {
     .await;
     assert!(changed.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::BudgetChanged { budget: Some(_) }
+        ServerEventKind::BudgetChanged(BudgetChanged { budget: Some(_) })
     )));
     let resumed = drain(
         &service,
@@ -5292,10 +5323,10 @@ async fn a_session_budget_stops_the_next_request() {
     .await;
     assert!(resumed.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::TurnFinished {
+        ServerEventKind::TurnFinished(TurnFinished {
             committed: true,
             ..
-        }
+        })
     )));
 }
 
@@ -5458,12 +5489,12 @@ async fn an_edit_snapshots_the_source_before_it_runs() {
     let (arguments, source) = second
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::ToolStarted {
+            ServerEventKind::ToolStarted(ToolStartedEvent {
                 tool,
                 arguments,
                 source,
                 ..
-            } if tool == "edit" => Some((arguments.clone(), source.clone())),
+            }) if tool == "edit" => Some((arguments.clone(), source.clone())),
             _ => None,
         })
         .expect("tool start");
@@ -5542,11 +5573,11 @@ async fn a_global_allow_skips_the_approval_prompt() {
     .await;
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::ToolFinished {
+        ServerEventKind::ToolFinished (ToolFinishedEvent {
             ref tool,
             is_error: false,
             ..
-        } if tool == "write"
+        }) if tool == "write"
     )));
     assert_eq!(
         std::fs::read_to_string(&target).expect("written file"),
@@ -5595,12 +5626,12 @@ async fn a_global_deny_refuses_without_asking() {
     .await;
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::ToolFinished {
+        ServerEventKind::ToolFinished (ToolFinishedEvent {
             ref tool,
             is_error: true,
             ref error,
             ..
-        } if tool == "write"
+        }) if tool == "write"
             && error.as_deref().is_some_and(|error| error.contains("denied"))
     )));
     assert!(!target.exists());
@@ -5691,12 +5722,12 @@ async fn a_session_deny_refuses_only_the_session_it_names() {
     // fire.
     assert!(events.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::ToolFinished {
+        ServerEventKind::ToolFinished (ToolFinishedEvent {
             ref tool,
             is_error: true,
             ref error,
             ..
-        } if tool == "write"
+        }) if tool == "write"
             && error.as_deref().is_some_and(|error| error.contains("denied"))
     )));
     assert!(!target.exists());
@@ -5945,7 +5976,7 @@ async fn a_message_with_an_attachment_carries_the_image_to_the_model() {
     assert!(
         !events.iter().any(|event| matches!(
             &event.kind,
-            ServerEventKind::Error { message, .. } if message.contains("attachment")
+            ServerEventKind::Error (ErrorEvent { message, .. }) if message.contains("attachment")
         )),
         "the attachment was accepted: {:?}",
         events.iter().map(|event| &event.kind).collect::<Vec<_>>()
@@ -6010,7 +6041,7 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
     let error = refused
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::Error { code, message } => Some((*code, message.clone())),
+            ServerEventKind::Error(ErrorEvent { code, message }) => Some((*code, message.clone())),
             _ => None,
         })
         .expect("an error event");
@@ -6020,10 +6051,10 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
     assert!(
         refused.iter().any(|event| matches!(
             &event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: false,
                 ..
-            }
+            })
         )),
         "the turn did not commit"
     );
@@ -6049,17 +6080,17 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
     assert!(
         !after
             .iter()
-            .any(|event| matches!(&event.kind, ServerEventKind::Error { .. })),
+            .any(|event| matches!(&event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
         "the next turn answers: {:?}",
         after.iter().map(|event| &event.kind).collect::<Vec<_>>()
     );
     assert!(
         after.iter().any(|event| matches!(
             &event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: true,
                 ..
-            }
+            })
         )),
         "and it commits"
     );
@@ -6237,11 +6268,14 @@ async fn a_detached_shell_call_surfaces_the_session_job_limit() {
 async fn skills_and_tools_are_listed_over_the_protocol() {
     let service = service();
     let skills = drain(&service, ClientRequestKind::ListSkills).await;
-    assert!(matches!(skills[0].kind, ServerEventKind::SkillList { .. }));
+    assert!(matches!(
+        skills[0].kind,
+        ServerEventKind::SkillList(SkillList { .. })
+    ));
     let refreshed = drain(&service, ClientRequestKind::RefreshSkills).await;
     assert!(matches!(
         refreshed[0].kind,
-        ServerEventKind::SkillsUpdated { .. }
+        ServerEventKind::SkillsUpdated(SkillsUpdated { .. })
     ));
 }
 
@@ -6325,10 +6359,13 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
         .expect("turn should not hang")
     {
         session = session.or(event.session.clone());
-        if let ServerEventKind::SteerApplied { ids, .. } = &event.kind {
+        if let ServerEventKind::SteerApplied(SteerApplied { ids, .. }) = &event.kind {
             applied = Some(ids.clone());
         }
-        if matches!(event.kind, ServerEventKind::TurnFinished { .. }) {
+        if matches!(
+            event.kind,
+            ServerEventKind::TurnFinished(TurnFinished { .. })
+        ) {
             finished = true;
             break;
         }
@@ -6442,7 +6479,10 @@ async fn parked_before_a_tool(
 async fn release_and_finish(gate: &PauseBeforeTool, mut stream: EventStream) -> bool {
     gate.release.notify_one();
     while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
-        if matches!(event.kind, ServerEventKind::TurnFinished { .. }) {
+        if matches!(
+            event.kind,
+            ServerEventKind::TurnFinished(TurnFinished { .. })
+        ) {
             return true;
         }
     }
@@ -6749,11 +6789,11 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
     .await;
     assert!(approved.iter().any(|event| matches!(
         event.kind,
-        ServerEventKind::ToolFinished {
+        ServerEventKind::ToolFinished (ToolFinishedEvent {
             ref tool,
             is_error: true,
             ..
-        } if tool == "write"
+        }) if tool == "write"
     )));
     assert!(
         !target.exists(),
@@ -6867,10 +6907,10 @@ async fn restored_interactive_calls_settle_before_accepting_a_new_message() {
         .await;
         assert!(events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: true,
                 ..
-            }
+            })
         )));
         drop(service);
         drop(store);
@@ -6971,7 +7011,7 @@ async fn a_read_through_an_escaping_symlink_is_denied_by_the_engine() {
     let finished = events
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::ToolFinished { error, .. } => Some(error.clone()),
+            ServerEventKind::ToolFinished(ToolFinishedEvent { error, .. }) => Some(error.clone()),
             _ => None,
         })
         .expect("the read should have been attempted and failed");
@@ -7037,7 +7077,7 @@ async fn configured_read_limit_is_enforced_by_the_registered_tool() {
     let error = events
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::ToolFinished { error, .. } => error.clone(),
+            ServerEventKind::ToolFinished(ToolFinishedEvent { error, .. }) => error.clone(),
             _ => None,
         })
         .expect("the read should have been attempted");
@@ -7053,7 +7093,7 @@ fn replays(events: &[ServerEvent]) -> Vec<(String, String)> {
     events
         .iter()
         .filter_map(|event| match &event.kind {
-            ServerEventKind::MessageReplayed { role, text, .. } => {
+            ServerEventKind::MessageReplayed(MessageReplayed { role, text, .. }) => {
                 Some((role.to_string(), text.clone()))
             }
             _ => None,
@@ -7183,13 +7223,13 @@ async fn a_resume_reports_the_usage_the_session_already_spent() {
     let stats = resumed
         .iter()
         .find_map(|event| match &event.kind {
-            ServerEventKind::SessionStats {
+            ServerEventKind::SessionStats(SessionStatsEvent {
                 input_tokens,
                 output_tokens,
                 requests,
                 cache_read_tokens,
                 ..
-            } => Some((*input_tokens, *output_tokens, *requests, *cache_read_tokens)),
+            }) => Some((*input_tokens, *output_tokens, *requests, *cache_read_tokens)),
             _ => None,
         })
         .expect("the resume reports the session usage");
@@ -7254,7 +7294,7 @@ async fn a_resume_after_a_compaction_still_replays_the_earlier_turns() {
     let compacted = first.iter().any(|event| {
         matches!(
             &event.kind,
-            ServerEventKind::CompactionFinished { compacted, .. } if *compacted
+            ServerEventKind::CompactionFinished (CompactionFinishedEvent { compacted, .. }) if *compacted
         )
     });
     assert!(compacted, "the first turn compacted");
@@ -7326,11 +7366,16 @@ async fn a_resume_replays_the_recent_messages() {
     // already running.
     let started = resumed
         .iter()
-        .position(|event| matches!(event.kind, ServerEventKind::TurnStarted { .. }))
+        .position(|event| matches!(event.kind, ServerEventKind::TurnStarted(TurnStarted { .. })))
         .expect("the resume announces its turn");
     let first_replay = resumed
         .iter()
-        .position(|event| matches!(event.kind, ServerEventKind::MessageReplayed { .. }))
+        .position(|event| {
+            matches!(
+                event.kind,
+                ServerEventKind::MessageReplayed(MessageReplayed { .. })
+            )
+        })
         .expect("the resume replays the history");
     assert!(
         started < first_replay,
@@ -7766,7 +7811,10 @@ async fn recv_job_events_until_finished(
         let mut events = Vec::new();
         loop {
             let event = receiver.recv().await.expect("job event receiver");
-            let finished = matches!(event.kind, ServerEventKind::JobFinished { .. });
+            let finished = matches!(
+                event.kind,
+                ServerEventKind::JobFinished(JobFinishedEvent { .. })
+            );
             events.push(event.kind);
             if finished {
                 break events;
@@ -7780,17 +7828,17 @@ async fn recv_job_events_until_finished(
 fn assert_detached_job_events(events: &[ServerEventKind]) {
     assert!(matches!(
         events.first(),
-        Some(ServerEventKind::JobStarted { job_id, .. }) if job_id == "job-1"
+        Some(ServerEventKind::JobStarted (JobStartedEvent { job_id, .. })) if job_id == "job-1"
     ));
     let progress = events
         .iter()
         .filter_map(|event| match event {
-            ServerEventKind::JobProgressDelta {
+            ServerEventKind::JobProgressDelta(JobProgressDelta {
                 job_id,
                 index,
                 stream,
                 ..
-            } => Some((job_id, *index, stream)),
+            }) => Some((job_id, *index, stream)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -7804,7 +7852,7 @@ fn assert_detached_job_events(events: &[ServerEventKind]) {
     assert_eq!(progress[0].1, 0, "progress is indexed from byte zero");
     assert!(matches!(
         events.last(),
-        Some(ServerEventKind::JobFinished { job, .. })
+        Some(ServerEventKind::JobFinished (JobFinishedEvent { job, .. }))
             if job.id == "job-1" && job.output.contains("second") && job.exit_code == Some(7)
     ));
 }
@@ -8420,9 +8468,9 @@ async fn a_compaction_does_not_reset_the_session_cache_share() {
     .await;
     let cached = |events: &[ServerEvent]| {
         events.iter().find_map(|event| match &event.kind {
-            ServerEventKind::SessionStats {
+            ServerEventKind::SessionStats(SessionStatsEvent {
                 cache_read_tokens, ..
-            } => Some(*cache_read_tokens),
+            }) => Some(*cache_read_tokens),
             _ => None,
         })
     };
@@ -8759,14 +8807,13 @@ async fn a_plugin_tool_effect_reaches_the_next_model_request() {
     )
     .await;
 
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(&event.kind, ServerEventKind::PluginMessageInjected { .. }))
-    );
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::ToolFinished { output: Some(output), .. }
+        ServerEventKind::PluginMessageInjected(PluginMessageInjected { .. })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        ServerEventKind::ToolFinished (ToolFinishedEvent { output: Some(output), .. })
             if !output.contains("norte_code.host_effects")
     )));
     let requests = model.requests();
@@ -8837,24 +8884,23 @@ async fn a_disabled_plugin_message_switch_leaves_the_tool_result_unchanged() {
     )
     .await;
 
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(&event.kind, ServerEventKind::PluginMessageInjected { .. }))
-    );
-    assert!(events.iter().any(|event| matches!(
+    assert!(!events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::PluginMessageRejected {
-            reason: norte_code_wire::PluginMessageRejection::Disabled,
-            ..
-        }
+        ServerEventKind::PluginMessageInjected(PluginMessageInjected { .. })
     )));
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::ToolFinished {
+        ServerEventKind::PluginMessageRejected(PluginMessageRejected {
+            reason: norte_code_wire::PluginMessageRejection::Disabled,
+            ..
+        })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        ServerEventKind::ToolFinished (ToolFinishedEvent {
             output: Some(output),
             ..
-        } if output == "{\"ok\":true}"
+        }) if output == "{\"ok\":true}"
     )));
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
@@ -8982,7 +9028,7 @@ async fn a_resumed_session_sends_the_effort_it_was_left_on() {
     assert!(
         events
             .iter()
-            .all(|event| !matches!(&event.kind, ServerEventKind::Error { .. })),
+            .all(|event| !matches!(&event.kind, ServerEventKind::Error(ErrorEvent { .. }))),
         "the turn runs: {events:?}"
     );
     assert_eq!(
@@ -9211,13 +9257,13 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     let mut committed = false;
     for event in &events {
         match &event.kind {
-            ServerEventKind::Delta {
+            ServerEventKind::Delta(DeltaEvent {
                 delta: Delta::Text { text: chunk, .. },
                 ..
-            } => text.push_str(chunk),
-            ServerEventKind::TurnFinished {
+            }) => text.push_str(chunk),
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: done, ..
-            } => committed = *done,
+            }) => committed = *done,
             _ => {}
         }
     }
@@ -9262,16 +9308,21 @@ async fn the_request_summary_follows_the_answer_it_describes() {
         .rposition(|event| {
             matches!(
                 &event.kind,
-                ServerEventKind::Delta {
+                ServerEventKind::Delta (DeltaEvent {
                     delta: Delta::Text { text, .. },
                     ..
-                } if !text.is_empty()
+                }) if !text.is_empty()
             )
         })
         .expect("the answer streams");
     let summary = events
         .iter()
-        .position(|event| matches!(event.kind, ServerEventKind::RequestReconstructed { .. }))
+        .position(|event| {
+            matches!(
+                event.kind,
+                ServerEventKind::RequestReconstructed(RequestReconstructed { .. })
+            )
+        })
         .expect("the request is summarised");
     assert!(
         last_text < summary,
@@ -9369,10 +9420,10 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::TurnFinished {
+            ServerEventKind::TurnFinished(TurnFinished {
                 committed: true,
                 ..
-            }
+            })
         )),
         "the turn finished with the child's answer: {events:?}"
     );
@@ -9458,12 +9509,12 @@ async fn delegating_to_an_agent_the_profile_does_not_allow_names_the_allowed_lis
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::ToolFinished {
+            ServerEventKind::ToolFinished (ToolFinishedEvent {
                 ref tool,
                 is_error: true,
                 ref error,
                 ..
-            } if tool == "spawn_agent"
+            }) if tool == "spawn_agent"
                 && error.as_deref().is_some_and(|error| {
                     error.contains("DELEGATE_NOT_ALLOWED") && error.contains("analyst")
                         && error.contains(subagent_config().name.as_str())
@@ -9538,12 +9589,12 @@ async fn list_agents_shows_the_profiles_this_session_may_delegate_to() {
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
-            ServerEventKind::ToolFinished {
+            ServerEventKind::ToolFinished (ToolFinishedEvent {
                 ref tool,
                 is_error: false,
                 ref output,
                 ..
-            } if tool == "list_agents"
+            }) if tool == "list_agents"
                 && output.as_deref().is_some_and(|text| {
                     text.parse::<serde_json::Value>()
                         .is_ok_and(|json| json["delegates"] == serde_json::json!([name]))
@@ -10326,7 +10377,7 @@ async fn a_plugin_offered_model_resolves_without_the_files() {
     assert!(
         events.iter().any(|event| matches!(
             &event.kind,
-            ServerEventKind::ModelChanged { provider, model }
+            ServerEventKind::ModelChanged (ModelChanged { provider, model })
                 if provider == "plugin" && model == "injected"
         )),
         "a plugin-provided model must resolve: {events:?}"
@@ -10472,10 +10523,10 @@ async fn a_pinned_turn_stays_verbatim_through_compaction() {
     .await;
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::CompactionFinished {
+        ServerEventKind::CompactionFinished(CompactionFinishedEvent {
             compacted: true,
             ..
-        }
+        })
     )));
 
     let (nid, _, _) = service.require_record(&key).expect("fresh record");
@@ -10563,10 +10614,10 @@ async fn an_unpinned_compaction_summarizes_the_whole_prefix() {
     .await;
     assert!(events.iter().any(|event| matches!(
         &event.kind,
-        ServerEventKind::CompactionFinished {
+        ServerEventKind::CompactionFinished(CompactionFinishedEvent {
             compacted: true,
             ..
-        }
+        })
     )));
 
     let (nid, _, _) = service.require_record(&key).expect("fresh record");

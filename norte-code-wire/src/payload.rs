@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ChildState, OutputStream, TodoInfo};
+use crate::{ChildState, OutputStream};
 
 /// Which channel a token delta belongs to.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -192,32 +192,6 @@ pub struct JobProgress {
     pub index: u64,
 }
 
-/// A `SESSION_TODOS` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SessionTodos {
-    /// The session's task list, in the model's order.
-    #[serde(default)]
-    pub todos: Vec<TodoInfo>,
-}
-
-/// A `REASONING_DOWNGRADED` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-pub struct ReasoningDowngraded {
-    /// The setting that was asked for.
-    pub from: String,
-    /// The setting the model will use.
-    pub to: String,
-    /// Why it changed.
-    pub reason: String,
-}
-
-/// A `JOBS_STOPPED` payload.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-pub struct JobsStopped {
-    /// How many jobs were stopped.
-    pub stopped: usize,
-}
-
 /// Why a compaction ran.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -242,35 +216,6 @@ pub struct CompactionFinished {
     /// Whether it happened.
     #[serde(default)]
     pub compacted: Option<bool>,
-}
-
-/// A `SESSION_STATS` payload.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SessionStats {
-    /// Input tokens used by the session.
-    #[serde(default)]
-    pub input_tokens: u64,
-    /// Output tokens produced by the session.
-    #[serde(default)]
-    pub output_tokens: u64,
-    /// Provider-reported cost, in US dollars.
-    #[serde(default)]
-    pub cost_usd: f64,
-    /// How many model requests it made.
-    #[serde(default)]
-    pub requests: u64,
-    /// Prompt tokens the provider served from a cache.
-    #[serde(default)]
-    pub cache_read_tokens: u64,
-    /// Prompt tokens the provider wrote to a cache.
-    #[serde(default)]
-    pub cache_write_tokens: u64,
-    /// The tokens the last request carried: the context the session holds.
-    #[serde(default)]
-    pub context_used: u64,
-    /// The context window, when the model declares one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_window: Option<u64>,
 }
 
 /// A `CHILD_SESSION_STARTED` payload.
@@ -368,7 +313,7 @@ pub struct DelegatorStateChanged {
     pub child_session_id: String,
     /// Whether the parent is suspended.
     #[serde(default)]
-    pub suspended: bool,
+    pub delegator_suspended: bool,
     /// Who suspended it, when the host says.
     #[serde(default)]
     pub by: Option<String>,

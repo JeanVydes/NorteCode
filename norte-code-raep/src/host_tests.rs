@@ -1,5 +1,6 @@
 use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
+use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
 
@@ -562,24 +563,24 @@ async fn service_turn_events_keep_the_client_turn_id() {
         ServerEvent {
             request_id: 0,
             session: Some(session.clone()),
-            kind: ServerEventKind::TurnStarted { turn: 17 },
+            kind: ServerEventKind::TurnStarted(TurnStarted { turn: 17 }),
         },
         ServerEvent {
             request_id: 0,
             session: Some(session.clone()),
-            kind: ServerEventKind::ToolStarted {
+            kind: ServerEventKind::ToolStarted(ToolStartedEvent {
                 turn: 17,
                 call_id: "call-1".to_owned(),
                 tool: "shell".to_owned(),
                 arguments: None,
                 source: None,
                 origin: None,
-            },
+            }),
         },
         ServerEvent {
             request_id: 0,
             session: Some(session.clone()),
-            kind: ServerEventKind::ToolFinished {
+            kind: ServerEventKind::ToolFinished(ToolFinishedEvent {
                 turn: 17,
                 call_id: "call-1".to_owned(),
                 tool: "shell".to_owned(),
@@ -589,14 +590,14 @@ async fn service_turn_events_keep_the_client_turn_id() {
                 truncated: false,
                 detached: false,
                 duration_ms: 10,
-            },
+            }),
         },
         ServerEvent {
             request_id: 0,
             session: Some(session),
-            kind: ServerEventKind::TurnStopped {
+            kind: ServerEventKind::TurnStopped(TurnStopped {
                 reason: "cancelled".to_owned(),
-            },
+            }),
         },
     ];
     let frames = host
@@ -1884,14 +1885,14 @@ async fn cancel_reaches_the_service_of_the_sessions_agent() {
 
 #[test]
 fn ordinary_tool_output_is_not_mislabeled_as_a_job() {
-    let kind = ServerEventKind::ToolOutput {
+    let kind = ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 1,
         call_id: "job-1".to_owned(),
         tool: "shell".to_owned(),
         stream: norte_code_wire::OutputStream::Stdout,
         text: "hi".to_owned(),
         last: false,
-    };
+    });
     assert_eq!(job_id_for_event(&kind), None);
     assert_eq!(turn_id_for_event(&kind), Some(1));
 }
@@ -1917,7 +1918,7 @@ fn job_list_status_filters_use_the_closed_status_enum() {
 
 #[test]
 fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
-    let started = ServerEventKind::JobStarted {
+    let started = ServerEventKind::JobStarted(JobStartedEvent {
         job_id: "job-1".to_owned(),
         tool_call_id: "call-1".to_owned(),
         command: "make".to_owned(),
@@ -1926,19 +1927,19 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
             timeout_s: Some(120),
             max_output_bytes: Some(1_048_576),
         },
-    };
+    });
     assert_eq!(
         frame_type_for_event(&started),
         standard(StandardFrameType::JobStarted)
     );
     assert_eq!(job_id_for_event(&started).as_deref(), Some("job-1"));
 
-    let progress = ServerEventKind::JobProgressDelta {
+    let progress = ServerEventKind::JobProgressDelta(JobProgressDelta {
         job_id: "job-1".to_owned(),
         stream: norte_code_wire::OutputStream::Stdout,
         delta: "ok\n".to_owned(),
         index: 0,
-    };
+    });
     assert_eq!(
         frame_type_for_event(&progress),
         standard(StandardFrameType::JobProgressDelta)
@@ -1946,7 +1947,7 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
     assert_eq!(job_id_for_event(&progress).as_deref(), Some("job-1"));
     assert_eq!(turn_id_for_event(&progress), None);
 
-    let finished = ServerEventKind::JobFinished {
+    let finished = ServerEventKind::JobFinished(JobFinishedEvent {
         job: norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
@@ -1962,7 +1963,7 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
         triggered_new_turn: false,
         new_turn_id: None,
         injected_into_turn_id: None,
-    };
+    });
     assert_eq!(
         frame_type_for_event(&finished),
         standard(StandardFrameType::JobFinished)
