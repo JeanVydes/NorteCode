@@ -317,7 +317,7 @@ impl NorteCodeRaepHost {
         value: &Value,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let decoded = decode_override(value)?;
-        validate_override(decoded.0.as_ref(), decoded.1.as_ref(), decoded.2.as_ref())?;
+        validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
         let session = SessionKey::new(session_id);
         let mut frames = Vec::new();
         if let Some((provider, model_id)) = decoded.1 {
@@ -344,12 +344,6 @@ impl NorteCodeRaepHost {
                     },
                 )
                 .await?,
-            );
-        }
-        if let Some(budget) = decoded.2 {
-            frames.extend(
-                self.submit_service(session_id, ClientRequestKind::SetBudget { session, budget })
-                    .await?,
             );
         }
         Ok(frames)

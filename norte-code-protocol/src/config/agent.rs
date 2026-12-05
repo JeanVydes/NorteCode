@@ -12,10 +12,9 @@ use crate::keys::KeyStore;
 
 use super::loading::{invalid, merge, read_text, read_value, validate_pair};
 use super::{
-    ApiKey, ApprovalsConfig, BudgetsConfig, CONFIG_VERSION, CliConfig, CompactionConfig, Config,
-    ConfigError, CostConfig, DelegationConfig, Loaded, MAX_SHELL_TIMEOUT_MS, McpLimitsConfig,
-    McpServerConfig, PluginPolicies, ProviderHttpConfig, ReasoningConfig, RetryConfig,
-    SkillsConfig, ToolsConfig,
+    ApiKey, ApprovalsConfig, CONFIG_VERSION, CliConfig, CompactionConfig, Config, ConfigError,
+    CostConfig, DelegationConfig, Loaded, MAX_SHELL_TIMEOUT_MS, McpLimitsConfig, McpServerConfig,
+    PluginPolicies, ProviderHttpConfig, ReasoningConfig, RetryConfig, SkillsConfig, ToolsConfig,
 };
 
 /// One server-owned agent definition.
@@ -88,8 +87,6 @@ pub struct Agent {
     pub ui: CliConfig,
     /// Display settings for cost.
     pub cost: CostConfig,
-    /// Optional spending limits.
-    pub budgets: BudgetsConfig,
     /// Tool switches.
     pub tools: ToolsConfig,
     /// Plugin permissions, keyed by the name the plugin reports.
@@ -141,7 +138,6 @@ impl Default for Agent {
             extensions: BTreeMap::new(),
             ui: CliConfig::default(),
             cost: CostConfig::default(),
-            budgets: BudgetsConfig::default(),
             tools: ToolsConfig::default(),
             plugins: BTreeMap::new(),
             skills: SkillsConfig::default(),
@@ -275,8 +271,7 @@ impl Agent {
         self.validate_runtime_limits()?;
         self.validate_mcp_servers()?;
         self.validate_session_limits()?;
-        self.validate_tools()?;
-        self.validate_budgets()
+        self.validate_tools()
     }
 
     fn validate_identity(&self) -> Result<(), ConfigError> {
@@ -386,24 +381,6 @@ impl Agent {
                 "tools.shell_limits.default_timeout_ms",
                 "must not exceed tools.shell_limits.max_timeout_ms",
             ));
-        }
-        Ok(())
-    }
-
-    fn validate_budgets(&self) -> Result<(), ConfigError> {
-        for (scope, budget) in [
-            ("message", &self.budgets.message),
-            ("session", &self.budgets.session),
-            ("global_daily", &self.budgets.global_daily),
-        ] {
-            if let Some(budget) = budget
-                && budget.limit <= 0.0
-            {
-                return Err(invalid(
-                    format!("budgets.{scope}.limit"),
-                    "must be greater than zero",
-                ));
-            }
         }
         Ok(())
     }

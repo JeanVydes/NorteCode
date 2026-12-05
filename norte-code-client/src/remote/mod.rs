@@ -200,26 +200,6 @@ impl RemoteClient {
         }
     }
 
-    /// Converts a Norte Code [`norte_code_wire::Budget`] into the
-    /// `budgets` fragment of a RAEP `agent_override` object (RFC 7).
-    fn budget_override(budget: &norte_code_wire::Budget) -> serde_json::Value {
-        let on_exceed = match budget.action {
-            norte_code_wire::BudgetAction::Ask => "ask",
-            norte_code_wire::BudgetAction::Warn => "degrade",
-            norte_code_wire::BudgetAction::Stop => "stop",
-        };
-        match budget.unit {
-            norte_code_wire::BudgetUnit::Usd => serde_json::json!({
-                "budgets": { "max_session_cost": budget.limit, "currency": "USD", "on_exceed": on_exceed }
-            }),
-            norte_code_wire::BudgetUnit::Tokens | norte_code_wire::BudgetUnit::Requests => {
-                serde_json::json!({
-                    "budgets": { "max_session_tokens": budget.limit, "on_exceed": on_exceed }
-                })
-            }
-        }
-    }
-
     /// Fetches the public RAEP discovery information.
     ///
     /// # Errors

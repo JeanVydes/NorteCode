@@ -42,7 +42,6 @@ impl NorteCodeRaepHost {
                     session: Some(SessionKey::new(session_id)),
                     text: turn.text,
                     attachments: turn.attachments,
-                    budget: turn.budget,
                     reasoning: turn.reasoning,
                     output: Vec::new(),
                     response_format: turn.response_format,

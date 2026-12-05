@@ -5,7 +5,6 @@ fn queued(turn_id: &str, text: &str) -> QueuedTurn {
         turn_id: TurnId::new(turn_id).expect("turn id"),
         text: text.to_owned(),
         attachments: Vec::new(),
-        budget: None,
         reasoning: None,
         metadata: None,
         output: vec![Modality::Text],

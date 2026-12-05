@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
-use norte_code_wire::{Budget, Phase as ProtocolPhase, Reasoning, SessionKey, SessionTitleSource};
+use norte_code_wire::{Phase as ProtocolPhase, Reasoning, SessionKey, SessionTitleSource};
 
 use crate::provider::ModelSpec as ProviderModelSpec;
 
@@ -116,8 +116,6 @@ pub(super) struct SessionRecord {
     pub(super) cache_read_tokens: u64,
     /// Prompt tokens the provider wrote to its cache, summed.
     pub(super) cache_write_tokens: u64,
-    /// The session budget, when one was set.
-    pub(super) budget: Option<Budget>,
     /// The tools the configuration withheld when this session was created.
     ///
     /// It is a snapshot and not a reading of the configuration, because the
@@ -143,8 +141,6 @@ pub(super) struct SessionRecord {
     pub(super) reasoning: Option<Reasoning>,
     /// A reasoning override for the next turn only.
     pub(super) pending_reasoning: Option<Reasoning>,
-    /// A budget override for the next turn only.
-    pub(super) pending_budget: Option<Budget>,
     /// Turn ids pinned verbatim through compaction, in the wire's spelling
     /// (`turn_2`). Persisted as `pinned_turn_ids` in the stored stats.
     pub(super) pinned_turn_ids: HashSet<String>,
@@ -221,7 +217,6 @@ pub(super) fn record_from(
         output_tokens: stats.output_tokens,
         cache_read_tokens: stats.cache_read_tokens,
         cache_write_tokens: stats.cache_write_tokens,
-        budget: stats.budget,
         tool_selection: stats.tool_selection,
         denied_tools: entry.denied_tools,
         allowed_tools: entry.allowed_tools,
@@ -230,7 +225,6 @@ pub(super) fn record_from(
         compaction_baseline: stats.compaction_baseline,
         reasoning: stats.reasoning,
         pending_reasoning: stats.pending_reasoning,
-        pending_budget: stats.pending_budget,
         pinned_turn_ids: stats.pinned_turn_ids,
         pending_steers: stats.pending_steers,
         parent_client: stats.parent_client,

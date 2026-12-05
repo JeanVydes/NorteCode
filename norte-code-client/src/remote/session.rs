@@ -25,7 +25,6 @@ impl AgentClient for RemoteClient {
                     session: Some(norte_code_wire::SessionKey::new(session)),
                     text: text.to_owned(),
                     attachments: attachments.to_vec(),
-                    budget: None,
                     reasoning: None,
                     output: Vec::new(),
                     response_format: None,
@@ -103,15 +102,6 @@ impl AgentClient for RemoteClient {
         reasoning: norte_code_wire::Reasoning,
     ) -> Result<EventStream, ClientError> {
         let override_value = Self::reasoning_override(&reasoning);
-        self.submit_configure(session, override_value).await
-    }
-
-    async fn set_budget(
-        &self,
-        session: &str,
-        budget: norte_code_wire::Budget,
-    ) -> Result<EventStream, ClientError> {
-        let override_value = Self::budget_override(&budget);
         self.submit_configure(session, override_value).await
     }
 

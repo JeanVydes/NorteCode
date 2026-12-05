@@ -1,4 +1,4 @@
-//! Error, budget, question, and model-change events.
+//! Error, question, and model-change events.
 
 use norte_code_wire::ServerEventKind;
 
@@ -35,23 +35,6 @@ pub(in crate::app) fn fold_error_event(
             model,
             format!("host error · {}", error.message),
             ui::Tone::Error,
-        ),
-        ServerEventKind::BudgetExceeded(exceeded) => stop_with_notice(
-            tree,
-            model,
-            format!(
-                "budget exceeded · {:?} · {:.2}/{:.2} {:?} · {:?}",
-                exceeded.scope, exceeded.spent, exceeded.limit, exceeded.unit, exceeded.action
-            ),
-            ui::Tone::Error,
-        ),
-        ServerEventKind::BudgetWarning(warning) => notice(
-            tree,
-            format!(
-                "budget warning · {:?} · {:.2}/{:.2} {:?}",
-                warning.scope, warning.spent, warning.limit, warning.unit
-            ),
-            ui::Tone::Warn,
         ),
         ServerEventKind::ModelQueued(queued) => notice(
             tree,

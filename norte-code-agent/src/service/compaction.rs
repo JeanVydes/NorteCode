@@ -297,9 +297,8 @@ impl Service {
             ));
         }
         let summary_spec = Self::summary_spec(&spec);
-        let book = self.budget_book(key).await?;
         let summary_engine = self
-            .engine_with_budget(&summary_spec, Some(key), Some(book), None, None)?
+            .engine_with_layers(&summary_spec, Some(key), None, None)?
             .with_store(Arc::new(norte_code_protocol::store::InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
         let mut request_messages = history.clone();
@@ -438,7 +437,6 @@ impl Service {
             recorded_at: chrono::Utc::now(),
         };
         self.directory.record_cost(&ledger).await?;
-        self.budget_notices(key, true);
         self.persist(key).await?;
         Ok(())
     }

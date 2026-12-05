@@ -112,12 +112,6 @@ pub enum CanonicalEvent {
     MediaPartCompleted,
     /// A context compaction lifecycle update.
     ContextUpdate,
-    /// A budget warning.
-    BudgetWarning,
-    /// A budget was exhausted.
-    BudgetExceeded,
-    /// The session budget changed.
-    BudgetChanged,
     /// Session usage totals.
     SessionStats,
     /// Provider-reported cost was updated.

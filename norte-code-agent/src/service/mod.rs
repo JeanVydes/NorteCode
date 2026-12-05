@@ -8,7 +8,6 @@
 mod agent_edit;
 mod approvals;
 mod background;
-mod budgets;
 mod cancellation;
 mod compaction;
 mod config_state;
@@ -82,7 +81,7 @@ use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
 use futures_util::StreamExt;
 use norte::BlobStore;
-use norte_code_protocol::costs::{BudgetBook, CostRecord};
+use norte_code_protocol::costs::CostRecord;
 use norte_code_protocol::skills::SkillRegistry;
 use norte_code_protocol::sqlite::{SessionDirectory, StoredSession};
 use norte_code_protocol::tools::TodoState;
@@ -209,7 +208,6 @@ pub struct Service {
     /// The request ids handed to auto-turns, so their events are not mistaken
     /// for a client request's.
     auto_request_id: AtomicU64,
-    budget_states: Mutex<BTreeMap<SessionKey, Arc<Mutex<BudgetBook>>>>,
     approval_rules: Arc<ApprovalRules>,
     config_path: Mutex<Option<PathBuf>>,
     telemetry: Arc<Telemetry>,

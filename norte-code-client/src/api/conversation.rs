@@ -1,4 +1,4 @@
-use norte_code_wire::{Budget, ClientRequestKind, Reasoning, ReasoningScope, SessionKey};
+use norte_code_wire::{ClientRequestKind, Reasoning, ReasoningScope, SessionKey};
 use raep_types::{AttachMode, ClientInfo, FrameType, SessionAttach, StandardFrameType, TurnId};
 
 use super::shared::{EmptyPayload, accepted};
@@ -136,22 +136,6 @@ impl RestClient {
                 session: SessionKey::new(session),
                 scope,
                 reasoning,
-            },
-        )
-        .await
-    }
-
-    /// Sets the session's spending limit.
-    ///
-    /// # Errors
-    ///
-    /// Returns the transport error or the reason the host refused.
-    pub async fn set_budget(&self, session: &str, budget: Budget) -> Result<(), ApiError> {
-        self.command_ok(
-            Some(session),
-            ClientRequestKind::SetBudget {
-                session: SessionKey::new(session),
-                budget,
             },
         )
         .await

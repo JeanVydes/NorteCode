@@ -107,13 +107,6 @@ pub trait AgentClient: Send + Sync {
         reasoning: norte_code_wire::Reasoning,
     ) -> Result<EventStream, ClientError>;
 
-    /// Sets the session's budget through `SessionConfigure`.
-    async fn set_budget(
-        &self,
-        session: &str,
-        budget: norte_code_wire::Budget,
-    ) -> Result<EventStream, ClientError>;
-
     /// Replays the session's history through `SessionAttach` with
     /// `resume_from_seq`, instead of a `Resume` command.
     async fn resume(&self, session: &str) -> Result<EventStream, ClientError>;

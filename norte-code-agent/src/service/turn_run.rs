@@ -1,7 +1,7 @@
 //! Running a turn: the stream, the tools and the compaction it may trigger.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
@@ -11,7 +11,6 @@ use crate::runtime::{EngineEvent, Harness};
 use norte::domain::part::Part;
 use norte::id::{SessionId, VendorExtensionKey, WireFamily};
 use norte::{Message, MessageStatus, ReasoningRequest};
-use norte_code_protocol::costs::BudgetBook;
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 
 use super::compaction::{
@@ -27,7 +26,6 @@ impl Service {
     pub(super) async fn run_turn(
         self: Arc<Self>,
         mut engine: Harness,
-        budget: Option<Arc<Mutex<BudgetBook>>>,
         mut gate: Option<Arc<CompactionGate>>,
         request_id: u64,
         key: &SessionKey,
@@ -171,19 +169,16 @@ impl Service {
                 }
                 if matches!(event, EngineEvent::GenerationCommitted { .. })
                     && !self
-                        .settle(
-                            &mut TurnContext {
-                                engine: &engine,
-                                request_id,
-                                key,
-                                nid: current_nid,
-                                stats: &mut stats,
-                                tx,
-                                gate: gate.as_deref(),
-                                output_schema_valid: None,
-                            },
-                            false,
-                        )
+                        .settle(&mut TurnContext {
+                            engine: &engine,
+                            request_id,
+                            key,
+                            nid: current_nid,
+                            stats: &mut stats,
+                            tx,
+                            gate: gate.as_deref(),
+                            output_schema_valid: None,
+                        })
                         .await
                 {
                     cancellation.cancel();
@@ -268,19 +263,16 @@ impl Service {
             }
 
             let _ = self
-                .settle(
-                    &mut TurnContext {
-                        engine: &engine,
-                        request_id,
-                        key,
-                        nid: current_nid,
-                        stats: &mut stats,
-                        tx,
-                        gate: gate.as_deref(),
-                        output_schema_valid: None,
-                    },
-                    true,
-                )
+                .settle(&mut TurnContext {
+                    engine: &engine,
+                    request_id,
+                    key,
+                    nid: current_nid,
+                    stats: &mut stats,
+                    tx,
+                    gate: gate.as_deref(),
+                    output_schema_valid: None,
+                })
                 .await;
             self.store_stats(key, &stats).await;
 
@@ -291,7 +283,6 @@ impl Service {
                 match self
                     .compact_and_rebuild(
                         &mut engine,
-                        budget.clone(),
                         request_id,
                         key,
                         current_nid,
@@ -478,7 +469,6 @@ impl Service {
                     if !compacted_eagerly
                         && !interrupted
                         && outcome.session.phase == crate::runtime::Phase::Idle
-                        && self.budget_stopped(key).is_none()
                         && let Ok((current, Some(spec), _)) = self.require_record(key)
                         && self
                             .compaction_due(key, &spec, current)
@@ -488,7 +478,6 @@ impl Service {
                         match self
                             .compact_and_rebuild(
                                 &mut engine,
-                                budget.clone(),
                                 request_id,
                                 key,
                                 current,
@@ -596,7 +585,6 @@ impl Service {
     async fn compact_and_rebuild(
         &self,
         engine: &mut Harness,
-        budget: Option<Arc<Mutex<BudgetBook>>>,
         request_id: u64,
         key: &SessionKey,
         current_nid: SessionId,
@@ -634,7 +622,7 @@ impl Service {
             stats.cache_read_tokens = record.cache_read_tokens;
             stats.cache_write_tokens = record.cache_write_tokens;
         }
-        *engine = self.engine_with_budget(&new_spec, Some(key), budget, None, None)?;
+        *engine = self.engine_with_layers(&new_spec, Some(key), None, None)?;
         Ok(Some(new_nid))
     }
 
@@ -653,7 +641,7 @@ impl Service {
     ) -> bool {
         self.clear_active_turn(ctx.key, ctx.stats.turn);
         self.set_phase(ctx.key, phase).await;
-        let _ = self.settle(ctx, true).await;
+        let _ = self.settle(ctx).await;
         self.store_stats(ctx.key, ctx.stats).await;
         if let Err(error) = self.record_turn_boundary(ctx.key, ctx.stats.turn).await {
             tracing::warn!(session = %ctx.key, %error, "could not persist turn history boundary");

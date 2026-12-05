@@ -72,25 +72,6 @@ fn session_forked_uses_the_raep_turn_and_source_fields() {
 
 #[test]
 fn standard_payloads_match_the_raep_schemas() {
-    let budget = standard_event_payload(&ServerEventKind::BudgetExceeded(BudgetExceeded {
-        scope: norte_code_wire::BudgetScope::GlobalDaily,
-        unit: norte_code_wire::BudgetUnit::Usd,
-        spent: 4.5,
-        limit: 5.0,
-        action: norte_code_wire::BudgetAction::Stop,
-    }))
-    .expect("standard budget payload");
-    assert_eq!(
-        budget,
-        json!({
-            "scope": "globaldaily",
-            "metric": "usd",
-            "used": 4.5,
-            "limit": 5.0,
-            "action": "stop"
-        })
-    );
-
     let tool_output = standard_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 2,
         call_id: "call-1".to_owned(),
@@ -185,25 +166,6 @@ fn history_page_payload_matches_the_raep_schema() {
 
 #[test]
 fn child_and_error_payloads_match_the_raep_schemas() {
-    let budget = standard_event_payload(&ServerEventKind::BudgetExceeded(BudgetExceeded {
-        scope: norte_code_wire::BudgetScope::GlobalDaily,
-        unit: norte_code_wire::BudgetUnit::Usd,
-        spent: 4.5,
-        limit: 5.0,
-        action: norte_code_wire::BudgetAction::Stop,
-    }))
-    .expect("standard budget payload");
-    assert_eq!(
-        budget,
-        json!({
-            "scope": "globaldaily",
-            "metric": "usd",
-            "used": 4.5,
-            "limit": 5.0,
-            "action": "stop"
-        })
-    );
-
     let tool_output = standard_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 2,
         call_id: "call-1".to_owned(),

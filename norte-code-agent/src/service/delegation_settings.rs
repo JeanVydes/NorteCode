@@ -1,9 +1,8 @@
 //! Resolving delegated agent settings and building bounded parent context.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::PoisonError;
 
 use norte_code_protocol::config::Config;
-use norte_code_protocol::costs::BudgetBook;
 use norte_code_wire::SessionKey;
 
 use crate::ServiceError;
@@ -15,13 +14,12 @@ pub(super) struct SubagentSettings {
     pub(super) agent_id: String,
     pub(super) model: ModelSpec,
     pub(super) tool_selection: super::ToolSelection,
-    pub(super) budget: Arc<Mutex<BudgetBook>>,
     pub(super) system_prompt: String,
 }
 
 impl Service {
     /// Resolves the model and tool policy for a child session.
-    pub(super) async fn subagent_settings(
+    pub(super) fn subagent_settings(
         &self,
         parent: &SessionKey,
         requested_agent: Option<&str>,
@@ -41,7 +39,6 @@ impl Service {
             _ => parent_spec,
         };
         let tool_selection = self.child_tool_selection(parent, &target_config);
-        let budget = self.budget_book(parent).await?;
         let system_prompt = target_config
             .system_prompt
             .unwrap_or_else(|| self.subagent_system_prompt.clone());
@@ -49,7 +46,6 @@ impl Service {
             agent_id,
             model: spec,
             tool_selection,
-            budget,
             system_prompt,
         })
     }

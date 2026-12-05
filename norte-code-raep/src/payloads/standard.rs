@@ -216,20 +216,6 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         // service's own events. Output parts are emitted by the host after it
         // stores `MediaPartCompleted`; `ProviderRetry`, `QuotaWarning`,
         // `ServerDraining` and `Presence` have no service-side source yet.
-        ServerEventKind::BudgetWarning(warning) => Some(payload(BudgetNotice {
-            scope: warning.scope.into(),
-            metric: warning.unit,
-            used: warning.spent,
-            limit: warning.limit,
-            action: None,
-        })),
-        ServerEventKind::BudgetExceeded(exceeded) => Some(payload(BudgetNotice {
-            scope: exceeded.scope.into(),
-            metric: exceeded.unit,
-            used: exceeded.spent,
-            limit: exceeded.limit,
-            action: Some(exceeded.action),
-        })),
         ServerEventKind::RetryStarted(started) => Some(payload(RetryStartedPayload {
             turn_id: started.turn,
             attempt: started.attempt,

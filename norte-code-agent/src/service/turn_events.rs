@@ -17,7 +17,7 @@ use super::mapping::{
 };
 use super::tooling::output_text;
 use super::turn_context::TurnContext;
-use super::turn_helpers::{budget_notice_kind, is_detached};
+use super::turn_helpers::is_detached;
 
 use super::{Service, Stats};
 
@@ -188,34 +188,10 @@ impl Service {
                 ))
             }
             EngineEvent::CommitSucceeded { version, .. } => {
-                // The answer is committed, so the budget already knows what it
-                // cost: a crossing that happened there is reported now, not at
-                // the next request.
-                for notice in self.budget_notices(key, false) {
-                    let kind = budget_notice_kind(notice);
-                    if !emit(tx, ServerEvent::new(request_id, Some(key.clone()), kind)).await {
-                        return false;
-                    }
-                }
                 Some(ServerEventKind::Committed(norte_code_wire::Committed {
                     turn: stats.turn,
                     version: *version,
                 }))
-            }
-            EngineEvent::LayerShortCircuited { layer, .. } => {
-                if layer == "budget" {
-                    self.budget_stopped(key).map(|status| {
-                        ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
-                            scope: status.scope,
-                            unit: status.unit,
-                            spent: status.spent,
-                            limit: status.limit,
-                            action: status.action,
-                        })
-                    })
-                } else {
-                    None
-                }
             }
             EngineEvent::RequestReconstructed { .. } => {
                 // The summary waits for the commit, but the eager gate has to
@@ -285,7 +261,7 @@ impl Service {
 
     /// Reports every model request committed since the last look.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn settle(&self, ctx: &mut TurnContext<'_>, final_check: bool) -> bool {
+    pub(super) async fn settle(&self, ctx: &mut TurnContext<'_>) -> bool {
         let (engine, request_id, key, nid, tx, gate) = (
             ctx.engine,
             ctx.request_id,
@@ -354,7 +330,6 @@ impl Service {
             record.metadata["retry_waited_ms"] =
                 serde_json::json!(self.telemetry.take_retry_waited(nid));
             self.record_request(key, &record).await;
-            let notices = self.budget_notices(key, final_check);
             let event = ServerEvent::new(
                 request_id,
                 Some(key.clone()),
@@ -376,13 +351,6 @@ impl Service {
             if !emit(tx, event).await {
                 stats.billed = history.len();
                 return false;
-            }
-            for notice in notices {
-                let kind = budget_notice_kind(notice);
-                if !emit(tx, ServerEvent::new(request_id, Some(key.clone()), kind)).await {
-                    stats.billed = history.len();
-                    return false;
-                }
             }
         }
         stats.billed = history.len();

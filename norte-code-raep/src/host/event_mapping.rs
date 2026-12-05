@@ -90,7 +90,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::Resume { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
-        | ClientRequestKind::SetBudget { session, .. }
         | ClientRequestKind::Compact { session }
         | ClientRequestKind::ForkSession { session, .. }
         | ClientRequestKind::ListTools {

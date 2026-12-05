@@ -586,9 +586,7 @@ impl Service {
         provider: String,
         model: String,
     ) -> Result<EventStream, ServiceError> {
-        let spec = self
-            .resolve_model_switch(&session, &provider, &model)
-            .await?;
+        let spec = self.resolve_model_switch(&session, &provider, &model)?;
         match self.set_model(&session, spec).await {
             Ok(()) => Ok(single(
                 request_id,
@@ -618,8 +616,8 @@ impl Service {
     }
 
     /// Resolves a provider and a model and checks them against the stored
-    /// reasoning and budget before the switch is queued or applied.
-    pub(super) async fn resolve_model_switch(
+    /// reasoning before the switch is queued or applied.
+    pub(super) fn resolve_model_switch(
         &self,
         session: &SessionKey,
         provider: &str,
@@ -633,7 +631,6 @@ impl Service {
         // worked.
         let spec = self.default_spec_for(&self.lock_config(), &self.catalog(), provider, model)?;
         self.ensure_model_supports_reasoning(session, &spec)?;
-        self.ensure_model_supports_budget(session, &spec).await?;
         Ok(spec)
     }
 
@@ -708,7 +705,7 @@ impl Service {
         }) else {
             return Ok(None);
         };
-        let spec = match self.resolve_model_switch(key, &provider, &model).await {
+        let spec = match self.resolve_model_switch(key, &provider, &model) {
             Ok(spec) => spec,
             Err(error) => {
                 // The queued switch cannot be honoured anymore: the model left

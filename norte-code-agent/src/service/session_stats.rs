@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use norte_code_wire::{Budget, MessageRole, Reasoning, ReplayedKind, SessionKey};
+use norte_code_wire::{MessageRole, Reasoning, ReplayedKind, SessionKey};
 
 use super::session_record::{ChildTerminalState, TurnBoundary};
 use super::steering::Steered;
@@ -59,9 +59,6 @@ pub(super) struct StoredStats {
     /// Imported root session awaits its first controller attachment.
     #[serde(default)]
     pub(super) imported_suspended: bool,
-    /// The session budget, when one was set.
-    #[serde(default)]
-    pub(super) budget: Option<Budget>,
     /// Agent profile selected when this session was created.
     #[serde(default)]
     pub(super) agent_profile: Option<String>,
@@ -74,9 +71,6 @@ pub(super) struct StoredStats {
     /// A reasoning override for the next turn only.
     #[serde(default)]
     pub(super) pending_reasoning: Option<Reasoning>,
-    /// A budget override for the next turn only.
-    #[serde(default)]
-    pub(super) pending_budget: Option<Budget>,
     /// Messages queued for the next turn boundary, in arrival order.
     #[serde(default)]
     pub(super) pending_steers: Vec<Steered>,

@@ -77,8 +77,6 @@ pub(in crate::app) fn fold(
             fold_plugin_message_event(kind, tree);
         }
         ServerEventKind::Error { .. }
-        | ServerEventKind::BudgetExceeded { .. }
-        | ServerEventKind::BudgetWarning { .. }
         | ServerEventKind::ModelQueued { .. }
         | ServerEventKind::RetryScheduled { .. }
         | ServerEventKind::RetryStarted { .. }
@@ -105,7 +103,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::TelemetryOverview { .. }
         | ServerEventKind::CostUpdated { .. }
         | ServerEventKind::CostNotReported { .. }
-        | ServerEventKind::BudgetChanged { .. }
         | ServerEventKind::CatalogUpdated { .. }
         | ServerEventKind::CatalogDetail { .. }
         | ServerEventKind::JobProgressDelta { .. }

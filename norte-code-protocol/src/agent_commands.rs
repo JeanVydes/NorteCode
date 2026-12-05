@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use norte_code_wire::{Budget, Reasoning};
+use norte_code_wire::Reasoning;
 
 /// Common agent operations that do not require a NorteCode-specific command
 /// envelope.
@@ -34,11 +34,6 @@ pub enum AgentCommand {
     SetReasoning {
         /// Requested reasoning.
         reasoning: Reasoning,
-    },
-    /// Set the session budget.
-    SetBudget {
-        /// New budget.
-        budget: Budget,
     },
     /// Resume the session.
     Resume,

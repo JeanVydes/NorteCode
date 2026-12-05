@@ -826,58 +826,6 @@ pub struct Usage {
     pub vendor: BTreeMap<String, Value>,
 }
 
-/// What a budget limits.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum BudgetUnit {
-    /// US dollars, provider-reported.
-    #[default]
-    Usd,
-    /// Tokens, provider-reported.
-    Tokens,
-    /// Model requests.
-    Requests,
-}
-
-/// What to do when a budget is exhausted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BudgetAction {
-    /// Report it and keep going.
-    #[default]
-    Warn,
-    /// Park for approval.
-    Ask,
-    /// Stop the turn.
-    Stop,
-}
-
-/// A spending limit.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Budget {
-    /// What it measures.
-    pub unit: BudgetUnit,
-    /// The limit.
-    pub limit: f64,
-    /// What to do at the limit.
-    pub action: BudgetAction,
-}
-
-/// What a budget applies to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BudgetScope {
-    /// One message.
-    Message,
-    /// One session.
-    Session,
-    /// The day, across sessions.
-    GlobalDaily,
-}
-
 /// A reasoning setting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reasoning", rename_all = "snake_case")]
@@ -920,8 +868,6 @@ pub enum ErrorCode {
     Conflict,
     /// The model cannot do what was asked.
     Capability,
-    /// A budget stopped the action.
-    Budget,
     /// The provider failed.
     Provider,
     /// The service failed internally.
@@ -939,7 +885,6 @@ impl std::fmt::Display for ErrorCode {
             Self::NotFound => "not_found",
             Self::Conflict => "conflict",
             Self::Capability => "capability",
-            Self::Budget => "budget",
             Self::Provider => "provider",
             Self::Internal => "internal",
             Self::ReplayUnavailable => "replay_unavailable",

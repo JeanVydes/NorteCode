@@ -162,7 +162,6 @@ impl Service {
             output_tokens: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
-            budget: self.configured_session_budget(),
             // Frozen here, at the one moment the prefix is not yet cached: the
             // tool declarations are part of it, so the set a session starts
             // with is the set it keeps.
@@ -174,7 +173,6 @@ impl Service {
             compaction_baseline: 0,
             reasoning: None,
             pending_reasoning: None,
-            pending_budget: None,
             pinned_turn_ids: std::collections::HashSet::new(),
             pending_steers: Vec::new(),
             parent_client: None,
@@ -212,7 +210,6 @@ impl Service {
             boundaries,
             source_phase,
             usage,
-            budget,
         ) = {
             let sessions = self.lock_sessions();
             let record = sessions
@@ -237,7 +234,6 @@ impl Service {
                     record.cache_read_tokens,
                     record.cache_write_tokens,
                 ),
-                record.budget.clone(),
             )
         };
         let spec = spec.ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
@@ -371,11 +367,6 @@ impl Service {
             output_tokens,
             cache_read_tokens,
             cache_write_tokens,
-            budget: if carry_usage {
-                budget
-            } else {
-                self.configured_session_budget()
-            },
             // A fork copies the conversation, so it copies the tool set the
             // conversation was held in: a branch that quietly gained a tool the
             // source did not have would answer the same history differently.
@@ -388,7 +379,6 @@ impl Service {
             compaction_baseline: 0,
             reasoning: None,
             pending_reasoning: None,
-            pending_budget: None,
             pinned_turn_ids: std::collections::HashSet::new(),
             pending_steers: Vec::new(),
             parent_client: None,

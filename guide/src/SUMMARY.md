@@ -8,7 +8,6 @@
 # Guides
 
 - [Approve a tool](guides/approve-a-tool.md)
-- [Set a budget](guides/set-a-budget.md)
 - [Use the sandbox](guides/use-the-sandbox.md)
 - [Configure a provider](guides/configure-a-provider.md)
 - [Plugins](guides/plugins.md)

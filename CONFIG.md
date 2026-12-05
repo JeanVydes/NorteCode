@@ -77,7 +77,6 @@ or fix.
     "max_iterations": null,
     "extensions": {},
     "cost": { "show": true },
-    "budgets": {},
     "tools": {
       "enabled": [],
       "disabled": [],
@@ -156,7 +155,6 @@ set values different from the schema defaults below (such as extra profiles).
 | `max_iterations` | integer `>= 1` or `null` | `null` | Model iterations per turn; `null` is unlimited. |
 | `extensions` | object | `{}` | Vendor request fields keyed `<wire-family>:<dotted.path>`. |
 | `cost` | object | `{"show":true}` | Whether to display reported cost. |
-| `budgets` | object | all `null` | Optional message, session and daily limits. |
 | `tools` | object | see below | Tool switches and confinement. |
 | `skills` | object | see below | Agent Skills discovery and execution. |
 | `plugins` | object | `{}` | Per-plugin permissions; see `tools.plugin_messages` below. |
@@ -404,21 +402,6 @@ consults the rule immediately before a tool call runs: nothing pauses for a
 person, and a denied call reaches the model as a result it reads like a failure
 and can adapt to.
 
-## `budgets`
-
-`message`, `session` and `global_daily` each take `null` or an object:
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `unit` | `"usd"`, `"tokens"` or `"requests"` | `"usd"` | What the limit measures. |
-| `limit` | number `> 0` | `0` (invalid) | The limit. |
-| `action` | `"warn"`, `"ask"` or `"stop"` | `"warn"` | What happens when the limit is crossed. |
-
-`warn` emits a warning and continues. `stop` ends the turn uncommitted and
-leaves it resumable. `ask` currently behaves like a resumable stop with a
-notice rather than opening a prompt: raise the budget and resume to continue.
-Cost is only the amount the provider reports; Norte Code never derives a price
-from the catalogue.
 
 ## Remote service
 

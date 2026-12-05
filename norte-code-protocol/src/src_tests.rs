@@ -8,11 +8,6 @@ fn a_request_round_trips() {
             session: Some(SessionKey::new("abc")),
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: Some(Budget {
-                unit: BudgetUnit::Usd,
-                limit: 1.0,
-                action: BudgetAction::Stop,
-            }),
             reasoning: Some(Reasoning::Effort {
                 effort: "high".to_owned(),
             }),

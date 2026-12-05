@@ -133,10 +133,7 @@ impl SubagentRunner for SubagentRunnerImpl {
             }
             return result;
         }
-        let settings = match service
-            .subagent_settings(&parent_key, agent_id.as_deref())
-            .await
-        {
+        let settings = match service.subagent_settings(&parent_key, agent_id.as_deref()) {
             Ok(settings) => settings,
             Err(error) => {
                 return SubagentOutcome {
@@ -178,7 +175,6 @@ impl SubagentRunner for SubagentRunnerImpl {
                 },
                 settings.model,
                 settings.tool_selection,
-                settings.budget,
             )
             .await
         {

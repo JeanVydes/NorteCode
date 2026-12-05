@@ -9,7 +9,6 @@ use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_protocol::catalog::Catalog;
 use norte_code_protocol::config::{CompactionTrigger, Config};
-use norte_code_protocol::costs::BudgetBook;
 use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
 use norte_code_protocol::tools::TodoState;
 use norte_code_wire::catalog::{Models, Providers};
@@ -31,7 +30,6 @@ use super::delegator;
 use super::detach::DetachRegistry;
 use super::effects::EffectJournal;
 use super::jobs::JobRegistry;
-use super::mapping::BudgetLayer;
 use super::mcp::McpServers;
 use super::plans::PlanRepository;
 use super::plugin_message_interceptor::PluginMessageInterceptor;
@@ -274,7 +272,6 @@ impl Service {
             turn_locks: Mutex::new(BTreeMap::new()),
             session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),
-            budget_states: Mutex::new(BTreeMap::new()),
             approval_rules,
             config_path: Mutex::new(norte_code_protocol::config::user_config_path()),
             telemetry: Arc::new(Telemetry::default()),
@@ -384,27 +381,25 @@ impl Service {
         spec: &ModelSpec,
         key: Option<&SessionKey>,
     ) -> Result<Harness, ServiceError> {
-        self.engine_with_budget(spec, key, None, None, None)
+        self.engine_with_layers(spec, key, None, None)
     }
 
-    /// Builds an engine whose requests pass through the budget and telemetry
-    /// layers, plus an optional eager-compaction layer.
-    pub(super) fn engine_with_budget(
+    /// Builds an engine whose requests pass through the telemetry layer, plus
+    /// an optional eager-compaction layer.
+    pub(super) fn engine_with_layers(
         &self,
         spec: &ModelSpec,
         key: Option<&SessionKey>,
-        budget: Option<Arc<Mutex<BudgetBook>>>,
         compaction: Option<Arc<CompactionGate>>,
         max_iterations: Option<usize>,
     ) -> Result<Harness, ServiceError> {
-        self.engine_with_budget_and_model(spec, key, budget, compaction, max_iterations, None)
+        self.engine_with_model(spec, key, compaction, max_iterations, None)
     }
 
-    pub(super) fn engine_with_budget_and_model(
+    pub(super) fn engine_with_model(
         &self,
         spec: &ModelSpec,
         key: Option<&SessionKey>,
-        budget: Option<Arc<Mutex<BudgetBook>>>,
         compaction: Option<Arc<CompactionGate>>,
         max_iterations: Option<usize>,
         model: Option<Arc<dyn Model>>,
@@ -482,9 +477,6 @@ impl Service {
                 interceptors
             });
         let mut layers: Vec<Arc<dyn Layer>> = Vec::new();
-        if let Some(book) = budget {
-            layers.push(Arc::new(BudgetLayer { book }));
-        }
         if let Some(gate) = compaction {
             layers.push(Arc::new(CompactionLayer { gate }));
         }

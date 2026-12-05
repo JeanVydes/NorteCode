@@ -4,8 +4,7 @@ use norte::Role;
 use norte::domain::message::Message;
 use norte::domain::part::Part;
 
-use norte_code_protocol::costs::BudgetNotice;
-use norte_code_wire::{MessageRole, ServerEventKind};
+use norte_code_wire::MessageRole;
 
 /// The text of a message for the replay: each text, reasoning, tool call and
 /// tool result part on its own line, so a tool turn still reads.
@@ -53,29 +52,6 @@ pub(super) fn replay_text(message: &Message) -> Vec<(norte_code_wire::ReplayedKi
         }
     }
     out
-}
-
-/// The event a budget notice becomes.
-pub(super) fn budget_notice_kind(notice: BudgetNotice) -> ServerEventKind {
-    match notice {
-        BudgetNotice::Warning(warning) => {
-            ServerEventKind::BudgetWarning(norte_code_wire::BudgetWarning {
-                scope: warning.scope,
-                unit: warning.unit,
-                spent: warning.spent,
-                limit: warning.limit,
-            })
-        }
-        BudgetNotice::Exceeded(exceeded) => {
-            ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
-                scope: exceeded.scope,
-                unit: exceeded.unit,
-                spent: exceeded.spent,
-                limit: exceeded.limit,
-                action: exceeded.action,
-            })
-        }
-    }
 }
 
 /// Whether a tool's own result says it was let go of.

@@ -1,27 +1,19 @@
-//! Protocol mapping, usage metrics and the budget layer.
+//! Protocol mapping and usage metrics.
 
 #[cfg(test)]
 #[path = "mapping_tests.rs"]
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::runtime::Harness;
 use crate::runtime::StreamDelta;
-use async_trait::async_trait;
-use chrono::Utc;
 use norte::ToolStream;
-use norte::{
-    CallId, Continuation, Layer, LayerContext, ModelRef, ModelRequest, ModelStream,
-    ProviderErrorKind, SessionId, ShortCircuitReason, StreamEvent, Usage,
-};
-use norte_code_protocol::config::{BudgetConfig, RetryConfig};
-use norte_code_protocol::costs::{BudgetBook, CostRecord};
-use norte_code_wire::{
-    Budget, BudgetUnit, Delta, ErrorCode, OutputStream, ServerEvent, ServerEventKind, SessionKey,
-};
+use norte::{CallId, ProviderErrorKind, SessionId, Usage};
+use norte_code_protocol::config::RetryConfig;
+
+use norte_code_wire::{Delta, ErrorCode, OutputStream, ServerEvent, ServerEventKind, SessionKey};
 use tokio::sync::mpsc;
 
 use super::EventStream;
@@ -155,119 +147,6 @@ pub(super) fn to_usage(usage: &Usage) -> norte_code_wire::Usage {
         cost_usd: reported_cost(usage),
         vendor: usage.vendor.clone(),
     }
-}
-
-/// Converts a validated config budget to the wire shape.
-///
-/// Config validation already rejects unknown units and actions; a programmatic
-/// `Config` can still carry one, so an unusable budget is dropped rather than
-/// guessed at.
-pub(super) fn configured_budget(budget: Option<&BudgetConfig>) -> Option<Budget> {
-    let budget = budget?;
-    Some(Budget {
-        unit: budget.unit,
-        limit: budget.limit,
-        action: budget.action,
-    })
-}
-
-/// Stops a model request before it is sent when a budget is exhausted.
-///
-/// Norte has no price feed, so this is a check against the ledger's measured
-/// spend, not a worst-case estimate. The layer also records what each request
-/// cost, in the engine's own path: the gate must see the cost of the request
-/// it just let through before it decides about the next one.
-pub(super) struct BudgetLayer {
-    pub(super) book: Arc<Mutex<BudgetBook>>,
-}
-
-#[async_trait]
-impl Layer for BudgetLayer {
-    fn name(&self) -> &'static str {
-        "budget"
-    }
-
-    async fn wrap(
-        &self,
-        context: &LayerContext,
-        request: ModelRequest,
-        next: &dyn Continuation,
-    ) -> norte::Result<ModelStream> {
-        let stop = {
-            let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
-            book.stop()
-        };
-        if let Some(status) = stop {
-            let unit = match status.unit {
-                BudgetUnit::Usd => "USD",
-                BudgetUnit::Tokens => "tokens",
-                BudgetUnit::Requests => "requests",
-            };
-            let detail = format!(
-                "{:?} budget: spent {:.6} of {:.6} {unit}; raise the budget and resume",
-                status.scope, status.spent, status.limit
-            );
-            // The layer names the refusal; the harness records it as a
-            // `LayerShortCircuited` event and propagates this error unchanged.
-            return Err(norte::Error::ShortCircuited {
-                layer: self.name().to_owned(),
-                reason: ShortCircuitReason::Custom {
-                    name: "budget_exceeded".to_owned(),
-                    detail,
-                },
-            });
-        }
-        let model = request.model.clone();
-        // The request counts as soon as it is let through, and what it cost
-        // when the provider reports it: the gate that measures the budget
-        // must know of both before it decides about the next request.
-        {
-            let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
-            book.count_request();
-        }
-        let stream = next.call(context, request).await?;
-        Ok(account_usage(
-            stream,
-            Arc::clone(&self.book),
-            context.session,
-            context.turn,
-            model,
-        ))
-    }
-}
-
-/// Wraps a model stream so the budget book learns what the request cost.
-///
-/// The usage is recorded as it flows, before the answer is committed, so the
-/// gate that lets the next request through already knows what this one cost.
-fn account_usage(
-    stream: ModelStream,
-    book: Arc<Mutex<BudgetBook>>,
-    session: SessionId,
-    turn: u64,
-    model: ModelRef,
-) -> ModelStream {
-    let mut recorded = false;
-    Box::pin(futures_util::StreamExt::map(stream, move |event| {
-        if !recorded && let Ok(StreamEvent::Usage(usage)) = &event {
-            recorded = true;
-            let mut book = book.lock().unwrap_or_else(PoisonError::into_inner);
-            book.record_usage(&CostRecord {
-                session: session.to_string(),
-                turn,
-                index: 0,
-                model: model.to_string(),
-                input_tokens: usage.input_tokens,
-                output_tokens: usage.output_tokens,
-                reasoning_tokens: usage.reasoning_tokens,
-                cache_read_tokens: usage.cache_read_tokens,
-                cache_write_tokens: usage.cache_write_tokens,
-                cost_usd: reported_cost(usage),
-                recorded_at: Utc::now(),
-            });
-        }
-        event
-    }))
 }
 
 /// The arguments a pending call would run with, for showing a human what they

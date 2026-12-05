@@ -196,22 +196,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             error: finished.error.as_deref(),
             norte_session: finished.norte_session.as_deref(),
         },
-        ServerEventKind::BudgetWarning(warning) => CanonicalEvent::BudgetWarning {
-            scope: warning.scope.into(),
-            unit: warning.unit,
-            spent: warning.spent,
-            limit: warning.limit,
-        },
-        ServerEventKind::BudgetExceeded(exceeded) => CanonicalEvent::BudgetExceeded {
-            scope: exceeded.scope.into(),
-            unit: exceeded.unit,
-            spent: exceeded.spent,
-            limit: exceeded.limit,
-            action: exceeded.action,
-        },
-        ServerEventKind::BudgetChanged(changed) => CanonicalEvent::BudgetChanged {
-            budget: changed.budget.as_ref(),
-        },
         ServerEventKind::SessionStats(stats) => CanonicalEvent::SessionStats {
             input_tokens: stats.input_tokens,
             output_tokens: stats.output_tokens,

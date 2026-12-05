@@ -15,7 +15,6 @@
 mod agent;
 mod agent_edit;
 mod approvals;
-mod budget;
 mod cost;
 mod delegation;
 mod engine;
@@ -40,7 +39,6 @@ pub use agent_edit::{
     set_agent_compaction, set_agent_confinement,
 };
 pub use approvals::ApprovalsConfig;
-pub use budget::{BudgetConfig, BudgetsConfig};
 pub use cost::CostConfig;
 pub use delegation::{
     DEFAULT_CHILD_IDLE_TTL_S, DEFAULT_MAX_CONCURRENT_DELEGATES, DEFAULT_MAX_DELEGATION_DEPTH,

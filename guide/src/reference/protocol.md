@@ -28,13 +28,12 @@ pub struct ServerEvent {
 | `ForkSession { session, title }` | Copy a session's history. |
 | `RenameSession { session, title }` | Rename a session. |
 | `DeleteSession { session }` | Delete a session. |
-| `SendMessage { session, text, attachments, budget, reasoning, replay }` | Start a turn; creates a session when `session` is `None`. |
+| `SendMessage { session, text, attachments, reasoning, replay }` | Start a turn; creates a session when `session` is `None`. |
 | `Steer { session, text, id }` | Queue a message for the next turn boundary. |
 | `CancelTurn { session }` | Ask the running turn to stop. |
 | `Resume { session }` | Continue a parked or interrupted session. |
 | `SetModel { session, provider, model }` | Switch the model at a turn boundary. |
 | `SetReasoning { session, scope, reasoning }` | Set reasoning for the session or one message. |
-| `SetBudget { session, budget }` | Set the session budget. |
 | `Compact { session }` | Compact now. |
 | `StopJobs { session, id }` | Stop a session's background jobs (one, or all). |
 | `DetachTurn { session }` | Stop waiting for the running call; it keeps running as a job. |
@@ -67,7 +66,6 @@ request, `Committed`, then `TurnFinished`.
 | `Committed { version }` | A commit landed. |
 | `MessageReplayed`, `SessionTodos`, `SessionStats` | Resume prefix: past messages, todo list, accumulated usage. |
 | `CompactionStarted`, `CompactionFinished` | Compaction progress, summary and new session id. |
-| `BudgetWarning`, `BudgetExceeded`, `BudgetChanged` | Budget crossings and changes. |
 | `CostUpdated`, `CostNotReported` | Ledger totals and unpriced requests. |
 | `ModelChanged`, `ModelQueued` | Model switches (immediate or queued). |
 | `SteerApplied { ids, messages }` | Steering messages that reached the in-flight request. |

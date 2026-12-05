@@ -514,48 +514,6 @@ pub struct AgentChanged {
     pub to_agent: crate::AgentRef,
 }
 
-/// What a budget notice applies to, as RAEP spells it.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NoticeScope {
-    /// One message.
-    #[default]
-    Message,
-    /// One session.
-    Session,
-    /// The day, across sessions. RAEP writes it as one word.
-    #[serde(rename = "globaldaily")]
-    GlobalDaily,
-}
-
-impl From<crate::BudgetScope> for NoticeScope {
-    fn from(value: crate::BudgetScope) -> Self {
-        match value {
-            crate::BudgetScope::Message => Self::Message,
-            crate::BudgetScope::Session => Self::Session,
-            crate::BudgetScope::GlobalDaily => Self::GlobalDaily,
-        }
-    }
-}
-
-/// A budget warning or an exhausted budget.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct BudgetNotice {
-    /// What it applies to.
-    #[serde(default)]
-    pub scope: NoticeScope,
-    /// What it measures.
-    #[serde(default)]
-    pub metric: crate::BudgetUnit,
-    /// How much was spent.
-    pub used: f64,
-    /// The limit that was set.
-    pub limit: f64,
-    /// What happens now, when the budget is exhausted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action: Option<crate::BudgetAction>,
-}
-
 /// A `JOB_FINISHED` payload.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct JobFinished {

@@ -127,14 +127,8 @@ impl Service {
         let spec = spec
             .filter(|spec| !spec.model.trim().is_empty())
             .ok_or(ServiceError::NoModelConfigured)?;
-        let engine = self.engine_with_budget_and_model(
-            &spec,
-            Some(key),
-            None,
-            None,
-            None,
-            self.title_model.clone(),
-        )?;
+        let engine =
+            self.engine_with_model(&spec, Some(key), None, None, self.title_model.clone())?;
         let scratch = engine.create().await?;
         let message = first_message
             .chars()

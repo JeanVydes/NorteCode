@@ -1,9 +1,5 @@
 # Glossary
 
-**Budget** — A message, session or daily limit in USD, tokens or requests.
-`warn` continues, `stop` ends the turn uncommitted, `ask` asks for a new
-limit first.
-
 **Catalogue** — The two files that say who serves models and what each one
 can do: `providers.json` and `models.json`. Never a source of prices.
 

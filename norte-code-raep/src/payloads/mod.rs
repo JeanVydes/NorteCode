@@ -1,9 +1,9 @@
 //! Canonical RAEP payloads emitted by the `NorteCode` adapter.
 
 use norte_code_wire::payload::{
-    AgentChange, AgentChanged, BudgetNotice, ChildSessionStarted, ChildSessionUpdated,
-    CompactionFinished, DelegatorStateChanged, JobProgress, JobStarted, TokenChannel, TokenDelta,
-    ToolFinished, ToolOutput, ToolStarted, ToolStatus,
+    AgentChange, AgentChanged, ChildSessionStarted, ChildSessionUpdated, CompactionFinished,
+    DelegatorStateChanged, JobProgress, JobStarted, TokenChannel, TokenDelta, ToolFinished,
+    ToolOutput, ToolStarted, ToolStatus,
 };
 use norte_code_wire::{CatalogKind, ServiceDataKind};
 use norte_code_wire::{Delta, JobInfo};
@@ -56,7 +56,7 @@ enum CanonicalTurnState {
 pub(crate) enum TurnStop {
     /// The person or a parent cancelled it.
     Cancelled,
-    /// It ended for any other reason: a provider failure, a budget, a hook.
+    /// It ended for any other reason: a provider failure, a hook.
     Failed,
 }
 
@@ -379,26 +379,6 @@ enum CanonicalEvent<'a> {
         error: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         norte_session: Option<&'a str>,
-    },
-    /// A budget warning.
-    BudgetWarning {
-        scope: norte_code_wire::NoticeScope,
-        unit: norte_code_wire::BudgetUnit,
-        spent: f64,
-        limit: f64,
-    },
-    /// A budget was exhausted.
-    BudgetExceeded {
-        scope: norte_code_wire::NoticeScope,
-        unit: norte_code_wire::BudgetUnit,
-        spent: f64,
-        limit: f64,
-        action: norte_code_wire::BudgetAction,
-    },
-    /// The session budget changed.
-    BudgetChanged {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        budget: Option<&'a norte_code_wire::Budget>,
     },
     /// Session usage totals.
     SessionStats {

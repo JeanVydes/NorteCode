@@ -548,7 +548,6 @@ async fn service_turn_events_keep_the_client_turn_id() {
                 turn_id: queued_turn_id.clone(),
                 text: "queued prompt".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 metadata: None,
                 output: vec![raep_types::Modality::Text],
@@ -1780,24 +1779,6 @@ async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
     );
     report.session_id = session_id.clone();
     assert!(host.handle(report).await.is_ok());
-
-    let mut budget = command_frame(
-        &session_id,
-        norte_code_wire::ClientRequestKind::SetBudget {
-            session: norte_code_wire::SessionKey::new(session_id.clone()),
-            budget: norte_code_wire::Budget {
-                unit: norte_code_wire::BudgetUnit::Usd,
-                limit: 10.0,
-                action: norte_code_wire::BudgetAction::Warn,
-            },
-        },
-        3,
-    );
-    budget.session_id = session_id;
-    assert!(matches!(
-        host.handle(budget).await,
-        Err(HostError::InvalidFrame(message)) if message.contains("observer")
-    ));
 }
 
 fn command_frame(

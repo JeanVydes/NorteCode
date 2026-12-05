@@ -108,7 +108,6 @@ pub(crate) struct QueuedTurn {
     pub(super) turn_id: TurnId,
     pub(super) text: String,
     pub(super) attachments: Vec<norte_code_wire::Attachment>,
-    pub(super) budget: Option<norte_code_wire::Budget>,
     pub(super) reasoning: Option<norte_code_wire::Reasoning>,
     pub(super) metadata: Option<Value>,
     pub(super) output: Vec<raep_types::Modality>,

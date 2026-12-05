@@ -158,7 +158,6 @@ pub(crate) async fn run_session_message(
             Some(text),
             Vec::new(),
             None,
-            None,
             false,
         )
         .await

@@ -8,9 +8,7 @@ conversation starts with the task only, unless `context_mode: "summary"` asks
 for a bounded, redacted excerpt of the parent history.
 
 Children have their own session id, history, tools and lifecycle. They can
-spawn further children up to the host's maximum delegation depth. Child runs
-use the parent's budget ledger; a separate reserved `budget_share` is not
-implemented. Parent session `/allow` and `/deny` rules are inherited by each
+spawn further children up to the host's maximum delegation depth. Parent session `/allow` and `/deny` rules are inherited by each
 child, alongside the child profile's disabled-tool list.
 
 ## Detached runs
@@ -42,8 +40,7 @@ its parent agent. Idle child sessions are archived after
 (48 hours by default). Archiving preserves the transcript; attaching or sending
 work to the child clears the archived state. Deleting a session deletes its
 entire descendant tree, including child histories and their RAEP replay and
-upload records. Shared session budgets are deliberate: all child usage is
-charged to the parent's budget ledger.
+upload records.
 
 Interactive per-call approval routing and client-tool access are not
 implemented. Replaying a `spawn_agent` call with the same parent and

@@ -6,9 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    Budget, BudgetAction, BudgetScope, BudgetUnit, CatalogModelInfo, CatalogProviderInfo, Delta,
-    ErrorCode, JobInfo, JobLimits, McpFailure, McpInfo, MessageRole, ModelInfo, Phase, PluginInfo,
-    SkillInfo,
+    CatalogModelInfo, CatalogProviderInfo, Delta, ErrorCode, JobInfo, JobLimits, McpFailure,
+    McpInfo, MessageRole, ModelInfo, Phase, PluginInfo, SkillInfo,
 };
 use crate::wire::SideEffect;
 use crate::{
@@ -332,44 +331,6 @@ pub struct CompactionFinishedEvent {
     /// Why it failed, when it did. History is unchanged in that case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-}
-
-/// A budget crossed its warning threshold.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BudgetWarning {
-    /// What was measured.
-    pub scope: BudgetScope,
-    /// The unit the figures are in.
-    pub unit: BudgetUnit,
-    /// What was spent.
-    pub spent: f64,
-    /// The limit.
-    pub limit: f64,
-}
-
-/// A budget was exhausted.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BudgetExceeded {
-    /// What was measured.
-    pub scope: BudgetScope,
-    /// The unit the figures are in.
-    pub unit: BudgetUnit,
-    /// What was spent.
-    pub spent: f64,
-    /// The limit.
-    pub limit: f64,
-    /// What the service did about it.
-    pub action: BudgetAction,
-}
-
-/// The session's budget changed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BudgetChanged {
-    /// The budget now in force, or `None` when it was cleared.
-    pub budget: Option<Budget>,
 }
 
 /// A `SESSION_STATS` payload.

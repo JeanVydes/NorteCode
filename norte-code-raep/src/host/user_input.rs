@@ -152,13 +152,13 @@ impl NorteCodeRaepHost {
         // Per-turn `overrides` (RFC 12.4): translate the known fields onto
         // the turn's own reasoning/budget. Model changes are not a per-turn
         // concept in the service, so a model override here is rejected.
-        let (override_reasoning, override_model, override_budget) = match input.overrides.clone() {
+        let (override_reasoning, override_model) = match input.overrides.clone() {
             Some(ref value) => {
                 let decoded = decode_override(value)?;
-                validate_override(decoded.0.as_ref(), decoded.1.as_ref(), decoded.2.as_ref())?;
+                validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
                 decoded
             }
-            None => (None, None, None),
+            None => (None, None),
         };
         if override_model.is_some() {
             return Err(HostError::InvalidFrame(
@@ -188,7 +188,6 @@ impl NorteCodeRaepHost {
             turn_id: turn_id.clone(),
             text,
             attachments,
-            budget: override_budget,
             reasoning: override_reasoning,
             metadata: input.metadata.clone(),
             output: requested_output,
@@ -416,7 +415,6 @@ impl NorteCodeRaepHost {
                         session: Some(SessionKey::new(frame.session_id.clone())),
                         text: queued_turn.text,
                         attachments: queued_turn.attachments,
-                        budget: queued_turn.budget,
                         reasoning: queued_turn.reasoning,
                         output: Vec::new(),
                         response_format: queued_turn.response_format,

@@ -26,9 +26,6 @@ pub(crate) enum CanonicalKind {
     JobList,
     TurnStateChanged,
     ContextUpdate,
-    BudgetWarning,
-    BudgetExceeded,
-    BudgetChanged,
     CostUpdated,
     CostNotReported,
     PluginList,
@@ -70,9 +67,6 @@ impl CanonicalKind {
             "job_list" => Self::JobList,
             "turn_state_changed" => Self::TurnStateChanged,
             "context_update" => Self::ContextUpdate,
-            "budget_warning" => Self::BudgetWarning,
-            "budget_exceeded" => Self::BudgetExceeded,
-            "budget_changed" => Self::BudgetChanged,
             "cost_updated" => Self::CostUpdated,
             "cost_not_reported" => Self::CostNotReported,
             "plugin_list" => Self::PluginList,
@@ -397,32 +391,6 @@ pub(crate) struct CanonicalContextUpdate {
     pub(crate) summary: Option<String>,
     #[serde(default)]
     pub(crate) error: Option<String>,
-}
-
-/// A canonical `budget_warning` payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalBudgetWarning {
-    pub(crate) scope: norte_code_wire::BudgetScope,
-    pub(crate) unit: norte_code_wire::BudgetUnit,
-    pub(crate) spent: f64,
-    pub(crate) limit: f64,
-}
-
-/// A canonical `budget_exceeded` payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalBudgetExceeded {
-    pub(crate) scope: norte_code_wire::BudgetScope,
-    pub(crate) unit: norte_code_wire::BudgetUnit,
-    pub(crate) spent: f64,
-    pub(crate) limit: f64,
-    pub(crate) action: norte_code_wire::BudgetAction,
-}
-
-/// A canonical `budget_changed` payload.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalBudgetChanged {
-    #[serde(default)]
-    pub(crate) budget: Option<norte_code_wire::Budget>,
 }
 
 /// A canonical `cost_updated` payload.

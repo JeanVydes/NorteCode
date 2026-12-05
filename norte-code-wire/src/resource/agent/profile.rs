@@ -43,9 +43,6 @@ pub struct AgentProfileSummary {
     /// Tool-wide approval rules.
     #[serde(default)]
     pub approvals: AgentApprovalSummary,
-    /// Configured spending limits.
-    #[serde(default)]
-    pub budgets: AgentBudgetSummary,
     /// Skill discovery and execution policy.
     #[serde(default)]
     pub skills: AgentSkillsSummary,
@@ -175,31 +172,6 @@ pub struct AgentApprovalSummary {
     /// Tools always refused.
     #[serde(default)]
     pub deny: Vec<String>,
-}
-
-/// Spending limits for each configured scope.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct AgentBudgetSummary {
-    /// One message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<AgentBudget>,
-    /// One session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<AgentBudget>,
-    /// One day across sessions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub global_daily: Option<AgentBudget>,
-}
-
-/// One configured spending limit.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-pub struct AgentBudget {
-    /// What it measures.
-    pub unit: crate::BudgetUnit,
-    /// The threshold.
-    pub limit: f64,
-    /// What happens at the threshold.
-    pub action: crate::BudgetAction,
 }
 
 /// Skill discovery and execution switches.

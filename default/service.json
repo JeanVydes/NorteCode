@@ -51,11 +51,6 @@
       "cost": {
         "show": true
       },
-      "budgets": {
-        "message": null,
-        "session": null,
-        "global_daily": null
-      },
       "tools": {
         "command_max_model_bytes": 131072,
         "verbose_tool_output_chars": 4000,
@@ -146,11 +141,6 @@
       "extensions": {},
       "cost": {
         "show": true
-      },
-      "budgets": {
-        "message": null,
-        "session": null,
-        "global_daily": null
       },
       "tools": {
         "command_max_model_bytes": 131072,

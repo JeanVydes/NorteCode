@@ -171,9 +171,6 @@ pub struct PendingOverride {
     /// The reasoning setting waiting for the next turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Reasoning>,
-    /// The budget waiting for the next turn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<Budget>,
 }
 
 /// When a session configure is applied.
@@ -325,8 +322,6 @@ pub enum ClientRequestKind {
         /// stored is one blob, named from both sides.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
-        /// A budget for this message only.
-        budget: Option<Budget>,
         /// A reasoning override for this message only.
         reasoning: Option<Reasoning>,
         /// The modalities this turn may produce, in the order it should
@@ -409,13 +404,6 @@ pub enum ClientRequestKind {
         scope: ReasoningScope,
         /// The setting.
         reasoning: Reasoning,
-    },
-    /// Set a session budget.
-    SetBudget {
-        /// The session.
-        session: SessionKey,
-        /// The budget.
-        budget: Budget,
     },
     /// Compact the session now.
     Compact {
@@ -1121,12 +1109,6 @@ pub enum ServerEventKind {
     /// Compaction finished, possibly with a new Norte session behind the same
     /// logical one.
     CompactionFinished(CompactionFinishedEvent),
-    /// A budget crossed its warning threshold.
-    BudgetWarning(BudgetWarning),
-    /// A budget was exhausted.
-    BudgetExceeded(BudgetExceeded),
-    /// The session's budget changed.
-    BudgetChanged(BudgetChanged),
     /// The session's accumulated usage, sent when a client attaches.
     ///
     /// A resume starts a fresh client, so its counters begin at zero; without

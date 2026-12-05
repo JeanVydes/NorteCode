@@ -32,13 +32,13 @@ use norte::{
 };
 use norte_code_protocol::InMemoryStore;
 use norte_code_protocol::config::CompactionTrigger;
-use norte_code_protocol::config::{ApiKey, BudgetConfig, ProviderHttpConfig, RetryConfig};
+use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
 use norte_code_protocol::sqlite::RequestStatus;
 use norte_code_protocol::sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
 use norte_code_wire::{
-    Budget, BudgetAction, BudgetUnit, ClientRequest, ClientRequestKind, CompactionReason, Delta,
-    ErrorCode, Reasoning as ProtocolReasoning, ReasoningScope,
+    ClientRequest, ClientRequestKind, CompactionReason, Delta, ErrorCode,
+    Reasoning as ProtocolReasoning, ReasoningScope,
 };
 use norte_testing::ScriptedModel;
 use norte_tools::{ShellLimits, ShellRequest, ShellTool};
@@ -451,7 +451,6 @@ async fn a_session_reports_the_context_the_last_request_carried() {
             session: None,
             text: "first question".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -475,7 +474,6 @@ async fn a_session_reports_the_context_the_last_request_carried() {
             session: Some(key.clone()),
             text: "second question".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -519,7 +517,6 @@ async fn a_reload_reaches_an_open_sessions_spec() {
             session: None,
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -634,7 +631,6 @@ async fn concurrent_messages_on_one_session_are_serialized() {
             session: Some(session.clone()),
             text: "first".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -648,7 +644,6 @@ async fn concurrent_messages_on_one_session_are_serialized() {
             session: Some(session.clone()),
             text: "second".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -693,7 +688,6 @@ async fn a_turn_streams_text_and_commits() {
             session: None,
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -751,7 +745,6 @@ async fn a_finished_job_can_start_a_turn_without_a_new_message() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -791,7 +784,6 @@ async fn job_turn_reservation_is_reported_for_the_owning_session() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -837,7 +829,6 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -930,7 +921,6 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -1062,7 +1052,6 @@ async fn auto_turn_does_nothing_when_disabled() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -1094,7 +1083,6 @@ async fn an_existing_auto_turn_blocks_a_duplicate() {
             session: None,
             text: "start".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -1217,7 +1205,6 @@ mod streaming_regressions {
                     session: None,
                     text: "stream every chunk".to_owned(),
                     attachments: Vec::new(),
-                    budget: None,
                     reasoning: None,
                     output: Vec::new(),
                     response_format: None,
@@ -1314,7 +1301,6 @@ mod streaming_regressions {
                         session: None,
                         text: "start streaming".to_owned(),
                         attachments: Vec::new(),
-                        budget: None,
                         reasoning: None,
                         output: Vec::new(),
                         response_format: None,
@@ -1521,7 +1507,6 @@ async fn a_transient_failure_retries_the_same_session() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -1626,7 +1611,6 @@ async fn cancelling_a_turn_stops_a_running_command() {
                 session: None,
                 text: "run it".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -1696,7 +1680,6 @@ async fn cancelling_a_turn_before_its_first_token_stops_it() {
                 session: None,
                 text: "go".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -1776,7 +1759,6 @@ async fn cancelling_immediately_after_a_message_stops_the_turn() {
                 session: Some(key.clone()),
                 text: "go".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -1846,7 +1828,6 @@ async fn retries_report_increasing_attempts_and_backoff() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -1905,7 +1886,6 @@ async fn a_permanent_failure_is_not_retried() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -2167,7 +2147,6 @@ async fn a_failed_turn_leaves_the_session_able_to_switch_models() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -2367,7 +2346,6 @@ async fn a_reopened_session_keeps_the_turn_count_and_the_last_activity_it_earned
             session: Some(key.clone()),
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -2735,7 +2713,6 @@ async fn a_fork_copies_the_history_under_a_new_engine_session() {
             session: Some(source_key.clone()),
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -2806,7 +2783,6 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
                 session: Some(source_key.clone()),
                 text: text.to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -2908,7 +2884,6 @@ async fn rewind_keeps_removed_text_history_readable_without_model_context() {
                 session: Some(key.clone()),
                 text: text.to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -2951,7 +2926,6 @@ async fn rewind_keeps_removed_text_history_readable_without_model_context() {
             session: Some(key),
             text: "third".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3021,7 +2995,6 @@ async fn two_sessions_run_turns_concurrently() {
                 session: Some(keys[0].clone()),
                 text: "one".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -3038,7 +3011,6 @@ async fn two_sessions_run_turns_concurrently() {
                 session: Some(keys[1].clone()),
                 text: "two".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -3513,7 +3485,6 @@ async fn set_reasoning_applies_to_the_session() {
             session: Some(key),
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3558,7 +3529,6 @@ async fn a_message_reasoning_override_is_used_once() {
                 session: Some(key.clone()),
                 text: text.to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -3647,7 +3617,6 @@ async fn a_steer_on_a_resting_session_starts_the_turn() {
             session: None,
             text: "one".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3676,7 +3645,6 @@ async fn a_steer_on_a_resting_session_starts_the_turn() {
             session: Some(key),
             text: "three".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3708,7 +3676,6 @@ async fn steers_on_a_resting_session_run_in_arrival_order() {
             session: None,
             text: "one".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3770,7 +3737,6 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
             session: Some(key.clone()),
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3836,7 +3802,6 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
             session: None,
             text: "first".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3859,7 +3824,6 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
             session: Some(key.clone()),
             text: "second".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3882,7 +3846,6 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
             session: Some(key.clone()),
             text: "third".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -3997,7 +3960,6 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4081,7 +4043,6 @@ async fn a_stop_after_the_input_is_appended_leaves_the_session_idle() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4123,96 +4084,6 @@ async fn a_stop_after_the_input_is_appended_leaves_the_session_idle() {
         changed[0].kind,
         ServerEventKind::ModelChanged(ModelChanged { .. })
     ));
-}
-
-#[tokio::test]
-async fn the_budget_stops_the_next_request_every_time() {
-    // The gate must see the request it just let through. The cost used to be
-    // recorded in the service, which runs while the engine already asks for the
-    // next request, so the budget sometimes let that request through.
-    let mut config = config();
-    config.budgets.session = Some(BudgetConfig {
-        unit: BudgetUnit::Requests,
-        limit: 1.0,
-        action: BudgetAction::Stop,
-    });
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let mut model = ScriptedModel::new(reference);
-    for _ in 0..10 {
-        // Each turn asks for a tool: the budget stops the request that would
-        // carry the answer, so the model never gets to the turn after it.
-        // The delay makes the service settle the request before the answer is
-        // committed, which is the race the budget used to lose.
-        let call = CallId::new();
-        model = model.turn_delayed(
-            vec![
-                norte::StreamEvent::ToolCallStart {
-                    index: 0,
-                    call_id: call,
-                    name: "todo".to_owned(),
-                },
-                norte::StreamEvent::ToolCallDelta {
-                    index: 0,
-                    call_id: call,
-                    name: None,
-                    arguments: serde_json::json!({"todos": []}).to_string(),
-                },
-                norte::StreamEvent::Finish(norte::FinishReason::ToolCalls),
-            ],
-            Duration::from_millis(20),
-        );
-    }
-    let model = Arc::new(model);
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
-    let service = Arc::new(
-        Service::with_directory(
-            config,
-            catalog(),
-            Some(spec("scripted")),
-            Arc::new(ScriptedFactory { model }),
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            "system",
-        )
-        .await
-        .expect("service"),
-    );
-
-    for _ in 0..10 {
-        let events = drain(
-            &service,
-            ClientRequestKind::SendMessage {
-                session: None,
-                text: "work".to_owned(),
-                attachments: Vec::new(),
-                budget: None,
-                reasoning: None,
-                output: Vec::new(),
-                response_format: None,
-                metadata: None,
-                replay: false,
-            },
-        )
-        .await;
-        assert!(
-            events.iter().any(|event| matches!(
-                event.kind,
-                ServerEventKind::BudgetExceeded(BudgetExceeded { .. })
-            )),
-            "the budget stops the request after the one it paid for"
-        );
-        assert!(events.iter().any(|event| matches!(
-            event.kind,
-            ServerEventKind::TurnFinished(TurnFinished {
-                committed: false,
-                ..
-            })
-        )));
-    }
 }
 
 #[tokio::test]
@@ -4272,7 +4143,6 @@ async fn reasoning_and_steering_survive_a_restart() {
             session: Some(key),
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4399,7 +4269,6 @@ async fn automatic_compaction_creates_a_new_norte_session_at_the_threshold() {
             session: None,
             text: "first".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4449,7 +4318,6 @@ async fn automatic_compaction_creates_a_new_norte_session_at_the_threshold() {
             session: Some(key.clone()),
             text: "second".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4522,7 +4390,6 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4611,7 +4478,6 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4675,7 +4541,6 @@ async fn manual_compaction_links_the_new_session_and_keeps_the_old_one() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4764,7 +4629,6 @@ async fn a_failed_summary_leaves_the_session_unchanged() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -4853,7 +4717,6 @@ async fn the_request_table_records_usage_latency_and_metadata() {
             session: None,
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5034,7 +4897,6 @@ async fn a_reconstructed_request_carries_its_tools_and_timing() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5119,7 +4981,6 @@ async fn two_tools_in_one_answer_produce_one_request_summary() {
             session: Some(key),
             text: "lee los dos archivos".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5190,7 +5051,6 @@ async fn the_cost_ledger_records_every_request_with_reported_or_missing_cost() {
             session: None,
             text: "one".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5206,7 +5066,6 @@ async fn the_cost_ledger_records_every_request_with_reported_or_missing_cost() {
             session: Some(key.clone()),
             text: "two".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5226,108 +5085,6 @@ async fn the_cost_ledger_records_every_request_with_reported_or_missing_cost() {
     assert_eq!(costs[0].cost_usd, Some(0.25));
     assert!(costs[1].cost_usd.is_none());
     assert_eq!(costs[1].index, 2);
-}
-
-#[tokio::test]
-async fn a_session_budget_stops_the_next_request() {
-    let mut config = config();
-    config.budgets.session = Some(BudgetConfig {
-        unit: BudgetUnit::Requests,
-        limit: 1.0,
-        action: BudgetAction::Stop,
-    });
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let call = CallId::new();
-    let model = Arc::new(
-        ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
-            .turn_text("done"),
-    );
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
-    let service = Arc::new(
-        Service::with_directory(
-            config,
-            catalog(),
-            Some(spec("scripted")),
-            Arc::new(ScriptedFactory { model }),
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            "system",
-        )
-        .await
-        .expect("service"),
-    );
-    let events = drain(
-        &service,
-        ClientRequestKind::SendMessage {
-            session: None,
-            text: "work".to_owned(),
-            attachments: Vec::new(),
-            budget: None,
-            reasoning: None,
-            output: Vec::new(),
-            response_format: None,
-            metadata: None,
-            replay: false,
-        },
-    )
-    .await;
-    let exceeded = events
-        .iter()
-        .filter(|event| matches!(event.kind, ServerEventKind::BudgetExceeded(_)))
-        .count();
-    assert_eq!(exceeded, 1, "the stop is reported once");
-    assert!(events.iter().any(|event| matches!(
-        event.kind,
-        ServerEventKind::BudgetExceeded(BudgetExceeded {
-            scope: norte_code_wire::BudgetScope::Session,
-            action: norte_code_wire::BudgetAction::Stop,
-            ..
-        })
-    )));
-    assert!(events.iter().any(|event| matches!(
-        event.kind,
-        ServerEventKind::TurnFinished(TurnFinished {
-            committed: false,
-            ..
-        })
-    )));
-    let key = events[0].session.clone().expect("session");
-    let changed = drain(
-        &service,
-        ClientRequestKind::SetBudget {
-            session: key.clone(),
-            budget: Budget {
-                unit: BudgetUnit::Requests,
-                limit: 10.0,
-                action: norte_code_wire::BudgetAction::Stop,
-            },
-        },
-    )
-    .await;
-    assert!(changed.iter().any(|event| matches!(
-        event.kind,
-        ServerEventKind::BudgetChanged(BudgetChanged { budget: Some(_) })
-    )));
-    let resumed = drain(
-        &service,
-        ClientRequestKind::Resume {
-            session: key.clone(),
-            replay: false,
-        },
-    )
-    .await;
-    assert!(resumed.iter().any(|event| matches!(
-        event.kind,
-        ServerEventKind::TurnFinished(TurnFinished {
-            committed: true,
-            ..
-        })
-    )));
 }
 
 #[tokio::test]
@@ -5361,7 +5118,6 @@ async fn vendor_extensions_reach_the_model_request() {
             session: None,
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5378,56 +5134,6 @@ async fn vendor_extensions_reach_the_model_request() {
         requests[0].extensions[&extension_key],
         serde_json::json!(["deepinfra"])
     );
-}
-
-#[tokio::test]
-async fn a_usd_budget_is_refused_when_the_provider_does_not_report_cost() {
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let model = Arc::new(ScriptedModel::new(reference).turn(vec![
-        norte::StreamEvent::Usage(usage(10, 5, None)),
-        norte::StreamEvent::TextDelta {
-            index: 0,
-            text: "again".to_owned(),
-        },
-        norte::StreamEvent::Finish(FinishReason::Stop),
-    ]));
-    let (service, _) = persistent_service(model).await;
-    let events = drain(
-        &service,
-        ClientRequestKind::SendMessage {
-            session: None,
-            text: "one".to_owned(),
-            attachments: Vec::new(),
-            budget: None,
-            reasoning: None,
-            output: Vec::new(),
-            response_format: None,
-            metadata: None,
-            replay: false,
-        },
-    )
-    .await;
-    let key = events[0].session.clone().expect("session");
-    let result = service
-        .submit(ClientRequest {
-            request_id: 8,
-            kind: ClientRequestKind::SetBudget {
-                session: key,
-                budget: Budget {
-                    unit: BudgetUnit::Usd,
-                    limit: 1.0,
-                    action: norte_code_wire::BudgetAction::Stop,
-                },
-            },
-        })
-        .await;
-    let Err(error) = result else {
-        panic!("the unmeasurable budget should have been refused");
-    };
-    assert!(error.to_string().contains("no reported cost"));
 }
 
 #[tokio::test]
@@ -5477,7 +5183,6 @@ async fn an_edit_snapshots_the_source_before_it_runs() {
             session: None,
             text: "edit it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5562,7 +5267,6 @@ async fn a_global_allow_skips_the_approval_prompt() {
             session: None,
             text: "write it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5615,7 +5319,6 @@ async fn a_global_deny_refuses_without_asking() {
             session: None,
             text: "write it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5682,7 +5385,6 @@ async fn a_session_deny_refuses_only_the_session_it_names() {
             session: None,
             text: "write it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5708,7 +5410,6 @@ async fn a_session_deny_refuses_only_the_session_it_names() {
             session: Some(key),
             text: "write it again".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5775,7 +5476,6 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
             session: None,
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5874,7 +5574,6 @@ async fn forgetting_a_session_rule_clears_memory_and_the_record() {
             session: None,
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -5961,7 +5660,6 @@ async fn a_message_with_an_attachment_carries_the_image_to_the_model() {
                 duration_ms: None,
                 transcript: None,
             }],
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6026,7 +5724,6 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
                 duration_ms: None,
                 transcript: None,
             }],
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6068,7 +5765,6 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
             session: Some(key),
             text: "never mind".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6323,7 +6019,6 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
             session: None,
             text: "do the work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6457,7 +6152,6 @@ async fn parked_before_a_tool(
             session: None,
             text: "do the work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6695,7 +6389,6 @@ async fn an_unknown_session_is_an_error() {
                 session: Some(SessionKey::new("missing")),
                 text: "hi".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -6778,7 +6471,6 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
             session: Some(session),
             text: "write it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -6896,7 +6588,6 @@ async fn restored_interactive_calls_settle_before_accepting_a_new_message() {
                 session: Some(key),
                 text: "continue".to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -6998,7 +6689,6 @@ async fn a_read_through_an_escaping_symlink_is_denied_by_the_engine() {
             session: None,
             text: "read it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7065,7 +6755,6 @@ async fn configured_read_limit_is_enforced_by_the_registered_tool() {
             session: None,
             text: "read it".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7116,7 +6805,6 @@ async fn a_message_to_an_existing_session_replays_it_when_asked() {
             session: Some(key.clone()),
             text: "first".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7133,7 +6821,6 @@ async fn a_message_to_an_existing_session_replays_it_when_asked() {
             session: Some(key.clone()),
             text: "second".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7157,7 +6844,6 @@ async fn a_message_to_an_existing_session_replays_it_when_asked() {
             session: Some(key),
             text: "third".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7198,7 +6884,6 @@ async fn a_resume_reports_the_usage_the_session_already_spent() {
             session: None,
             text: "first question".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7278,7 +6963,6 @@ async fn a_resume_after_a_compaction_still_replays_the_earlier_turns() {
             session: None,
             text: "first question".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7338,7 +7022,6 @@ async fn a_resume_replays_the_recent_messages() {
             session: Some(key.clone()),
             text: "hi".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -7405,7 +7088,6 @@ async fn a_resume_replays_the_recent_messages() {
             session: Some(key.clone()),
             text: "again".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -8429,7 +8111,6 @@ async fn a_compaction_does_not_reset_the_session_cache_share() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -8448,7 +8129,6 @@ async fn a_compaction_does_not_reset_the_session_cache_share() {
             session: Some(key.clone()),
             text: "more".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -8797,7 +8477,6 @@ async fn a_plugin_tool_effect_reaches_the_next_model_request() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -8874,7 +8553,6 @@ async fn a_disabled_plugin_message_switch_leaves_the_tool_result_unchanged() {
             session: None,
             text: "work".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9016,7 +8694,6 @@ async fn a_resumed_session_sends_the_effort_it_was_left_on() {
             session: Some(key.clone()),
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9149,13 +8826,11 @@ async fn delegated_tool_allowlists_intersect_without_falling_back_to_all() {
     let parent = service.start_session(None).await.expect("session");
     let explorer = service
         .subagent_settings(&parent, Some("explorer"))
-        .await
         .expect("explorer");
     assert!(explorer.tool_selection.allows("read"));
     assert!(!explorer.tool_selection.allows("spawn_agent"));
     let coder = service
         .subagent_settings(&parent, Some("coder"))
-        .await
         .expect("coder");
     let stats = super::session_stats::StoredStats {
         tool_selection: coder.tool_selection,
@@ -9244,7 +8919,6 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
             session: Some(key.clone()),
             text: "still there?".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9293,7 +8967,6 @@ async fn the_request_summary_follows_the_answer_it_describes() {
             session: None,
             text: "hello".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9405,7 +9078,6 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
             session: None,
             text: "delegate".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9497,7 +9169,6 @@ async fn delegating_to_an_agent_the_profile_does_not_allow_names_the_allowed_lis
             session: None,
             text: "delegate".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9576,7 +9247,6 @@ async fn list_agents_shows_the_profiles_this_session_may_delegate_to() {
             session: None,
             text: "what can I delegate?".to_owned(),
             attachments: Vec::new(),
-            budget: None,
             reasoning: None,
             output: Vec::new(),
             response_format: None,
@@ -9774,7 +9444,6 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     let parent = service.create_session(None).await.expect("parent session");
     let settings = service
         .subagent_settings(&parent, None)
-        .await
         .expect("child settings");
     let child = service
         .create_session_child(
@@ -9790,7 +9459,6 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
             },
             settings.model,
             settings.tool_selection,
-            settings.budget,
         )
         .await
         .expect("child session");
@@ -9857,7 +9525,6 @@ async fn deleting_a_session_deletes_all_descendant_sessions() {
     let (service, parent, child) = service_with_child_session().await;
     let settings = service
         .subagent_settings(&child, None)
-        .await
         .expect("grandchild settings");
     let grandchild = service
         .create_session_child(
@@ -9873,7 +9540,6 @@ async fn deleting_a_session_deletes_all_descendant_sessions() {
             },
             settings.model,
             settings.tool_selection,
-            settings.budget,
         )
         .await
         .expect("grandchild session");
@@ -10056,7 +9722,6 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
         .expect("deny shell for parent");
     let settings = service
         .subagent_settings(&parent, None)
-        .await
         .expect("child settings");
     let child = service
         .create_session_child(
@@ -10072,7 +9737,6 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
             },
             settings.model,
             settings.tool_selection,
-            settings.budget,
         )
         .await
         .expect("child session");
@@ -10092,12 +9756,6 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
 #[tokio::test]
 async fn a_child_session_never_sees_the_subagent_tool() {
     let (service, parent, child) = service_with_child_session().await;
-    let parent_budget = service.budget_book(&parent).await.expect("parent budget");
-    let child_budget = service.budget_book(&child).await.expect("child budget");
-    assert!(
-        Arc::ptr_eq(&parent_budget, &child_budget),
-        "child turns use the parent's budget ledger"
-    );
     let child_model = service.session_spec(&child).expect("child model");
     assert_eq!(child_model.provider, "test");
     assert_eq!(child_model.model, "scripted");
@@ -10428,7 +10086,6 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
                 session: Some(key.clone()),
                 text: text.to_owned(),
                 attachments: Vec::new(),
-                budget: None,
                 reasoning: None,
                 output: Vec::new(),
                 response_format: None,
@@ -10659,7 +10316,6 @@ fn send_message(session: Option<SessionKey>, text: &str) -> ClientRequestKind {
         session,
         text: text.to_owned(),
         attachments: Vec::new(),
-        budget: None,
         reasoning: None,
         output: Vec::new(),
         response_format: None,

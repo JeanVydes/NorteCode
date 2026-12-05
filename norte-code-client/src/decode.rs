@@ -959,31 +959,6 @@ pub(crate) fn server_event_from_frame(
                     }
                 }
             }
-            CanonicalKind::BudgetWarning => {
-                let decoded: CanonicalBudgetWarning = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetWarning(norte_code_wire::BudgetWarning {
-                    scope: decoded.scope,
-                    unit: decoded.unit,
-                    spent: decoded.spent,
-                    limit: decoded.limit,
-                })
-            }
-            CanonicalKind::BudgetExceeded => {
-                let decoded: CanonicalBudgetExceeded = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetExceeded(norte_code_wire::BudgetExceeded {
-                    scope: decoded.scope,
-                    unit: decoded.unit,
-                    spent: decoded.spent,
-                    limit: decoded.limit,
-                    action: decoded.action,
-                })
-            }
-            CanonicalKind::BudgetChanged => {
-                let decoded: CanonicalBudgetChanged = canonical.decode()?;
-                norte_code_wire::ServerEventKind::BudgetChanged(norte_code_wire::BudgetChanged {
-                    budget: decoded.budget,
-                })
-            }
             CanonicalKind::CostUpdated => {
                 let decoded: CanonicalCostUpdated = canonical.decode()?;
                 norte_code_wire::ServerEventKind::CostUpdated(norte_code_wire::CostUpdated {
@@ -1172,7 +1147,6 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::Resume { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
-        | ClientRequestKind::SetBudget { session, .. }
         | ClientRequestKind::Compact { session }
         | ClientRequestKind::ListTools {
             session: Some(session),

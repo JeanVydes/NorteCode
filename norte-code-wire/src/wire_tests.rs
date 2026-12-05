@@ -353,7 +353,6 @@ fn a_send_message_without_new_fields_adds_no_fields() {
         session: Some(SessionKey::new("abc")),
         text: "hi".to_owned(),
         attachments: Vec::new(),
-        budget: None,
         reasoning: None,
         output: Vec::new(),
         response_format: None,
@@ -373,7 +372,6 @@ fn a_send_message_with_format_and_output_round_trips() {
         session: Some(SessionKey::new("abc")),
         text: "hi".to_owned(),
         attachments: Vec::new(),
-        budget: None,
         reasoning: None,
         output: vec![OutputModality::Text, OutputModality::Image],
         response_format: Some(ResponseFormat {
@@ -524,11 +522,6 @@ fn a_pending_override_round_trips() {
         reasoning: Some(Reasoning::Effort {
             effort: "high".to_owned(),
         }),
-        budget: Some(Budget {
-            unit: BudgetUnit::Usd,
-            limit: 2.0,
-            action: BudgetAction::Stop,
-        }),
     };
     let json = serde_json::to_string(&pending).expect("serialize a pending override");
     assert!(json.contains(r#""provider":"acme""#));
@@ -547,11 +540,6 @@ fn a_pending_override_round_trips() {
             effort: "high".to_owned(),
         })
     );
-    assert!(back.budget.is_some());
-    let budget = back.budget.expect("the budget reads back");
-    assert_eq!(budget.unit, BudgetUnit::Usd);
-    assert_eq!(budget.limit, 2.0);
-    assert_eq!(budget.action, BudgetAction::Stop);
 }
 
 #[test]
@@ -562,7 +550,6 @@ fn an_empty_pending_override_adds_no_fields() {
     let back: PendingOverride = serde_json::from_str("{}").expect("an empty override reads");
     assert_eq!(back.model, None);
     assert_eq!(back.reasoning, None);
-    assert!(back.budget.is_none());
 }
 
 #[test]

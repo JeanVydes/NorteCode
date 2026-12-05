@@ -342,14 +342,6 @@ fn mcp_entries_are_validated() {
     assert!(error.to_string().contains("a b"), "{error}");
 }
 #[test]
-fn a_bad_budget_is_rejected() {
-    let error =
-        Config::from_json(r#"{"budgets":{"session":{"unit":"usd","limit":0,"action":"stop"}}}"#)
-            .expect_err("budget");
-    assert!(error.to_string().contains("budgets.session.limit"));
-}
-
-#[test]
 fn a_global_approval_rule_moves_between_lists_and_keeps_unknown_keys() {
     let path = temp_file(r#"{"mystery":true}"#);
     update_user_approval(&path, "command", true).expect("allow");

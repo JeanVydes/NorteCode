@@ -17,8 +17,6 @@ communicates with the service over RAEP.
   to read and edit those proposals.
 - [Approve a tool](guides/approve-a-tool.md) — `/allow`, `/deny`, and what
   happens when a call is refused.
-- [Set a budget](guides/set-a-budget.md) — stop or warn when a run costs too
-  much.
 - [Use the sandbox](guides/use-the-sandbox.md) — contain what `shell` can reach.
 - [Plugins](guides/plugins.md) — install, update and trust third-party plugins, including the catalogue plugin.
 

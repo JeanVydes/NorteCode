@@ -10,11 +10,7 @@ use super::HostError;
 /// Only the fields in the closed set below are accepted; any other key
 /// fails with `AGENT_OVERRIDE_DENIED`, so a client that sends a field this
 /// host cannot honour gets an error naming it rather than a silent no-op.
-pub(crate) type OverrideParts = (
-    Option<norte_code_wire::Reasoning>,
-    Option<(String, String)>,
-    Option<norte_code_wire::Budget>,
-);
+pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
 pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError> {
     let Value::Object(fields) = value else {
@@ -24,7 +20,6 @@ pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError>
     };
     let mut reasoning = None;
     let mut model = None;
-    let mut budget = None;
     for (key, field) in fields {
         match key.as_str() {
             "reasoning" => {
@@ -48,7 +43,9 @@ pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError>
                 model = Some((id.to_owned(), model.map(|(_, m)| m).unwrap_or_default()));
             }
             "budgets" | "budget" => {
-                budget = Some(decode_budget_override(field)?);
+                return Err(HostError::InvalidFrame(
+                    "a budget override is not supported: spending limits were removed".to_owned(),
+                ));
             }
             other => {
                 return Err(HostError::InvalidFrame(format!(
@@ -57,7 +54,7 @@ pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError>
             }
         }
     }
-    Ok((reasoning, model, budget))
+    Ok((reasoning, model))
 }
 
 /// Rejects override values this host cannot honour.
@@ -71,7 +68,6 @@ pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError>
 pub(crate) fn validate_override(
     reasoning: Option<&norte_code_wire::Reasoning>,
     model: Option<&(String, String)>,
-    budget: Option<&norte_code_wire::Budget>,
 ) -> Result<(), HostError> {
     if let Some(norte_code_wire::Reasoning::Effort { effort }) = reasoning
         && effort.is_empty()
@@ -85,13 +81,6 @@ pub(crate) fn validate_override(
     {
         return Err(HostError::InvalidFrame(
             "model.id must not be empty".to_owned(),
-        ));
-    }
-    if let Some(budget) = budget
-        && budget.limit <= 0.0
-    {
-        return Err(HostError::InvalidFrame(
-            "budget limit must be positive".to_owned(),
         ));
     }
     Ok(())
@@ -152,92 +141,4 @@ pub(crate) fn decode_reasoning_override(
             )));
         }
     })
-}
-
-/// Decodes a `budgets` override object into a [`norte_code_wire::Budget`].
-///
-/// The wire shape follows the `AgentSpec` fragment: `max_turn_cost` /
-/// `max_session_cost` (with `currency`, default `USD`) and `max_turn_tokens`
-/// map to `BudgetUnit::Usd` / `BudgetUnit::Tokens`. The service's current
-/// budget semantics are a single per-session limit, so the first field
-/// present wins; a field this host does not map fails instead of being
-/// silently dropped.
-pub(crate) fn decode_budget_override(value: &Value) -> Result<norte_code_wire::Budget, HostError> {
-    let Some(fields) = value.as_object() else {
-        return Err(HostError::InvalidFrame(
-            "budget override must be an object".to_owned(),
-        ));
-    };
-    for key in fields.keys() {
-        match key.as_str() {
-            "max_turn_cost" | "max_session_cost" | "currency" | "max_turn_tokens"
-            | "max_session_tokens" | "on_exceed" => {}
-            other => {
-                return Err(HostError::InvalidFrame(format!(
-                    "budget override field `{other}` is not supported"
-                )));
-            }
-        }
-    }
-    let action_name = match fields.get("on_exceed") {
-        None => "stop",
-        Some(Value::String(value)) => value.as_str(),
-        Some(_) => {
-            return Err(HostError::InvalidFrame(
-                "budget on_exceed must be a string".to_owned(),
-            ));
-        }
-    };
-    let action = match action_name {
-        "ask" => norte_code_wire::BudgetAction::Ask,
-        "degrade" | "warn" => norte_code_wire::BudgetAction::Warn,
-        "stop" => norte_code_wire::BudgetAction::Stop,
-        other => {
-            return Err(HostError::InvalidFrame(format!(
-                "budget on_exceed `{other}` is not supported"
-            )));
-        }
-    };
-    if let Some(currency) = fields.get("currency")
-        && currency.as_str() != Some("USD")
-    {
-        return Err(HostError::InvalidFrame(
-            "budget currency must be `USD`".to_owned(),
-        ));
-    }
-    if let Some(cost) = fields
-        .get("max_turn_cost")
-        .or_else(|| fields.get("max_session_cost"))
-        .and_then(Value::as_f64)
-        .or_else(|| {
-            fields
-                .get("max_turn_cost")
-                .or_else(|| fields.get("max_session_cost"))
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok().map(f64::from))
-        })
-    {
-        return Ok(norte_code_wire::Budget {
-            unit: norte_code_wire::BudgetUnit::Usd,
-            limit: cost,
-            action,
-        });
-    }
-    if let Some(tokens) = fields
-        .get("max_turn_tokens")
-        .or_else(|| fields.get("max_session_tokens"))
-        .and_then(Value::as_u64)
-    {
-        let tokens = u32::try_from(tokens).map_err(|_| {
-            HostError::InvalidFrame("budget token limit is out of range".to_owned())
-        })?;
-        return Ok(norte_code_wire::Budget {
-            unit: norte_code_wire::BudgetUnit::Tokens,
-            limit: f64::from(tokens),
-            action,
-        });
-    }
-    Err(HostError::InvalidFrame(
-        "budget override requires a cost or token limit".to_owned(),
-    ))
 }

@@ -1,9 +1,8 @@
 //! Child sessions: the delegation tree and what it remembers.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 
-use norte_code_protocol::costs::BudgetBook;
 use norte_code_wire::{
     Phase as ProtocolPhase, ServerEvent, ServerEventKind, SessionInfo, SessionKey,
 };
@@ -21,7 +20,6 @@ impl Service {
         metadata: ChildSessionMetadata,
         spec: ModelSpec,
         tool_selection: super::ToolSelection,
-        budget: Arc<Mutex<BudgetBook>>,
     ) -> Result<SessionKey, ServiceError> {
         let _tree_guard = self.session_tree_lock.lock().await;
         self.require_record(&metadata.parent)?;
@@ -80,7 +78,6 @@ impl Service {
             self.approval_rules.deny_session(child_id, &tool);
         }
         self.persist(&key).await?;
-        self.lock_budget_states().insert(key.clone(), budget);
         let mut child = super::delegator::Child::new(key.clone(), tool_call_id.clone());
         child.turn_scoped = lifetime == super::subagents::ChildLifetime::Turn;
         self.children.register(parent.clone(), child);

@@ -92,7 +92,6 @@ Each agent has a unique nonempty `name` (schema default `norte-code`); `descript
 | `max_iterations` | integer or null | null | Model iterations per turn. |
 | `extensions` | object | `{}` | Vendor request fields. |
 | `cost` | object | `{"show":true}` | Cost display. |
-| `budgets` | object | all null | Message, session, daily limits. |
 | `tools` | object | see below | Web fetch, output cap and sandbox. |
 | `skills` | object | see below | Skill discovery and scripts. |
 | `mcpServers` | object | `{}` | Named MCP servers, with per-server tool allow and deny lists. |
@@ -225,8 +224,7 @@ also reports the allow-list for the session alongside the spawned children.
 
 The child starts with the task only. `context_mode: "summary"` adds a bounded,
 redacted excerpt of the parent's history. Children can spawn further children
-up to `delegation.max_depth`. Child turns share the parent's
-budget ledger; separate budget-share reservation is not implemented.
+up to `delegation.max_depth`.
 
 With `detach: true`, the child runs as a `job-N`; `manage_jobs` can inspect or
 stop it, and its result is delivered to the parent when the run finishes.
@@ -237,8 +235,7 @@ stop it, and its result is delivered to the parent when the run finishes.
 are waiting for a correlated answer from their parent. Idle child sessions are
 archived according to `delegation.child_idle_ttl_s`, measured from their last
 attach or work interaction. Deleting a session removes its full descendant
-tree and related RAEP replay/upload records. Child usage intentionally shares
-the parent's budget ledger. Full transient-event inspection, interactive
+tree and related RAEP replay/upload records. Full transient-event inspection, interactive
 approval routing and client-tool access are not implemented.
 
 ## `tools.auto_turn_on_job_end`
@@ -253,17 +250,6 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 (the RAEP default), `on_failure`, or `never`. A controller can set it through
 `SESSION_ATTACH` or `SESSION_CONFIGURE`; observer attachments cannot change it.
 
-## `budgets`
-
-`message`, `session` and `global_daily` each accept null or:
-
-| Key | Meaning |
-| --- | --- |
-| `unit` | `usd`, `tokens` or `requests`. |
-| `limit` | A positive number. |
-| `action` | `warn`, `ask` or `stop`. |
-
-`ask` is a resumable stop with a notice. See [Set a budget](../guides/set-a-budget.md).
 
 ## `tools`
 

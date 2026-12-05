@@ -34,11 +34,11 @@ impl NorteCodeRaepHost {
             )));
         }
         let override_value = configure.agent_override.unwrap_or(Value::Null);
-        let (reasoning, model, budget) = if override_value.is_null() {
-            (None, None, None)
+        let (reasoning, model) = if override_value.is_null() {
+            (None, None)
         } else {
             let decoded = decode_override(&override_value)?;
-            validate_override(decoded.0.as_ref(), decoded.1.as_ref(), decoded.2.as_ref())?;
+            validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
             decoded
         };
         let mut output = Vec::new();
@@ -63,18 +63,6 @@ impl NorteCodeRaepHost {
                         session: session.clone(),
                         scope: norte_code_wire::ReasoningScope::Session,
                         reasoning,
-                    },
-                )
-                .await?,
-            );
-        }
-        if let Some(budget) = budget {
-            output.extend(
-                self.submit_service(
-                    &session_id,
-                    ClientRequestKind::SetBudget {
-                        session: session.clone(),
-                        budget,
                     },
                 )
                 .await?,

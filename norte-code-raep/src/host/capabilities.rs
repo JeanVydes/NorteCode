@@ -275,11 +275,6 @@ pub(crate) fn agent_profile_summary(
             allow: config.approvals.allow,
             deny: config.approvals.deny,
         },
-        budgets: norte_code_wire::AgentBudgetSummary {
-            message: config.budgets.message.as_ref().map(budget_summary),
-            session: config.budgets.session.as_ref().map(budget_summary),
-            global_daily: config.budgets.global_daily.as_ref().map(budget_summary),
-        },
         skills: norte_code_wire::AgentSkillsSummary {
             enabled: skills.enabled,
             interop: skills.interop,
@@ -331,16 +326,6 @@ fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
                 norte_code_wire::AgentReasoningSummary::Budget,
             ),
         _ => norte_code_wire::AgentReasoningSummary::Custom,
-    }
-}
-
-fn budget_summary(
-    budget: &norte_code_protocol::config::BudgetConfig,
-) -> norte_code_wire::AgentBudget {
-    norte_code_wire::AgentBudget {
-        unit: budget.unit,
-        limit: budget.limit,
-        action: budget.action,
     }
 }
 

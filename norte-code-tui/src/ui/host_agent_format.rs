@@ -1,7 +1,5 @@
 //! Formatting helpers for safe agent profile details.
 
-use super::detail_panel::Field;
-
 pub(super) fn ref_id(reference: Option<&norte_code_wire::AgentRef>) -> String {
     reference.map_or_else(|| "not configured".to_owned(), |item| item.id.clone())
 }
@@ -47,30 +45,5 @@ pub(super) fn reasoning_label(reasoning: &norte_code_wire::AgentReasoningSummary
         norte_code_wire::AgentReasoningSummary::Effort(effort) => effort.clone(),
         norte_code_wire::AgentReasoningSummary::Budget(tokens) => format!("{tokens} tokens"),
         norte_code_wire::AgentReasoningSummary::Custom => "custom value".to_owned(),
-    }
-}
-
-pub(super) fn budget_fields(
-    fields: &mut Vec<Field>,
-    profile: &norte_code_wire::AgentProfileSummary,
-) {
-    for (label, budget) in [
-        ("message budget", profile.budgets.message),
-        ("session budget", profile.budgets.session),
-        ("daily budget", profile.budgets.global_daily),
-    ] {
-        if let Some(budget) = budget {
-            let limit = match budget.unit {
-                norte_code_wire::BudgetUnit::Usd => format!("${:.2}", budget.limit),
-                norte_code_wire::BudgetUnit::Tokens => format!("{:.0} tokens", budget.limit),
-                norte_code_wire::BudgetUnit::Requests => format!("{:.0} requests", budget.limit),
-            };
-            let action = match budget.action {
-                norte_code_wire::BudgetAction::Warn => "warn",
-                norte_code_wire::BudgetAction::Ask => "ask",
-                norte_code_wire::BudgetAction::Stop => "stop",
-            };
-            fields.push(Field::new(label, format!("{limit} · {action}")));
-        }
     }
 }

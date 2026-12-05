@@ -1,9 +1,8 @@
-//! The cost ledger and budgets.
+//! The cost ledger.
 //!
 //! Norte Code never prices anything: the only dollar figure is the one the
 //! provider reports in a response's usage payload. The ledger stores one row
-//! per model request, with the reported cost or nothing, and budgets are
-//! evaluated against what was really spent.
+//! per model request, with the reported cost or nothing.
 //!
 //! The types here are plain data: the `SQLite` store persists them, the service
 //! records them from Norte's committed history, and the CLI prints rollups.
@@ -13,11 +12,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use norte_code_wire::{Budget, BudgetAction, BudgetScope, BudgetUnit};
 use serde::{Deserialize, Serialize};
-
-/// The fraction of a limit at which a warning is emitted.
-pub const WARN_FRACTION: f64 = 0.8;
 
 /// One model request, as the provider reported it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,8 +77,7 @@ impl CostSummary {
 
     /// Counts one request, without what it cost.
     ///
-    /// A request that reported no usage still counts: the budget measures how
-    /// much the session asked for, not only what the providers billed.
+    /// A request that reported no usage still counts.
     pub fn count_request(&mut self) {
         self.requests += 1;
     }
@@ -121,9 +115,6 @@ impl CostSummary {
     }
 
     /// Whether a USD total is complete: every request reported a cost.
-    ///
-    /// An empty summary is measurable at zero, so a new session can start with
-    /// a USD budget before its first request.
     #[must_use]
     pub fn usd_measurable(&self) -> bool {
         self.not_reported == 0
@@ -176,255 +167,6 @@ pub fn by_day(records: &[CostRecord]) -> BTreeMap<String, CostSummary> {
             .add(record);
     }
     groups
-}
-
-/// One budget's measured position.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BudgetStatus {
-    /// The scope the budget belongs to.
-    pub scope: BudgetScope,
-    /// What it measures.
-    pub unit: BudgetUnit,
-    /// What to do when the limit is reached.
-    pub action: BudgetAction,
-    /// Measured spend.
-    pub spent: f64,
-    /// The configured limit.
-    pub limit: f64,
-}
-
-impl BudgetStatus {
-    /// Spend divided by limit.
-    #[must_use]
-    pub fn ratio(&self) -> f64 {
-        if self.limit <= 0.0 {
-            f64::INFINITY
-        } else {
-            self.spent / self.limit
-        }
-    }
-
-    /// Whether the warning threshold was reached.
-    #[must_use]
-    pub fn is_warning(&self) -> bool {
-        self.ratio() >= WARN_FRACTION
-    }
-
-    /// Whether the limit was reached or exceeded.
-    #[must_use]
-    pub fn is_exceeded(&self) -> bool {
-        self.spent >= self.limit
-    }
-}
-
-/// Measures a budget against a summary.
-///
-/// A USD budget over requests that did not report cost is not measurable, so
-/// this returns `None` rather than pretending the spend is zero.
-#[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn measure(budget: &Budget, summary: &CostSummary) -> Option<f64> {
-    // Counters above 2^53 would lose precision as an `f64`, but a budget at
-    // that scale is already far beyond any real conversation.
-    match budget.unit {
-        BudgetUnit::Usd => summary
-            .usd_measurable()
-            .then_some(summary.reported_cost_usd),
-        BudgetUnit::Tokens => Some(summary.total_tokens() as f64),
-        BudgetUnit::Requests => Some(summary.requests as f64),
-    }
-}
-
-/// The status of one budget, when it can be measured.
-#[must_use]
-pub fn status(scope: BudgetScope, budget: &Budget, summary: &CostSummary) -> Option<BudgetStatus> {
-    Some(BudgetStatus {
-        scope,
-        unit: budget.unit,
-        action: budget.action,
-        spent: measure(budget, summary)?,
-        limit: budget.limit,
-    })
-}
-
-/// A warning or an exhaustion notice newly produced by [`BudgetBook::notices`].
-#[derive(Clone, Debug, PartialEq)]
-pub enum BudgetNotice {
-    /// The warning threshold was crossed.
-    Warning(BudgetStatus),
-    /// The limit was reached.
-    Exceeded(BudgetStatus),
-}
-
-/// The budgets in force for one turn and the spend they measure.
-#[derive(Clone, Debug, Default)]
-pub struct BudgetBook {
-    /// The budget for this message, if one was set.
-    pub message: Option<Budget>,
-    /// The budget for the session.
-    pub session: Option<Budget>,
-    /// The budget for the UTC day, across sessions.
-    pub global_daily: Option<Budget>,
-    /// Spend in the current message.
-    pub message_spent: CostSummary,
-    /// Spend in the session, including the current message.
-    pub session_spent: CostSummary,
-    /// Spend today, across sessions.
-    pub global_spent: CostSummary,
-    warned: Vec<BudgetScope>,
-    exceeded: Vec<BudgetScope>,
-    stopped: Option<BudgetStatus>,
-}
-
-impl BudgetBook {
-    /// A book with no budgets but with the spend measured so far.
-    #[must_use]
-    pub fn new(
-        message: Option<Budget>,
-        session: Option<Budget>,
-        global_daily: Option<Budget>,
-        message_spent: CostSummary,
-        session_spent: CostSummary,
-        global_spent: CostSummary,
-    ) -> Self {
-        Self {
-            message,
-            session,
-            global_daily,
-            message_spent,
-            session_spent,
-            global_spent,
-            warned: Vec::new(),
-            exceeded: Vec::new(),
-            stopped: None,
-        }
-    }
-
-    /// Replaces the session budget, clearing its previous notice state.
-    pub fn set_session_budget(&mut self, budget: Option<Budget>) {
-        self.session = budget;
-        self.warned.retain(|scope| *scope != BudgetScope::Session);
-        self.exceeded.retain(|scope| *scope != BudgetScope::Session);
-        if self
-            .stopped
-            .as_ref()
-            .is_some_and(|s| s.scope == BudgetScope::Session)
-        {
-            self.stopped = None;
-        }
-    }
-
-    /// Adds one recorded request to every measured scope.
-    pub fn record(&mut self, record: &CostRecord) {
-        self.message_spent.add(record);
-        self.session_spent.add(record);
-        self.global_spent.add(record);
-    }
-
-    /// Counts one request in every measured scope.
-    ///
-    /// The count does not wait for the usage: a request that reported none
-    /// still counts, and the gate that measures the budget sees it before it
-    /// decides about the next request.
-    pub fn count_request(&mut self) {
-        self.message_spent.count_request();
-        self.session_spent.count_request();
-        self.global_spent.count_request();
-    }
-
-    /// Adds what a request cost to every measured scope, without counting it
-    /// again.
-    pub fn record_usage(&mut self, record: &CostRecord) {
-        self.message_spent.add_usage(record);
-        self.session_spent.add_usage(record);
-        self.global_spent.add_usage(record);
-    }
-
-    /// The budgets and summaries in evaluation order.
-    fn entries(&self) -> [(&Option<Budget>, BudgetScope, &CostSummary); 3] {
-        [
-            (&self.message, BudgetScope::Message, &self.message_spent),
-            (&self.session, BudgetScope::Session, &self.session_spent),
-            (
-                &self.global_daily,
-                BudgetScope::GlobalDaily,
-                &self.global_spent,
-            ),
-        ]
-    }
-
-    /// The current status of one scope, when its budget is measurable.
-    #[must_use]
-    pub fn status_of(&self, scope: BudgetScope) -> Option<BudgetStatus> {
-        let (budget, _, summary) = self
-            .entries()
-            .into_iter()
-            .find(|(_, candidate, _)| *candidate == scope)?;
-        status(scope, budget.as_ref()?, summary)
-    }
-
-    /// The first exhaustion that should stop the turn, if any.
-    ///
-    /// `Warn` budgets never stop. A USD budget over unreported requests is
-    /// skipped rather than treated as zero.
-    pub fn stop(&mut self) -> Option<BudgetStatus> {
-        let statuses = self.statuses();
-        self.stopped = statuses
-            .into_iter()
-            .find(|status| status.is_exceeded() && status.action != BudgetAction::Warn);
-        if let Some(status) = &self.stopped
-            && !self.exceeded.contains(&status.scope)
-        {
-            // The layer reports the exhaustion itself; the final check must
-            // not report the same scope again.
-            self.exceeded.push(status.scope);
-        }
-        self.stopped.clone()
-    }
-
-    /// The last stop decision, without re-measuring.
-    #[must_use]
-    pub fn stopped(&self) -> Option<&BudgetStatus> {
-        self.stopped.as_ref()
-    }
-
-    /// The measurable status of every configured budget.
-    fn statuses(&self) -> Vec<BudgetStatus> {
-        self.entries()
-            .into_iter()
-            .filter_map(|(budget, scope, summary)| status(scope, budget.as_ref()?, summary))
-            .collect()
-    }
-
-    /// Newly crossed warnings, each reported once.
-    ///
-    /// Mid-turn checks use this: an exhaustion is reported by the layer that
-    /// stops the next request, or by the final [`Self::notices`] call when the
-    /// turn ends first.
-    pub fn warnings(&mut self) -> Vec<BudgetNotice> {
-        self.take_notices(false)
-    }
-
-    /// Newly crossed warnings and exhaustions, each reported once.
-    pub fn notices(&mut self) -> Vec<BudgetNotice> {
-        self.take_notices(true)
-    }
-
-    fn take_notices(&mut self, include_exceeded: bool) -> Vec<BudgetNotice> {
-        let mut notices = Vec::new();
-        for status in self.statuses() {
-            let scope = status.scope;
-            if status.is_warning() && !self.warned.contains(&scope) {
-                self.warned.push(scope);
-                notices.push(BudgetNotice::Warning(status.clone()));
-            }
-            if include_exceeded && status.is_exceeded() && !self.exceeded.contains(&scope) {
-                self.exceeded.push(scope);
-                notices.push(BudgetNotice::Exceeded(status));
-            }
-        }
-        notices
-    }
 }
 
 #[cfg(test)]

@@ -226,15 +226,7 @@ impl Service {
         let request_id = self.next_auto_request_id();
         let mut reported = false;
         match self
-            .start_turn(
-                request_id,
-                Some(key.clone()),
-                None,
-                Vec::new(),
-                None,
-                None,
-                false,
-            )
+            .start_turn(request_id, Some(key.clone()), None, Vec::new(), None, false)
             .await
         {
             Ok(mut stream) => {
@@ -342,15 +334,7 @@ impl Service {
         }
         let request_id = self.next_auto_request_id();
         match self
-            .start_turn(
-                request_id,
-                Some(key.clone()),
-                None,
-                Vec::new(),
-                None,
-                None,
-                false,
-            )
+            .start_turn(request_id, Some(key.clone()), None, Vec::new(), None, false)
             .await
         {
             Ok(mut stream) => while stream.next().await.is_some() {},

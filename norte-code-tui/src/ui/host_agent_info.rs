@@ -2,7 +2,7 @@
 
 use super::detail_panel::Field;
 use super::host_agent_format::{
-    budget_fields, enabled, list_or_none, modality_label, modality_list, reasoning_label, ref_id,
+    enabled, list_or_none, modality_label, modality_list, reasoning_label, ref_id,
 };
 use super::host_info::{human_bytes, millis};
 use crate::ui_model::UiModel;
@@ -47,7 +47,6 @@ fn append_profile(fields: &mut Vec<Field>, profile: &norte_code_wire::AgentProfi
     append_identity(fields, profile);
     append_runtime(fields, profile);
     append_tool_policy(fields, profile);
-    budget_fields(fields, profile);
     append_integrations(fields, profile);
 }
 

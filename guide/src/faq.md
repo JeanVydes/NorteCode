@@ -19,8 +19,7 @@ through `--extension 'openai.chat:provider.order=["deepinfra"]'`.
 ## Does it compute costs?
 
 No. It only reports what the provider reported. A request the provider did
-not price stays unpriced — it is not treated as free, and a USD budget skips
-it instead of guessing.
+not price stays unpriced, never treated as free.
 
 ## Is my code sent anywhere else?
 

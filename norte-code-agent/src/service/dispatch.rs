@@ -52,7 +52,6 @@ impl Service {
                 session,
                 text,
                 attachments,
-                budget,
                 reasoning,
                 output,
                 response_format,
@@ -62,7 +61,6 @@ impl Service {
                 session: session.map(resolve).transpose()?,
                 text,
                 attachments,
-                budget,
                 reasoning,
                 output,
                 response_format,
@@ -103,10 +101,6 @@ impl Service {
                 session: resolve(session)?,
                 scope,
                 reasoning,
-            },
-            Kind::SetBudget { session, budget } => Kind::SetBudget {
-                session: resolve(session)?,
-                budget,
             },
             Kind::Compact { session } => Kind::Compact {
                 session: resolve(session)?,
@@ -249,7 +243,6 @@ impl Service {
                 session,
                 text,
                 attachments,
-                budget,
                 reasoning,
                 output: _,
                 response_format,
@@ -281,7 +274,6 @@ impl Service {
                     session,
                     Some(text),
                     attachments,
-                    Some(budget),
                     reasoning,
                     replay,
                 )
@@ -293,16 +285,8 @@ impl Service {
                     .await
                     .map_err(ServiceError::Plan)?;
                 // A resume exists to show where the conversation was.
-                self.start_turn(
-                    request_id,
-                    Some(session),
-                    None,
-                    Vec::new(),
-                    None,
-                    None,
-                    replay,
-                )
-                .await
+                self.start_turn(request_id, Some(session), None, Vec::new(), None, replay)
+                    .await
             }
             Kind::CancelTurn { session } => {
                 self.cancel_turn_and_watch(&session);
@@ -402,9 +386,6 @@ impl Service {
                 self.set_model_event(request_id, session, provider, model)
                     .await
             }
-            Kind::SetBudget { session, budget } => {
-                self.set_budget(request_id, session, budget).await
-            }
             Kind::SetReasoning {
                 session,
                 scope,
@@ -479,7 +460,6 @@ impl Service {
             )),
         }
     }
-    /// The budget decision that stopped the turn, if the layer made one.
     pub(crate) async fn telemetry_report(
         &self,
         request_id: u64,
@@ -647,7 +627,6 @@ impl Service {
                         session: Some(key.clone()),
                         text,
                         attachments,
-                        budget: None,
                         reasoning: None,
                         output: Vec::new(),
                         response_format: None,
@@ -719,7 +698,6 @@ impl Service {
                         session: Some(key.clone()),
                         text: claimed.text,
                         attachments: claimed.attachments,
-                        budget: None,
                         reasoning: None,
                         output: Vec::new(),
                         response_format: None,

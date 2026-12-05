@@ -1,4 +1,4 @@
-//! Starting a turn: its boundary, its replay and its budget.
+//! Starting a turn: its boundary and its replay.
 
 use std::sync::Arc;
 
@@ -8,11 +8,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use norte_code_wire::{
-    Attachment, Budget, ErrorCode, Reasoning as ProtocolReasoning, ServerEvent, ServerEventKind,
-    SessionKey,
+    Attachment, ErrorCode, Reasoning as ProtocolReasoning, ServerEvent, ServerEventKind, SessionKey,
 };
 
-use super::mapping::{configured_budget, to_phase};
+use super::mapping::to_phase;
 use super::models::resolve_reasoning;
 use super::{EventStream, Service, ServiceError};
 
@@ -22,18 +21,13 @@ use super::turn_media::unsupported_attachment;
 impl Service {
     /// The outer option distinguishes a new message (which replaces the
     /// message budget) from a resume (which keeps the one already in force).
-    #[allow(
-        clippy::option_option,
-        clippy::too_many_arguments,
-        clippy::too_many_lines
-    )]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) async fn start_turn(
         self: &Arc<Self>,
         request_id: u64,
         session: Option<SessionKey>,
         input: Option<String>,
         attachments: Vec<Attachment>,
-        message_budget: Option<Option<Budget>>,
         reasoning: Option<ProtocolReasoning>,
         replay: bool,
     ) -> Result<EventStream, ServiceError> {
@@ -115,33 +109,8 @@ impl Service {
                 &session_config.reasoning.default,
                 &spec.capabilities.reasoning,
             )?;
-            let configured_message = configured_budget(session_config.budgets.message.as_ref());
-            let message = message_budget.map(|budget| budget.or(configured_message.clone()));
-            if let Some(budget) = message.as_ref().and_then(Option::as_ref) {
-                self.validate_budget(&key, budget).await?;
-            }
-            let existing = self.lock_budget_states().get(&key).cloned();
-            let book = if let Some(message) = message {
-                let book = self.new_budget_book(&key, message).await?;
-                self.lock_budget_states()
-                    .insert(key.clone(), Arc::clone(&book));
-                book
-            } else if let Some(book) = existing {
-                book
-            } else {
-                let book = self.new_budget_book(&key, configured_message).await?;
-                self.lock_budget_states()
-                    .insert(key.clone(), Arc::clone(&book));
-                book
-            };
             let gate = self.compaction_gate(&spec);
-            let engine = self.engine_with_budget(
-                &spec,
-                Some(&key),
-                Some(Arc::clone(&book)),
-                gate.clone(),
-                None,
-            )?;
+            let engine = self.engine_with_layers(&spec, Some(&key), gate.clone(), None)?;
             let state = engine.session(nid).await?;
             let last_turn = self
                 .lock_sessions()
@@ -257,7 +226,6 @@ impl Service {
                 let result = runner
                     .run_turn(
                         engine,
-                        Some(book),
                         gate,
                         request_id,
                         &task_key,
