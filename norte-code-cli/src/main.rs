@@ -104,12 +104,14 @@ enum ConfigCommand {
         /// The path to read.
         path: String,
     },
-    /// Set one value by path; the file is written only when it still loads.
+    /// Set values by path; the file is written only when it still loads.
+    ///
+    /// Each argument is `PATH=VALUE`, so a pair that is only valid together
+    /// can be set in one call.
     Set {
-        /// The path to write.
-        path: String,
-        /// The value, read as JSON and taken as a string when it is not JSON.
-        value: String,
+        /// One or more `PATH=VALUE` assignments.
+        #[arg(value_name = "PATH=VALUE", num_args = 1..)]
+        assignments: Vec<String>,
     },
     /// Check that a file loads, without changing anything.
     Validate {
@@ -194,7 +196,7 @@ fn main() -> ExitCode {
                 let result = match command {
                     None => service::config(),
                     Some(ConfigCommand::Get { path }) => config::get(&path),
-                    Some(ConfigCommand::Set { path, value }) => config::set(&path, &value),
+                    Some(ConfigCommand::Set { assignments }) => config::set(&assignments),
                     Some(ConfigCommand::Validate { file }) => {
                         config::validate_file(file.as_deref())
                     }

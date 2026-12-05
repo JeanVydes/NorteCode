@@ -56,7 +56,7 @@ Follow it in order for every configuration change.
 1. **Back up.** Copy the file you are about to change, or print its current
    value first: `norte service config get <path>`.
 2. **Edit.** With `set`, the write happens only when the result still loads:
-   `norte service config set agents.0.tools.disabled '["shell"]'`.
+   `norte service config set 'agents.0.tools.disabled=["shell"]'`.
    It prints the changed lines. A manual edit works too.
 3. **Validate the file on disk.** `norte service config validate [FILE]`
    checks the user `service.json` (or the file given), including keys the
@@ -93,7 +93,7 @@ then select it with `/models`.
 
 ### 2. Make an agent read-only
 
-`norte service config set agents.0.tools.disabled '["write","edit","shell"]'`
+`norte service config set 'agents.0.tools.disabled=["write","edit","shell"]'`
 
 Verify: `norte service config get agents.0.tools.disabled` returns the three
 names and `norte service config validate` passes. `disabled` wins over
@@ -102,10 +102,10 @@ in a new session after the restart.
 
 ### 3. Enable the sandbox
 
-`norte service config set agents.0.tools.confinement.sandbox.enabled true`
+`norte service config set 'agents.0.tools.confinement.sandbox.enabled=true'`
 
 Optionally add writable directories with
-`norte service config set agents.0.tools.confinement.sandbox.writable '["/tmp"]'`.
+`norte service config set 'agents.0.tools.confinement.sandbox.writable=["/tmp"]'`.
 It uses bubblewrap on Linux and `sandbox-exec` on macOS; a host without them
 fails the `shell` call rather than running it unsandboxed.
 
@@ -116,13 +116,10 @@ Verify: `norte service config validate`, then ask for a restart and run a
 
 Inside the workspace, with the overlay or the user file:
 
-`norte service config set agents.0.mcpServers.docs.command "npx"`
-
-then the rest of the entry with a manual edit:
-
-```json
-{"mcpServers": {"docs": {"command": "npx", "args": ["-y", "@acme/docs-mcp"],
-  "enabled": true, "allow": [], "deny": []}}}
+```sh
+norte service config set 'agents.0.mcpServers.docs.command=npx' \
+  'agents.0.mcpServers.docs.args=["-y","@acme/docs-mcp"]' \
+  'agents.0.mcpServers.docs.enabled=true'
 ```
 
 A remote server sets `url` and `headers` instead of `command` and `args`;
@@ -134,11 +131,12 @@ Verify: `norte service config validate`, ask for a restart, then
 
 ### 5. Change the default model
 
-`norte service config set agents.0.default_provider "subq"`
-`norte service config set agents.0.default_model "subq-savant-latest"`
+`norte service config set 'agents.0.default_provider="subq"' 'agents.0.default_model="subq-savant-latest"'`
 
-Both or neither: a provider without a model (or the reverse) fails
-validation. Never split a model id on `/`; the provider is its own key.
+One call sets both, because a provider without a model (or the reverse)
+fails validation and the write is refused. A path that does not exist yet is
+created, so a new entry needs no manual edit first. Values are JSON, so a
+string keeps its quotes: `'name="subq"'`. Never split a model id on `/`; the provider is its own key.
 
 Verify: `norte service config validate` and
 `norte service config get agents.0.default_model`. Ask for a restart; the
@@ -179,7 +177,7 @@ overlay itself.
 
 ### 8. Allow plugin-injected messages for one plugin
 
-`norte service config set agents.0.plugins.browser.allow_user_messages true`
+`norte service config set 'agents.0.plugins.browser.allow_user_messages=true'`
 
 Both switches must be on: this per-plugin one and
 `tools.plugin_messages.enabled` (true by default).

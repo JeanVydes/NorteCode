@@ -59,16 +59,18 @@ fn read_document(path: &Path) -> Result<serde_json::Value, String> {
 /// A key the schema does not define is refused too: the loader ignores it, so
 /// a typo would otherwise be written and silently change nothing.
 fn validate(value: &serde_json::Value) -> Result<ServiceConfig, String> {
-    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
-    let path = std::env::temp_dir().join("norte-service-candidate.json");
-    fs::write(&path, raw).map_err(|error| error.to_string())?;
-    let result = ServiceConfig::load(Some(&path), None);
-    let _ = fs::remove_file(&path);
-    let config = result.map_err(|error| error.to_string())?;
     if let Some(key) = unknown_key(value)? {
         return Err(format!("`{key}` is not a field the service reads"));
     }
-    Ok(config)
+    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let path = std::env::temp_dir().join(format!(
+        "norte-service-candidate-{}.json",
+        std::process::id()
+    ));
+    fs::write(&path, raw).map_err(|error| error.to_string())?;
+    let result = ServiceConfig::load(Some(&path), None);
+    let _ = fs::remove_file(&path);
+    result.map_err(|error| error.to_string())
 }
 
 /// The first key of a document that the loader would ignore.
@@ -135,21 +137,31 @@ pub(crate) fn get(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Sets one value and writes the file only when the result is valid.
+/// Sets values and writes the file only when the result is valid.
 ///
-/// The value is read as JSON, so `true`, `7`, `["read"]` and `"text"` keep their
-/// type; a bare word that is not JSON is taken as a string.
-pub(crate) fn set(path: &str, raw: &str) -> Result<(), String> {
-    let steps = parse_path(path)?;
-    let value: serde_json::Value =
-        serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()));
+/// Each assignment is `PATH=VALUE`. The value is read as JSON, so `true`, `7`,
+/// `["read"]` and `"text"` keep their type; a bare word that is not JSON is
+/// taken as a string. Every assignment is applied to one document and the
+/// result is validated once, so a pair that is only valid together
+/// (`default_provider` and `default_model`) can be set in one call.
+pub(crate) fn set(assignments: &[String]) -> Result<(), String> {
+    let mut parsed = Vec::new();
+    for assignment in assignments {
+        let (path, raw) = assignment
+            .split_once('=')
+            .ok_or_else(|| format!("`{assignment}` is not PATH=VALUE"))?;
+        let value: serde_json::Value =
+            serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()));
+        parsed.push((parse_path(path)?, value));
+    }
     let (file, mut document) = load()?;
-    let before = serde_json::to_string_pretty(&document).unwrap_or_default();
-    assign(&mut document, &steps, value)?;
+    let before = text(&document);
+    for (steps, value) in parsed {
+        assign(&mut document, &steps, value)?;
+    }
     validate(&document)?;
-    let after = serde_json::to_string_pretty(&document).unwrap_or_default();
-    atomic_write_with(&file, format!("{after}\n").as_bytes(), false)
-        .map_err(|error| error.to_string())?;
+    let after = text(&document);
+    atomic_write_with(&file, after.as_bytes(), false).map_err(|error| error.to_string())?;
     print_diff(&before, &after);
     output::print_kv("file", &file.display().to_string());
     println!(
@@ -172,6 +184,10 @@ fn assign(
     match (parent, last) {
         (serde_json::Value::Object(map), Step::Key(key)) => {
             map.insert(key.clone(), value);
+            Ok(())
+        }
+        (serde_json::Value::Array(items), Step::Index(index)) if *index == items.len() => {
+            items.push(value);
             Ok(())
         }
         (serde_json::Value::Array(items), Step::Index(index)) => {
@@ -199,6 +215,19 @@ fn resolve_mut<'a>(
     let mut current = value;
     for (position, step) in steps.iter().enumerate() {
         let next = match step {
+            Step::Key(key) if current.get(key.as_str()).is_none() => {
+                let inserted = match current {
+                    serde_json::Value::Object(map) => {
+                        map.insert(
+                            key.clone(),
+                            serde_json::Value::Object(serde_json::Map::new()),
+                        );
+                        true
+                    }
+                    _ => false,
+                };
+                inserted.then(|| current.get_mut(key.as_str())).flatten()
+            }
             Step::Key(key) => current.get_mut(key.as_str()),
             Step::Index(index) => current.get_mut(*index),
         };
@@ -235,6 +264,13 @@ fn print_diff(before: &str, after: &str) {
     for line in diff(before, after) {
         println!("{line}");
     }
+}
+
+/// The document as the file holds it, so a diff shows real lines.
+fn text(document: &serde_json::Value) -> String {
+    let mut body = serde_json::to_string_pretty(document).unwrap_or_default();
+    body.push('\n');
+    body
 }
 
 /// The lines that changed, marked with their sign.

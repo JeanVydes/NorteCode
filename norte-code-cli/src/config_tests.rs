@@ -72,3 +72,17 @@ fn the_diff_keeps_only_the_changed_lines() {
     assert!(lines[0].contains("\"b\": 2"), "{lines:?}");
     assert!(lines[1].contains("\"b\": 3"), "{lines:?}");
 }
+
+#[test]
+fn a_missing_key_is_created_so_a_new_entry_needs_no_manual_edit() {
+    let mut document = json!({"agents": [{"name": "a"}]});
+
+    assign(
+        &mut document,
+        &steps("agents.0.mcpServers.docs.command"),
+        json!("npx"),
+    )
+    .expect("assign");
+
+    assert_eq!(document["agents"][0]["mcpServers"]["docs"]["command"], "npx");
+}

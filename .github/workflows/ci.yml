@@ -32,3 +32,6 @@ jobs:
 
       - name: Configuration tables
         run: python3 tools/config_docs.py --check
+
+      - name: Skill recipes
+        run: ./tools/skill_recipes.sh
