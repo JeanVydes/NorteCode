@@ -126,12 +126,6 @@ pub(crate) struct JobStatePayload<'a> {
 // The status the host writes is the one the clients read: no second enum.
 pub(crate) use norte_code_wire::JobStatus;
 
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct JobListRequest {
-    pub(crate) status: Option<Vec<JobStatus>>,
-    pub(crate) limit: Option<u64>,
-}
-
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct JobListEntry {
     pub(crate) status: JobStatus,

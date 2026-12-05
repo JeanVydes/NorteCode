@@ -12,13 +12,6 @@ use super::RemoteClient;
 use crate::decode::server_event_from_frame;
 use crate::error::ClientError;
 
-/// A `JOB_LIST` body.
-#[derive(serde::Serialize)]
-struct JobListRequest {
-    status: Option<Vec<&'static str>>,
-    limit: u64,
-}
-
 /// A `CANCEL_JOB` body.
 #[derive(serde::Serialize)]
 struct CancelJobRequest<'a> {
@@ -29,9 +22,9 @@ struct CancelJobRequest<'a> {
 impl RemoteClient {
     /// Lists the session's background jobs.
     pub(crate) async fn jobs_of(&self, session: &str) -> Result<Vec<JobInfo>, ClientError> {
-        let payload = serde_json::to_value(JobListRequest {
+        let payload = serde_json::to_value(norte_code_wire::JobListRequest {
             status: None,
-            limit: 100,
+            limit: Some(100),
         })
         .map_err(|error| ClientError::new(format!("serialize job list: {error}")))?;
         let frames = self

@@ -11,22 +11,6 @@ use serde_json::Value;
 use super::RemoteClient;
 use crate::error::ClientError;
 
-/// A `SESSION_REWIND` body.
-#[derive(serde::Serialize)]
-struct RewindRequest<'a> {
-    to_turn_id: &'a str,
-    inclusive: bool,
-    cancel_pending: bool,
-    workspace: RewindWorkspace,
-}
-
-/// What a rewind does to the workspace.
-#[derive(Clone, Copy, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum RewindWorkspace {
-    Keep,
-}
-
 /// A `CONTEXT_PIN` body.
 #[derive(serde::Serialize)]
 struct PinRequest<'a> {
@@ -63,11 +47,11 @@ impl RemoteClient {
         to_turn_id: &str,
         inclusive: bool,
     ) -> Result<Vec<String>, ClientError> {
-        let payload = serde_json::to_value(RewindRequest {
-            to_turn_id,
+        let payload = serde_json::to_value(norte_code_wire::RewindRequest {
+            to_turn_id: to_turn_id.to_owned(),
             inclusive,
             cancel_pending: false,
-            workspace: RewindWorkspace::Keep,
+            workspace: Some(norte_code_wire::RewindWorkspace::Keep),
         })
         .map_err(|error| ClientError::new(format!("serialize rewind: {error}")))?;
         let events = self

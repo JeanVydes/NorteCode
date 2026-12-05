@@ -113,7 +113,8 @@ impl NorteCodeRaepHost {
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
         let request: RewindRequest = serde_json::from_value(frame.payload.clone())?;
-        let restore_workspace = request.workspace == Some(WorkspaceRewindPolicy::Restore);
+        let restore_workspace =
+            request.workspace == Some(norte_code_wire::RewindWorkspace::Restore);
         let rewound_turn_ids = self
             .service
             .rewind_session(

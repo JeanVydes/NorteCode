@@ -77,11 +77,11 @@ impl RestClient {
         let frame = Self::frame(
             session,
             FrameType::Standard(StandardFrameType::SessionRewind),
-            &super::types::RewindRequest {
-                to_turn_id,
+            &norte_code_wire::RewindRequest {
+                to_turn_id: to_turn_id.to_owned(),
                 inclusive,
                 cancel_pending: false,
-                workspace: super::types::RewindWorkspace::Keep,
+                workspace: Some(norte_code_wire::RewindWorkspace::Keep),
             },
         )?;
         let response = self.post_command(session, &frame).await?;
@@ -112,10 +112,14 @@ impl RestClient {
         let frame = Self::frame(
             session,
             FrameType::Standard(StandardFrameType::SessionFork),
-            &super::types::ForkRequest {
-                from_turn_id,
-                title,
-                include: super::types::ForkInclude::default(),
+            &norte_code_wire::ForkRequest {
+                session_id: None,
+                from_turn_id: from_turn_id.map(str::to_owned),
+                title: title.map(str::to_owned),
+                inclusive: None,
+                carry_usage: None,
+                agent_id: None,
+                include: Some(norte_code_wire::ForkInclude::default()),
             },
         )?;
         let response = self.post_command(session, &frame).await?;
@@ -151,8 +155,11 @@ impl RestClient {
         let frame = Self::frame(
             session,
             FrameType::Standard(StandardFrameType::SessionCompact),
-            &super::types::CompactRequest {
-                strategy: super::types::CompactStrategy::Summarize,
+            &norte_code_wire::SessionCompactRequest {
+                strategy: norte_code_wire::CompactStrategy::Summarize,
+                keep_last_turns: None,
+                instructions: None,
+                trigger: norte_code_wire::CompactTrigger::Manual,
             },
         )?;
         self.post_command(session, &frame).await.map(|_| ())

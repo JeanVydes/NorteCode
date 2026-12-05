@@ -2,9 +2,7 @@ use norte_code_wire::{CanonicalEvent, ClientRequestKind, SessionKey};
 use raep_types::{FrameType, StandardFrameType};
 
 use super::shared::{accepted, decode_payload, find_event};
-use super::types::{
-    ExportRequest, HistoryGetRequest, JobListRequest, JobListResponse, PlanListResponse,
-};
+use super::types::{JobListResponse, PlanListResponse};
 use super::{ApiError, Endpoint, RestClient};
 
 impl RestClient {
@@ -42,9 +40,9 @@ impl RestClient {
             .post_frame(
                 session,
                 FrameType::Standard(StandardFrameType::HistoryGet),
-                &HistoryGetRequest {
+                &norte_code_wire::HistoryGetRequest {
                     before_turn_id: None,
-                    limit: 100,
+                    limit: Some(100),
                     include_rewound: false,
                 },
             )
@@ -73,9 +71,9 @@ impl RestClient {
             .post_frame(
                 session,
                 FrameType::Standard(StandardFrameType::JobList),
-                &JobListRequest {
+                &norte_code_wire::JobListRequest {
                     status: None,
-                    limit: 100,
+                    limit: Some(100),
                 },
             )
             .await?;
@@ -98,7 +96,7 @@ impl RestClient {
         let frame = Self::frame(
             session,
             FrameType::Standard(StandardFrameType::SessionExport),
-            &ExportRequest::default(),
+            &norte_code_wire::ExportRequest::default(),
         )?;
         let response = self.post_command(session, &frame).await?;
         accepted(response.clone(), "The export was refused.")?;

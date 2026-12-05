@@ -189,7 +189,7 @@ impl NorteCodeRaepHost {
 pub(crate) fn validate_export_request(request: &ExportRequest) -> Result<(), HostError> {
     if request
         .quiesce
-        .is_some_and(|policy| policy != QuiescePolicy::Reject)
+        .is_some_and(|policy| policy != norte_code_wire::ExportQuiesce::Reject)
     {
         return Err(HostError::InvalidFrame(
             "SESSION_EXPORT currently supports only quiesce=reject".to_owned(),
