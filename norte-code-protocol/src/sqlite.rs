@@ -500,7 +500,7 @@ impl SessionDirectory for InMemoryDirectory {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let mut repaired = 0;
         for session in sessions.values_mut() {
-            if session.phase == Phase::Streaming {
+            if session.phase == Phase::Running {
                 session.phase = Phase::Idle;
                 repaired += 1;
             }

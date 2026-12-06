@@ -49,6 +49,8 @@ fn job_count(count: usize) -> String {
 pub(crate) struct Header {
     /// The turn the header reports.
     pub(crate) turn: TurnState,
+    /// The session's own phase, as the host last reported it.
+    pub(crate) session_phase: Option<norte_code_wire::Phase>,
     /// The theme the header reports.
     pub(crate) theme_name: String,
     /// Which tab is active; rendered between the wordmark and the state.
@@ -70,6 +72,7 @@ impl Header {
     pub(crate) fn new(turn: TurnState, theme_name: String) -> Self {
         Self {
             turn,
+            session_phase: None,
             theme_name,
             tab: Tab::Chat,
             jobs: 0,
@@ -95,7 +98,10 @@ impl Header {
     /// `ready` only when nothing runs: a session waiting on the host is not
     /// ready, and saying so was the one label that could be false.
     fn turn_label(&self) -> &'static str {
-        self.turn.label()
+        // The session's phase is the host's own word for what it is doing;
+        // the turn's state is this client's reading of the same stream.
+        self.session_phase
+            .map_or_else(|| self.turn.label(), session_phase_label)
     }
 
     fn state_text(&self) -> String {
@@ -170,14 +176,20 @@ impl Header {
     }
 
     fn paint_state(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        let (dot, color) = match self.turn {
-            TurnState::Idle => ("●", theme.success),
-            TurnState::Connecting | TurnState::AwaitingApproval => ("●", theme.warning),
-            TurnState::Thinking
-            | TurnState::Streaming
-            | TurnState::RunningTool
-            | TurnState::Compacting
-            | TurnState::Retrying => ("●", theme.accent),
+        let (dot, color) = match (self.session_phase, self.turn) {
+            (Some(norte_code_wire::Phase::Idle), _) => ("●", theme.success),
+            (Some(norte_code_wire::Phase::AwaitingTool), _) => ("●", theme.warning),
+            // Running, and a phase a later host adds: it is working.
+            (Some(_), _) => ("●", theme.accent),
+            (None, turn) => match turn {
+                TurnState::Idle => ("●", theme.success),
+                TurnState::Connecting | TurnState::AwaitingApproval => ("●", theme.warning),
+                TurnState::Thinking
+                | TurnState::Streaming
+                | TurnState::RunningTool
+                | TurnState::Compacting
+                | TurnState::Retrying => ("●", theme.accent),
+            },
         };
         let available_text = area.width.saturating_sub(3);
         let _ = available_text;
@@ -251,5 +263,14 @@ impl View for Header {
             self.requested_tab = Tab::ALL.get(after).copied();
         }
         outcome
+    }
+}
+
+/// What a session phase means to a reader.
+fn session_phase_label(phase: norte_code_wire::Phase) -> &'static str {
+    match phase {
+        norte_code_wire::Phase::Idle => "ready",
+        norte_code_wire::Phase::AwaitingTool => "running a tool",
+        _ => "working",
     }
 }

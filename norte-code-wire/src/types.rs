@@ -659,8 +659,13 @@ pub struct ReasoningInfo {
 pub enum Phase {
     /// Nothing in flight.
     Idle,
-    /// A turn is being produced.
-    Streaming,
+    /// A turn is running: the engine's own word for work in flight, which
+    /// covers generating, tools and compaction alike.
+    ///
+    /// `streaming` is what it was called when it meant only the model's output;
+    /// stored sessions still carry that word, so it is read back as this one.
+    #[serde(alias = "streaming")]
+    Running,
     /// A tool call is authorised and about to run.
     AwaitingTool,
 }
@@ -674,10 +679,13 @@ impl Phase {
 }
 
 impl fmt::Display for Phase {
+    /// The wire name, which is also what a session's phase is stored as: a
+    /// display label here would be written to the database and fail to read
+    /// back.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Idle => "idle",
-            Self::Streaming => "streaming",
+            Self::Running => "running",
             Self::AwaitingTool => "awaiting_tool",
         })
     }

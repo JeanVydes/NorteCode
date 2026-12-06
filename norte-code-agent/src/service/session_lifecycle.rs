@@ -91,7 +91,7 @@ impl Service {
 
     /// Puts a session no turn is streaming any more back to `Idle`.
     ///
-    /// `Phase::Streaming` means "a turn is in flight": the engine commits it
+    /// `Phase::Running` means "a turn is in flight": the engine commits it
     /// before it asks the model, and only a committed answer lowers it. A turn
     /// that ends without one: the provider failed with the retries spent, or
     /// the process was killed: leaves the phase behind, and nothing visible
@@ -107,7 +107,7 @@ impl Service {
         let Ok(session) = self.store.load(nid).await else {
             return false;
         };
-        if session.phase != crate::runtime::Phase::Streaming {
+        if session.phase != crate::runtime::Phase::Running {
             return false;
         }
         let commit = crate::runtime::Commit {
@@ -183,7 +183,7 @@ impl Service {
     async fn read_phase(&self, entry: &StoredSession) -> (ProtocolPhase, bool) {
         let stored_phase = entry.phase;
         let phase = match self.store.load(entry.norte).await {
-            Ok(session) if session.phase == crate::runtime::Phase::Streaming => {
+            Ok(session) if session.phase == crate::runtime::Phase::Running => {
                 // The store outlived the streaming that wrote it, so the turn
                 // is not coming back in this process: settle it and tell the
                 // caller to rewrite the directory row from the same fact.

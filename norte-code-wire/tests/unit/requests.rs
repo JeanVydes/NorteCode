@@ -562,3 +562,11 @@ fn a_pending_override_rejects_an_unknown_field() {
         "unexpected error: {error}"
     );
 }
+
+#[test]
+fn a_stored_session_phase_still_reads_after_the_rename() {
+    // Sessions saved before `streaming` became `running` must not vanish.
+    let phase: crate::Phase = serde_json::from_str(r#""streaming""#).unwrap();
+    assert_eq!(phase, crate::Phase::Running);
+    assert_eq!(serde_json::to_string(&phase).unwrap(), r#""running""#);
+}

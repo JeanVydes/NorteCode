@@ -418,7 +418,7 @@ impl Service {
                     Some(ChildTerminalState::Failed) => super::ChildSessionState::Failed,
                     Some(ChildTerminalState::Stopped) => super::ChildSessionState::Stopped,
                     None => match record.phase {
-                        ProtocolPhase::Streaming => super::ChildSessionState::Running,
+                        ProtocolPhase::Running => super::ChildSessionState::Running,
                         ProtocolPhase::AwaitingTool => super::ChildSessionState::AwaitingApproval,
                         ProtocolPhase::Idle | _ => super::ChildSessionState::Idle,
                     },

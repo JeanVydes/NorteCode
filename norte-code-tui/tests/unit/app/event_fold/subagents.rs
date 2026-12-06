@@ -123,7 +123,7 @@ fn a_phase_update_reaches_its_row_and_an_older_one_does_not_erase_it() {
     let with_phase = ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
         child_session_id: "child-p".to_owned(),
         state: ChildState::Running,
-        phase: Some(norte_code_wire::Phase::Streaming),
+        phase: Some(norte_code_wire::Phase::Running),
         reason: "phase_changed".to_owned(),
         result: None,
         output_schema_valid: None,
@@ -131,7 +131,7 @@ fn a_phase_update_reaches_its_row_and_an_older_one_does_not_erase_it() {
     fold_runtime_event(&with_phase, &mut tree, &mut model);
     assert_eq!(
         model.session().subagents[0].phase,
-        Some(norte_code_wire::Phase::Streaming)
+        Some(norte_code_wire::Phase::Running)
     );
     // An event without a phase (a result, an older host) keeps what is known.
     fold_runtime_event(
@@ -141,6 +141,6 @@ fn a_phase_update_reaches_its_row_and_an_older_one_does_not_erase_it() {
     );
     assert_eq!(
         model.session().subagents[0].phase,
-        Some(norte_code_wire::Phase::Streaming)
+        Some(norte_code_wire::Phase::Running)
     );
 }

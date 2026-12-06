@@ -104,7 +104,7 @@ async fn interrupted_streaming_sessions_become_idle() {
             provider: "provider".to_owned(),
             model: "model".to_owned(),
             created_at: Utc::now(),
-            phase: Phase::Streaming,
+            phase: Phase::Running,
             stats: serde_json::json!({}),
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),

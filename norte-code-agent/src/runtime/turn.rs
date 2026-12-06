@@ -160,7 +160,7 @@ impl Harness {
                     // Visit the input branch before observing stop/cancellation:
                     // a new input must follow, never split, the call/result pair.
                 }
-                Phase::Idle | Phase::Streaming => {
+                Phase::Idle | Phase::Running => {
                     if input.is_some()
                         && self
                             .append_input(session, input, sender, cancellation)
@@ -231,7 +231,7 @@ impl Harness {
         session: &mut Session,
         sender: &mpsc::Sender<EngineEvent>,
     ) -> Result<()> {
-        if session.phase == Phase::Streaming {
+        if session.phase == Phase::Running {
             *session = self
                 .commit(
                     Commit {
@@ -250,7 +250,7 @@ impl Harness {
                 sender,
                 EngineEvent::PhaseChanged {
                     session: session.id,
-                    from: Phase::Streaming,
+                    from: Phase::Running,
                     to: Phase::Idle,
                 },
             )
@@ -491,7 +491,7 @@ impl Harness {
                     expected_version: Some(session.version),
                     nodes: vec![node],
                     head: Some(head),
-                    phase: Phase::Streaming,
+                    phase: Phase::Running,
                     turn: session.turn + 1,
                     metadata: None,
                 },
@@ -503,7 +503,7 @@ impl Harness {
             EngineEvent::PhaseChanged {
                 session: session.id,
                 from: previous_phase,
-                to: Phase::Streaming,
+                to: Phase::Running,
             },
         )
         .await;

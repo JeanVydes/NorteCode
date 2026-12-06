@@ -451,7 +451,7 @@ impl Service {
                     // settles the same leftover, and the invariant is one rule
                     // either way: the host never leaves a session it is not
                     // streaming in `Streaming`.
-                    let settled = outcome.session.phase == crate::runtime::Phase::Streaming
+                    let settled = outcome.session.phase == crate::runtime::Phase::Running
                         && self.settle_streaming_to_idle(current_nid).await;
                     let phase = if settled {
                         norte_code_wire::Phase::Idle

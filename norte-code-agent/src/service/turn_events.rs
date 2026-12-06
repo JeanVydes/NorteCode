@@ -451,6 +451,6 @@ fn session_phase(phase: norte_code_wire::TurnPhaseName) -> norte_code_wire::Phas
         | TurnPhaseName::Reasoning
         | TurnPhaseName::Responding
         | TurnPhaseName::Compacting
-        | TurnPhaseName::Retrying => norte_code_wire::Phase::Streaming,
+        | TurnPhaseName::Retrying => norte_code_wire::Phase::Running,
     }
 }

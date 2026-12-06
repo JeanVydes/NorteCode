@@ -146,7 +146,7 @@ async fn a_session_left_streaming_by_a_kill_is_settled_when_it_reopens() {
             expected_version: Some(current.version),
             nodes: vec![node],
             head: Some(head),
-            phase: crate::runtime::Phase::Streaming,
+            phase: crate::runtime::Phase::Running,
             turn: 1,
             metadata: None,
         })

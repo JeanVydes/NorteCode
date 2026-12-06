@@ -549,7 +549,7 @@ async fn wait_agent_stops_when_the_childs_turn_is_cancelled() {
     let token = tokio_util::sync::CancellationToken::new();
     service.register_cancel(child.clone(), token.clone());
     if let Some(record) = service.lock_sessions().get_mut(&child) {
-        record.phase = norte_code_wire::Phase::Streaming;
+        record.phase = norte_code_wire::Phase::Running;
     }
     let canceller = tokio::spawn({
         let token = token.clone();
@@ -592,7 +592,7 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
     };
 
     service
-        .set_phase(&child, norte_code_wire::Phase::Streaming)
+        .set_phase(&child, norte_code_wire::Phase::Running)
         .await;
     let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
         .await
@@ -601,7 +601,7 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
     match event.kind {
         ServerEventKind::ChildSessionUpdated(updated) => {
             assert_eq!(updated.child_session_id, child.as_str());
-            assert_eq!(updated.phase, Some(norte_code_wire::Phase::Streaming));
+            assert_eq!(updated.phase, Some(norte_code_wire::Phase::Running));
             assert_eq!(updated.state, norte_code_wire::ChildState::Running);
             assert_eq!(updated.reason, "phase_changed");
         }
@@ -611,7 +611,7 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
 
     // The same phase again is not a change, so it is not announced twice.
     service
-        .set_phase(&child, norte_code_wire::Phase::Streaming)
+        .set_phase(&child, norte_code_wire::Phase::Running)
         .await;
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), events.recv())

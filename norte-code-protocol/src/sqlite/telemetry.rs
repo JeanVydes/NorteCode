@@ -255,9 +255,7 @@ impl SessionDirectory for SqliteStore {
                 logical_sessions::Column::Phase,
                 sea_orm::sea_query::Expr::value(norte_code_wire::Phase::Idle.to_string()),
             )
-            .filter(
-                logical_sessions::Column::Phase.eq(norte_code_wire::Phase::Streaming.to_string()),
-            )
+            .filter(logical_sessions::Column::Phase.eq(norte_code_wire::Phase::Running.to_string()))
             .exec(&self.db)
             .await
             .map_err(Fault::from)?;

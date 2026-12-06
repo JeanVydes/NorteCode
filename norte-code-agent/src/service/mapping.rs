@@ -170,7 +170,7 @@ pub(super) async fn call_arguments(
 
 pub(super) fn to_phase(phase: crate::runtime::Phase) -> norte_code_wire::Phase {
     match phase {
-        crate::runtime::Phase::Streaming => norte_code_wire::Phase::Streaming,
+        crate::runtime::Phase::Running => norte_code_wire::Phase::Running,
         crate::runtime::Phase::AwaitingTool => norte_code_wire::Phase::AwaitingTool,
         _ => norte_code_wire::Phase::Idle,
     }

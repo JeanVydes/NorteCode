@@ -36,6 +36,9 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if header.turn != model.session().turn {
             header.turn = model.session().turn;
         }
+        if header.session_phase != model.session().session_phase {
+            header.session_phase = model.session().session_phase;
+        }
         if header.theme_name != theme_name {
             theme_name.clone_into(&mut header.theme_name);
         }
