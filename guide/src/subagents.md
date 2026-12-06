@@ -15,7 +15,7 @@ inherited.
 
 | Tool | What it does |
 | --- | --- |
-| `spawn_agent` | Start a child and run its task. `detach: true` returns a job id instead of waiting. |
+| `spawn_agent` | Start a child and run its task as a background job; answers with the job id and the child id. |
 | `list_agents` | The children and their states, plus the profiles this session may spawn. |
 | `inspect_agent` | One child's status, transcript, events or jobs. |
 | `message_agent` | Steer the current turn, queue a follow-up, or interrupt and replace it. |
@@ -23,8 +23,9 @@ inherited.
 | `stop_agent` | Ask it to stop, with a grace period, or kill it. |
 | `delete_agent` | Delete a stopped child and its children. |
 
-A detached child runs as a background job: `manage_jobs` lists, checks or
-stops it, and its result reaches the parent as a message when it ends.
+Every spawn is a background job: `wait_agent` waits for it, `manage_jobs`
+lists, checks or stops it, and its result reaches the parent as a message
+when it ends.
 
 ## Lifetime
 

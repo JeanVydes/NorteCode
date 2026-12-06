@@ -1,10 +1,9 @@
 //! Subagents: a delegated turn on a child session.
 //!
-//! `subagent` is a tool with the same two shapes `shell` has: waited for, or
-//! let go of. Waited for, it runs one turn on a child session and returns the
-//! child's final message as its own result. Let go of (`detach: true`), it
-//! becomes a job the registry holds, its result arrives as a steered message
-//! when the child settles, and `manage_jobs` can read it and stop it.
+//! `spawn_agent` runs one turn on a child session as a background job: the
+//! call answers with the job id and the child id, the result arrives as a
+//! steered message when the child settles, `wait_agent` can wait for it, and
+//! `manage_jobs` can read it and stop it.
 //!
 //! The child is a session like any other, created from the same service. The
 //! constraints are the service's, not the engine's: the child never sees the
@@ -31,7 +30,7 @@ use super::Service;
 use super::delegator::SharedChildren;
 use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
-use super::steering::{Steered, Steering};
+use super::steering::Steering;
 use super::subagent_views::ChildResult;
 use super::turn_helpers::clip_report;
 
@@ -51,8 +50,6 @@ pub(super) struct SubagentArgs {
     pub prompt: String,
     /// The child session's title.
     pub title: Option<String>,
-    /// Whether the call is let go of as a job.
-    pub detach: bool,
     /// The child must return a JSON value matching this schema, when set.
     pub output_schema: Option<serde_json::Value>,
     /// Whether the child is tied to the parent turn or session.
@@ -97,19 +94,9 @@ pub(super) struct SubagentRequest {
     pub(super) agent_id: Option<String>,
     pub(super) context_mode: Option<ContextMode>,
     pub(super) delete_after: bool,
-    /// Where the runner reports the child as soon as it exists, so a detached
-    /// call can answer with both its job id and the session id.
+    /// Where the runner reports the child as soon as it exists, so the call
+    /// can answer with both its job id and the session id.
     pub(super) child_started: Option<tokio::sync::oneshot::Sender<ChildId>>,
-}
-
-struct DetachedRun {
-    parent: SessionId,
-    call_id: CallId,
-    tool_call_id: String,
-    label: String,
-    args: SubagentArgs,
-    cancel: Arc<Cancellation>,
-    token: Arc<Cancellation>,
 }
 
 /// Where a subagent's turn is run from.
@@ -272,10 +259,6 @@ impl SubagentTool {
             Arc::new(SpawnTool::new(self)),
         )
     }
-
-    fn emit_child_update(&self, parent: SessionId, outcome: &SubagentOutcome) {
-        emit_child_update(&self.children, &self.service, parent, outcome);
-    }
 }
 
 fn emit_child_update(
@@ -423,7 +406,7 @@ fn emit_child_state(
     }
 }
 
-/// What a detached subagent hands back before the child has anything to show.
+/// What a spawn hands back before the child has anything to show.
 ///
 /// It is a normal tool result, which is the point: the conversation stays
 /// coherent: a `tool_call` always has its `tool_result`: and the child
@@ -464,15 +447,6 @@ fn subagent_label(args: &SubagentArgs) -> String {
             let prompt: String = args.prompt.chars().take(80).collect();
             format!("subagent: {prompt}")
         }
-    }
-}
-
-/// A child's outcome as the tool result the parent reads.
-fn outcome_to_output(outcome: SubagentOutcome) -> ToolOutput {
-    if outcome.is_error {
-        ToolOutput::error(outcome.text)
-    } else {
-        ToolOutput::text(outcome.text)
     }
 }
 
@@ -543,7 +517,6 @@ impl FnExecutor<SpawnArgs, ToolOutput> for SpawnTool {
                 SubagentArgs {
                     prompt: args.task.clone(),
                     title: args.title.clone(),
-                    detach: args.detach,
                     output_schema: args.output_schema.clone(),
                     lifetime: args.lifetime,
                     agent_id: args.agent_id.clone(),
@@ -572,9 +545,6 @@ pub(super) struct SpawnArgs {
     /// The child session's title (1 to 120 characters, when provided).
     #[schemars(length(min = 1, max = args::MAX_SPAWN_TITLE_CHARS))]
     pub title: Option<String>,
-    /// Whether the call is let go of as a job.
-    #[serde(default)]
-    pub detach: bool,
     /// How long the child lives: `turn` (default) or `session` (RFC 8.2.2).
     ///
     /// `session` keeps the child session available after its first turn.

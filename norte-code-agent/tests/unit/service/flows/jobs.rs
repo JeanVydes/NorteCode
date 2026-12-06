@@ -1408,7 +1408,6 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
             super::super::super::subagents::SubagentArgs {
                 prompt: "slow task".to_owned(),
                 title: None,
-                detach: true,
                 output_schema: None,
                 lifetime: super::super::super::subagents::ChildLifetime::Turn,
                 agent_id: None,

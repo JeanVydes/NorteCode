@@ -67,9 +67,9 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
         },
     )
     .await;
-    // The parent's finished message carries the child's answer: the scripted
-    // model consumed the turns in order (parent tool call, child answer,
-    // parent finish), so the child's "4" reached the parent as the result.
+    // The spawn answers at once with the job, so the model reads that answer
+    // and finishes its turn; the child's "4" comes back later as a steered
+    // message of the job, and the job registry holds it.
     assert!(
         events.iter().any(|event| matches!(
             event.kind,
@@ -78,8 +78,10 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
                 ..
             })
         )),
-        "the turn finished with the child's answer: {events:?}"
+        "the turn finished after the spawn: {events:?}"
     );
+    let (spawned, finished) = spawned_job(&service, &events).await;
+    assert_job_holds_child_answer(&service, &spawned, &finished).await;
     let parent = events
         .iter()
         .find_map(|event| event.session.clone())
@@ -92,6 +94,83 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
     );
     assert_eq!(children[0].state, super::ChildSessionState::Stopped);
 }
+
+/// The spawn's answer names the child, and the job holds what that child
+/// actually committed.
+async fn assert_job_holds_child_answer(
+    service: &Arc<Service>,
+    spawned: &str,
+    finished: &super::super::super::jobs::JobSummary,
+) {
+    assert!(spawned.contains("Child session id"), "both ids: {spawned}");
+    // The child runs beside the parent, so which scripted turn it gets is a
+    // race: what is not a race is that the job holds the answer the child
+    // actually committed.
+    let child = norte_code_wire::SessionKey::new(
+        spawned
+            .rsplit('`')
+            .nth(1)
+            .expect("the child id the answer names")
+            .to_owned(),
+    );
+    let committed = service
+        .session_history(&child)
+        .await
+        .expect("child history")
+        .into_iter()
+        .rev()
+        .find_map(|(role, kind, text)| {
+            (role == norte_code_wire::MessageRole::Assistant
+                && kind == norte_code_wire::ReplayedKind::Text)
+                .then_some(text)
+        })
+        .expect("the child answered");
+    assert_eq!(
+        finished.output.trim(),
+        committed.trim(),
+        "the job holds the answer"
+    );
+}
+
+/// The spawn's answer, and the job it started once the child settles.
+async fn spawned_job(
+    service: &Arc<Service>,
+    events: &[ServerEvent],
+) -> (String, super::super::super::jobs::JobSummary) {
+    let spawned = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            ServerEventKind::ToolFinished(ToolFinishedEvent { tool, output, .. })
+                if tool == "spawn_agent" =>
+            {
+                output.clone()
+            }
+            _ => None,
+        })
+        .expect("the spawn answered");
+    let job = service
+        .jobs
+        .list(None)
+        .into_iter()
+        .find(|job| job.label.contains("subagent"))
+        .expect("the spawn is a job");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if service
+                .jobs
+                .get(&job.id)
+                .is_some_and(|job| job.state == JobState::Completed)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the child finished");
+    (spawned, service.jobs.get(&job.id).expect("job"))
+}
+
 #[tokio::test]
 
 async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
