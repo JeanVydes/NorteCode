@@ -411,10 +411,18 @@ fn emit_child_state(
 /// It is a normal tool result, which is the point: the conversation stays
 /// coherent: a `tool_call` always has its `tool_result`: and the child
 /// reports separately when it has something to say.
-fn started(id: &str, label: &str, child: Option<&str>) -> ToolOutput {
-    let child = child.map_or_else(String::new, |child| {
-        format!("\nChild session id (use it with inspect_agent, message_agent, wait_agent or stop_agent): `{child}`.")
-    });
+fn started(id: &str, label: &str, child: Option<&str>, tool_call_id: &str) -> ToolOutput {
+    let child = child.map_or_else(
+        || {
+            format!(
+                "\nThe child session id is not reported yet: find it with `list_agents`, \
+                 the entry carrying tool call id `{tool_call_id}`."
+            )
+        },
+        |child| {
+            format!("\nChild session id (use it with inspect_agent, message_agent, wait_agent or stop_agent): `{child}`.")
+        },
+    );
     ToolOutput::text(format!(
         "Subagent `{id}` is running in the background: {label}\n\n\
          Its result will arrive as a message when it ends. Use `manage_jobs` with \
@@ -575,7 +583,7 @@ pub(super) fn child_state_label(phase: norte_code_wire::Phase) -> norte_code_wir
     }
 }
 pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
-    let summary: String = outcome.text.chars().take(2048).collect();
+    let summary: String = outcome.text.chars().take(CHILD_RESULT_LIMIT).collect();
     let output = outcome
         .output_schema_valid
         .filter(|valid| *valid)
@@ -587,12 +595,15 @@ pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
             "completed"
         },
         summary,
-        summary_truncated: outcome.text.chars().count() > 2048,
+        summary_truncated: outcome.text.chars().count() > CHILD_RESULT_LIMIT,
         output_schema_valid: outcome.output_schema_valid,
         output,
     })
     .unwrap_or(serde_json::Value::Null)
 }
+
+/// How much of a child's answer a result keeps.
+pub(super) const CHILD_RESULT_LIMIT: usize = 2048;
 
 mod args;
 mod run;

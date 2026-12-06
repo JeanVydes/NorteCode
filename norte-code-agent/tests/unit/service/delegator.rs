@@ -297,3 +297,30 @@ fn a_new_turn_clears_the_last_error() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_suspension_wakes_whoever_waits_on_the_child() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    let registered = registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+    // A wait_agent is parked on this notification; a suspension it never
+    // hears about would leave the wait until its timeout.
+    let waiting = tokio::spawn({
+        let changed = Arc::clone(&registered.changed);
+        async move {
+            changed.notified().await;
+        }
+    });
+    tokio::task::yield_now().await;
+    registry
+        .set_suspended(&parent, &child, true)
+        .expect("registered");
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+        .await
+        .expect("the wait is notified")
+        .expect("the waiter task");
+}

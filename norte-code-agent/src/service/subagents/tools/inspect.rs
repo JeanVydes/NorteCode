@@ -4,14 +4,18 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
-use norte_code_wire::{JobStateExt, SessionKey};
+use norte_code_wire::{ChildState, JobStateExt, SessionKey};
+
+use super::super::CHILD_RESULT_LIMIT;
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
     SharedChildren, answer, child_key, child_not_found, child_state_reason, clip_chars, parent_key,
     phase_of, registered_child_state, service_of,
 };
-use crate::service::subagent_views::{ChildStatus, InspectView, JobView, ReplayEventView};
+use crate::service::subagent_views::{
+    ChildResult, ChildStatus, InspectView, JobView, ReplayEventView,
+};
 use crate::service::turn_history::{compaction_ancestors, replay_events};
 
 /// `inspect_agent` (RFC 8.2.7): look at a child the parent spawned.
@@ -91,7 +95,16 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                         title,
                         delegator_suspended: registered.suspended,
                         reason,
-                        result: None,
+                        result: registered.last_result.clone().map(|summary| ChildResult {
+                            summary_truncated: summary.chars().count() >= CHILD_RESULT_LIMIT,
+                            status: match state {
+                                ChildState::Failed => "failed",
+                                _ => "completed",
+                            },
+                            summary,
+                            output_schema_valid: None,
+                            output: None,
+                        }),
                     },
                 })))
             }

@@ -201,6 +201,9 @@ impl ChildRegistry {
         } else {
             std::mem::take(&mut child.held)
         };
+        // A wait_agent parked on this child has to learn that its delegator
+        // was suspended or released: the state it waits for changed.
+        child.changed.notify_waiters();
         Some((suspended, held))
     }
 

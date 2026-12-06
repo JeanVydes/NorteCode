@@ -15,6 +15,13 @@ use super::{
     subagent_label,
 };
 
+/// How long a spawn waits for the child session id before answering without it.
+///
+/// The child is created at the start of the run, so this covers a slow store,
+/// not the child's turn. Past it the answer names the tool call instead, which
+/// is what `list_agents` lists the child by.
+const SPAWN_REPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl SubagentTool {
     /// Spawns the child as a job and answers with both of its ids.
     ///
@@ -81,7 +88,7 @@ impl SubagentTool {
         // registration and not for the turn: the job id alone would leave a
         // parent hunting for the session it wants to inspect or message.
         // A runner that never reports must not hold the answer.
-        let child = tokio::time::timeout(std::time::Duration::from_secs(5), child_reported)
+        let child = tokio::time::timeout(SPAWN_REPORT_WAIT, child_reported)
             .await
             .ok()
             .and_then(Result::ok);
@@ -89,6 +96,7 @@ impl SubagentTool {
             &id,
             &label,
             child.as_ref().map(norte_code_wire::SessionKey::as_str),
+            &tool_call_id,
         )
     }
 }
