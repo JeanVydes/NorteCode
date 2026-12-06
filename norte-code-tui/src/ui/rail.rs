@@ -18,7 +18,7 @@ use terminalui::{Context, InputEvent, Node, Outcome, Theme, View, node};
 use crate::context::{ContextUsage, compaction_threshold, human_count};
 use crate::ui::copy::{
     ATTACHED, COMPACT_AT, CONNECTING_DOT, CONNECTION, CONTEXT, DETACHED, FAILED, NO_SESSION, NONE,
-    PLANS, SESSION, TODO_COMPLETED, TODO_IN_PROGRESS, TODO_PENDING, TODOS,
+    PLANS, SESSION, SUBAGENTS, TODO_COMPLETED, TODO_IN_PROGRESS, TODO_PENDING, TODOS,
 };
 use crate::ui_model::SessionAttachmentState;
 
@@ -109,6 +109,8 @@ pub(crate) struct Rail {
     plans: Vec<norte_code_wire::PlanSummary>,
     /// The task list of the attached session.
     todos: Vec<norte_code_wire::TodoInfo>,
+    /// The subagents the attached session spawned.
+    subagents: Vec<crate::session_state::SubagentRow>,
     plugin_views: Vec<norte_code_wire::plugin_widgets::WidgetUpdate>,
     /// Clickable plan rows, recorded during render.
     plan_rows: Vec<(Rect, String)>,
@@ -149,6 +151,7 @@ impl Rail {
             context: ContextUsage::default(),
             plans: Vec::new(),
             todos: Vec::new(),
+            subagents: Vec::new(),
             plugin_views: Vec::new(),
             plan_rows: Vec::new(),
             pending_plan: None,
@@ -204,6 +207,16 @@ impl Rail {
         &self.todos
     }
 
+    /// Replace the subagents the rail lists.
+    pub(crate) fn set_subagents(&mut self, subagents: Vec<crate::session_state::SubagentRow>) {
+        self.subagents = subagents;
+    }
+
+    /// The subagents it lists now.
+    pub(crate) fn subagents(&self) -> &[crate::session_state::SubagentRow] {
+        &self.subagents
+    }
+
     pub(crate) fn set_todos(&mut self, todos: Vec<norte_code_wire::TodoInfo>) {
         let revealed = self.todos.is_empty() && !todos.is_empty();
         self.todos = todos;
@@ -252,6 +265,9 @@ impl Rail {
         height += super::plugin_rail_view::height(&self.plugin_views);
         if !self.todos.is_empty() {
             height += section_rows(self.todos.len());
+        }
+        if !self.subagents.is_empty() {
+            height += section_rows(self.subagents.len());
         }
         height += section_rows(self.plans.len());
         height
@@ -330,6 +346,54 @@ impl Rail {
     }
 
     /// Paints a titled list of plain lines, clipped to the rail width.
+    /// The subagents this session spawned: state, short id and title.
+    fn paint_subagents(&mut self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
+        if self.subagents.is_empty() || y + 1 >= inner.y + inner.height {
+            return y;
+        }
+        let dim = Style::default().fg(theme.muted).bg(theme.background);
+        let width = usize::from(inner.width.saturating_sub(3));
+        buf.set_stringn(
+            inner.x + 1,
+            y,
+            SUBAGENTS,
+            9,
+            dim.add_modifier(Modifier::BOLD),
+        );
+        let mut row = y + 1;
+        for subagent in &self.subagents {
+            if row >= inner.y + inner.height {
+                break;
+            }
+            let (marker, style) = match subagent.state {
+                norte_code_wire::ChildState::Running => {
+                    ("◐", Style::default().fg(theme.accent).bg(theme.background))
+                }
+                norte_code_wire::ChildState::AwaitingApproval => {
+                    ("◑", Style::default().fg(theme.warning).bg(theme.background))
+                }
+                norte_code_wire::ChildState::Failed => (
+                    "✗",
+                    Style::default().fg(theme.destructive).bg(theme.background),
+                ),
+                norte_code_wire::ChildState::Idle | norte_code_wire::ChildState::Stopped => {
+                    ("●", Style::default().fg(theme.success).bg(theme.background))
+                }
+            };
+            let short = subagent.session.get(..8).unwrap_or(&subagent.session);
+            let text = format!(
+                "{marker} {short} {}",
+                clipped(
+                    subagent.title.as_deref().unwrap_or_default(),
+                    width.saturating_sub(11)
+                )
+            );
+            buf.set_stringn(inner.x + 1, row, &text, width, style);
+            row += 1;
+        }
+        row
+    }
+
     fn paint_todos(&mut self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
         if self.todos.is_empty() || y + 1 >= inner.y + inner.height {
             self.todo_area = Rect::new(0, 0, 0, 0);
@@ -510,6 +574,7 @@ impl View for Rail {
         };
         y = self.paint_context(content, y, &mut scratch, cx, theme, &viewport);
         y = super::plugin_rail_view::paint(&self.plugin_views, &mut scratch, content, y, theme);
+        y = self.paint_subagents(&mut scratch, content, y, theme);
         y = self.paint_todos(&mut scratch, content, y, theme);
         self.paint_plans(&mut scratch, content, y, theme, &viewport, cx);
 

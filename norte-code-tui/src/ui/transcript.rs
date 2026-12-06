@@ -1754,11 +1754,14 @@ impl Transcript {
                 .min(bar.x.saturating_sub(self.area.x).saturating_sub(1));
         }
         match mouse.kind {
-            MouseEventKind::ScrollUp => {
+            // The tree hands a mouse event to every widget, so a wheel over
+            // the rail would scroll the stream too: only the widget under the
+            // pointer takes it.
+            MouseEventKind::ScrollUp if inside => {
                 self.scroll(-1);
                 Outcome::Consumed
             }
-            MouseEventKind::ScrollDown => {
+            MouseEventKind::ScrollDown if inside => {
                 self.scroll(1);
                 Outcome::Consumed
             }

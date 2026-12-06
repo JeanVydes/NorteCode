@@ -1,5 +1,7 @@
 //! Event folding: server and client events become model and tree state.
 
+#[path = "event_fold/children.rs"]
+mod children;
 #[path = "event_fold/client.rs"]
 mod client;
 #[path = "event_fold/errors.rs"]
@@ -59,6 +61,8 @@ pub(in crate::app) fn fold(
         | ServerEventKind::JobList { .. }
         | ServerEventKind::JobStarted { .. }
         | ServerEventKind::JobFinished { .. }
+        | ServerEventKind::ChildSessionStarted { .. }
+        | ServerEventKind::ChildSessionUpdated { .. }
         | ServerEventKind::SessionStats { .. }
         | ServerEventKind::RequestReconstructed { .. }
         | ServerEventKind::ModelChanged { .. }
@@ -85,8 +89,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::SessionList { .. }
         | ServerEventKind::SessionDeleted
         | ServerEventKind::SessionForked { .. }
-        | ServerEventKind::ChildSessionStarted { .. }
-        | ServerEventKind::ChildSessionUpdated { .. }
         | ServerEventKind::MediaPartCompleted { .. }
         | ServerEventKind::Committed { .. }
         | ServerEventKind::MessageReplayed { .. }

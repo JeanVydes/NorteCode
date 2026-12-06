@@ -316,3 +316,68 @@ fn hiding_the_rail_removes_its_ink_and_compact_focus_slot() {
     assert!(!painted.contains("CONTEXT"), "the hidden rail still drew");
     assert!(!tree.focusable_ids().contains(&"compact"));
 }
+
+/// One subagent row, as the rail's section lists it.
+fn subagent(index: usize, state: norte_code_wire::ChildState) -> crate::session_state::SubagentRow {
+    crate::session_state::SubagentRow {
+        session: format!("child-{index:04}-abcdef"),
+        title: Some(format!("task {index}")),
+        state,
+    }
+}
+
+#[test]
+fn the_subagent_section_lists_state_short_id_and_title() {
+    let mut rail = Rail::detached();
+    rail.set_subagents(vec![subagent(0, norte_code_wire::ChildState::Running)]);
+    let theme = terminalui::Theme::default();
+    let area = Rect::new(0, 0, 26, 40);
+    let mut tree = terminalui::Tree::new(terminalui::node("rail", rail));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &theme);
+    let mut painted = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            painted.push_str(buffer[(x, y)].symbol());
+        }
+    }
+    assert!(painted.contains("SUBAGENTS"), "{painted}");
+    assert!(painted.contains("◐ child-00 task 0"), "{painted}");
+}
+
+#[test]
+fn every_subagent_is_kept_when_the_rail_is_too_short_to_show_them() {
+    let mut rail = Rail::detached();
+    rail.set_subagents(
+        (0..20)
+            .map(|index| subagent(index, norte_code_wire::ChildState::Idle))
+            .collect(),
+    );
+    assert_eq!(
+        rail.subagents().len(),
+        20,
+        "the rows scroll, none is dropped"
+    );
+}
+
+#[test]
+fn a_long_subagent_title_stays_inside_the_rail_box() {
+    let mut rail = Rail::detached();
+    rail.set_subagents(vec![crate::session_state::SubagentRow {
+        session: "child-0001-abcdef".to_owned(),
+        title: Some("x".repeat(200)),
+        state: norte_code_wire::ChildState::Running,
+    }]);
+    let theme = terminalui::Theme::default();
+    let area = Rect::new(0, 0, 26, 20);
+    let mut tree = terminalui::Tree::new(terminalui::node("rail", rail));
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &theme);
+    for y in 1..area.height - 1 {
+        assert_eq!(
+            buffer[(area.width - 1, y)].symbol(),
+            "│",
+            "the right border survives row {y}"
+        );
+    }
+}

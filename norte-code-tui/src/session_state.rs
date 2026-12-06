@@ -9,6 +9,17 @@ use crate::context::ContextUsage;
 use crate::ui_model::{ActiveTurn, DebugOverlayMode, SessionAttachmentState, TurnState};
 use norte_code_wire::plugin_widgets::WidgetUpdate;
 
+/// One subagent of this session, as the rail lists it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct SubagentRow {
+    /// The child session id.
+    pub(crate) session: String,
+    /// Its title, when the host named it.
+    pub(crate) title: Option<String>,
+    /// Where it stands, as the wire names it.
+    pub(crate) state: norte_code_wire::ChildState,
+}
+
 /// The state of one conversation.
 pub(crate) struct SessionScopedState {
     /// Where the connection to this session stands.
@@ -37,6 +48,8 @@ pub(crate) struct SessionScopedState {
     pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
     /// The session's background jobs.
     pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
+    /// The children this session spawned, in spawn order.
+    pub(crate) subagents: Vec<SubagentRow>,
     /// Rail sections tied to the effective selection at request time.
     pub(crate) plugin_rail: Option<(crate::plugin_widgets::Scope, Vec<WidgetUpdate>)>,
     /// The model the host reports, when known.
@@ -63,6 +76,7 @@ impl Default for SessionScopedState {
             plans: Vec::new(),
             todos: Vec::new(),
             jobs: Vec::new(),
+            subagents: Vec::new(),
             plugin_rail: None,
             model: None,
             provider: None,

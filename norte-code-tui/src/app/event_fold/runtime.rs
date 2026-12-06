@@ -1,9 +1,10 @@
-//! Runtime state: plugins, plans, jobs, stats, and compaction events.
+//! Runtime state: plugins, plans, jobs, subagents, stats, and compaction events.
 
 use norte_code_wire::ServerEventKind;
 
 use crate::ui_model::UiModel;
 
+use super::children::fold_child_event;
 use super::jobs::{
     fold_compaction_finished, fold_compaction_started, fold_job_finished, fold_job_started,
     fold_request_usage, fold_session_stats, job_summary,
@@ -43,6 +44,13 @@ pub(in crate::app) fn fold_runtime_event(
         fold_job_finished(&finished.job, tree, model);
         return;
     }
+    if matches!(
+        kind,
+        ServerEventKind::ChildSessionStarted(_) | ServerEventKind::ChildSessionUpdated(_)
+    ) {
+        fold_child_event(kind, tree, model);
+        return;
+    }
     if let ServerEventKind::SessionStats(stats) = kind {
         fold_session_stats(stats.context_used, stats.context_window, model);
         return;
@@ -64,3 +72,7 @@ pub(in crate::app) fn fold_runtime_event(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/app/event_fold/subagents.rs"]
+mod tests;

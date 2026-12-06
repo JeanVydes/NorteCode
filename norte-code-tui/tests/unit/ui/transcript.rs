@@ -1750,3 +1750,16 @@ fn a_tool_result_matches_its_call_by_id_inside_one_turn() {
         vec![("first", Some("a answer")), ("second", Some("b answer"))]
     );
 }
+
+#[test]
+fn a_wheel_outside_the_stream_leaves_it_where_it_is() {
+    let mut transcript = scrollable_transcript();
+    // The rail is to the right of the stream; the tree hands the event to
+    // both, and only the widget under the pointer may scroll.
+    let outside = mouse(MouseEventKind::ScrollDown, 60, 5);
+    assert_eq!(transcript.handle_mouse(outside), Outcome::Ignored);
+    assert_eq!(transcript.first_visible, 0);
+    let inside = mouse(MouseEventKind::ScrollDown, 10, 5);
+    assert_eq!(transcript.handle_mouse(inside), Outcome::Consumed);
+    assert_eq!(transcript.first_visible, 1);
+}

@@ -87,6 +87,9 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if rail.todos() != model.session().todos.as_slice() {
             rail.set_todos(model.session().todos.clone());
         }
+        if rail.subagents() != model.session().subagents.as_slice() {
+            rail.set_subagents(model.session().subagents.clone());
+        }
         let views = model
             .session()
             .plugin_rail
