@@ -217,6 +217,8 @@ impl WaitUntil {
 pub(crate) struct WaitAgent {
     children: SharedChildren,
     service: Arc<RwLock<Option<Arc<Service>>>>,
+    /// Where this call publishes its detach token, so Ctrl-G can reach it.
+    detaches: Arc<crate::service::detach::DetachRegistry>,
 }
 
 impl WaitAgent {
@@ -224,8 +226,13 @@ impl WaitAgent {
     pub(crate) fn new(
         children: SharedChildren,
         service: Arc<RwLock<Option<Arc<Service>>>>,
+        detaches: Arc<crate::service::detach::DetachRegistry>,
     ) -> Self {
-        Self { children, service }
+        Self {
+            children,
+            service,
+            detaches,
+        }
     }
 
     /// Turns the tool into a declaration the core registry accepts.
@@ -273,6 +280,11 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(300));
         let deadline = tokio::time::Instant::now() + timeout;
         let changed = Arc::clone(&child_record.changed);
+        // The token this call watches: published so Ctrl-G can let it go, and
+        // released however the wait ends.
+        let detach = Arc::new(norte::Cancellation::new());
+        self.detaches
+            .attach(context.session.unwrap_or_default(), Arc::clone(&detach));
         let wait = self
             .wait_for_settle(
                 &service,
@@ -283,9 +295,13 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                     deadline,
                     changed,
                     context,
+                    detach: &detach,
                 },
             )
             .await;
+        if let Some(session) = context.session {
+            self.detaches.release(session, &detach);
+        }
         let WaitEnd {
             timed_out,
             detached,
@@ -317,6 +333,7 @@ struct WaitScope<'a> {
     deadline: tokio::time::Instant,
     changed: Arc<tokio::sync::Notify>,
     context: &'a norte::ToolContext,
+    detach: &'a norte::Cancellation,
 }
 
 /// How one `wait_agent` wait ended.
@@ -341,6 +358,7 @@ impl WaitAgent {
             deadline,
             changed,
             context,
+            detach,
         } = scope;
         loop {
             let complete = self
@@ -405,7 +423,7 @@ impl WaitAgent {
                 () = child_cancelled => {
                     return WaitEnd { timed_out: false, detached: false, interrupted: true };
                 }
-                () = context.detached() => {
+                () = detach.cancelled() => {
                     return WaitEnd { timed_out: false, detached: true, interrupted: false };
                 }
             }

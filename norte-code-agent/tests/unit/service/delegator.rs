@@ -1,4 +1,7 @@
 use super::*;
+use crate::service::detach::DetachRegistry;
+use norte::SessionId;
+use std::sync::Arc;
 
 #[test]
 fn a_child_is_found_only_under_its_parent() {
@@ -323,4 +326,24 @@ async fn a_suspension_wakes_whoever_waits_on_the_child() {
         .await
         .expect("the wait is notified")
         .expect("the waiter task");
+}
+
+#[test]
+fn a_detach_reaches_every_running_call_and_a_release_only_its_own() {
+    let registry = DetachRegistry::default();
+    let session = SessionId::new();
+    let first = Arc::new(norte::Cancellation::new());
+    let second = Arc::new(norte::Cancellation::new());
+    registry.attach(session, Arc::clone(&first));
+    registry.attach(session, Arc::clone(&second));
+
+    // One call finishing does not take the other's token with it.
+    registry.release(session, &first);
+    assert!(!first.is_cancelled());
+    assert!(
+        registry.detach(session),
+        "the second call is still reachable"
+    );
+    assert!(second.is_cancelled());
+    assert!(!registry.detach(session), "and nothing is left to reach");
 }

@@ -242,7 +242,12 @@ impl Service {
         self.register_tool(
             tools,
             selection,
-            WaitAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            WaitAgent::new(
+                Arc::clone(&children),
+                Arc::clone(&self.job_host),
+                Arc::clone(&self.detaches),
+            )
+            .into_declaration(),
         )?;
         self.register_tool(
             tools,
