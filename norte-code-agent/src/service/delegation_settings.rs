@@ -10,6 +10,9 @@ use crate::provider::ModelSpec;
 
 use super::Service;
 
+/// How much of a delegate's system prompt the listing shows.
+const DELEGATE_PROMPT_CHARS: usize = 32;
+
 pub(super) struct SubagentSettings {
     pub(super) agent_id: String,
     pub(super) model: ModelSpec,
@@ -112,10 +115,16 @@ impl Service {
         selection
     }
 
-    /// The parent profile's `delegates` list, resolved the same way
-    /// `subagent_settings` resolves the child, so tools can show the model
-    /// exactly which profiles it may spawn.
-    pub(super) fn delegates_for(&self, parent: &SessionKey) -> Vec<String> {
+    /// The parent profile's delegates, as the profiles they name.
+    ///
+    /// Each one is the profile as `service.json` declares it, with two
+    /// adjustments so the model reads it the way the interface would show it:
+    /// the system prompt is cut to [`DELEGATE_PROMPT_CHARS`], and `tools.enabled`
+    /// is written out when it was left empty. An empty `enabled` means "every
+    /// tool", not "none", so it is replaced by every tool the profile reaches,
+    /// which is the registry's own answer minus `tools.disabled`. `disabled` is
+    /// never touched: it wins over both.
+    pub(super) fn delegates_for(&self, parent: &SessionKey) -> Vec<Config> {
         let root_config = self.config();
         let profiles = self
             .agent_profiles
@@ -126,10 +135,41 @@ impl Service {
             .get(parent)
             .and_then(|record| record.agent_profile.clone())
             .unwrap_or_else(|| root_config.name.clone());
-        profiles.get(&parent_profile).map_or_else(
+        let names = profiles.get(&parent_profile).map_or_else(
             || root_config.delegates.clone(),
             |config| config.delegates.clone(),
-        )
+        );
+        drop(profiles);
+        names
+            .iter()
+            .filter_map(|name| self.delegate_profile(name))
+            .collect()
+    }
+
+    /// One delegate profile, adjusted for the listing.
+    fn delegate_profile(&self, name: &str) -> Option<Config> {
+        let profiles = self
+            .agent_profiles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut profile = profiles.get(name)?.clone();
+        drop(profiles);
+        if let Some(prompt) = &profile.system_prompt {
+            profile.system_prompt = Some(prompt.chars().take(DELEGATE_PROMPT_CHARS).collect());
+        }
+        if profile.tools.enabled.is_empty() {
+            // The same selection a session of this profile would get: every
+            // tool, minus what the profile disables.
+            let selection = super::ToolSelection::from(&profile.tools);
+            if let Ok(tools) = self.tools_with(&selection, None) {
+                profile.tools.enabled = tools
+                    .specs()
+                    .into_iter()
+                    .map(|spec| spec.name.to_string())
+                    .collect();
+            }
+        }
+        Some(profile)
     }
 
     pub(super) async fn delegation_context_summary(

@@ -2655,8 +2655,14 @@ async fn list_agents_shows_the_profiles_this_session_may_delegate_to() {
                 ..
             }) if tool == "list_agents"
                 && output.as_deref().is_some_and(|text| {
-                    text.parse::<serde_json::Value>()
-                        .is_ok_and(|json| json["delegates"] == serde_json::json!([name]))
+                    text.parse::<serde_json::Value>().is_ok_and(|json| {
+                        let delegates = json["delegates"].as_array().expect("a delegate list");
+                        delegates.len() == 1
+                            && delegates[0]["name"] == serde_json::json!(name)
+                            // The whole profile, not just its name.
+                            && delegates[0]["tools"]["disabled"].is_array()
+                            && delegates[0]["compaction"].is_object()
+                    })
                 })
         )),
         "list_agents names the allowed profiles: {events:?}"

@@ -274,6 +274,25 @@ impl Service {
     #[allow(clippy::too_many_lines)]
     pub fn tools(&self, session: Option<&SessionKey>) -> Result<ToolRegistry, ServiceError> {
         let selection = self.tool_selection_for(session);
+        self.tools_with(&selection, session)
+    }
+
+    /// The registry a tool selection produces.
+    ///
+    /// `tools` is this with the session's selection; a listing that wants to
+    /// know what a *profile* would reach builds its selection and asks here,
+    /// so the answer comes from the same registration rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError`] when a declaration is invalid or a name is
+    /// already taken.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn tools_with(
+        &self,
+        selection: &ToolSelection,
+        session: Option<&SessionKey>,
+    ) -> Result<ToolRegistry, ServiceError> {
         let mut tools = ToolRegistry::new();
         let read_limits = self.config().tools.read_limits;
         let limits = ReadLimits {
@@ -304,23 +323,23 @@ impl Service {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
         );
-        self.register_tool(&mut tools, &selection, read.into_declaration())?;
-        self.register_tool(&mut tools, &selection, WriteTool::new().into_declaration())?;
-        self.register_tool(&mut tools, &selection, EditTool::new().into_declaration())?;
+        self.register_tool(&mut tools, selection, read.into_declaration())?;
+        self.register_tool(&mut tools, selection, WriteTool::new().into_declaration())?;
+        self.register_tool(&mut tools, selection, EditTool::new().into_declaration())?;
         self.register_tool(
             &mut tools,
-            &selection,
+            selection,
             PlanTool::new(Arc::clone(&self.plans)).into_declaration(),
         )?;
-        self.register_shell(&mut tools, &selection)?;
+        self.register_shell(&mut tools, selection)?;
         self.register_tool(
             &mut tools,
-            &selection,
+            selection,
             GrepTool::new(&self.workspace_root).into_declaration(),
         )?;
         self.register_tool(
             &mut tools,
-            &selection,
+            selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
         )?;
         let runner: Arc<dyn SubagentRunner> = self
@@ -340,28 +359,28 @@ impl Service {
         );
         self.register_tool(
             &mut tools,
-            &selection,
+            selection,
             subagent.into_delegation_declaration(),
         )?;
-        self.register_delegator_tools(&mut tools, &selection)?;
+        self.register_delegator_tools(&mut tools, selection)?;
 
         if self.config().skills.enabled {
             let limits = self.config().skills.limits;
             let skills = self.skills();
             self.register_tool(
                 &mut tools,
-                &selection,
+                selection,
                 SkillTool::new(Arc::clone(&skills)).into_declaration(),
             )?;
             self.register_tool(
                 &mut tools,
-                &selection,
+                selection,
                 SkillResourceTool::new(Arc::clone(&skills)).into_declaration(),
             )?;
             if self.config().skills.allow_scripts {
                 self.register_tool(
                     &mut tools,
-                    &selection,
+                    selection,
                     SkillScriptTool::new(
                         Arc::clone(&skills),
                         SkillScriptConfig::for_limits(self.workspace_root.clone(), limits),

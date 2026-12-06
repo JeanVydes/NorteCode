@@ -188,7 +188,10 @@ pub(super) struct ListedChildren {
     pub(super) children: Vec<ListedChild>,
     /// The agent profiles this session may spawn with `spawn_agent`'s
     /// `agent_id`, in the order the parent profile lists them.
-    pub(super) delegates: Vec<String>,
+    ///
+    /// Each is the profile as `service.json` declares it, with its system
+    /// prompt cut short and its empty `tools.enabled` written out.
+    pub(super) delegates: Vec<norte_code_protocol::config::Config>,
 }
 
 /// A question a child returns to its parent agent.
