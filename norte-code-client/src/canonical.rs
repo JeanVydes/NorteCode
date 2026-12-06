@@ -387,10 +387,60 @@ pub(crate) struct CanonicalJobList {
 }
 
 /// A canonical `turn_state_changed` payload.
+///
+/// The host nests the state under its own field (`state: { state, phase }`),
+/// so the row is decoded as that object and the two shapes are one here.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct CanonicalTurnStateChanged {
-    pub(crate) state: CanonicalTurnState,
+    pub(crate) state: CanonicalTurnStateRow,
     pub(crate) turn: u64,
+}
+
+/// The `state` of a `turn_state_changed` row: the host nests an object, and a
+/// client that only knows the bare enum (an older writer) sends just the word.
+#[derive(Debug, serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum CanonicalTurnStateRow {
+    /// `state: { state, phase, committed, reason }`.
+    Detailed(CanonicalTurnStateDetail),
+    /// `state: "finished"`.
+    Bare(CanonicalTurnState),
+}
+
+impl CanonicalTurnStateRow {
+    pub(crate) fn state(&self) -> CanonicalTurnState {
+        match self {
+            Self::Detailed(detail) => detail.state,
+            Self::Bare(state) => *state,
+        }
+    }
+
+    pub(crate) fn phase(&self) -> Option<norte_code_wire::Phase> {
+        match self {
+            Self::Detailed(detail) => detail.phase,
+            Self::Bare(_) => None,
+        }
+    }
+
+    pub(crate) fn committed(&self) -> Option<bool> {
+        match self {
+            Self::Detailed(detail) => detail.committed,
+            Self::Bare(_) => None,
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Detailed(detail) => detail.reason.as_deref(),
+            Self::Bare(_) => None,
+        }
+    }
+}
+
+/// The nested form of [`CanonicalTurnStateRow`].
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct CanonicalTurnStateDetail {
+    pub(crate) state: CanonicalTurnState,
     #[serde(default)]
     pub(crate) phase: Option<norte_code_wire::Phase>,
     #[serde(default)]

@@ -488,7 +488,7 @@ fn every_turn_state_the_host_sends_is_understood() {
             serde_json::json!({
                 "event": "turn_state_changed",
                 "turn": 3,
-                "state": state,
+                "state": { "state": state },
             }),
         )
     };
@@ -528,4 +528,29 @@ fn every_turn_state_the_host_sends_is_understood() {
             "{state} decodes as {expected:?}"
         );
     }
+}
+
+#[test]
+fn a_canonical_turn_state_row_decodes_as_the_host_writes_it() {
+    // The host nests the state under its own field; a client that reads the
+    // row as the bare enum refuses every phase frame with "unknown variant".
+    let frame = frame(
+        FrameType::Extension("norte_code.turn_state_changed".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "turn_state_changed",
+            "turn": 3,
+            "state": { "state": "reasoning" },
+        }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("the host's own shape decodes")
+        .expect("an event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+            turn: 3,
+            phase: norte_code_wire::TurnPhaseName::Reasoning,
+        })
+    ));
 }

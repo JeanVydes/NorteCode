@@ -540,7 +540,7 @@ async fn list_agents_names_each_child_with_its_title_phase_and_result() {
 }
 
 #[tokio::test]
-async fn wait_agent_stops_when_the_childs_turn_is_cancelled() {
+async fn wait_agent_stops_when_the_childs_registered_turn_is_cancelled() {
     use norte::ToolContext;
 
     let (service, parent, child) = service_with_child_session().await;
@@ -578,6 +578,47 @@ async fn wait_agent_stops_when_the_childs_turn_is_cancelled() {
     let waited: serde_json::Value = serde_json::from_str(text).expect("json");
     assert_eq!(waited["interrupted"], true, "{waited}");
     assert_eq!(waited["timed_out"], false, "{waited}");
+}
+
+#[tokio::test]
+async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
+    use norte::ToolContext;
+
+    let (service, parent, child) = service_with_child_session().await;
+    let parent_id = service.lock_sessions().get(&parent).expect("parent").id;
+    // No registered turn: the handle the child's record holds is the only one,
+    // which is the case once the wait outlives the registration.
+    let cancel = service
+        .children
+        .get(&parent, &child)
+        .and_then(|child| child.cancel)
+        .expect("the child record holds its cancellation");
+    if let Some(record) = service.lock_sessions().get_mut(&child) {
+        record.phase = norte_code_wire::Phase::Running;
+    }
+    let canceller = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        cancel.cancel();
+    });
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        service.tools(Some(&parent)).expect("tools").execute(
+            &ToolContext::new().with_session(parent_id),
+            &norte::ToolName::new("wait_agent").expect("tool name"),
+            serde_json::json!({ "child_session_id": child.as_str(), "timeout_s": 60 }),
+        ),
+    )
+    .await
+    .expect("the wait does not outlive the child's cancellation")
+    .expect("wait_agent result");
+    canceller.await.expect("canceller");
+    let text = output
+        .parts
+        .iter()
+        .find_map(|part| part.as_text())
+        .expect("text");
+    let waited: serde_json::Value = serde_json::from_str(text).expect("json");
+    assert_eq!(waited["interrupted"], true, "{waited}");
 }
 
 #[tokio::test]

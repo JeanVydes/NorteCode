@@ -273,60 +273,25 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(300));
         let deadline = tokio::time::Instant::now() + timeout;
         let changed = Arc::clone(&child_record.changed);
-        let mut timed_out = false;
-        let mut detached = false;
-        let mut interrupted = false;
-        loop {
-            let complete = self
-                .children
-                .state(&parent_key, &child)
-                .is_some_and(|state| until.reached_state(state));
-            if complete {
-                break;
-            }
-            let notified = changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let complete = self
-                .children
-                .state(&parent_key, &child)
-                .is_some_and(|state| until.reached_state(state));
-            if complete {
-                break;
-            }
-            let cancellation = context.cancellation();
-            // The child's own turn can be cancelled while this waits (Ctrl-C on
-            // it, or the parent's cancel reaching it): its token is what says
-            // so, since a cancelled turn may not notify the registry at all.
-            let child_cancel = service
-                .lock_cancels()
-                .get(&child)
-                .map(|registration| registration.token.clone());
-            let child_cancelled = async {
-                match child_cancel {
-                    Some(token) => token.cancelled().await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                () = &mut notified => {}
-                () = tokio::time::sleep_until(deadline) => {
-                    timed_out = true;
-                    break;
-                }
-                () = cancellation.cancelled() => {
-                    return Ok(ToolOutput::error("CANCELLED: wait_agent was interrupted"));
-                }
-                () = child_cancelled => {
-                    interrupted = true;
-                    break;
-                }
-                () = context.detached() => {
-                    detached = true;
-                    break;
-                }
-            }
-        }
+        let wait = self
+            .wait_for_settle(
+                &service,
+                &child,
+                WaitScope {
+                    parent: &parent_key,
+                    until,
+                    deadline,
+                    changed,
+                    context,
+                },
+            )
+            .await;
+        let WaitEnd {
+            timed_out,
+            detached,
+            interrupted,
+        } = wait;
+
         let final_child = self.children.get(&parent_key, &child);
         let phase = phase_of(&service, &child);
         let state = final_child.as_ref().map_or(ChildState::Idle, |child| {
@@ -342,6 +307,109 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
             detached,
             interrupted,
         })))
+    }
+}
+
+/// What one `wait_agent` wait is watching.
+struct WaitScope<'a> {
+    parent: &'a norte_code_wire::SessionKey,
+    until: WaitUntil,
+    deadline: tokio::time::Instant,
+    changed: Arc<tokio::sync::Notify>,
+    context: &'a norte::ToolContext,
+}
+
+/// How one `wait_agent` wait ended.
+struct WaitEnd {
+    timed_out: bool,
+    detached: bool,
+    interrupted: bool,
+}
+
+impl WaitAgent {
+    /// Waits for the child to settle, for this call to be let go of, or for the
+    /// child's own turn to be cancelled.
+    async fn wait_for_settle(
+        &self,
+        service: &Arc<Service>,
+        child: &norte_code_wire::SessionKey,
+        scope: WaitScope<'_>,
+    ) -> WaitEnd {
+        let WaitScope {
+            parent: parent_key,
+            until,
+            deadline,
+            changed,
+            context,
+        } = scope;
+        loop {
+            let complete = self
+                .children
+                .state(parent_key, child)
+                .is_some_and(|state| until.reached_state(state));
+            if complete {
+                return WaitEnd {
+                    timed_out: false,
+                    detached: false,
+                    interrupted: false,
+                };
+            }
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let complete = self
+                .children
+                .state(parent_key, child)
+                .is_some_and(|state| until.reached_state(state));
+            if complete {
+                return WaitEnd {
+                    timed_out: false,
+                    detached: false,
+                    interrupted: false,
+                };
+            }
+            let cancellation = context.cancellation();
+            // The child's own turn can be cancelled while this waits: its
+            // token says so, since a cancelled turn may not notify the
+            // registry at all. The registry's token exists only while a turn
+            // is registered; the record's handle outlives it.
+            let record_cancel = self
+                .children
+                .get(parent_key, child)
+                .and_then(|child| child.cancel);
+            let registered_cancel = service
+                .lock_cancels()
+                .get(child)
+                .map(|registration| registration.token.clone());
+            let child_cancelled = async {
+                match (record_cancel, registered_cancel) {
+                    (Some(record), Some(registered)) => {
+                        tokio::select! {
+                            () = record.cancelled() => {}
+                            () = registered.cancelled() => {}
+                        }
+                    }
+                    (Some(record), None) => record.cancelled().await,
+                    (None, Some(registered)) => registered.cancelled().await,
+                    (None, None) => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = &mut notified => {}
+                () = tokio::time::sleep_until(deadline) => {
+                    return WaitEnd { timed_out: true, detached: false, interrupted: false };
+                }
+                () = cancellation.cancelled() => {
+                    return WaitEnd { timed_out: false, detached: false, interrupted: true };
+                }
+                () = child_cancelled => {
+                    return WaitEnd { timed_out: false, detached: false, interrupted: true };
+                }
+                () = context.detached() => {
+                    return WaitEnd { timed_out: false, detached: true, interrupted: false };
+                }
+            }
+        }
     }
 }
 

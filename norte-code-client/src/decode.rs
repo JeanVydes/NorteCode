@@ -936,7 +936,8 @@ pub(crate) fn server_event_from_frame(
             }
             CanonicalKind::TurnStateChanged => {
                 let decoded: CanonicalTurnStateChanged = canonical.decode()?;
-                match decoded.state {
+                let row = decoded.state;
+                match row.state() {
                     CanonicalTurnState::Queued => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
                             turn: decoded.turn,
@@ -967,7 +968,7 @@ pub(crate) fn server_event_from_frame(
                     | CanonicalTurnState::PreparingTool
                     | CanonicalTurnState::Compacting
                     | CanonicalTurnState::Retrying => {
-                        let phase = match decoded.state {
+                        let phase = match row.state() {
                             CanonicalTurnState::Started => norte_code_wire::TurnPhaseName::Started,
                             CanonicalTurnState::Reasoning => {
                                 norte_code_wire::TurnPhaseName::Reasoning
@@ -991,14 +992,14 @@ pub(crate) fn server_event_from_frame(
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
                             turn: decoded.turn,
-                            phase: decoded.phase.unwrap_or(norte_code_wire::Phase::Idle),
-                            committed: decoded.committed.unwrap_or(true),
+                            phase: row.phase().unwrap_or(norte_code_wire::Phase::Idle),
+                            committed: row.committed().unwrap_or(true),
                             output_schema_valid: None,
                         },
                     ),
                     CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped(
                         norte_code_wire::TurnStopped {
-                            reason: decoded.reason.unwrap_or_default(),
+                            reason: row.reason().unwrap_or_default().to_owned(),
                         },
                     ),
                 }
