@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use super::content::OriginalText;
-use crate::attachment::AttachmentKind;
+use norte_code_wire::Modality;
 
 /// How many characters of a long paste the label previews.
 const PREVIEW_CHARS: usize = 6;
@@ -36,7 +36,7 @@ impl ChipLabel {
     }
 
     /// Build the label for an uploaded kind.
-    pub(crate) fn uploaded(kind: AttachmentKind, index: usize) -> Self {
+    pub(crate) fn uploaded(kind: Modality, index: usize) -> Self {
         Self(format!("[{} #{}]", chip_word(kind), index))
     }
 
@@ -47,11 +47,12 @@ impl ChipLabel {
 }
 
 /// The reader-facing name of an attachment kind.
-pub(crate) const fn chip_word(kind: AttachmentKind) -> &'static str {
+pub(crate) const fn chip_word(kind: Modality) -> &'static str {
     match kind {
-        AttachmentKind::Image => "Image",
-        AttachmentKind::File => "File",
-        AttachmentKind::Audio => "Audio",
-        AttachmentKind::Video => "Video",
+        Modality::Image => "Image",
+        Modality::Document => "File",
+        Modality::Audio => "Audio",
+        Modality::Video => "Video",
+        _ => "Content",
     }
 }

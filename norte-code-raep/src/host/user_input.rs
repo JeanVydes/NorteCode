@@ -47,7 +47,14 @@ impl NorteCodeRaepHost {
             (Some(text), None) => vec![AcceptedContentPart {
                 kind: AcceptedPartKind::Text,
                 text: Some(text.clone()),
-                ..AcceptedContentPart::default()
+                source: None,
+                mime_type: None,
+                alt: None,
+                detail: None,
+                name: None,
+                pages: None,
+                duration_ms: None,
+                transcript: None,
             }],
             (None, Some(content)) => content.clone(),
             _ => {
@@ -470,13 +477,7 @@ impl NorteCodeRaepHost {
                         })?);
                         continue;
                     }
-                    let modality = match part.kind {
-                        AcceptedPartKind::Image => norte::Modality::Image,
-                        AcceptedPartKind::Document => norte::Modality::Document,
-                        AcceptedPartKind::Audio => norte::Modality::Audio,
-                        AcceptedPartKind::Video => norte::Modality::Video,
-                        AcceptedPartKind::Text => continue,
-                    };
+                    let modality = part.kind;
                     if !supported.contains(&modality) {
                         return Err(HostError::InvalidFrame(format!(
                             "UNSUPPORTED_MODALITY: part {part_index} requires {modality:?}; supported: {supported:?}"

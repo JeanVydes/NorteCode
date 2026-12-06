@@ -256,7 +256,7 @@ pub(crate) struct CanonicalOutputPartFinished {
     pub(crate) turn: u64,
     pub(crate) part_id: String,
     pub(crate) index: u32,
-    pub(crate) modality: norte_code_wire::OutputModality,
+    pub(crate) modality: norte_code_wire::Modality,
     #[serde(default)]
     pub(crate) bytes: u64,
     #[serde(default)]

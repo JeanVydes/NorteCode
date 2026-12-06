@@ -533,12 +533,18 @@ impl NorteCodeRaepHost {
         media: &norte_code_wire::MediaPart,
     ) -> Result<(OutputPartKind, String, Vec<u8>), HostError> {
         let (kind, input_kind) = match media.kind {
-            norte_code_wire::MediaKind::Image => (OutputPartKind::Image, AcceptedPartKind::Image),
+            norte_code_wire::MediaKind::Image => (OutputPartKind::Image, norte::Modality::Image),
             norte_code_wire::MediaKind::Document => {
-                (OutputPartKind::Document, AcceptedPartKind::Document)
+                (OutputPartKind::Document, norte::Modality::Document)
             }
-            norte_code_wire::MediaKind::Audio => (OutputPartKind::Audio, AcceptedPartKind::Audio),
-            norte_code_wire::MediaKind::Video => (OutputPartKind::Video, AcceptedPartKind::Video),
+            norte_code_wire::MediaKind::Audio => (OutputPartKind::Audio, norte::Modality::Audio),
+            norte_code_wire::MediaKind::Video => (OutputPartKind::Video, norte::Modality::Video),
+            _ => {
+                return Err(HostError::Artifact(format!(
+                    "unsupported media kind: {:?}",
+                    media.kind
+                )));
+            }
         };
         let mime_type = media.mime.as_str();
         validate_media_mime(input_kind, mime_type).map_err(HostError::Artifact)?;

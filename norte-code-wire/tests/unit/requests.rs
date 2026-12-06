@@ -373,7 +373,7 @@ fn a_send_message_with_format_and_output_round_trips() {
         text: "hi".to_owned(),
         attachments: Vec::new(),
         reasoning: None,
-        output: vec![OutputModality::Text, OutputModality::Image],
+        output: vec![Modality::Text, Modality::Image],
         response_format: Some(ResponseFormat {
             kind: ResponseFormatType::JsonSchema,
             schema: Some(json!({"type": "object"})),
@@ -391,7 +391,7 @@ fn a_send_message_with_format_and_output_round_trips() {
             response_format,
             ..
         } => {
-            assert_eq!(output, [OutputModality::Text, OutputModality::Image]);
+            assert_eq!(output, [Modality::Text, Modality::Image]);
             assert_eq!(
                 response_format,
                 Some(ResponseFormat {

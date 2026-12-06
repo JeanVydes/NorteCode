@@ -123,27 +123,6 @@ pub struct ResponseFormat {
     pub strict: bool,
 }
 
-/// A modality a model may produce for a turn.
-///
-/// The wire's name for what a client asks for in `SendMessage.output`: plain
-/// text, rendered media, or a document. It mirrors [`Modality`] for output,
-/// saying what the service may hand back rather than what it accepts as
-/// input; input keeps using `Modality` and `Attachment`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OutputModality {
-    /// Plain text.
-    Text,
-    /// An image.
-    Image,
-    /// Recorded audio.
-    Audio,
-    /// Recorded video.
-    Video,
-    /// A document, which is what a PDF is.
-    Document,
-}
-
 /// A model chosen for a session and not yet applied.
 ///
 /// A provider/model pair is never one string: a model id may carry slashes
@@ -331,7 +310,7 @@ pub enum ClientRequestKind {
         /// the host validates against the negotiated output modalities; the
         /// service itself only answers with text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        output: Vec<OutputModality>,
+        output: Vec<Modality>,
         /// The shape the turn's final answer must take.
         ///
         /// `None` is a plain text answer, the default. A host that cannot
@@ -666,6 +645,109 @@ pub struct HistoryItem {
     /// What the host knows about where the item came from, when it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<serde_json::Value>,
+}
+
+/// One page of a session's history, as the host sends it.
+///
+/// It is the payload of `HISTORY_PAGE` and the body of a plain history request,
+/// so the host that writes it and the client that reads it use this one shape.
+/// `content` is either the text or an object naming its role, which is what an
+/// older host wrote.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HistoryPagePayload {
+    /// The page's items, oldest first.
+    #[serde(default)]
+    pub items: Vec<HistoryItemPayload>,
+    /// Whether an earlier page remains.
+    #[serde(default)]
+    pub has_more: bool,
+    /// The spec's spelling of the same fact: another page exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// One item of a [`HistoryPagePayload`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HistoryItemPayload {
+    /// The item's stable id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The turn it belongs to, in the wire's spelling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// Who spoke.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<MessageRole>,
+    /// What kind of content it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<HistoryItemKind>,
+    /// The content, as text or as the older object form.
+    #[serde(default)]
+    pub content: HistoryContentPayload,
+    /// When it was created, as Unix milliseconds.
+    #[serde(default)]
+    pub timestamp: i64,
+    /// What the host knows about where it came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<serde_json::Value>,
+    /// Whether the item was removed from the active context by a rewind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
+    /// Whether the host cut the content short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+}
+
+/// The content of one history item, in either shape a host has written.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum HistoryContentPayload {
+    /// The text alone.
+    Text(String),
+    /// The text with the role beside it.
+    Structured(HistoryContentDetails),
+}
+
+impl Default for HistoryContentPayload {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+/// A history item's content with its role.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryContentDetails {
+    /// Who spoke.
+    pub role: MessageRole,
+    /// The text.
+    pub content: String,
+}
+
+impl HistoryItemPayload {
+    /// The item as the protocol's plain history entry.
+    #[must_use]
+    pub fn into_wire(self, index: usize) -> HistoryItem {
+        let (speaker, content) = match self.content {
+            HistoryContentPayload::Text(content) => (self.role, content),
+            HistoryContentPayload::Structured(content) => (Some(content.role), content.content),
+        };
+        let role = speaker.unwrap_or(MessageRole::Unknown);
+        let kind = self.kind.unwrap_or_else(|| role.history_item());
+        HistoryItem {
+            id: self.id.unwrap_or_else(|| {
+                self.turn_id.as_ref().map_or_else(
+                    || format!("history:{index}"),
+                    |turn| format!("{turn}:{index}"),
+                )
+            }),
+            kind,
+            content,
+            created_at: self.timestamp,
+            turn_id: self.turn_id,
+            role,
+            provenance: self.origin,
+        }
+    }
 }
 
 /// One edit to an agent's settings.

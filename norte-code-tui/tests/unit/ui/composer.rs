@@ -240,7 +240,8 @@ fn clipboard_image_needs_a_model_gate_before_a_chip() {
 
 #[test]
 fn an_image_chip_uses_the_active_theme_accent() {
-    use crate::attachment::{AttachmentKind, AttachmentSource, MimeType, PreparedAttachment};
+    use crate::attachment::{AttachmentSource, MimeType, PreparedAttachment};
+    use norte_code_wire::Modality;
     use ratatui::style::Color;
 
     let accent = Color::Rgb(17, 201, 143);
@@ -251,7 +252,7 @@ fn an_image_chip_uses_the_active_theme_accent() {
     let mut composer = Composer::new(&theme, Arc::new(FakeClipboard::default()));
     composer.insert_pending(PreparedAttachment {
         cursor: 0,
-        kind: AttachmentKind::Image,
+        kind: Modality::Image,
         mime: MimeType::png(),
         source: AttachmentSource::Image(vec![1, 2, 3]),
     });
@@ -298,7 +299,8 @@ fn clipboard_file_is_prepared_as_a_file_attachment() {
 
 #[test]
 fn hovering_a_pasted_image_draws_pixels_and_releases_the_kitty_placement_on_leave() {
-    use crate::attachment::{AttachmentKind, AttachmentSource, MimeType, PreparedAttachment};
+    use crate::attachment::{AttachmentSource, MimeType, PreparedAttachment};
+    use norte_code_wire::Modality;
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(12, 8, image::Rgb([11, 22, 33]))
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -306,7 +308,7 @@ fn hovering_a_pasted_image_draws_pixels_and_releases_the_kitty_placement_on_leav
     let mut composer = Composer::new(&Theme::default(), Arc::new(FakeClipboard::default()));
     composer.insert_pending(PreparedAttachment {
         cursor: 0,
-        kind: AttachmentKind::Image,
+        kind: Modality::Image,
         mime: MimeType::png(),
         source: AttachmentSource::Image(bytes.into_inner()),
     });

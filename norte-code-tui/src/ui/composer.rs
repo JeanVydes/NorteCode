@@ -17,8 +17,7 @@ use terminalui::components::input::Input;
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
 use crate::attachment::{
-    AttachmentKind, AttachmentNotice, AttachmentSource, ComposerAction, MimeType,
-    PreparedAttachment,
+    AttachmentNotice, AttachmentSource, ComposerAction, MimeType, PreparedAttachment,
 };
 use crate::chip::{ChipLabel, Draft};
 use crate::clipboard::{Clipboard, ClipboardContent, ClipboardImage};
@@ -374,7 +373,7 @@ impl Composer {
 
     fn queue_image(&mut self, image: ClipboardImage) {
         let result = (|| {
-            let kind = AttachmentKind::from_mime(&image.mime)?;
+            let kind = crate::attachment::capability::modality_of_mime(&image.mime)?;
             Ok(PreparedAttachment {
                 kind,
                 mime: image.mime,
@@ -392,20 +391,18 @@ impl Composer {
             let Some(chip) = self.draft.chip(span.id) else {
                 continue;
             };
-            let Some(kind) = chip.kind().attachment() else {
-                continue;
-            };
-            counts[kind.slot()] += 1;
+            let kind = chip.kind();
+            counts[crate::attachment::slot_of(kind)] += 1;
         }
         for file in files {
             let result = (|| {
                 let mime = MimeType::from_path(&file.path)?;
-                let kind = AttachmentKind::from_mime(&mime)?;
+                let kind = crate::attachment::capability::modality_of_mime(&mime)?;
                 Ok((mime, kind))
             })();
             match result {
                 Ok((mime, kind)) => {
-                    let slot = kind.slot();
+                    let slot = crate::attachment::slot_of(kind);
                     counts[slot] += 1;
                     let width = ChipLabel::uploaded(kind, counts[slot])
                         .as_str()
@@ -620,7 +617,6 @@ impl Composer {
         buf: &mut ratatui::buffer::Buffer,
         theme: &Theme,
     ) {
-        use crate::chip::ChipKind;
         use ratatui::style::Modifier;
         let width = usize::from(area.width.saturating_sub(4)).max(1);
         let height = usize::from(area.height.saturating_sub(2));
@@ -655,10 +651,10 @@ impl Composer {
                 && let Some(chip) = self.draft.chip(span.id)
             {
                 let color = match chip.kind() {
-                    ChipKind::Text | ChipKind::Image => theme.accent,
-                    ChipKind::File => theme.primary,
-                    ChipKind::Audio => theme.foreground,
-                    ChipKind::Video => theme.muted,
+                    norte_code_wire::Modality::Document => theme.primary,
+                    norte_code_wire::Modality::Audio => theme.foreground,
+                    norte_code_wire::Modality::Video => theme.muted,
+                    _ => theme.accent,
                 };
                 let x = area
                     .x

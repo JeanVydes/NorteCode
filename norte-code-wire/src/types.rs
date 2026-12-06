@@ -400,9 +400,8 @@ impl fmt::Display for CompactionReason {
 /// all name the same type, so a modality the engine adds reaches every one of
 /// them at once instead of being mapped between two spellings.
 ///
-/// `File` in a catalogue entry is Norte's `Document`, which is what a PDF is;
-/// what a turn may produce is [`OutputModality`](crate::wire::OutputModality).
-pub use norte::Modality;
+/// `File` in a catalogue entry is Norte's `Document`, which is what a PDF is.
+pub use norte::{MediaKind, Modality};
 
 /// Where a provider's key comes from, as the host resolves it.
 ///
@@ -922,20 +921,6 @@ mod child_state_tests {
     }
 }
 
-/// The kind of media a message carries or a model produces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MediaKind {
-    /// An image.
-    Image,
-    /// Recorded audio.
-    Audio,
-    /// Recorded video.
-    Video,
-    /// A document, such as a PDF.
-    Document,
-}
-
 /// Where a media part's bytes live.
 ///
 /// Adjacently tagged, as the engine writes it: `tag = "source"` alone cannot
@@ -1004,7 +989,7 @@ impl MediaPart {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaPart {
     /// The kind of media.
-    pub kind: MediaKind,
+    pub kind: norte::MediaKind,
     /// Where the bytes live.
     pub source: MediaSource,
     /// The media type, as `type/subtype`.

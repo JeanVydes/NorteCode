@@ -8,7 +8,7 @@ mod unit;
 pub(crate) use content::OriginalText;
 pub(crate) use draft::Draft;
 pub(crate) use label::ChipLabel;
-pub(crate) use unit::{ChipId, ChipKind};
+pub(crate) use unit::ChipId;
 
 #[cfg(test)]
 #[path = "../../tests/unit/chip/chip.rs"]

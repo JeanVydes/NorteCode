@@ -57,7 +57,9 @@ impl NorteCodeRaepHost {
                     .turn_output(&event_session, turn)
                     .cloned()
                     .unwrap_or_default();
-                if requested.contains(&raep_modality_for_media(media.kind)) {
+                if requested.iter().any(|modality| {
+                    to_norte_modality(modality) == norte::Modality::from(media.kind)
+                }) {
                     output.extend(
                         self.emit_media_output(&event_session, turn, index, media)
                             .await?,

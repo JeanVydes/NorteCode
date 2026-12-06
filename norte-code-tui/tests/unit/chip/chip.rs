@@ -3,13 +3,13 @@
 use norte_code_wire::UploadReceipt;
 
 use super::{ChipLabel, Draft, OriginalText};
-use crate::attachment::AttachmentKind;
+use norte_code_wire::Modality;
 
 #[test]
 fn removing_a_pending_image_removes_its_attachment() {
     let mut draft = Draft::default();
     draft.insert_pending(crate::attachment::PreparedAttachment {
-        kind: AttachmentKind::Image,
+        kind: Modality::Image,
         mime: crate::attachment::MimeType::png(),
         source: crate::attachment::AttachmentSource::Image(vec![1, 2, 3]),
         cursor: 0,
@@ -39,9 +39,9 @@ fn long_paste_label_previews_six_visible_characters() {
 #[test]
 fn upload_labels_number_each_kind_on_its_own() {
     let mut draft = Draft::default();
-    draft.insert_upload(0, AttachmentKind::Image, receipt());
-    draft.insert_upload(draft.len(), AttachmentKind::File, receipt());
-    draft.insert_upload(draft.len(), AttachmentKind::Image, receipt());
+    draft.insert_upload(0, Modality::Image, receipt());
+    draft.insert_upload(draft.len(), Modality::Document, receipt());
+    draft.insert_upload(draft.len(), Modality::Image, receipt());
     assert_eq!(draft.text(), "[Image #1][File #1][Image #2]");
 }
 
@@ -73,7 +73,7 @@ fn expanded_text_uses_original_content_and_real_markers() {
     let mut draft = Draft::default();
     draft.insert_text_chip(0, OriginalText::new("the original long text".to_owned()));
     draft.replace_range(draft.len(), draft.len(), " and typed");
-    draft.insert_upload(draft.len(), AttachmentKind::File, receipt());
+    draft.insert_upload(draft.len(), Modality::Document, receipt());
     assert_eq!(
         draft.expanded_text(),
         "the original long text and typed[File #1]"
@@ -84,7 +84,7 @@ fn expanded_text_uses_original_content_and_real_markers() {
 fn wire_parts_only_carry_uploads() {
     let mut draft = Draft::default();
     draft.insert_text_chip(0, OriginalText::new("the original long text".to_owned()));
-    draft.insert_upload(draft.len(), AttachmentKind::Image, receipt());
+    draft.insert_upload(draft.len(), Modality::Image, receipt());
     let parts = draft.wire_parts();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].mime_type.as_deref(), Some("image/png"));

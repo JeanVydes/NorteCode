@@ -38,13 +38,13 @@ pub struct AgentSummary {
 pub struct AgentCapabilities {
     /// The modalities it accepts as input.
     #[serde(default)]
-    pub input: Vec<crate::OutputModality>,
+    pub input: Vec<crate::Modality>,
     /// The modalities it may produce.
     #[serde(default)]
-    pub output: Vec<crate::OutputModality>,
+    pub output: Vec<crate::Modality>,
     /// The bound for each modality it accepts.
     #[serde(default)]
-    pub limits: std::collections::BTreeMap<crate::OutputModality, AgentModalityLimits>,
+    pub limits: std::collections::BTreeMap<crate::Modality, AgentModalityLimits>,
 }
 
 /// What one modality is bounded by.

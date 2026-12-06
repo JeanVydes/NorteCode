@@ -15,7 +15,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use raep_types::{Modality, TurnId};
+use raep_types::Modality;
+use raep_types::TurnId;
 
 use super::stores::QueuedTurn;
 

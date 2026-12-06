@@ -231,6 +231,9 @@ pub(crate) fn validate_content_part(
             validate_upload_source(part, index)?;
             Ok(0)
         }
+        _ => Err(HostError::InvalidFrame(format!(
+            "content part {index}: unsupported modality"
+        ))),
     }
 }
 
@@ -260,14 +263,13 @@ pub(crate) fn validate_media_mime(kind: AcceptedPartKind, mime: &str) -> Result<
         }
         AcceptedPartKind::Audio => mime.starts_with("audio/"),
         AcceptedPartKind::Video => mime.starts_with("video/"),
-        AcceptedPartKind::Text => false,
+        _ => false,
     };
     if supported {
         Ok(())
     } else {
         Err(format!(
-            "MIME type `{mime}` is not supported for {} input",
-            kind.as_str()
+            "MIME type `{mime}` is not supported for {kind:?} input"
         ))
     }
 }

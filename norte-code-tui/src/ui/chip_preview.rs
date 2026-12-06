@@ -1,6 +1,6 @@
 //! Bounded local thumbnails and hover cards for composer attachments.
 use crate::{
-    attachment::{AttachmentKind, AttachmentSource, PreparedAttachment},
+    attachment::{AttachmentSource, PreparedAttachment},
     chip::ChipId,
 };
 use base64::Engine;
@@ -25,7 +25,7 @@ pub(super) struct Thumbnail {
 
 impl Thumbnail {
     pub(super) fn from_attachment(attachment: &PreparedAttachment) -> Option<Self> {
-        if attachment.kind != AttachmentKind::Image {
+        if attachment.kind != norte_code_wire::Modality::Image {
             return None;
         }
         let mut reader = match &attachment.source {

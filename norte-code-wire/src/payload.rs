@@ -624,7 +624,7 @@ pub struct UploadReceipt {
 pub struct UserInputPart {
     /// What it is.
     #[serde(rename = "type")]
-    pub kind: InputPartKind,
+    pub kind: crate::Modality,
     /// The text, for a text part.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -634,22 +634,6 @@ pub struct UserInputPart {
     /// The MIME type, when the part names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
-}
-
-/// What a content part carries.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum InputPartKind {
-    /// Text.
-    Text,
-    /// An image.
-    Image,
-    /// A document.
-    Document,
-    /// An audio recording.
-    Audio,
-    /// A video.
-    Video,
 }
 
 /// Where an uploaded part's bytes live.
@@ -668,7 +652,7 @@ impl UserInputPart {
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
         Self {
-            kind: InputPartKind::Text,
+            kind: crate::Modality::Text,
             text: Some(text.into()),
             source: None,
             mime_type: None,
@@ -677,7 +661,7 @@ impl UserInputPart {
 
     /// A part backed by an upload.
     #[must_use]
-    pub fn upload(kind: InputPartKind, upload_id: String, mime_type: String) -> Self {
+    pub fn upload(kind: crate::Modality, upload_id: String, mime_type: String) -> Self {
         Self {
             kind,
             text: None,

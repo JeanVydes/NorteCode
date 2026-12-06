@@ -11,9 +11,9 @@ use crate::types::{
 };
 use crate::wire::SideEffect;
 use crate::{
-    ActiveTurnInfo, CompactionReason, HistoryItem, MediaPart, OutputModality, OutputStream,
-    PlanSummary, PluginId, PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey,
-    TelemetryOverview, TelemetryRecord, TodoInfo, ToolInfo, TurnPhaseName, Usage,
+    ActiveTurnInfo, CompactionReason, HistoryItem, MediaPart, Modality, OutputStream, PlanSummary,
+    PluginId, PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
+    TelemetryRecord, TodoInfo, ToolInfo, TurnPhaseName, Usage,
 };
 
 /// A session now exists.
@@ -762,7 +762,7 @@ pub struct OutputPartStarted {
     /// The part index in the assistant message.
     pub index: u32,
     /// The modality in the wire's spelling.
-    pub modality: OutputModality,
+    pub modality: Modality,
     /// The MIME type, when the part names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
@@ -784,7 +784,7 @@ pub struct OutputPartFinished {
     /// The part index in the assistant message.
     pub index: u32,
     /// The modality in the wire's spelling.
-    pub modality: OutputModality,
+    pub modality: Modality,
     /// How many bytes were stored.
     pub bytes: u64,
     /// The SHA-256 of the stored bytes.

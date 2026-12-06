@@ -5,24 +5,24 @@
 
 use std::path::Path;
 
-use norte_code_wire::{InputPartKind, OutputModality, UserInputPart};
+use norte_code_wire::{Modality, UserInputPart};
 
 /// The kind of part a media type travels as.
 ///
 /// Returns [`None`] for a media type no client sends.
 #[must_use]
-pub fn input_part_kind(mime: &str) -> Option<InputPartKind> {
+pub fn input_part_kind(mime: &str) -> Option<Modality> {
     if mime.starts_with("image/") {
-        Some(InputPartKind::Image)
+        Some(Modality::Image)
     } else if mime.starts_with("audio/") {
-        Some(InputPartKind::Audio)
+        Some(Modality::Audio)
     } else if mime.starts_with("video/") {
-        Some(InputPartKind::Video)
+        Some(Modality::Video)
     } else if matches!(
         mime,
         "application/pdf" | "text/plain" | "text/markdown" | "application/json"
     ) {
-        Some(InputPartKind::Document)
+        Some(Modality::Document)
     } else {
         None
     }
@@ -30,25 +30,20 @@ pub fn input_part_kind(mime: &str) -> Option<InputPartKind> {
 
 /// The modality a part belongs to.
 #[must_use]
-pub fn modality_of(kind: InputPartKind) -> OutputModality {
-    match kind {
-        InputPartKind::Text => OutputModality::Text,
-        InputPartKind::Image => OutputModality::Image,
-        InputPartKind::Document => OutputModality::Document,
-        InputPartKind::Audio => OutputModality::Audio,
-        InputPartKind::Video => OutputModality::Video,
-    }
+pub fn modality_of(kind: Modality) -> Modality {
+    kind
 }
 
 /// The word a person reads for a modality.
 #[must_use]
-pub fn modality_word(modality: OutputModality) -> &'static str {
+pub fn modality_word(modality: Modality) -> &'static str {
     match modality {
-        OutputModality::Text => "text",
-        OutputModality::Image => "image",
-        OutputModality::Document => "document",
-        OutputModality::Audio => "audio",
-        OutputModality::Video => "video",
+        Modality::Text => "text",
+        Modality::Image => "image",
+        Modality::Document => "document",
+        Modality::Audio => "audio",
+        Modality::Video => "video",
+        _ => "other",
     }
 }
 
@@ -86,7 +81,7 @@ pub fn mime_of_path(path: &Path) -> Option<&'static str> {
 
 /// The part that carries an upload.
 #[must_use]
-pub fn upload_part(kind: InputPartKind, upload_id: &str, mime_type: &str) -> UserInputPart {
+pub fn upload_part(kind: Modality, upload_id: &str, mime_type: &str) -> UserInputPart {
     UserInputPart::upload(kind, upload_id.to_owned(), mime_type.to_owned())
 }
 

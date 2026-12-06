@@ -367,20 +367,6 @@ pub(crate) fn configured_agent_model_refs(
     }
 }
 
-/// The wire's name for a modality, in the catalogue's spelling.
-pub(crate) fn to_wire_modality(
-    modality: norte::Modality,
-) -> Option<norte_code_wire::OutputModality> {
-    match modality {
-        norte::Modality::Text => Some(norte_code_wire::OutputModality::Text),
-        norte::Modality::Image => Some(norte_code_wire::OutputModality::Image),
-        norte::Modality::Document => Some(norte_code_wire::OutputModality::Document),
-        norte::Modality::Audio => Some(norte_code_wire::OutputModality::Audio),
-        norte::Modality::Video => Some(norte_code_wire::OutputModality::Video),
-        _ => None,
-    }
-}
-
 pub(crate) fn agent_capabilities(
     spec: Option<&norte_code_agent::ModelSpec>,
     media_storage: bool,
@@ -398,7 +384,6 @@ pub(crate) fn agent_capabilities(
         spec.capabilities.modalities.supports_input(*modality)
             && (media_storage || *modality == norte::Modality::Text)
     })
-    .filter_map(to_wire_modality)
     .collect::<Vec<_>>();
     let output: Vec<_> = [
         norte::Modality::Text,
@@ -412,7 +397,6 @@ pub(crate) fn agent_capabilities(
         spec.capabilities.modalities.supports_output(*modality)
             && (media_storage || *modality == norte::Modality::Text)
     })
-    .filter_map(to_wire_modality)
     .collect::<Vec<_>>();
     let mut limits = BTreeMap::new();
     for modality in [
@@ -450,10 +434,7 @@ pub(crate) fn agent_capabilities(
         {
             continue;
         }
-        let Some(modality_key) = to_wire_modality(modality) else {
-            continue;
-        };
-        limits.insert(modality_key, modality_limits);
+        limits.insert(modality, modality_limits);
     }
 
     Some(norte_code_wire::AgentCapabilities {

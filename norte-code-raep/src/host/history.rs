@@ -53,11 +53,7 @@ impl NorteCodeRaepHost {
                 .service
                 .session_rewound_history_with_turns(&SessionKey::new(frame.session_id.clone()))
                 .map_err(|error| HostError::Service(error.to_string()))?;
-            history.extend(
-                rewound
-                    .into_iter()
-                    .map(|item| (item, true, Option::<Value>::None)),
-            );
+            history.extend(rewound.into_iter().map(|item| (item, true, None)));
         }
         let history = order_history(history);
         if let Some(before) = before_turn
@@ -83,7 +79,7 @@ impl NorteCodeRaepHost {
         if has_more {
             eligible.drain(..eligible.len() - limit);
         }
-        let items: Vec<HistorySummaryItem> = eligible
+        let items: Vec<norte_code_wire::HistoryItemPayload> = eligible
             .into_iter()
             .map(|((turn, role, kind, text, timestamp), rewound, origin)| {
                 history_item_value(HistoryItemView {
@@ -102,7 +98,11 @@ impl NorteCodeRaepHost {
             self.emit(
                 &frame.session_id,
                 StandardFrameType::HistoryPage,
-                payload(HistoryPagePayload { items, has_more }),
+                payload(norte_code_wire::HistoryPagePayload {
+                    items,
+                    has_more,
+                    next: None,
+                }),
             )
             .await?,
         ])

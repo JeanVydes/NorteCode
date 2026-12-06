@@ -22,6 +22,10 @@ pub(crate) fn supported_input_modalities(
     .collect()
 }
 
+/// A RAEP modality as the engine's own.
+///
+/// RAEP's enum is the host's wire, the engine's is what a model capability is
+/// declared in, and this is the one place the two are joined.
 pub(crate) fn to_norte_modality(modality: &raep_types::Modality) -> norte::Modality {
     match modality {
         raep_types::Modality::Text => norte::Modality::Text,
@@ -29,14 +33,5 @@ pub(crate) fn to_norte_modality(modality: &raep_types::Modality) -> norte::Modal
         raep_types::Modality::Document => norte::Modality::Document,
         raep_types::Modality::Audio => norte::Modality::Audio,
         raep_types::Modality::Video => norte::Modality::Video,
-    }
-}
-
-pub(crate) fn raep_modality_for_media(kind: norte_code_wire::MediaKind) -> raep_types::Modality {
-    match kind {
-        norte_code_wire::MediaKind::Image => raep_types::Modality::Image,
-        norte_code_wire::MediaKind::Document => raep_types::Modality::Document,
-        norte_code_wire::MediaKind::Audio => raep_types::Modality::Audio,
-        norte_code_wire::MediaKind::Video => raep_types::Modality::Video,
     }
 }

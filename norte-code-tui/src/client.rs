@@ -1210,7 +1210,7 @@ async fn send_pending_message(
     }
     let mut parts = message.parts;
     for attachment in message.attachments {
-        let kind = attachment.kind.part_kind();
+        let kind = attachment.kind;
         let mime = attachment.mime.to_string();
         if let Some(receipt) = upload_attachment(api, events, session, attachment, false).await {
             parts.push(UserInputPart::upload(kind, receipt.upload_id, mime));
@@ -1496,7 +1496,7 @@ async fn apply_command(
         } => {
             if let Some(session) = session {
                 for attachment in attachments {
-                    let kind = attachment.kind.part_kind();
+                    let kind = attachment.kind;
                     let mime = attachment.mime.to_string();
                     if let Some(receipt) =
                         upload_attachment(api, events, &session, attachment, false).await

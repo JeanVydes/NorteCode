@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::content::{ChipContent, OriginalText, UploadedArtifact};
 use super::label::ChipLabel;
-use crate::attachment::AttachmentKind;
+use norte_code_wire::Modality;
 
 /// The client's stable identity for a chip.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -19,51 +19,13 @@ impl ChipId {
     }
 }
 
-/// What kind of content a chip holds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub(crate) enum ChipKind {
-    /// A long paste.
-    Text,
-    /// A picture.
-    Image,
-    /// A file.
-    File,
-    /// A recording.
-    Audio,
-    /// A moving picture.
-    Video,
-}
-
-impl ChipKind {
-    /// Map an attachment kind to a chip kind.
-    pub(crate) const fn from_attachment(kind: AttachmentKind) -> Self {
-        match kind {
-            AttachmentKind::Image => Self::Image,
-            AttachmentKind::File => Self::File,
-            AttachmentKind::Audio => Self::Audio,
-            AttachmentKind::Video => Self::Video,
-        }
-    }
-
-    /// The attachment kind behind an upload chip.
-    pub(crate) const fn attachment(self) -> Option<AttachmentKind> {
-        match self {
-            Self::Text => None,
-            Self::Image => Some(AttachmentKind::Image),
-            Self::File => Some(AttachmentKind::File),
-            Self::Audio => Some(AttachmentKind::Audio),
-            Self::Video => Some(AttachmentKind::Video),
-        }
-    }
-}
-
 /// One atomic content unit in the composer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct Chip {
     id: ChipId,
     label: ChipLabel,
     content: ChipContent,
-    kind: ChipKind,
+    kind: Modality,
 }
 
 impl Chip {
@@ -73,7 +35,7 @@ impl Chip {
             id,
             label: ChipLabel::uploaded(kind, 1),
             content: ChipContent::Pending(attachment),
-            kind: ChipKind::from_attachment(kind),
+            kind,
         }
     }
 
@@ -90,14 +52,14 @@ impl Chip {
             id,
             label,
             content: ChipContent::Text(text),
-            kind: ChipKind::Text,
+            kind: Modality::Text,
         }
     }
 
     /// A chip that stands for an uploaded artifact.
     pub(crate) fn upload(
         id: ChipId,
-        kind: AttachmentKind,
+        kind: Modality,
         receipt: UploadReceipt,
         label: ChipLabel,
     ) -> Self {
@@ -105,7 +67,7 @@ impl Chip {
             id,
             label,
             content: ChipContent::Upload(UploadedArtifact::new(kind, receipt)),
-            kind: ChipKind::from_attachment(kind),
+            kind,
         }
     }
 
@@ -120,7 +82,7 @@ impl Chip {
     }
 
     /// The chip's kind.
-    pub(crate) const fn kind(&self) -> ChipKind {
+    pub(crate) const fn kind(&self) -> Modality {
         self.kind
     }
 

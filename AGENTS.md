@@ -64,6 +64,17 @@ Rules that follow from this:
 - Request bodies, responses, config, events, messages and database rows are all typed structs.
 - Dynamic values are only acceptable when the shape is truly unknown at compile time (for example, proxying arbitrary payloads). Isolate them at the boundary and document why.
 - Use `#[serde(rename_all = "...")]` and `#[serde(tag = "...")]` on typed enums and structs instead of building keys by hand.
+- A `String` field that holds one of a closed set (a modality, a status, a role, a mode) is the same violation: it is an enum that lost its type. Parse it at the boundary and carry the enum inside.
+- Tests follow this too when the value crosses the production API: a fixture is the typed struct, not a hand-written JSON literal.
+
+### One definition per concept
+- Every concept of the domain is declared once, in the crate that owns it, and everyone else imports it. Never rewrite the same shape somewhere else under another name.
+- Check before declaring: the type may already exist in this crate, in `norte-code-wire`, or in `norte` itself. `norte-code-wire` re-exports what the engine already owns (`Modality`, `MediaKind`, and the rest of `norte`'s domain types); use those, never a local copy.
+- A duplicate is not only an enum with the same variants. It is also: a struct with the same fields (even if one side is `Serialize` and the other `Deserialize`), a request or payload declared at both ends of the wire, an alias that hides the copy (`pub type Foo = Bar`), a conversion between two types that should be one, and a field copied by hand from one struct into another.
+- If a type exists and does not quite fit, change that one. Do not add a second one beside it: let each user select what it needs with methods or with `serde` attributes (`#[serde(default)]`, `skip_serializing_if`) instead of splitting the type.
+- Anything that crosses a process boundary is declared only in `norte-code-wire`, with both `Serialize` and `Deserialize`, and both ends import it. The host never has its own copy of a payload the client reads.
+- Matching on a `#[non_exhaustive]` enum from another crate always keeps its `_` arm: that arm is the reason the compiler cannot give you.
+- Two enums are not different because their `rename_all` differ or because one variant has another name (`File` against `Document`): they are the same enum with a bug in one of them.
 
 ### General modeling rules
 - Make illegal states unrepresentable. Prefer types that cannot express an invalid combination over runtime checks.

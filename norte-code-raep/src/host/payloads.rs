@@ -28,7 +28,7 @@ pub(crate) struct SessionStatePayload<'a> {
     pub(crate) status: SessionStateStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) title: Option<&'a str>,
-    pub(crate) history_summary: Vec<HistorySummaryItem>,
+    pub(crate) history_summary: Vec<norte_code_wire::HistoryItemPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) imported_from: Option<&'a Value>,
 }
@@ -37,20 +37,6 @@ pub(crate) struct SessionStatePayload<'a> {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum SessionStateStatus {
     Active,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct HistorySummaryItem {
-    pub(crate) role: norte_code_wire::MessageRole,
-    pub(crate) kind: norte_code_wire::HistoryItemKind,
-    pub(crate) content: String,
-    pub(crate) turn_id: Option<String>,
-    pub(crate) timestamp: i64,
-    pub(crate) rewound: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) truncated: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) origin: Option<Value>,
 }
 
 pub(crate) struct HistoryItemView {
@@ -64,7 +50,7 @@ pub(crate) struct HistoryItemView {
     pub(crate) max_content_bytes: Option<usize>,
 }
 
-pub(crate) fn history_item_value(item: HistoryItemView) -> HistorySummaryItem {
+pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::HistoryItemPayload {
     let kind = match item.kind {
         norte_code_wire::ReplayedKind::Text => item.role.history_item(),
         norte_code_wire::ReplayedKind::Reasoning => norte_code_wire::HistoryItemKind::Reasoning,
@@ -81,22 +67,17 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> HistorySummaryItem {
     } else {
         (item.text, false)
     };
-    HistorySummaryItem {
-        role: item.role,
-        kind,
-        content,
+    norte_code_wire::HistoryItemPayload {
+        id: None,
         turn_id: item.turn.map(|turn| format!("turn_{turn}")),
+        role: Some(item.role),
+        kind: Some(kind),
+        content: norte_code_wire::HistoryContentPayload::Text(content),
         timestamp: item.timestamp,
+        origin: item.origin,
         rewound: item.rewound,
         truncated: truncated.then_some(true),
-        origin: item.origin,
     }
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct HistoryPagePayload {
-    pub(crate) items: Vec<HistorySummaryItem>,
-    pub(crate) has_more: bool,
 }
 
 #[derive(Debug, serde::Serialize)]

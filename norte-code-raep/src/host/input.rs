@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct AcceptedContentPart {
     #[serde(rename = "type")]
     pub(super) kind: AcceptedPartKind,
@@ -26,28 +26,11 @@ pub(crate) struct AcceptedContentPart {
     pub(super) transcript: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum AcceptedPartKind {
-    #[default]
-    Text,
-    Image,
-    Document,
-    Audio,
-    Video,
-}
-
-impl AcceptedPartKind {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Image => "image",
-            Self::Document => "document",
-            Self::Audio => "audio",
-            Self::Video => "video",
-        }
-    }
-}
+/// What a content part carries.
+///
+/// It is the engine's own modality, not a copy: `Document` is a file such as a
+/// PDF, and `Text` is the one part that carries no media.
+pub(crate) use norte::Modality as AcceptedPartKind;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -10,11 +10,12 @@ use super::{
     event_fold::{drain_server_events, fold, fold_upload_event},
     input::handle_key,
 };
-use crate::attachment::{AttachmentKind, AttachmentSource, PreparedAttachment};
+use crate::attachment::{AttachmentSource, PreparedAttachment};
 use crate::client::{ClientEvent, UiCommand};
 use crate::clipboard::{Clipboard, FakeClipboard};
 use crate::ui;
 use crate::ui::Composer;
+use norte_code_wire::Modality;
 use tokio::sync::mpsc;
 
 use crate::ui_model::{ActiveTurn, SessionAttachmentState, Tab, TurnState, UiModel};
@@ -118,7 +119,7 @@ fn receipt() -> UploadReceipt {
 fn image_event() -> ClientEvent {
     ClientEvent::Uploaded {
         attachment: PreparedAttachment {
-            kind: AttachmentKind::Image,
+            kind: Modality::Image,
             mime: crate::attachment::MimeType::png(),
             source: AttachmentSource::Image(vec![1, 2, 3]),
             cursor: 0,

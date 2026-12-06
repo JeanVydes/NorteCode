@@ -70,7 +70,7 @@ pub struct DecodedEvent {
 ///
 /// Returns [`ClientError`] when the payload is not a history page.
 pub fn history_items(payload: &Value) -> Result<Vec<norte_code_wire::HistoryItem>, ClientError> {
-    let page: crate::frame::HistoryPagePayload = serde_json::from_value(payload.clone())
+    let page: norte_code_wire::HistoryPagePayload = serde_json::from_value(payload.clone())
         .map_err(|error| ClientError::new(format!("invalid history page: {error}")))?;
     Ok(page
         .items
@@ -340,7 +340,7 @@ pub(crate) fn standard_event_from_frame(
                     }
                 }
                 FrameKind::HistoryPage => {
-                    let decoded: HistoryPagePayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::HistoryPagePayload = from_payload(payload)?;
                     let has_more = decoded.has_more || decoded.next.is_some();
                     let items = decoded
                         .items

@@ -3,7 +3,7 @@
 use norte_code_wire::{UploadReceipt, UserInputPart};
 use serde::Serialize;
 
-use crate::attachment::AttachmentKind;
+use norte_code_wire::Modality;
 
 /// Text exactly as the reader pasted it or wrote it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -31,12 +31,9 @@ pub(crate) struct UploadedArtifact {
 
 impl UploadedArtifact {
     /// Build an artifact from the host's receipt.
-    pub(crate) fn new(kind: AttachmentKind, receipt: UploadReceipt) -> Self {
-        let part = UserInputPart::upload(
-            kind.part_kind(),
-            receipt.upload_id.clone(),
-            receipt.mime_type.clone(),
-        );
+    pub(crate) fn new(kind: Modality, receipt: UploadReceipt) -> Self {
+        let part =
+            UserInputPart::upload(kind, receipt.upload_id.clone(), receipt.mime_type.clone());
         Self { receipt, part }
     }
 

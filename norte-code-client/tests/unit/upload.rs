@@ -1,26 +1,23 @@
 use std::path::Path;
 
 use super::{input_part_kind, mime_of_path, modality_of, modality_word};
-use norte_code_wire::InputPartKind;
+use norte_code_wire::Modality;
 
 #[test]
 fn an_image_travels_as_an_image() {
-    assert_eq!(input_part_kind("image/png"), Some(InputPartKind::Image));
+    assert_eq!(input_part_kind("image/png"), Some(Modality::Image));
     assert_eq!(
-        modality_of(InputPartKind::Image),
-        norte_code_wire::OutputModality::Image
+        modality_of(Modality::Image),
+        norte_code_wire::Modality::Image
     );
 }
 
 #[test]
 fn a_document_travels_as_a_document() {
+    assert_eq!(input_part_kind("application/pdf"), Some(Modality::Document));
     assert_eq!(
-        input_part_kind("application/pdf"),
-        Some(InputPartKind::Document)
-    );
-    assert_eq!(
-        modality_of(InputPartKind::Document),
-        norte_code_wire::OutputModality::Document
+        modality_of(Modality::Document),
+        norte_code_wire::Modality::Document
     );
 }
 
@@ -32,12 +29,9 @@ fn a_media_type_no_client_sends_has_no_part() {
 
 #[test]
 fn a_modality_has_a_word_a_person_reads() {
+    assert_eq!(modality_word(norte_code_wire::Modality::Image), "image");
     assert_eq!(
-        modality_word(norte_code_wire::OutputModality::Image),
-        "image"
-    );
-    assert_eq!(
-        modality_word(norte_code_wire::OutputModality::Document),
+        modality_word(norte_code_wire::Modality::Document),
         "document"
     );
 }

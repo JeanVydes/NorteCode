@@ -6,7 +6,9 @@ use serde::Serialize;
 use super::content::OriginalText;
 use super::label::ChipLabel;
 use super::unit::{Chip, ChipId};
-use crate::attachment::AttachmentKind;
+use norte_code_wire::Modality;
+
+use crate::attachment::slot_of;
 
 /// One piece of the displayed draft.
 #[derive(Clone, Debug, Serialize)]
@@ -147,7 +149,7 @@ impl Draft {
     pub(crate) fn insert_upload(
         &mut self,
         index: usize,
-        kind: AttachmentKind,
+        kind: Modality,
         receipt: UploadReceipt,
     ) -> usize {
         let id = self.next_chip_id();
@@ -267,10 +269,11 @@ impl Draft {
             let Segment::Chip(chip) = segment else {
                 continue;
             };
-            let Some(kind) = chip.kind().attachment() else {
+            if chip.wire_part().is_none() {
                 continue;
-            };
-            let slot = kind.slot();
+            }
+            let kind = chip.kind();
+            let slot = slot_of(kind);
             counts[slot] += 1;
             chip.set_label(ChipLabel::uploaded(kind, counts[slot]));
         }
