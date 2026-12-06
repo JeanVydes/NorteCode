@@ -183,3 +183,149 @@ async fn the_cost_ledger_records_every_request_with_reported_or_missing_cost() {
     assert!(costs[1].cost_usd.is_none());
     assert_eq!(costs[1].index, 2);
 }
+
+#[test]
+fn a_rate_never_counts_the_prompt_or_the_wait_for_a_tool_as_generation() {
+    // A cached prompt of a million tokens answered in 400 tokens, with a tool
+    // taking most of the request's ten seconds: the old formulas reported tens
+    // of thousands of tokens per second, which no provider produces.
+    // The fields that matter, on a row with the rest at their defaults.
+    let mut record: norte_code_protocol::sqlite::RequestRecord =
+        serde_json::from_value(serde_json::json!({
+            "id": "row",
+            "session": "session",
+            "norte_session": "norte",
+            "turn": 1,
+            "provider": "test",
+            "model": "scripted",
+            "started_at": "2026-11-20T00:00:00Z",
+            "duration_ms": 1,
+            "cache_hit": false,
+            "tool_calls": [],
+            "params": {},
+            "extensions": {},
+            "metadata": {},
+            "status": "ok"
+        }))
+        .expect("request record");
+    record.duration_ms = 10_000;
+    record.first_token_ms = Some(600);
+    record.last_token_ms = Some(1_600);
+    record.input_tokens = Some(1_000_000);
+    record.cache_read_tokens = Some(999_000);
+    // Enough answer tokens that the rate is a measurement, not noise.
+    record.output_tokens = Some(400);
+    record.status = norte_code_protocol::sqlite::RequestStatus::Ok;
+    let overview = crate::service::telemetry_overview::compute(
+        &[record],
+        norte_code_wire::TelemetryWindow::All,
+        10,
+        String::new(),
+    );
+    let metric = |name: &str| overview.summary.dist[name].max;
+    // 400 tokens over the 1.0 s between the first and the last one.
+    assert!(
+        (metric("last_token_tps") - 400.0).abs() < 1.0,
+        "{}",
+        metric("last_token_tps")
+    );
+    // 400 tokens over the 9.4 s of decode (the 600 ms wait excluded), not
+    // over the 10 s request: a tool's time is not generation.
+    assert!(
+        (metric("decode_tps") - 42.55).abs() < 0.1,
+        "{}",
+        metric("decode_tps")
+    );
+    // 400 answer tokens over the whole 10 s, tool time included.
+    assert!(
+        (metric("total_tps") - 40.0).abs() < 0.5,
+        "{}",
+        metric("total_tps")
+    );
+    // Only the uncached 1000 tokens were read before the first token.
+    assert!(
+        (metric("prefill_tps") - 1666.7).abs() < 1.0,
+        "{}",
+        metric("prefill_tps")
+    );
+}
+
+#[test]
+fn a_request_that_answered_nothing_is_not_a_zero_rate_sample() {
+    // An `ok` row with no answer tokens (a reconstructed usage, a turn that
+    // only called a tool) is a missing measurement, not a rate of zero.
+    let mut record: norte_code_protocol::sqlite::RequestRecord =
+        serde_json::from_value(serde_json::json!({
+            "id": "row",
+            "session": "session",
+            "norte_session": "norte",
+            "turn": 1,
+            "provider": "test",
+            "model": "scripted",
+            "started_at": "2026-11-20T00:00:00Z",
+            "duration_ms": 2_000,
+            "first_token_ms": 500,
+            "last_token_ms": 1_500,
+            "output_tokens": 0,
+            "cache_hit": false,
+            "tool_calls": [],
+            "params": {},
+            "extensions": {},
+            "metadata": {},
+            "status": "ok"
+        }))
+        .expect("request record");
+    record.output_tokens = Some(0);
+    let overview = crate::service::telemetry_overview::compute(
+        &[record],
+        norte_code_wire::TelemetryWindow::All,
+        10,
+        String::new(),
+    );
+    for name in ["decode_tps", "total_tps", "last_token_tps"] {
+        assert!(
+            !overview.summary.dist.contains_key(name),
+            "{name} has no sample for an empty answer"
+        );
+    }
+}
+
+#[test]
+fn a_handful_of_tokens_is_not_a_rate_sample() {
+    // Three tokens in a 900 ms window is 3.3 t/s, but it is noise: the same
+    // arithmetic on a slightly different window says ten times as much.
+    let mut record: norte_code_protocol::sqlite::RequestRecord =
+        serde_json::from_value(serde_json::json!({
+            "id": "row",
+            "session": "session",
+            "norte_session": "norte",
+            "turn": 1,
+            "provider": "test",
+            "model": "scripted",
+            "started_at": "2026-11-20T00:00:00Z",
+            "duration_ms": 1_000,
+            "first_token_ms": 100,
+            "last_token_ms": 1_000,
+            "output_tokens": 3,
+            "cache_hit": false,
+            "tool_calls": [],
+            "params": {},
+            "extensions": {},
+            "metadata": {},
+            "status": "ok"
+        }))
+        .expect("request record");
+    record.output_tokens = Some(3);
+    let overview = crate::service::telemetry_overview::compute(
+        &[record],
+        norte_code_wire::TelemetryWindow::All,
+        10,
+        String::new(),
+    );
+    for name in ["decode_tps", "total_tps", "last_token_tps"] {
+        assert!(
+            !overview.summary.dist.contains_key(name),
+            "{name} needs enough tokens to mean something"
+        );
+    }
+}

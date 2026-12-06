@@ -15,6 +15,10 @@ use norte_code_wire::{
 /// Below this generation time a tokens-per-second figure is noise, not speed.
 const MIN_DECODE_S: f64 = 0.5;
 
+/// Below this many answer tokens the same is true: a handful of tokens over a
+/// short window reads as an enormous rate, not as a fast provider.
+const MIN_RATE_TOKENS: u64 = 8;
+
 /// How many recent requests an overview carries when the caller does not say.
 pub const DEFAULT_RECENT: usize = 100;
 
@@ -120,7 +124,13 @@ fn decode_seconds(record: &RequestRecord) -> Option<f64> {
 }
 
 fn reliable_decode_seconds(record: &RequestRecord) -> Option<f64> {
-    decode_seconds(record).filter(|seconds| *seconds >= MIN_DECODE_S)
+    decode_seconds(record)
+        .filter(|seconds| *seconds >= MIN_DECODE_S)
+        .filter(|_| {
+            record
+                .output_tokens
+                .is_some_and(|tokens| tokens >= MIN_RATE_TOKENS)
+        })
 }
 
 impl Acc {
@@ -262,10 +272,18 @@ impl Acc {
             ratio(record.reasoning_tokens, record.output_tokens, 100.0),
         );
         sample("ttft_duration_pct", ttft_duration_pct(record));
+        // A tool-heavy turn finishes long after its last token, and a cached
+        // prompt is huge: dividing either by the request's whole time reports
+        // rates no provider produced. The decode rate is the answer's own
+        // tokens over the window between its first and last token.
+        // A request that answered nothing has no decode rate: a zero would
+        // not be a slow sample but a missing measurement, and it drags the
+        // mean and the minimum down as if the provider had produced nothing
+        // per second.
         sample(
             "decode_tps",
             reliable_decode_seconds(record).and_then(|seconds| {
-                record.output_tokens.map(|out| {
+                record.output_tokens.filter(|out| *out > 0).map(|out| {
                     #[allow(clippy::cast_precision_loss)]
                     {
                         out as f64 / seconds
@@ -274,27 +292,55 @@ impl Acc {
             }),
         );
         sample(
-            "prefill_tps",
-            record.first_token_ms.filter(|ms| *ms > 0).and_then(|ttft| {
-                record.input_tokens.map(|input| {
+            "last_token_tps",
+            match (
+                record.output_tokens,
+                record.first_token_ms,
+                record.last_token_ms,
+            ) {
+                (Some(out), Some(first), Some(last)) if out >= MIN_RATE_TOKENS && last > first => {
                     #[allow(clippy::cast_precision_loss)]
                     {
-                        input as f64 / (ttft as f64 / 1000.0)
+                        Some(out as f64 / ((last - first) as f64 / 1000.0))
                     }
-                })
+                }
+                _ => None,
+            },
+        );
+        // Prefill is the prompt read before the first token: only the part of
+        // it that was not served from cache is actually processed then.
+        sample(
+            "prefill_tps",
+            record.first_token_ms.filter(|ms| *ms > 0).and_then(|ttft| {
+                let prefilled = match (record.input_tokens, record.cache_read_tokens) {
+                    (Some(input), Some(cached)) => input.saturating_sub(cached),
+                    (Some(input), None) => input,
+                    _ => return None,
+                };
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    (prefilled > 0).then(|| prefilled as f64 / (ttft as f64 / 1000.0))
+                }
             }),
         );
         #[allow(clippy::cast_precision_loss)]
         let duration_s = record.duration_ms as f64 / 1000.0;
+        // Prompt processing and generation are two different speeds: the
+        // prompt is read once (prefill), the answer is written token by token
+        // (decode). Adding them into one "total" mixed the two and reported a
+        // rate that is neither, so the total is the answer's own window too.
         sample(
             "total_tps",
-            (duration_s >= MIN_DECODE_S).then(|| {
-                let tokens = record
-                    .input_tokens
-                    .unwrap_or(0)
-                    .saturating_add(record.output_tokens.unwrap_or(0));
-                tokens as f64 / duration_s
-            }),
+            record
+                .output_tokens
+                .filter(|tokens| *tokens >= MIN_RATE_TOKENS)
+                .filter(|_| duration_s >= MIN_DECODE_S)
+                .map(|tokens| {
+                    #[allow(clippy::cast_precision_loss)]
+                    {
+                        tokens as f64 / duration_s
+                    }
+                }),
         );
         #[allow(clippy::cast_precision_loss)]
         {
