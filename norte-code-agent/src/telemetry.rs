@@ -359,7 +359,6 @@ impl Layer for TelemetryLayer {
 }
 
 struct RequestMetadata {
-    request_digest: Digest,
     reasoning: Option<String>,
     sandbox: bool,
     sandbox_network: bool,
@@ -379,7 +378,6 @@ impl RequestMetadata {
         let bytes =
             serde_json::to_vec(&(&request.messages, &request.tools)).map_or(0, |bytes| bytes.len());
         Self {
-            request_digest,
             reasoning: Some(reasoning_label(request.reasoning)),
             sandbox,
             sandbox_network,
