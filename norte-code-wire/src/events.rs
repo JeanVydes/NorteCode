@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    CatalogModelInfo, CatalogProviderInfo, Delta, ErrorCode, JobInfo, JobLimits, McpFailure,
-    McpInfo, MessageRole, ModelInfo, Phase, PluginInfo, SkillInfo,
+    CatalogModelInfo, CatalogProviderInfo, Delta, ErrorCode, JobInfo, McpFailure, McpInfo,
+    MessageRole, ModelInfo, Phase, PluginInfo, SkillInfo,
 };
 use crate::wire::SideEffect;
 use crate::{

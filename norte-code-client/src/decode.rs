@@ -387,7 +387,7 @@ pub(crate) fn standard_event_from_frame(
                 FrameKind::JobProgressDelta => {
                     let mut decoded: norte_code_wire::JobProgressDelta = from_payload(payload)?;
                     if decoded.job_id.is_empty() {
-                        decoded.job_id = job_id.unwrap_or_default().to_owned();
+                        job_id.unwrap_or_default().clone_into(&mut decoded.job_id);
                     }
                     event(norte_code_wire::ServerEventKind::JobProgressDelta(decoded))
                 }
