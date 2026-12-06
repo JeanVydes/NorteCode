@@ -62,7 +62,7 @@ fn a_plan_summary_carries_the_shared_status() {
 #[test]
 fn a_child_list_entry_decodes_from_the_hosts_fields() {
     let child: ChildSessionSummary =
-        serde_json::from_str(r#"{"session_id":"c1","title":null,"state":"RUNNING"}"#).unwrap();
+        serde_json::from_str(r#"{"session_id":"c1","title":null,"state":"running"}"#).unwrap();
     assert!(child.state.is_working());
     assert!(child.agent.is_none() && child.task.is_none());
 }

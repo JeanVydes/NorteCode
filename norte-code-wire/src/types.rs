@@ -687,11 +687,12 @@ impl fmt::Display for Phase {
 ///
 /// It travels on the wire and is read by clients that show a subagent list, so
 /// it is a closed set here rather than a string each producer spells: a typo in
-/// `"RUNNING"` used to be a child that silently read as `Stopped`.
+/// `"running"` used to be a child that silently read as `Stopped`. It is spelled
+/// like the rest of the protocol's values, in `snake_case`.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "snake_case")]
 pub enum ChildState {
     /// Started, with no turn in flight.
     #[default]
@@ -735,11 +736,11 @@ impl ChildState {
 impl fmt::Display for ChildState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Idle => "IDLE",
-            Self::Running => "RUNNING",
-            Self::AwaitingApproval => "AWAITING_APPROVAL",
-            Self::Failed => "FAILED",
-            Self::Stopped => "STOPPED",
+            Self::Idle => "idle",
+            Self::Running => "running",
+            Self::AwaitingApproval => "awaiting_approval",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
         })
     }
 }
@@ -905,11 +906,11 @@ mod child_state_tests {
     #[test]
     fn a_child_state_spells_the_wire_name_in_every_direction() {
         for (state, wire) in [
-            (ChildState::Idle, "\"IDLE\""),
-            (ChildState::Running, "\"RUNNING\""),
-            (ChildState::AwaitingApproval, "\"AWAITING_APPROVAL\""),
-            (ChildState::Failed, "\"FAILED\""),
-            (ChildState::Stopped, "\"STOPPED\""),
+            (ChildState::Idle, "\"idle\""),
+            (ChildState::Running, "\"running\""),
+            (ChildState::AwaitingApproval, "\"awaiting_approval\""),
+            (ChildState::Failed, "\"failed\""),
+            (ChildState::Stopped, "\"stopped\""),
         ] {
             assert_eq!(serde_json::to_string(&state).expect("serializable"), wire);
             let decoded: ChildState = serde_json::from_str(wire).expect("deserializable");

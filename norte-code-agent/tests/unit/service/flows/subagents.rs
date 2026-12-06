@@ -531,7 +531,7 @@ async fn list_agents_names_each_child_with_its_title_phase_and_result() {
     assert_eq!(entry["child_session_id"], child.as_str());
     assert_eq!(entry["tool_call_id"], "call-1");
     assert_eq!(entry["title"], "research the parser");
-    assert_eq!(entry["state"], "IDLE");
+    assert_eq!(entry["state"], "idle");
     assert_eq!(entry["phase"], "idle");
     assert!(
         entry.get("last_result").is_none(),
