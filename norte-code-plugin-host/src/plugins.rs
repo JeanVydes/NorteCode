@@ -333,9 +333,21 @@ impl Plugins {
         let mut catalogue = Catalogue::default();
         let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for plugin in &self.loaded {
+            let plugin_name = plugin.name();
+            let started_at = std::time::Instant::now();
+            tracing::info!(plugin = plugin_name, "loading plugin catalogue");
             let offered = plugin.catalogue();
+            let providers_offered = offered.providers.len();
+            let models_offered = offered.models.len();
+            let mut providers_added = 0;
+            let mut models_added = 0;
             for (id, provider) in offered.providers {
-                catalogue.providers.entry(id).or_insert(provider);
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    catalogue.providers.entry(id)
+                {
+                    entry.insert(provider);
+                    providers_added += 1;
+                }
             }
             for model in offered.models {
                 let key = model.key();
@@ -343,6 +355,39 @@ impl Plugins {
                     continue;
                 }
                 catalogue.models.push(model);
+                models_added += 1;
+            }
+            let elapsed_ms = started_at.elapsed().as_millis();
+            if providers_offered > 0 && models_added == 0 {
+                tracing::warn!(
+                    plugin = plugin_name,
+                    providers_offered,
+                    models_offered,
+                    providers_added,
+                    models_added,
+                    elapsed_ms,
+                    "plugin catalogue added no models"
+                );
+            } else if providers_offered == 0 && models_offered == 0 {
+                tracing::info!(
+                    plugin = plugin_name,
+                    providers_offered,
+                    models_offered,
+                    providers_added,
+                    models_added,
+                    elapsed_ms,
+                    "plugin catalogue returned no entries"
+                );
+            } else {
+                tracing::info!(
+                    plugin = plugin_name,
+                    providers_offered,
+                    models_offered,
+                    providers_added,
+                    models_added,
+                    elapsed_ms,
+                    "plugin catalogue loaded"
+                );
             }
         }
         catalogue
