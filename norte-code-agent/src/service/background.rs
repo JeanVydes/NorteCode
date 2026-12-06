@@ -42,7 +42,7 @@ use super::detach::DetachRegistry;
 use super::jobs::{JobRegistry, JobState, JobSummary, job_info};
 use super::steering::{Steered, Steering};
 use super::turn_helpers::clip_report;
-use norte_code_wire::{JobLimits, ServerEvent, ServerEventKind, SessionKey};
+use norte_code_wire::{JobLimits, JobStateExt, ServerEvent, ServerEventKind, SessionKey};
 
 /// What a call hands back when it is detached before it has anything to show.
 ///
@@ -620,7 +620,7 @@ impl ShellProgress {
         let report = report(
             &job.id,
             &self.script,
-            job.state,
+            job.state.clone(),
             job.exit_code,
             job.timed_out,
             job.dropped,
@@ -635,7 +635,7 @@ impl ShellProgress {
                 steered,
                 job_info(&job),
                 reserved_turn,
-                job.state != JobState::Cancelled,
+                job.state != JobState::Killed,
             );
         } else {
             self.steering.push(self.session, steered);

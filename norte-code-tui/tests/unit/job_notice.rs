@@ -30,21 +30,21 @@ fn a_started_job_names_the_id_and_command() {
 
 #[test]
 fn a_successful_job_reports_its_label_exit_and_time() {
-    let notice = finished(&job(JobState::Finished, Some(0)));
+    let notice = finished(&job(JobState::Completed, Some(0)));
     assert_eq!(notice, "job finished · sleep 5 · exit 0 · 5012 ms");
-    assert_eq!(tone(&job(JobState::Finished, Some(0))), Tone::Neutral);
+    assert_eq!(tone(&job(JobState::Completed, Some(0))), Tone::Neutral);
 }
 
 #[test]
 fn a_failed_job_is_loud() {
-    let notice = finished(&job(JobState::Finished, Some(1)));
+    let notice = finished(&job(JobState::Completed, Some(1)));
     assert!(notice.contains("exit 1"));
-    assert_eq!(tone(&job(JobState::Finished, Some(1))), Tone::Error);
+    assert_eq!(tone(&job(JobState::Completed, Some(1))), Tone::Error);
 }
 
 #[test]
 fn a_stopped_job_uses_the_id_when_it_has_no_label() {
-    let mut stopped = job(JobState::Cancelled, None);
+    let mut stopped = job(JobState::Killed, None);
     stopped.label.clear();
     assert_eq!(finished(&stopped), "job stopped · job-3 · 5012 ms");
     assert_eq!(tone(&stopped), Tone::Warn);

@@ -510,7 +510,12 @@ fn background_jobs_are_not_shown_in_the_rail() {
     model.session_mut().jobs = vec![norte_code_wire::JobSummary {
         job_id: "job_1".to_owned(),
         command: "echo hello".to_owned(),
-        ..Default::default()
+        status: norte_code_wire::JobState::Running,
+        exit_code: None,
+        output_snapshot: None,
+        output_bytes_total: 0,
+        output_truncated: false,
+        duration_ms: None,
     }];
     let mut tree = ui::build_tree(&model);
     sync_chrome(&mut tree, &model);

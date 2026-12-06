@@ -172,7 +172,7 @@ impl NorteCodeRaepHost {
                 StandardFrameType::JobState,
                 payload(JobStatePayload {
                     job_id: &job_id,
-                    status: job_status(&job),
+                    status: job.state.clone(),
                     output,
                     next_index: job.output_bytes_total,
                 }),
@@ -233,7 +233,7 @@ pub(crate) fn job_finished(
         .unwrap_or(0);
     norte_code_wire::JobFinished {
         job_id: Some(job.id.clone()),
-        status: job_status(job),
+        status: job.state.clone(),
         exit_code: job.exit_code,
         signal: None,
         summary: job.label.clone(),

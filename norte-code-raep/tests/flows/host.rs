@@ -398,13 +398,12 @@ fn test_job_info(
 #[test]
 fn job_state_uses_registry_status_and_retained_output_cursor() {
     let failed = test_job_info(
-        norte_code_wire::JobState::Finished,
+        norte_code_wire::JobState::Failed,
         Some(2),
         false,
         "output",
         6,
     );
-    assert_eq!(job_status(&failed), JobStatus::Failed);
     assert_eq!(
         job_output_from_index(&failed, 2).expect("retained output"),
         "tput"
@@ -415,13 +414,12 @@ fn job_state_uses_registry_status_and_retained_output_cursor() {
     ));
 
     let timed_out = test_job_info(
-        norte_code_wire::JobState::Finished,
+        norte_code_wire::JobState::TimedOut,
         None,
         true,
         "output",
         10,
     );
-    assert_eq!(job_status(&timed_out), JobStatus::TimedOut);
     assert!(matches!(
         job_output_from_index(&timed_out, 3),
         Err(HostError::InvalidFrame(message)) if message == "JOB_OUTPUT_EXPIRED"
@@ -1898,7 +1896,10 @@ fn job_list_status_filters_use_the_closed_status_enum() {
     .expect("valid job list request");
     assert_eq!(
         request.status,
-        Some(vec![JobStatus::Running, JobStatus::TimedOut])
+        Some(vec![
+            norte_code_wire::JobState::Running,
+            norte_code_wire::JobState::TimedOut
+        ])
     );
     assert!(
         serde_json::from_value::<JobListRequest>(json!({
@@ -1944,7 +1945,7 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
             script: "make".to_owned(),
-            state: norte_code_wire::JobState::Finished,
+            state: norte_code_wire::JobState::Completed,
             exit_code: Some(0),
             timed_out: false,
             elapsed_ms: 10,

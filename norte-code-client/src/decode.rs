@@ -1,6 +1,6 @@
 #[cfg(feature = "native")]
 use norte_code_wire::ClientRequest;
-use norte_code_wire::{AgentChange, CatalogKind, JobStatus, ServerEvent, ServiceDataKind};
+use norte_code_wire::{AgentChange, CatalogKind, ServerEvent, ServiceDataKind};
 use raep_types::Envelope;
 use serde_json::Value;
 
@@ -106,20 +106,13 @@ pub fn decode_frame(frame: &Envelope<Value>) -> Result<Option<DecodedEvent>, Cli
 /// Builds the job summary the wire event carries from the fields a finished
 /// job frame reports.
 fn job_info(finished: &norte_code_wire::JobFinished) -> norte_code_wire::JobInfo {
-    let state = match finished.status {
-        JobStatus::Completed => norte_code_wire::JobState::Finished,
-        JobStatus::Failed | JobStatus::Killed | JobStatus::TimedOut => {
-            norte_code_wire::JobState::Cancelled
-        }
-        JobStatus::Running => norte_code_wire::JobState::Running,
-    };
     norte_code_wire::JobInfo {
         id: finished.job_id.clone().unwrap_or_default(),
         label: finished.summary.clone(),
         script: String::new(),
-        state,
+        state: finished.status.clone(),
         exit_code: finished.exit_code,
-        timed_out: finished.status == JobStatus::TimedOut,
+        timed_out: finished.status == norte_code_wire::JobState::TimedOut,
         elapsed_ms: finished.duration_ms,
         output: finished.output_snapshot.clone(),
         dropped: finished.output_truncated,
@@ -439,26 +432,17 @@ pub(crate) fn standard_event_from_frame(
                     let jobs = decoded
                         .jobs
                         .into_iter()
-                        .map(|job| {
-                            let state = match job.status {
-                                JobStatus::Completed => norte_code_wire::JobState::Finished,
-                                JobStatus::Failed | JobStatus::Killed | JobStatus::TimedOut => {
-                                    norte_code_wire::JobState::Cancelled
-                                }
-                                JobStatus::Running => norte_code_wire::JobState::Running,
-                            };
-                            norte_code_wire::JobInfo {
-                                id: job.job_id,
-                                label: job.command,
-                                script: String::new(),
-                                state,
-                                exit_code: job.exit_code,
-                                timed_out: job.status == JobStatus::TimedOut,
-                                elapsed_ms: 0,
-                                output: String::new(),
-                                dropped: false,
-                                output_bytes_total: 0,
-                            }
+                        .map(|job| norte_code_wire::JobInfo {
+                            id: job.job_id,
+                            label: job.command,
+                            script: String::new(),
+                            state: job.status.clone(),
+                            exit_code: job.exit_code,
+                            timed_out: job.status == norte_code_wire::JobState::TimedOut,
+                            elapsed_ms: 0,
+                            output: String::new(),
+                            dropped: false,
+                            output_bytes_total: 0,
                         })
                         .collect();
                     event(norte_code_wire::ServerEventKind::JobList(

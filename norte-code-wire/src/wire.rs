@@ -1016,7 +1016,7 @@ pub struct SessionCompactRequest {
 pub struct JobListRequest {
     /// Only jobs in these states, or every state when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<Vec<crate::JobStatus>>,
+    pub status: Option<Vec<crate::JobState>>,
     /// How many jobs to return.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,

@@ -20,7 +20,12 @@ pub(in crate::app) fn fold_job_started(
         norte_code_wire::JobSummary {
             job_id: job_id.to_owned(),
             command: command.to_owned(),
-            ..Default::default()
+            status: norte_code_wire::JobState::Running,
+            exit_code: None,
+            output_snapshot: None,
+            output_bytes_total: 0,
+            output_truncated: false,
+            duration_ms: None,
         },
     );
     notice(
@@ -51,20 +56,6 @@ fn upsert_job(model: &mut UiModel, job: norte_code_wire::JobSummary) {
 }
 
 pub(in crate::app) fn job_summary(info: &norte_code_wire::JobInfo) -> norte_code_wire::JobSummary {
-    use norte_code_wire::{JobState, JobStatus};
-
-    let status = if info.timed_out {
-        JobStatus::TimedOut
-    } else {
-        match info.state {
-            JobState::Running => JobStatus::Running,
-            JobState::Finished => match info.exit_code {
-                Some(code) if code != 0 => JobStatus::Failed,
-                _ => JobStatus::Completed,
-            },
-            JobState::Cancelled => JobStatus::Killed,
-        }
-    };
     norte_code_wire::JobSummary {
         job_id: info.id.clone(),
         command: if info.label.is_empty() {
@@ -72,7 +63,7 @@ pub(in crate::app) fn job_summary(info: &norte_code_wire::JobInfo) -> norte_code
         } else {
             info.label.clone()
         },
-        status,
+        status: info.state.clone(),
         exit_code: info.exit_code,
         output_snapshot: (!info.output.is_empty()).then(|| info.output.clone()),
         output_bytes_total: info.output_bytes_total,

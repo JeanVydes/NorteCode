@@ -83,17 +83,14 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::Hist
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct JobStatePayload<'a> {
     pub(crate) job_id: &'a str,
-    pub(crate) status: JobStatus,
+    pub(crate) status: norte_code_wire::JobState,
     pub(crate) output: &'a str,
     pub(crate) next_index: u64,
 }
 
-// The status the host writes is the one the clients read: no second enum.
-pub(crate) use norte_code_wire::JobStatus;
-
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct JobListEntry {
-    pub(crate) status: JobStatus,
+    pub(crate) status: norte_code_wire::JobState,
     #[serde(flatten)]
     pub(crate) fields: BTreeMap<String, Value>,
 }

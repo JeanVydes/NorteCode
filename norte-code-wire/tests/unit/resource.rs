@@ -1,22 +1,22 @@
 use super::{
-    ChildSessionSummary, JobStatus, JobSummary, PlanSummary, SessionStatus, SessionSummary,
+    ChildSessionSummary, JobState, JobSummary, PlanSummary, SessionStatus, SessionSummary,
 };
-
+use crate::JobStateExt;
 /// The spellings are what the host writes and every client decodes: a
 /// change here is a protocol change, not a refactor.
 #[test]
 fn job_status_spellings_are_the_hosts() {
     assert_eq!(
-        serde_json::to_string(&JobStatus::Running).unwrap(),
+        serde_json::to_string(&JobState::Running).unwrap(),
         "\"RUNNING\""
     );
     assert_eq!(
-        serde_json::to_string(&JobStatus::TimedOut).unwrap(),
+        serde_json::to_string(&JobState::TimedOut).unwrap(),
         "\"TIMED_OUT\""
     );
-    let decoded: JobStatus = serde_json::from_str("\"KILLED\"").unwrap();
-    assert_eq!(decoded, JobStatus::Killed);
-    assert!(decoded != JobStatus::Running && !decoded.is_running());
+    let decoded: JobState = serde_json::from_str("\"KILLED\"").unwrap();
+    assert_eq!(decoded, JobState::Killed);
+    assert!(decoded != JobState::Running && !decoded.is_running());
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn a_job_summary_decodes_the_fields_the_host_lists() {
             "duration_ms":900}"#,
     )
     .unwrap();
-    assert_eq!(job.status.label(), "Completed");
+    assert_eq!(job.status.label(), "completed");
     assert_eq!(job.exit_code, Some(0));
     assert!(!job.status.is_running());
 }

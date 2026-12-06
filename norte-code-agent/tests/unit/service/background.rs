@@ -96,7 +96,7 @@ fn job_output_is_encoded_as_explicitly_untrusted_data() {
     let message = report(
         "job-1",
         "echo output",
-        JobState::Finished,
+        JobState::Completed,
         Some(0),
         false,
         false,
@@ -113,7 +113,7 @@ fn job_output_is_encoded_as_explicitly_untrusted_data() {
     let message = report(
         "job-2",
         "printf x",
-        JobState::Finished,
+        JobState::Completed,
         Some(0),
         false,
         false,

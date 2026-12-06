@@ -16,54 +16,12 @@ pub use agent::*;
 
 pub use crate::{JobState, PlanStatus};
 
-/// The job status as the RAEP `JOB_LIST` protocol names it.
-///
-/// This is the host's wire status (five outcomes), distinct from [`JobState`],
-/// which is the agent's conceptual lifecycle (running, finished or cancelled)
-/// carried on session events. The host maps its internal outcome onto these
-/// names; a client filters with them.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum JobStatus {
-    /// Still doing work.
-    #[default]
-    Running,
-    /// Ended on its own, successfully.
-    Completed,
-    /// Ended on its own, unsuccessfully.
-    Failed,
-    /// Ended because someone stopped it.
-    Killed,
-    /// Ended because its time bound ran out.
-    TimedOut,
-}
-
-impl JobStatus {
-    /// A short label a person can read in a list.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Running => "Running",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
-            Self::Killed => "Stopped",
-            Self::TimedOut => "Timed out",
-        }
-    }
-
-    /// Whether the job is still doing work.
-    #[must_use]
-    pub const fn is_running(self) -> bool {
-        matches!(self, Self::Running)
-    }
-}
-
 /// One background job as the host lists it for a session.
 ///
 /// The host's `JOB_LIST_RESULT` flattens agent-specific fields; this keeps the
 /// fields the clients actually read and ignores the rest, so a new field never
 /// breaks deserialization.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct JobSummary {
     /// The id the model was given, and the one a client addresses it by.
     #[serde(default)]
@@ -72,8 +30,8 @@ pub struct JobSummary {
     #[serde(default)]
     pub command: String,
     /// Where the job stands.
-    #[serde(default)]
-    pub status: JobStatus,
+    #[serde(default = "crate::job_state_running")]
+    pub status: JobState,
     /// The exit code, once it ended on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,

@@ -28,7 +28,7 @@ async fn stops_a_job_and_reports_how_it_ended() {
         .expect("stopped job");
 
     assert_eq!(job.id, "job-1");
-    assert_eq!(job.state, norte_code_wire::JobState::Cancelled);
+    assert_eq!(job.state, norte_code_wire::JobState::Killed);
     assert_eq!(job.elapsed_ms, 1_200);
 }
 

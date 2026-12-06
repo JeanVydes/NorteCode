@@ -382,7 +382,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
             script: "make".to_owned(),
-            state: norte_code_wire::JobState::Finished,
+            state: norte_code_wire::JobState::Completed,
             exit_code: Some(0),
             timed_out: false,
             elapsed_ms: 21,

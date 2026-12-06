@@ -498,41 +498,50 @@ pub struct ModelInfo {
 
 /// Where a background job stands.
 ///
-/// It crosses the wire as an enum and not as a word: a client that matched on a
-/// string had a catch-all arm that swallowed every typo, so a state the service
-/// added would have been drawn as "finished" by every client that did not know
-/// it. An unknown variant in a payload is a parse error naming the variant,
-/// which is the failure a reader can act on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobState {
-    /// Running, or finished and not yet read.
-    Running,
-    /// Ended on its own.
-    Finished,
-    /// Ended because someone asked it to.
-    Cancelled,
+/// It is RAEP's own job state, not a copy: the host writes it on the wire
+/// (`JOB_LIST_RESULT`, `JOB_STATE`) and the service, the clients and the
+/// prompt all read the same five outcomes. It is an enum and not a word: an
+/// unknown variant in a payload is a parse error naming the variant, which is
+/// the failure a reader can act on.
+pub use raep_types::JobState;
+
+/// The state a payload without one reads as: a job that just started.
+#[must_use]
+pub fn job_state_running() -> JobState {
+    JobState::Running
 }
 
-impl JobState {
+/// The readings and spellings a job state needs beyond its variants.
+///
+/// `JobState` belongs to `raep-types`, so this crate cannot add inherent
+/// methods to it; a trait is the only way to give every caller the same
+/// answer instead of each one matching the enum again.
+pub trait JobStateExt {
+    /// Whether the job is still doing work.
+    fn is_running(&self) -> bool;
+    /// Whether the job is over.
+    fn is_done(&self) -> bool;
     /// The word a person and the model read.
-    ///
-    /// It is the same word the wire carries, because these are the same three
-    /// states: a separate spelling for the prompt would be a second vocabulary
-    /// that drifts, and the prompt is where a drift is hardest to notice.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Finished => "finished",
-            Self::Cancelled => "cancelled",
-        }
+    fn label(&self) -> &'static str;
+}
+
+impl JobStateExt for JobState {
+    fn is_running(&self) -> bool {
+        *self == Self::Running
     }
 
-    /// Whether the job is over.
-    #[must_use]
-    pub fn is_done(self) -> bool {
-        !matches!(self, Self::Running)
+    fn is_done(&self) -> bool {
+        !self.is_running()
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Killed => "stopped",
+            Self::TimedOut => "timed out",
+        }
     }
 }
 

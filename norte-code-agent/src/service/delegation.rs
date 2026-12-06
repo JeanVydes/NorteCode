@@ -4,7 +4,7 @@
 //! names types the same way the service does.
 
 use super::subagent_runner::SubagentRunnerImpl;
-use norte_code_wire::JobInfo;
+use norte_code_wire::{JobInfo, JobStateExt};
 
 pub(super) fn job_policy_allows_turn(policy: JobTurnPolicy, job: &JobInfo) -> bool {
     if !job.state.is_done() {
@@ -13,7 +13,7 @@ pub(super) fn job_policy_allows_turn(policy: JobTurnPolicy, job: &JobInfo) -> bo
     match policy {
         JobTurnPolicy::Always => true,
         JobTurnPolicy::OnFailure => {
-            job.state == norte_code_wire::JobState::Cancelled
+            job.state == norte_code_wire::JobState::Killed
                 || job.timed_out
                 || job.exit_code.is_some_and(|code| code != 0)
         }

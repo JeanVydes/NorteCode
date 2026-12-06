@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use norte::{CallId, Cancellation, SessionId};
-use norte_code_wire::JobInfo;
+use norte_code_wire::{JobInfo, JobStateExt};
 
 /// How much of a job's output is kept for `manage_jobs` to read.
 ///
@@ -244,10 +244,10 @@ impl JobRegistry {
             return;
         }
         job.summary.elapsed_ms = millis(job.started.elapsed());
-        if job.summary.state != JobState::Cancelled {
-            job.summary.state = JobState::Finished;
+        if job.summary.state != JobState::Killed {
+            job.summary.state = JobState::Completed;
         }
-        if job.summary.state != JobState::Cancelled
+        if job.summary.state != JobState::Killed
             && let Some(code) = exit_code
         {
             job.summary.exit_code = Some(code);
@@ -271,10 +271,10 @@ impl JobRegistry {
         };
         job.summary.elapsed_ms = millis(job.started.elapsed());
         job.summary.timed_out = timed_out;
-        if !job.terminal && job.summary.state != JobState::Cancelled {
-            job.summary.state = JobState::Finished;
+        if !job.terminal && job.summary.state != JobState::Killed {
+            job.summary.state = JobState::Completed;
         }
-        if job.summary.state != JobState::Cancelled
+        if job.summary.state != JobState::Killed
             && let Some(code) = exit_code
         {
             job.summary.exit_code = Some(code);
@@ -297,7 +297,7 @@ impl JobRegistry {
         if job.summary.state.is_done() {
             return false;
         }
-        job.summary.state = JobState::Cancelled;
+        job.summary.state = JobState::Killed;
         Self::signal_cancel(Arc::clone(&job.cancel), grace);
         true
     }
@@ -320,7 +320,7 @@ impl JobRegistry {
         if job.summary.session != session || job.summary.state.is_done() {
             return false;
         }
-        job.summary.state = JobState::Cancelled;
+        job.summary.state = JobState::Killed;
         Self::signal_cancel(Arc::clone(&job.cancel), grace);
         true
     }
@@ -460,7 +460,7 @@ pub(super) fn job_info(job: &JobSummary) -> JobInfo {
         // stop reading one: an old payload reader has `deny_unknown_fields`
         // and an extra field is a parse error, not a silent miss.
         script: job.label.clone(),
-        state: job.state,
+        state: job.state.clone(),
         exit_code: job.exit_code,
         timed_out: job.timed_out,
         elapsed_ms: job.elapsed_ms,

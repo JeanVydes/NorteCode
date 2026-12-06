@@ -1,4 +1,5 @@
 use super::super::*;
+use norte_code_wire::JobStateExt;
 
 #[tokio::test]
 
@@ -126,7 +127,7 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
             id: "job-1".to_owned(),
             label: "build".to_owned(),
             script: "build".to_owned(),
-            state: JobState::Finished,
+            state: JobState::Completed,
             exit_code: Some(0),
             timed_out: false,
             elapsed_ms: 20,
@@ -206,7 +207,7 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         id: "job-auto".to_owned(),
         label: "build".to_owned(),
         script: "build".to_owned(),
-        state: JobState::Finished,
+        state: JobState::Completed,
         exit_code: Some(0),
         timed_out: false,
         elapsed_ms: 20,
@@ -253,7 +254,7 @@ fn job_turn_policy_selects_terminal_results() {
         id: "job-1".to_owned(),
         label: "build".to_owned(),
         script: "build".to_owned(),
-        state: JobState::Finished,
+        state: JobState::Completed,
         exit_code: Some(0),
         timed_out: false,
         elapsed_ms: 10,
@@ -276,7 +277,7 @@ fn job_turn_policy_selects_terminal_results() {
         ..completed.clone()
     };
     let killed = norte_code_wire::JobInfo {
-        state: JobState::Cancelled,
+        state: JobState::Killed,
         exit_code: None,
         ..completed.clone()
     };
@@ -542,7 +543,7 @@ fn a_job_ends_when_its_runner_settles() {
     registry.settle(&id, Some(7), false);
     let job = registry.get(&id).expect("job");
     assert_eq!(job.exit_code, Some(7));
-    assert_eq!(job.state, JobState::Finished);
+    assert_eq!(job.state, JobState::Completed);
 }
 #[test]
 
@@ -624,11 +625,11 @@ fn a_cancelled_job_keeps_its_state_when_the_call_reports_an_exit() {
     // code is the consequence of the cancellation, not a new fact about the job.
     let (registry, _, _, id) = registry_with_job();
     assert!(registry.cancel(&id), "a running job is cancellable");
-    assert_eq!(registry.get(&id).expect("job").state, JobState::Cancelled);
+    assert_eq!(registry.get(&id).expect("job").state, JobState::Killed);
 
     registry.settle(&id, Some(143), false);
     let job = registry.get(&id).expect("job");
-    assert_eq!(job.state, JobState::Cancelled);
+    assert_eq!(job.state, JobState::Killed);
     assert_eq!(job.exit_code, None, "the signal exit is not the job's code");
     assert!(
         !registry.cancel(&id),
@@ -665,7 +666,7 @@ fn stopping_a_session_reaches_only_its_own_jobs() {
 
     assert!(registry.any_running(mine));
     assert_eq!(registry.cancel_session(mine), 1, "exactly one job was ours");
-    assert_eq!(registry.get(&ours).expect("job").state, JobState::Cancelled);
+    assert_eq!(registry.get(&ours).expect("job").state, JobState::Killed);
     assert!(
         registry.any_running(theirs),
         "the other session's job is untouched"
@@ -690,7 +691,7 @@ fn cancelling_a_job_requires_its_owning_session() {
     assert!(!registry.cancel_in_session(other, &id));
     assert_eq!(registry.get(&id).expect("job").state, JobState::Running);
     assert!(registry.cancel_in_session(owner, &id));
-    assert_eq!(registry.get(&id).expect("job").state, JobState::Cancelled);
+    assert_eq!(registry.get(&id).expect("job").state, JobState::Killed);
 }
 #[test]
 
@@ -798,7 +799,7 @@ async fn a_detached_call_answers_at_once_and_reports_when_the_process_ends() {
     let job = jobs.get("job-1").expect("the job is still registered");
     assert_eq!(
         job.state,
-        JobState::Finished,
+        JobState::Completed,
         "the runner result ends the job: {job:?}"
     );
     assert_eq!(job.exit_code, Some(7));
@@ -881,7 +882,7 @@ async fn stopping_a_job_through_the_registry_ends_its_process() {
     .expect("the runner settles after cancellation");
     // The process was killed, so it never wrote its marker.
     assert!(!marker.exists(), "the stopped process did not finish");
-    assert_eq!(jobs.get("job-1").expect("job").state, JobState::Cancelled);
+    assert_eq!(jobs.get("job-1").expect("job").state, JobState::Killed);
     assert!(*terminal.borrow(), "the process runner settled");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -930,7 +931,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
             )
         })
         .expect("owned job reaches a terminal state");
-    assert_eq!(result.state, JobState::Cancelled);
+    assert_eq!(result.state, JobState::Killed);
     assert!(
         started.elapsed() < Duration::from_secs(1),
         "the requested grace overrides the default two seconds: {:?}",
@@ -1019,7 +1020,7 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
         .terminal_for_session(session, "job-1")
         .expect("the session owns the running job");
     assert!(jobs.cancel("job-1"), "the job can be stopped");
-    assert_eq!(jobs.get("job-1").expect("job").state, JobState::Cancelled);
+    assert_eq!(jobs.get("job-1").expect("job").state, JobState::Killed);
     tokio::time::timeout(Duration::from_secs(5), async {
         while !*terminal.borrow() {
             terminal.changed().await.expect("runner remains registered");
@@ -1028,7 +1029,7 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
     .await
     .expect("the detached runner reports its terminal result");
     let job = jobs.get("job-1").expect("job");
-    assert_eq!(job.state, JobState::Cancelled);
+    assert_eq!(job.state, JobState::Killed);
     assert!(
         job.exit_code.is_none(),
         "a cancelled process exit is not its natural exit status"
@@ -1103,7 +1104,7 @@ async fn a_ctrl_g_detached_job_reports_its_final_exit_code() {
     .await
     .expect("the job reports the runner's terminal result");
     let job = jobs.get("job-1").expect("job");
-    assert_eq!(job.state, JobState::Finished);
+    assert_eq!(job.state, JobState::Completed);
     assert_eq!(job.exit_code, Some(7));
     assert!(
         steering.is_pending(session, "job:job-1"),
@@ -1319,7 +1320,7 @@ async fn detaching_stops_waiting_and_leaves_the_process_running() {
     let job = jobs
         .get("job-1")
         .expect("the detached job remains registered");
-    assert_eq!(job.state, JobState::Finished);
+    assert_eq!(job.state, JobState::Completed);
     assert_eq!(job.exit_code, Some(0));
 
     // A later detach finds nothing: the token was released with the call.
@@ -1430,7 +1431,7 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
                 .jobs
                 .list(Some(parent))
                 .first()
-                .is_some_and(|job| job.state == JobState::Finished)
+                .is_some_and(|job| job.state == JobState::Completed)
             {
                 break;
             }
@@ -1441,7 +1442,7 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
     .expect("detached child eventually finishes");
     let jobs = service.jobs.list(Some(parent));
     assert_eq!(jobs.len(), 1, "one subagent job: {jobs:?}");
-    assert_eq!(jobs[0].state, JobState::Finished, "it finished: {jobs:?}");
+    assert_eq!(jobs[0].state, JobState::Completed, "it finished: {jobs:?}");
     assert!(
         jobs[0].output.contains("child done"),
         "the job output holds the child's answer: {:?}",

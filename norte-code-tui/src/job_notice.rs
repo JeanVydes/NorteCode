@@ -18,8 +18,10 @@ pub(crate) fn finished(job: &JobInfo) -> String {
     };
     let state = match job.state {
         JobState::Running => "still running",
-        JobState::Finished => "finished",
-        JobState::Cancelled => "stopped",
+        JobState::Completed => "finished",
+        JobState::Failed => "failed",
+        JobState::Killed => "stopped",
+        JobState::TimedOut => "timed out",
     };
     let exit = job
         .exit_code
@@ -31,9 +33,10 @@ pub(crate) fn finished(job: &JobInfo) -> String {
 /// How loud the finish notice should be.
 pub(crate) fn tone(job: &JobInfo) -> Tone {
     match job.state {
-        JobState::Cancelled => Tone::Warn,
-        JobState::Finished if job.exit_code.is_some_and(|code| code != 0) => Tone::Error,
-        JobState::Finished | JobState::Running => Tone::Neutral,
+        JobState::Killed | JobState::TimedOut => Tone::Warn,
+        JobState::Failed => Tone::Error,
+        JobState::Completed if job.exit_code.is_some_and(|code| code != 0) => Tone::Error,
+        JobState::Completed | JobState::Running => Tone::Neutral,
     }
 }
 

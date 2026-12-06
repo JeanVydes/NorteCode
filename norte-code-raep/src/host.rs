@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use norte_code_agent::Service;
 use norte_code_protocol::config::RaepLimitsConfig;
-use norte_code_wire::{ClientRequestKind, JobStatus, SessionKey};
+use norte_code_wire::{ClientRequestKind, SessionKey};
 use raep_types::{AttachMode, Envelope, StandardFrameType};
 use serde_json::Value;
 #[cfg(test)]
@@ -590,20 +590,6 @@ impl NorteCodeRaepHost {
             .get(session_id)
             .copied()
             .unwrap_or(0)
-    }
-}
-
-pub(super) fn job_status(job: &norte_code_wire::JobInfo) -> JobStatus {
-    match job.state {
-        norte_code_wire::JobState::Running => JobStatus::Running,
-        norte_code_wire::JobState::Cancelled => JobStatus::Killed,
-        norte_code_wire::JobState::Finished if job.timed_out => JobStatus::TimedOut,
-        norte_code_wire::JobState::Finished
-            if job.exit_code.is_some_and(|exit_code| exit_code != 0) =>
-        {
-            JobStatus::Failed
-        }
-        norte_code_wire::JobState::Finished => JobStatus::Completed,
     }
 }
 

@@ -496,14 +496,15 @@ pub struct AgentChanged {
 }
 
 /// A `JOB_FINISHED` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct JobFinished {
     /// The job that ended, when the frame names it in the body.
     #[serde(default)]
     pub job_id: Option<String>,
     /// How it ended.
-    #[serde(default)]
-    pub status: crate::JobStatus,
+    #[serde(default = "crate::job_state_running")]
+    pub status: crate::JobState,
+
     /// Its exit code, when its runner reported one.
     #[serde(default)]
     pub exit_code: Option<i32>,
@@ -537,7 +538,7 @@ pub struct JobFinished {
 }
 
 /// One job in a `JOB_LIST` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct JobEntry {
     /// The job's id.
     pub job_id: String,
@@ -545,8 +546,9 @@ pub struct JobEntry {
     #[serde(default)]
     pub command: String,
     /// Where it stands.
-    #[serde(default)]
-    pub status: crate::JobStatus,
+    #[serde(default = "crate::job_state_running")]
+    pub status: crate::JobState,
+
     /// Its exit code, when its runner reported one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,

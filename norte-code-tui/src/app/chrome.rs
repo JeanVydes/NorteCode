@@ -28,7 +28,7 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         .session()
         .jobs
         .iter()
-        .filter(|job| job.status.is_running())
+        .filter(|job| matches!(job.status, norte_code_wire::JobState::Running))
         .count();
     let theme_name = crate::theme::theme_name(&model.preferences.theme);
     if let Some(header) = tree.find_mut::<ui::Header>("header") {

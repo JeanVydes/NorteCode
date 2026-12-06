@@ -142,7 +142,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                     norte_code_wire::JobEntry {
                         job_id: job.id.clone(),
                         command,
-                        status: crate::host::job_status(job),
+                        status: job.state.clone(),
                         exit_code: job.exit_code,
                     }
                 })

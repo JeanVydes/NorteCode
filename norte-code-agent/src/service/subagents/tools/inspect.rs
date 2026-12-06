@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
-use norte_code_wire::SessionKey;
+use norte_code_wire::{JobStateExt, SessionKey};
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
