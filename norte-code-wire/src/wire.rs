@@ -1177,6 +1177,25 @@ pub enum TurnPhaseName {
     AwaitingApproval,
 }
 
+impl TurnPhaseName {
+    /// The word the interface shows for this phase.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Started => "starting",
+            Self::CallingProvider => "waiting for the model",
+            Self::Reasoning => "thinking",
+            Self::Responding => "responding",
+            Self::PreparingTool => "writing a tool call",
+            Self::ExecutingTool => "running a tool",
+            Self::AwaitingApproval => "waiting for approval",
+            Self::Compacting => "compacting",
+            Self::Retrying => "retrying",
+        }
+    }
+}
+
 /// A service event: a numbered answer to a [`ClientRequest`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

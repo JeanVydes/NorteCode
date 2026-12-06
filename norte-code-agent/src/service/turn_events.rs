@@ -39,6 +39,33 @@ impl Service {
             ctx.tx,
             ctx.gate,
         );
+        // The provider's phase is reported from the event that proves it: a
+        // delta says what is being produced, a tool event says the provider is
+        // done or back. A phase that has not changed is not emitted again.
+        // Reported before the stats are borrowed for the rest of the event.
+        if let Some(phase) = turn_phase(event) {
+            let turn = self.active_turn(ctx.key);
+            let session_phase = session_phase(phase);
+            let changed = turn.is_some()
+                && self
+                    .lock_sessions()
+                    .get(ctx.key)
+                    .is_none_or(|record| record.phase != session_phase);
+            if let Some(turn) = turn
+                && changed
+                && ctx
+                    .tx
+                    .send(ServerEvent::new(
+                        ctx.request_id,
+                        Some(ctx.key.clone()),
+                        ServerEventKind::TurnPhase(norte_code_wire::TurnPhase { turn, phase }),
+                    ))
+                    .await
+                    .is_ok()
+            {
+                self.set_phase(ctx.key, session_phase).await;
+            }
+        }
         let stats = &mut *ctx.stats;
         let kind = match event {
             EngineEvent::StreamDelta { delta, .. } => to_delta(delta).map(|delta| {
@@ -394,3 +421,36 @@ fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {
 #[cfg(test)]
 #[path = "../../tests/unit/service/turn_events.rs"]
 mod tests;
+
+/// The provider phase one engine event proves, when it proves one.
+fn turn_phase(event: &EngineEvent) -> Option<norte_code_wire::TurnPhaseName> {
+    use norte_code_wire::TurnPhaseName;
+    match event {
+        EngineEvent::StreamDelta { delta, .. } => Some(match delta {
+            crate::runtime::StreamDelta::Reasoning { .. } => TurnPhaseName::Reasoning,
+            crate::runtime::StreamDelta::ToolArguments { .. } => TurnPhaseName::PreparingTool,
+            crate::runtime::StreamDelta::Text { .. } => TurnPhaseName::Responding,
+            _ => return None,
+        }),
+        EngineEvent::ToolCallStarted { .. } => Some(TurnPhaseName::ExecutingTool),
+        EngineEvent::ToolCallFinished { .. } => Some(TurnPhaseName::CallingProvider),
+        _ => None,
+    }
+}
+
+/// The session phase the provider's phase implies.
+fn session_phase(phase: norte_code_wire::TurnPhaseName) -> norte_code_wire::Phase {
+    use norte_code_wire::TurnPhaseName;
+    match phase {
+        TurnPhaseName::ExecutingTool
+        | TurnPhaseName::PreparingTool
+        | TurnPhaseName::AwaitingApproval => norte_code_wire::Phase::AwaitingTool,
+        TurnPhaseName::Queued => norte_code_wire::Phase::Idle,
+        TurnPhaseName::Started
+        | TurnPhaseName::CallingProvider
+        | TurnPhaseName::Reasoning
+        | TurnPhaseName::Responding
+        | TurnPhaseName::Compacting
+        | TurnPhaseName::Retrying => norte_code_wire::Phase::Streaming,
+    }
+}

@@ -274,17 +274,26 @@ impl Service {
             // The session's own phase goes to its own stream, with the turn it
             // belongs to, so a late frame is not painted over a later turn.
             Some(None) => {
-                let turn = self.active_turn(key);
-                self.emit_delegation(ServerEvent::new(
-                    0,
-                    Some(key.clone()),
-                    ServerEventKind::SessionPhaseChanged(
-                        norte_code_wire::events::SessionPhaseChanged { turn, phase },
-                    ),
-                ));
+                self.emit_session_phase(key, phase);
             }
             None => {}
         }
+    }
+
+    /// Announces a session's own phase, with the turn it belongs to.
+    ///
+    /// A child is a session too: when the person opens one in the interface,
+    /// its own phase is as relevant as its parent's view of it.
+    pub(super) fn emit_session_phase(&self, key: &SessionKey, phase: ProtocolPhase) {
+        let turn = self.active_turn(key);
+        self.emit_delegation(ServerEvent::new(
+            0,
+            Some(key.clone()),
+            ServerEventKind::SessionPhaseChanged(norte_code_wire::events::SessionPhaseChanged {
+                turn,
+                phase,
+            }),
+        ));
     }
 
     /// Reports one child's phase to the delegation stream.

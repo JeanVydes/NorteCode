@@ -38,6 +38,9 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::TurnPhase(phase_event) = kind {
+        if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+            stream.set_phase(Some(phase_event.phase));
+        }
         model.session_mut().turn = match phase_event.phase {
             norte_code_wire::TurnPhaseName::Queued => TurnState::Connecting,
             norte_code_wire::TurnPhaseName::Started

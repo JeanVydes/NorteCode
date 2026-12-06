@@ -141,10 +141,18 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         true,
     );
 
-    let event = tokio::time::timeout(Duration::from_secs(2), job_events.recv())
-        .await
-        .expect("job event arrives")
-        .expect("receiver remains open");
+    // The delegation stream also carries the session's phase frames; this
+    // test is about the job's own report.
+    let event = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let event = job_events.recv().await.expect("receiver remains open");
+            if matches!(event.kind, ServerEventKind::JobFinished(_)) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("job event arrives");
     assert!(matches!(
         event.kind,
         ServerEventKind::JobFinished(JobFinishedEvent {
@@ -237,10 +245,18 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         true,
     );
 
-    let event = tokio::time::timeout(Duration::from_secs(2), job_events.recv())
-        .await
-        .expect("job event arrives")
-        .expect("receiver remains open");
+    // The delegation stream also carries the session's phase frames; this
+    // test is about the job's own report.
+    let event = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let event = job_events.recv().await.expect("receiver remains open");
+            if matches!(event.kind, ServerEventKind::JobFinished(_)) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("job event arrives");
     assert!(matches!(
         event.kind,
         ServerEventKind::JobFinished(JobFinishedEvent {
