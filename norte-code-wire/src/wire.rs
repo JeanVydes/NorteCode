@@ -1251,5 +1251,5 @@ impl ServerEvent {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wire.rs"]
+#[path = "../tests/unit/requests.rs"]
 mod tests;
