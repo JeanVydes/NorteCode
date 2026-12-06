@@ -312,24 +312,16 @@ impl Service {
                 )])))
             }
             Kind::DetachTurn { session } => {
-                // Detaching is not cancelling: the call stops waiting and the
-                // process keeps running. The token is the one the executor
-                // published for the session, so no turn state is touched here.
-                let detached = self
-                    .lock_sessions()
-                    .get(&session)
-                    .is_some_and(|record| self.detaches.detach(record.id));
-                Ok(Box::pin(futures_util::stream::iter([ServerEvent::new(
-                    request_id,
-                    Some(session),
-                    ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
-                        reason: if detached {
-                            "the running call was detached; its process keeps going".to_owned()
-                        } else {
-                            "there was no running call to detach".to_owned()
-                        },
-                    }),
-                )])))
+                // Detaching is not cancelling, and it is not the end of the
+                // turn either: the call stops waiting, the process keeps
+                // running as a job, and the turn carries on with the partial
+                // output. A `TurnStopped` here ended the turn in every client
+                // that read it, so the answer is empty and the call's own
+                // `ToolFinished` (with `detached: true`) is what reports it.
+                if let Some(record) = self.lock_sessions().get(&session) {
+                    let _ = self.detaches.detach(record.id);
+                }
+                Ok(Box::pin(futures_util::stream::empty()))
             }
             Kind::ListJobs { session } => {
                 let jobs = match self.lock_sessions().get(&session) {

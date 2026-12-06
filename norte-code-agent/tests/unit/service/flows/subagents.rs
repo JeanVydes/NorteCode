@@ -638,3 +638,24 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
         "an unchanged phase emits nothing"
     );
 }
+
+#[tokio::test]
+async fn detaching_a_call_answers_nothing_and_keeps_the_turn() {
+    let (service, parent, _child) = service_with_child_session().await;
+    let key = parent.clone();
+    let events = drain(
+        &service,
+        ClientRequestKind::DetachTurn {
+            session: key.clone(),
+        },
+    )
+    .await;
+    // An empty answer, not a `TurnStopped`: the turn goes on, and the call's
+    // own finished event says it was let go of.
+    assert!(events.is_empty(), "a detach ends no turn: {events:?}");
+    assert_eq!(
+        service.lock_sessions().get(&key).map(|record| record.phase),
+        Some(norte_code_wire::Phase::Idle),
+        "the session's phase is untouched by a detach"
+    );
+}

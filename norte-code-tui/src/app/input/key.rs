@@ -5,7 +5,7 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crate::client::{ClientEvent, UiCommand, start};
 use crate::config::ClientConfig;
 use crate::ui;
-use crate::ui_model::{SessionAttachmentState, Tab, TurnState, UiModel};
+use crate::ui_model::{SessionAttachmentState, Tab, UiModel};
 
 use super::super::event_fold::{notice, toast};
 use super::palette::handle_palette_key;
@@ -526,11 +526,9 @@ fn cancel_active_turn(
         session,
         turn_id: active.id,
     });
-    model.session_mut().turn = TurnState::Idle;
-    toast(tree, "turn cancelled", ui::Tone::Neutral);
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.stop_thinking();
-    }
-    notice(tree, "turn cancelled".to_string(), ui::Tone::Neutral);
+    // The host reports the end of the turn (`TurnStopped`), and that is where
+    // the transcript line and the interrupted tools come from: saying it here
+    // as well gave one fact two lines.
+    toast(tree, "cancelling the turn", ui::Tone::Neutral);
     false
 }

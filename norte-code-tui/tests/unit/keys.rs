@@ -53,8 +53,8 @@ fn escape_cancels_the_active_turn_and_keeps_the_tui_open() {
         &mut model,
         None
     ));
-    assert_eq!(model.session().turn, TurnState::Idle);
-    assert!(model.session().active_turn.is_none());
+    // The request goes out, and the state waits for the host: it is the
+    // host's `TurnStopped` that ends the turn, so nothing is claimed early.
     assert!(
         matches!(commands_rx.try_recv(), Ok(UiCommand::CancelTurn { turn_id, .. }) if turn_id == "turn_1")
     );
