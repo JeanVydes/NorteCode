@@ -1197,6 +1197,7 @@ impl Transcript {
                         error.as_deref(),
                         console.as_deref(),
                     ),
+                    backgroundable: *state == ToolState::Running,
                     frame: 0,
                 };
                 let layout = ToolLayout::new(tool, &header, &body, command, diff_mode);
@@ -1402,6 +1403,9 @@ impl Transcript {
                 error.as_deref(),
                 console.as_deref(),
             ),
+            // The host publishes a detach token for a call in flight; once the
+            // call answered there is nothing to let go of.
+            backgroundable: *state == ToolState::Running,
             frame: paint.thinking.or(paint.streaming).map_or(0, |elapsed| {
                 usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
             }),
@@ -2443,6 +2447,7 @@ fn toggle_console_in_item(
                 meta: meta.as_deref(),
                 expanded: *expanded,
                 useful: !body.is_empty(),
+                backgroundable: *state == ToolState::Running,
                 frame: 0,
             };
             let layout = ToolLayout::new(

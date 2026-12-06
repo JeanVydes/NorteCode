@@ -307,3 +307,37 @@ fn a_collapsed_shell_row_reserves_no_body_rows() {
     .expect("rows");
     assert_eq!(height(&expanded) - height(&collapsed), script_rows);
 }
+
+#[test]
+fn a_running_tool_offers_the_background_key_and_a_finished_one_does_not() {
+    let mut running = Transcript::new();
+    with_tool(&mut running, "shell", false, |item| {
+        if let Item::Tool { state, .. } = item {
+            *state = ToolState::Running;
+        }
+    });
+    let rows = render(running, 60, 6);
+    assert!(rows[0].contains("^G background"), "{rows:?}");
+
+    // Once the call answered, the key can no longer reach it.
+    let mut detached = Transcript::new();
+    with_tool(&mut detached, "shell", false, |item| {
+        if let Item::Tool { state, .. } = item {
+            *state = ToolState::Detached;
+        }
+    });
+    let rows = render(detached, 60, 6);
+    assert!(!rows[0].contains("^G"), "{rows:?}");
+}
+
+#[test]
+fn a_narrow_running_tool_keeps_its_name_before_the_hint() {
+    let mut running = Transcript::new();
+    with_tool(&mut running, "shell", false, |item| {
+        if let Item::Tool { state, .. } = item {
+            *state = ToolState::Running;
+        }
+    });
+    let rows = render(running, 12, 4);
+    assert!(rows[0].contains("shell"), "{rows:?}");
+}

@@ -20,6 +20,8 @@ const NAME_GAP: u16 = 2;
 const MIN_TARGET: u16 = 6;
 /// A tab advances to the next stop of this many columns.
 const TAB_STOP: usize = 4;
+/// The hint a running, backgroundable call shows: how to let it go.
+const DETACH_HINT: &str = "^G background";
 
 /// What a tool header shows, independent of where it is painted.
 pub(super) struct ToolHeader<'a> {
@@ -32,6 +34,8 @@ pub(super) struct ToolHeader<'a> {
     pub(super) expanded: bool,
     /// Whether the row has anything to open.
     pub(super) useful: bool,
+    /// Whether Ctrl-G can still let this call go, so the row says how.
+    pub(super) backgroundable: bool,
     /// Animation frame for a running spinner.
     pub(super) frame: usize,
 }
@@ -417,13 +421,33 @@ pub(super) fn paint_header(
             Style::default().fg(if expanded { theme.accent } else { theme.muted }),
         );
     }
-    let meta_room = cells.meta.min(marker_x.saturating_sub(name_x));
+    // The hint sits at the right, where the reader looks for a key, and only
+    // while the call runs and no marker owns that edge.
+    let hint_width = if header.backgroundable && marker.is_none() {
+        cell_width(DETACH_HINT).min(area.width.saturating_sub(HEADER_LEAD + name_room))
+    } else {
+        0
+    };
+    let hint_x = marker_x.saturating_sub(hint_width);
+    if hint_width > 0 {
+        buf.set_stringn(
+            hint_x,
+            area.y,
+            DETACH_HINT,
+            usize::from(hint_width),
+            Style::default().fg(theme.muted),
+        );
+    }
+    let meta_room = cells
+        .meta
+        .min(hint_x.saturating_sub(name_x))
+        .min(marker_x.saturating_sub(name_x));
     // The target starts right after the name and ends before the meta column;
     // the meta never pushes it out of its own slot.
     let target_x = name_x.saturating_add(name_room).saturating_add(NAME_GAP);
     if let Some(meta) = meta.filter(|_| meta_room > HeaderCells::GAP) {
         let width = meta_room.saturating_sub(HeaderCells::GAP);
-        let meta_x = marker_x.saturating_sub(meta_room);
+        let meta_x = hint_x.saturating_sub(meta_room);
         let clipped = super::clip_cells(meta, usize::from(width));
         buf.set_stringn(
             meta_x,
@@ -434,7 +458,7 @@ pub(super) fn paint_header(
         );
     }
     if let Some(target) = target.filter(|_| cells.target > 0) {
-        let end = marker_x
+        let end = hint_x
             .saturating_sub(meta_room)
             .min(target_x.saturating_add(cells.target));
         let width = end.saturating_sub(target_x);
