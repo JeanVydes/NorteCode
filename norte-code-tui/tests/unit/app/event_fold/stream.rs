@@ -143,3 +143,52 @@ fn a_finished_shell_call_keeps_its_console() {
         .expect("console");
     assert_eq!(console.command, "echo hi");
 }
+
+#[test]
+fn expanding_a_shell_event_reveals_its_full_script_without_output() {
+    use ratatui::{buffer::Buffer, layout::Rect};
+    use terminalui::{Theme, node};
+
+    let script = "printf '%s' first-argument-that-exceeds-the-header-width\n    printf second-line";
+    let arguments = crate::shell::ShellArgs {
+        script: Some(script.to_owned()),
+        ..Default::default()
+    };
+    let event = started("shell", serde_json::to_value(arguments).unwrap());
+    let mut model = UiModel::detached();
+    model.tab = crate::ui_model::Tab::Chat;
+    let mut tree = Tree::new(node("stream", ui::Transcript::new()));
+    let mut commands = None;
+    fold_tool_event(&event, &mut tree, &mut model, &mut commands);
+
+    let area = Rect::new(0, 0, 36, 12);
+    let theme = Theme::default();
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &theme);
+    assert!(
+        tree.find_mut::<ui::Transcript>("stream")
+            .unwrap()
+            .toggle_tool_at(0)
+    );
+
+    let mut buffer = Buffer::empty(area);
+    tree.render(area, &mut buffer, &theme);
+    let rows = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        rows.iter()
+            .any(|row| row.trim_start().starts_with("$ printf"))
+    );
+    assert!(rows.iter().any(|row| row.contains("the-header-width")));
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("    printf second-line"))
+    );
+}

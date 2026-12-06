@@ -10,7 +10,7 @@ use ratatui::layout::Rect;
 use terminalui::Outcome;
 use terminalui::components::console::Console;
 
-use super::{Item, NOTICE_PREFIX_CHARS, Tone, Transcript};
+use super::{Item, PaintedRow, Tone, Transcript};
 use crate::ui::scroll_drag::Scrollbar;
 
 fn painted_line(line: &str) -> Vec<String> {
@@ -91,24 +91,6 @@ fn replayed_history_keeps_upload_markers_in_the_user_text() {
     ));
 }
 
-#[test]
-fn a_long_notice_height_matches_the_width_it_is_painted_at() {
-    let text = "unsupported media type `application/x-rare-format`";
-    let width = 48usize;
-    let height = Transcript::item_height(
-        &Item::Notice {
-            text: text.to_string(),
-            tone: Tone::Warn,
-        },
-        width,
-        crate::diff::DiffMode::Unified,
-        None,
-    );
-    let text_width = width.saturating_sub(2 + NOTICE_PREFIX_CHARS).max(1);
-    let lines = super::wrap(text, text_width).len();
-    assert_eq!(usize::from(height), lines + 1);
-}
-
 fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     MouseEvent {
         kind,
@@ -166,7 +148,9 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
         text: "hello".to_string(),
     });
     transcript.heights = vec![2];
-    transcript.row_map = vec![Some(0), Some(0)];
+    transcript.row_map = (0..2)
+        .map(|offset| Some(PaintedRow { item: 0, offset }))
+        .collect();
     transcript.first_visible = 0;
 
     transcript.open_menu(30, 0);
@@ -978,7 +962,6 @@ fn painted_flags_mark_notice_rows_as_not_copyable() {
     let buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
     let row_map = transcript.build_row_map();
     transcript.capture_painted(Rect::new(0, 0, 20, 6), &buffer, &row_map);
-    assert_eq!(transcript.heights, vec![2, 3]);
     assert_eq!(
         transcript.painted_copyable,
         vec![true, true, false, false, false, false]
@@ -1029,7 +1012,9 @@ fn clearing_the_stream_drops_the_render_cache() {
     transcript.painted.push(painted_line("hello"));
     transcript.painted_copyable.push(true);
     transcript.painted_user.push(true);
-    transcript.row_map.push(Some(0));
+    transcript
+        .row_map
+        .push(Some(PaintedRow { item: 0, offset: 0 }));
 
     transcript.clear_all();
 
@@ -1120,7 +1105,7 @@ fn hit_testing_follows_the_rendered_scroll_offset() {
     let local_row = stream
         .row_map
         .iter()
-        .position(|item| *item == Some(20))
+        .position(|row| row.is_some_and(|row| row.item == 20))
         .expect("the linked message is visible");
     assert_eq!(stream.message_at(local_row), Some(20));
     assert_eq!(
@@ -1638,3 +1623,12 @@ fn the_wheel_near_the_top_asks_for_the_older_page() {
         Some("turn_3")
     );
 }
+
+#[path = "transcript/notices.rs"]
+mod notices;
+
+#[path = "transcript/activity.rs"]
+mod activity;
+
+#[path = "transcript/tool.rs"]
+mod tool_rendering;

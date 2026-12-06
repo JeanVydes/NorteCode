@@ -14,7 +14,7 @@ fn a_script_is_the_command() {
 
 #[test]
 fn command_and_cmd_are_fallbacks() {
-    let arguments = args(serde_json::json!({ "cmd": "  ls -la  " }));
+    let arguments = args(serde_json::json!({ "cmd": "ls -la" }));
     assert_eq!(arguments.command(), Some("ls -la"));
     let arguments = args(serde_json::json!({ "command": "pwd" }));
     assert_eq!(arguments.command(), Some("pwd"));
@@ -24,4 +24,14 @@ fn command_and_cmd_are_fallbacks() {
 fn a_call_without_a_command_has_nothing_to_show() {
     let arguments = args(serde_json::json!({ "timeout": 1000 }));
     assert_eq!(arguments.command(), None);
+}
+
+#[test]
+fn a_shell_command_preserves_its_leading_and_trailing_whitespace() {
+    let script = "  printf first\n    printf second\n";
+    let arguments = ShellArgs {
+        script: Some(script.to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(arguments.command(), Some(script));
 }

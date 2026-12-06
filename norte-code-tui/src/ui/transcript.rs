@@ -28,7 +28,13 @@ use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
 const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const BLOCK_GAP: u16 = 1;
-const NOTICE_PREFIX_CHARS: usize = 11;
+#[path = "transcript/notice.rs"]
+mod notice;
+#[path = "transcript/tool.rs"]
+mod tool;
+
+use notice::NoticeRow;
+use tool::{ToolHeader, ToolLayout, ToolPaint, has_body, tool_body};
 
 #[derive(Clone, Copy)]
 struct ItemPaint<'a> {
@@ -248,6 +254,12 @@ fn char_width(character: char) -> usize {
     unicode_width::UnicodeWidthChar::width(character).unwrap_or(0)
 }
 
+#[derive(Clone, Copy)]
+struct PaintedRow {
+    item: usize,
+    offset: u16,
+}
+
 /// The conversation stream, bottom-pinned.
 #[derive(Serialize)]
 pub(crate) struct Transcript {
@@ -299,7 +311,7 @@ pub(crate) struct Transcript {
     painted_user: Vec<bool>,
     /// Which item owns each visible row, cached by the last render.
     #[serde(skip)]
-    row_map: Vec<Option<usize>>,
+    row_map: Vec<Option<PaintedRow>>,
     /// The scrollbar drawn in the last frame, when the content overflows.
     #[serde(skip)]
     scrollbar: Option<Scrollbar>,
@@ -1059,12 +1071,8 @@ impl Transcript {
             Item::User { .. } | Item::Assistant { .. } => u16::try_from(doc_lines.unwrap_or(1))
                 .unwrap_or(u16::MAX)
                 .saturating_add(BLOCK_GAP),
-            Item::Notice { text, .. } | Item::Retry { text, .. } => {
-                let text_width = width.saturating_sub(2 + NOTICE_PREFIX_CHARS).max(1);
-                u16::try_from(wrap(text, text_width).len())
-                    .unwrap_or(u16::MAX)
-                    .saturating_add(BLOCK_GAP)
-            }
+            Item::Notice { text, tone } => NoticeRow::labeled(width, *tone).height(text),
+            Item::Retry { text, tone } => NoticeRow::compact(width, *tone).height(text),
             Item::Reasoning { expanded, .. } => {
                 if *expanded {
                     u16::try_from(doc_lines.unwrap_or(1) + 1)
@@ -1075,31 +1083,49 @@ impl Transcript {
                 }
             }
             Item::Tool {
+                name,
+                target,
+                state,
+                meta,
                 diff,
                 output,
                 error,
-                expanded,
                 console,
+                expanded,
                 ..
             } => {
-                let console_width = u16::try_from(width.saturating_sub(2)).unwrap_or(u16::MAX);
-                let body = if *expanded {
-                    diff.as_ref().map_or_else(
-                        || {
-                            output.as_deref().or(error.as_deref()).map_or(0, |text| {
-                                wrap(text, width.saturating_sub(4).max(1)).len() + 1
-                            })
-                        },
-                        |diff| diff.rows(diff_mode) + 2,
-                    )
-                } else {
-                    0
+                let tool = u16::try_from(width).unwrap_or(u16::MAX);
+                let command = console
+                    .as_ref()
+                    .map(|console| console.command.as_str())
+                    .filter(|_| *expanded);
+                let body = tool_body(
+                    diff.as_ref(),
+                    output.as_deref(),
+                    error.as_deref(),
+                    *expanded,
+                );
+                let header = ToolHeader {
+                    name,
+                    target: target.as_deref(),
+                    state: *state,
+                    meta: meta.as_deref(),
+                    expanded: *expanded,
+                    useful: has_body(
+                        diff.as_ref(),
+                        output.as_deref(),
+                        error.as_deref(),
+                        console.as_deref(),
+                    ),
+                    frame: 0,
                 };
-                let extra = body
-                    + console.as_ref().map_or(0, |console| {
-                        usize::from(console.wrapped_height(console_width)) + 2
-                    });
-                u16::try_from(extra + 2).unwrap_or(u16::MAX)
+                let layout = ToolLayout::new(tool, &header, &body, command, diff_mode);
+                let console_width = u16::try_from(width.saturating_sub(4)).unwrap_or(u16::MAX);
+                layout
+                    .height()
+                    .saturating_add(console.as_ref().map_or(0, |console| {
+                        console.wrapped_height(console_width).saturating_add(2)
+                    }))
             }
             Item::Activity {
                 entries,
@@ -1277,59 +1303,59 @@ impl Transcript {
         else {
             return;
         };
-        paint_tool(
+        let command = console.as_ref().map(|console| console.command.as_str());
+        let body = tool_body(
+            diff.as_ref(),
+            output.as_deref(),
+            error.as_deref(),
+            *expanded,
+        );
+        let header = ToolHeader {
+            name,
+            target: target.as_deref(),
+            state: *state,
+            meta: meta.as_deref(),
+            expanded: *expanded,
+            useful: has_body(
+                diff.as_ref(),
+                output.as_deref(),
+                error.as_deref(),
+                console.as_deref(),
+            ),
+            frame: paint.thinking.or(paint.streaming).map_or(0, |elapsed| {
+                usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
+            }),
+        };
+        let layout = ToolLayout::new(
+            rect.width,
+            &header,
+            &body,
+            command.filter(|_| *expanded),
+            paint.diff_mode,
+        );
+        tool::paint_tool(
             buf,
             rect,
-            ToolRow {
-                name,
-                target: target.as_deref(),
-                state: *state,
-                meta: if *expanded { None } else { meta.as_deref() },
-                expanded: *expanded,
-                frame: paint.thinking.or(paint.streaming).map_or(0, |elapsed| {
-                    usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
-                }),
+            &header,
+            &body,
+            command.filter(|_| *expanded),
+            &layout,
+            &ToolPaint {
+                clip: paint.clip,
+                diff_mode: paint.diff_mode,
+                diff_path: target.as_deref().unwrap_or("edit"),
+                theme: paint.theme,
             },
-            paint.clip,
-            paint.theme,
         );
-        let mut body_rows = 0_u16;
-        if *expanded && let Some(diff) = diff {
-            body_rows = u16::try_from(diff.rows(paint.diff_mode) + 2).unwrap_or(u16::MAX);
-            let box_rect = Rect {
-                y: rect.y + 1,
-                height: body_rows.min(rect.height.saturating_sub(1)),
-                ..rect
-            };
-            paint_diff(
-                buf,
-                box_rect,
-                diff,
-                paint.diff_mode,
-                target.as_deref().unwrap_or("edit"),
-                paint.clip,
-                paint.theme,
-            );
-        } else if *expanded && let Some(text) = error.as_deref().or(output.as_deref()) {
-            body_rows = paint_tool_output(
-                buf,
-                Rect {
-                    x: rect.x.saturating_add(2),
-                    y: rect.y.saturating_add(1),
-                    width: rect.width.saturating_sub(4),
-                    height: rect.height.saturating_sub(1),
-                },
-                text,
-                error.is_some(),
-                paint.clip,
-                paint.theme,
-            );
-        }
         if let Some(console) = console {
             let console_width = rect.width.saturating_sub(4);
             let rows = console.wrapped_height(console_width);
             // Keep a visual gutter between the tool summary and its stdout panel.
-            let y = rect.y.saturating_add(2).saturating_add(body_rows);
+            let y = rect
+                .y
+                .saturating_add(1)
+                .saturating_add(layout.body_rows())
+                .saturating_add(1);
             if y < paint.clip {
                 console.render(
                     Rect {
@@ -1421,9 +1447,10 @@ impl Transcript {
             Item::Activity { .. } => {
                 Self::paint_activity_item(item, rect, buf, cx, paint);
             }
-            Item::Notice { text, tone } | Item::Retry { text, tone } => {
-                paint_notice(buf, rect, text, *tone, paint.clip, theme);
-            }
+            Item::Notice { text, tone } => NoticeRow::labeled(usize::from(rect.width), *tone)
+                .paint(buf, rect, text, paint.clip, theme),
+            Item::Retry { text, tone } => NoticeRow::compact(usize::from(rect.width), *tone)
+                .paint(buf, rect, text, paint.clip, theme),
             Item::Reasoning { text, expanded } => {
                 paint_reasoning(buf, rect, text, *expanded, paint.doc, paint.clip, theme);
             }
@@ -1527,7 +1554,7 @@ impl Transcript {
     }
 
     /// Which item produced each visible row, if any.
-    fn build_row_map(&self) -> Vec<Option<usize>> {
+    fn build_row_map(&self) -> Vec<Option<PaintedRow>> {
         let mut map = vec![None; usize::from(self.area.height)];
         if self.heights.len() != self.items.len() {
             return map;
@@ -1540,7 +1567,10 @@ impl Transcript {
             let start = top.max(visible_start);
             let stop = end.min(visible_end);
             for row in start..stop {
-                map[usize::from(row - visible_start)] = Some(index);
+                map[usize::from(row - visible_start)] = Some(PaintedRow {
+                    item: index,
+                    offset: row - top,
+                });
             }
             top = end;
         }
@@ -1548,7 +1578,7 @@ impl Transcript {
     }
 
     /// Remember the painted lines for clipboard extraction.
-    fn capture_painted(&mut self, area: Rect, buf: &Buffer, row_map: &[Option<usize>]) {
+    fn capture_painted(&mut self, area: Rect, buf: &Buffer, row_map: &[Option<PaintedRow>]) {
         self.painted.clear();
         self.painted_copyable.clear();
         self.painted_user.clear();
@@ -1560,25 +1590,29 @@ impl Transcript {
                     line.push(cell.symbol().to_owned());
                 }
             }
-            let copyable = row_map.get(row).copied().flatten().is_some_and(|index| {
-                matches!(
-                    self.items.get(index),
-                    Some(
-                        Item::User { .. }
-                            | Item::Assistant { .. }
-                            | Item::Reasoning { .. }
-                            | Item::Tool { .. }
-                    )
-                )
-            });
-            let user = row_map
-                .get(row)
-                .copied()
-                .flatten()
-                .is_some_and(|index| matches!(self.items.get(index), Some(Item::User { .. })));
+            let source = row_map.get(row).copied().flatten();
+            let copyable = source.is_some_and(|row| self.row_is_copyable(row));
+            let user = source
+                .is_some_and(|row| matches!(self.items.get(row.item), Some(Item::User { .. })));
             self.painted.push(line);
             self.painted_copyable.push(copyable);
             self.painted_user.push(user);
+        }
+    }
+
+    fn row_is_copyable(&self, row: PaintedRow) -> bool {
+        match self.items.get(row.item) {
+            Some(Item::Activity { expanded: true, .. }) => {
+                row.offset != 0 && row.offset < self.heights[row.item].saturating_sub(BLOCK_GAP)
+            }
+            Some(
+                Item::User { .. }
+                | Item::Assistant { .. }
+                | Item::Reasoning { .. }
+                | Item::Tool { .. }
+                | Item::Activity { grouped: false, .. },
+            ) => true,
+            _ => false,
         }
     }
 
@@ -1796,6 +1830,7 @@ impl Transcript {
             .get(local_row)
             .copied()
             .flatten()
+            .map(|row| row.item)
             .filter(|index| {
                 matches!(
                     self.items.get(*index),
@@ -1807,19 +1842,13 @@ impl Transcript {
     /// The link under a screen cell, when a message has one there.
     fn link_at_screen(&self, screen_row: u16, column: u16) -> Option<&str> {
         let local_row = screen_row.checked_sub(self.area.y)?;
-        let item = self.row_map.get(usize::from(local_row))?.as_ref()?;
-        let content_row = self.first_visible.saturating_add(local_row);
-        let top = self
-            .heights
-            .iter()
-            .take(*item)
-            .fold(0u16, |total, height| total.saturating_add(*height));
-        let line = usize::from(content_row.saturating_sub(top));
-        let item_data = self.items.get(*item)?;
+        let row = self.row_map.get(usize::from(local_row))?.as_ref()?;
+        let line = usize::from(row.offset);
+        let item_data = self.items.get(row.item)?;
         if matches!(item_data, Item::Reasoning { .. }) && line == 0 {
             return None;
         }
-        let doc = self.docs.get(*item)?.as_ref()?;
+        let doc = self.docs.get(row.item)?.as_ref()?;
         let text_x = match item_data {
             Item::User { .. } | Item::Reasoning { .. } => self.area.x + 2,
             _ => self.area.x + 1,
@@ -2034,13 +2063,13 @@ impl Transcript {
         for (index, item) in self.items.iter_mut().enumerate() {
             let height = self.heights[index];
             let top = row;
-            row += height;
-            if top + height <= skip || top >= skip + area.height {
+            row = row.saturating_add(height);
+            if top == row || row <= skip || top >= skip.saturating_add(area.height) {
                 continue;
             }
             let screen_y = area.y + top.saturating_sub(skip);
             let scrolled = skip.saturating_sub(top);
-            let visible = height.saturating_sub(scrolled).min(area.height);
+            let visible = (row - top).saturating_sub(scrolled).min(area.height);
             let paint = ItemPaint {
                 clip: bottom,
                 diff_mode: self.diff_mode,
@@ -2305,6 +2334,10 @@ fn toggle_console_in_item(
             false
         }
         Item::Tool {
+            name,
+            target,
+            state,
+            meta,
             diff,
             output,
             error,
@@ -2312,19 +2345,31 @@ fn toggle_console_in_item(
             console: Some(console),
             ..
         } => {
-            let body = if *expanded {
-                diff.as_ref().map_or_else(
-                    || {
-                        output.as_deref().or(error.as_deref()).map_or(0, |text| {
-                            wrap(text, width.saturating_sub(4).max(1)).len() + 1
-                        })
-                    },
-                    |diff| diff.rows(diff_mode) + 2,
-                )
-            } else {
-                0
+            // The hit test reads the same layout the height and paint use, so
+            // a click lands on the row it is drawn on.
+            let body = tool_body(
+                diff.as_ref(),
+                output.as_deref(),
+                error.as_deref(),
+                *expanded,
+            );
+            let header = ToolHeader {
+                name,
+                target: target.as_deref(),
+                state: *state,
+                meta: meta.as_deref(),
+                expanded: *expanded,
+                useful: !body.is_empty(),
+                frame: 0,
             };
-            let console_start = body.saturating_add(2);
+            let layout = ToolLayout::new(
+                u16::try_from(width).unwrap_or(u16::MAX),
+                &header,
+                &body,
+                expanded.then_some(console.command.as_str()),
+                diff_mode,
+            );
+            let console_start = usize::from(layout.body_rows().saturating_add(2));
             match usize::from(row).cmp(&console_start) {
                 std::cmp::Ordering::Equal => {
                     console.toggle_output_visible();
@@ -2416,7 +2461,7 @@ impl View for Transcript {
         self.welcome.paint(area, buf, theme);
 
         if !self.tool_preferences.grouped_activity
-            && !has_running_tool(&self.items)
+            && !has_tool_state(&self.items, ToolState::Running)
             && self.first_visible >= self.max_offset()
             && let Some(thinking) = self.thinking
         {
@@ -2603,90 +2648,6 @@ fn paint_doc(buf: &mut Buffer, area: Rect, doc: Option<&super::markdown::Markdow
     }
 }
 
-#[derive(Clone, Copy)]
-struct ToolRow<'a> {
-    name: &'a str,
-    target: Option<&'a str>,
-    state: ToolState,
-    meta: Option<&'a str>,
-    expanded: bool,
-    frame: usize,
-}
-
-fn paint_tool(buf: &mut Buffer, area: Rect, row: ToolRow<'_>, clip: u16, theme: &Theme) {
-    let y = area.y;
-    if y >= clip {
-        return;
-    }
-    let ToolRow {
-        name,
-        target,
-        state,
-        meta,
-        expanded,
-        frame,
-    } = row;
-    let (mark, mark_color) = match state {
-        ToolState::Done => ("✓", theme.success),
-        ToolState::Running => (SPINNER_FRAMES[frame % SPINNER_FRAMES.len()], theme.accent),
-        ToolState::Failed => ("!", theme.destructive),
-    };
-    buf.set_stringn(area.x, y, mark, 1, Style::default().fg(mark_color));
-    buf.set_stringn(
-        area.x + 2,
-        y,
-        name,
-        name.chars().count(),
-        Style::default()
-            .fg(theme.foreground)
-            .add_modifier(Modifier::BOLD),
-    );
-    let col = area.x + 2 + u16::try_from(name.chars().count()).unwrap_or(u16::MAX) + 2;
-    let marker = if expanded { "[-]" } else { "[+]" };
-    let marker_width = 4_u16;
-    let right = area
-        .x
-        .saturating_add(area.width.saturating_sub(marker_width));
-    let meta_width = meta.map_or(0, |value| {
-        u16::try_from(value.chars().count())
-            .unwrap_or(u16::MAX)
-            .saturating_add(1)
-    });
-    let target_width = right.saturating_sub(col).saturating_sub(meta_width);
-    if let Some(target) = target {
-        let clipped = clip_cells(target, usize::from(target_width));
-        buf.set_stringn(
-            col,
-            y,
-            &clipped,
-            usize::from(target_width),
-            Style::default().fg(theme.muted),
-        );
-    }
-    let meta_color = match state {
-        ToolState::Failed => theme.destructive,
-        ToolState::Running => theme.accent,
-        ToolState::Done => theme.success,
-    };
-    if let Some(meta) = meta {
-        let meta_x = right.saturating_sub(u16::try_from(meta.chars().count()).unwrap_or(u16::MAX));
-        buf.set_stringn(
-            meta_x,
-            y,
-            meta,
-            usize::from(right.saturating_sub(meta_x)),
-            Style::default().fg(meta_color),
-        );
-    }
-    buf.set_stringn(
-        right,
-        y,
-        marker,
-        usize::from(marker_width),
-        Style::default().fg(if expanded { theme.accent } else { theme.muted }),
-    );
-}
-
 fn paint_activity_header(
     buf: &mut Buffer,
     area: Rect,
@@ -2716,42 +2677,52 @@ fn paint_activity_header(
         }
         ActivityStatus::Complete => {
             let count = count_tools(entries);
-            let label = if count == 0 {
-                "reasoning".to_owned()
-            } else if count == 1 {
-                "1 tool call".to_owned()
-            } else {
-                format!("{count} tool calls")
+            let failed = has_tool_state(entries, ToolState::Failed);
+            let label = match count {
+                0 => "reasoning".to_owned(),
+                1 => "1 tool call".to_owned(),
+                _ => format!("{count} tool calls"),
             };
-            (label, paint.theme.muted, false)
+            if failed {
+                (
+                    format!("! {label} · failed"),
+                    paint.theme.destructive,
+                    false,
+                )
+            } else {
+                (label, paint.theme.muted, false)
+            }
         }
     };
-    let marker = if expanded { "[-]" } else { "[+]" };
+    let marker = match (expanded, area.width) {
+        (true, 1..=4) => "-",
+        (false, 1..=4) => "+",
+        (true, _) => "[-]",
+        (false, _) => "[+]",
+    };
+    let marker_width = u16::try_from(marker.len()).unwrap_or_default();
+    let marker_x = area.right() - marker_width;
     let mut column = area.x;
-    if running {
+    if running && column < marker_x {
         let elapsed = paint.thinking.unwrap_or_default();
         let frame = SPINNER_FRAMES
             [usize::try_from(elapsed.as_millis() / 80).unwrap_or(0) % SPINNER_FRAMES.len()];
         buf.set_stringn(column, area.y, frame, 1, Style::default().fg(color));
         column = column.saturating_add(2);
     }
-    let marker_width = 4_u16;
-    let label_width = area
-        .width
-        .saturating_sub(column.saturating_sub(area.x))
-        .saturating_sub(marker_width)
-        .saturating_sub(1);
-    let clipped = clip_cells(&label, usize::from(label_width));
+    let label_width = usize::from(marker_x.saturating_sub(column).saturating_sub(1));
+    if label_width > 0 {
+        let clipped = clip_cells(&label, label_width);
+        buf.set_stringn(
+            column,
+            area.y,
+            &clipped,
+            label_width,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        );
+    }
     buf.set_stringn(
-        column,
-        area.y,
-        &clipped,
-        usize::from(label_width),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    );
-    buf.set_stringn(
-        area.x
-            .saturating_add(area.width.saturating_sub(marker_width)),
+        marker_x,
         area.y,
         marker,
         usize::from(marker_width),
@@ -2770,42 +2741,12 @@ fn count_tools(items: &[Item]) -> usize {
         .sum()
 }
 
-fn has_running_tool(items: &[Item]) -> bool {
+fn has_tool_state(items: &[Item], expected: ToolState) -> bool {
     items.iter().any(|item| match item {
-        Item::Tool { state, .. } => *state == ToolState::Running,
-        Item::Activity { entries, .. } => has_running_tool(entries),
+        Item::Tool { state, .. } => *state == expected,
+        Item::Activity { entries, .. } => has_tool_state(entries, expected),
         _ => false,
     })
-}
-
-fn paint_tool_output(
-    buf: &mut Buffer,
-    area: Rect,
-    text: &str,
-    is_error: bool,
-    clip: u16,
-    theme: &Theme,
-) -> u16 {
-    if area.width == 0 || area.height == 0 {
-        return 0;
-    }
-    let lines = wrap(text, usize::from(area.width));
-    let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-    let style = Style::default().fg(if is_error {
-        theme.destructive
-    } else {
-        theme.foreground
-    });
-    for (index, line) in lines.iter().enumerate() {
-        let y = area
-            .y
-            .saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
-        if y >= clip || y >= area.y.saturating_add(area.height) {
-            break;
-        }
-        buf.set_stringn(area.x, y, line, usize::from(area.width), style);
-    }
-    rows
 }
 
 fn clip_cells(text: &str, width: usize) -> String {
@@ -3107,36 +3048,6 @@ fn paint_diff_line(
             text,
             usize::from(area.width - text_offset),
             style,
-        );
-    }
-}
-
-fn paint_notice(buf: &mut Buffer, area: Rect, text: &str, tone: Tone, clip: u16, theme: &Theme) {
-    let (glyph, color) = match tone {
-        Tone::Neutral => ("·", theme.muted),
-        Tone::Warn => ("!", theme.warning),
-        Tone::Error => ("✗", theme.destructive),
-    };
-    let budget = usize::from(area.width.saturating_sub(2));
-    let prefix_len = NOTICE_PREFIX_CHARS;
-    let text_budget = budget.saturating_sub(prefix_len).max(1);
-    let lines = wrap(text, text_budget);
-    for (row, line) in lines.iter().enumerate() {
-        let y = area.y + u16::try_from(row).unwrap_or(u16::MAX);
-        if y >= clip {
-            break;
-        }
-        let rendered = if row == 0 {
-            format!("{glyph} notice · {line}")
-        } else {
-            format!("  {line}")
-        };
-        buf.set_stringn(
-            area.x + 2,
-            y,
-            &rendered,
-            budget,
-            Style::default().fg(color).add_modifier(Modifier::ITALIC),
         );
     }
 }

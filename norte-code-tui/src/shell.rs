@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 /// What a `shell` or `bash` call was asked to run.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 pub(crate) struct ShellArgs {
     /// The script, as named by the shell executor.
     pub(crate) script: Option<String>,
@@ -16,12 +17,10 @@ pub(crate) struct ShellArgs {
 impl ShellArgs {
     /// The command to show above the console, when the call carries one.
     pub(crate) fn command(&self) -> Option<&str> {
-        self.script
-            .as_deref()
-            .or(self.command.as_deref())
-            .or(self.cmd.as_deref())
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
+        [&self.script, &self.command, &self.cmd]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .find(|command| !command.trim().is_empty())
     }
 }
 
