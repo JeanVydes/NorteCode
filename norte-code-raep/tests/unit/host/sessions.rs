@@ -1,4 +1,3 @@
-
 use super::*;
 use norte_code_wire::SessionTitleSource;
 

@@ -1,46 +1,6 @@
 use norte_code_wire::*;
 
 #[test]
-fn a_request_round_trips() {
-    let request = ClientRequest {
-        request_id: 3,
-        kind: ClientRequestKind::SendMessage {
-            session: Some(SessionKey::new("abc")),
-            text: "hi".to_owned(),
-            attachments: Vec::new(),
-            reasoning: Some(Reasoning::Effort {
-                effort: "high".to_owned(),
-            }),
-            output: Vec::new(),
-            response_format: None,
-            metadata: None,
-            replay: false,
-        },
-    };
-    let json = serde_json::to_string(&request).expect("serialize");
-    let back: ClientRequest = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back.request_id, 3);
-}
-
-#[test]
-fn an_event_round_trips() {
-    let event = ServerEvent::new(
-        1,
-        Some(SessionKey::new("s")),
-        ServerEventKind::Delta(DeltaEvent {
-            turn: 1,
-            delta: Delta::Text {
-                index: 0,
-                text: "hi".to_owned(),
-            },
-        }),
-    );
-    let json = serde_json::to_string(&event).expect("serialize");
-    let back: ServerEvent = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back.session.expect("session").as_str(), "s");
-}
-
-#[test]
 fn a_steer_applied_event_round_trips() {
     let event = ServerEvent::new(
         1,

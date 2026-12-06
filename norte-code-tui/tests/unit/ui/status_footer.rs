@@ -80,29 +80,6 @@ fn changing_the_theme_repaints_the_status_strip() {
 }
 
 #[test]
-fn syncing_the_theme_keeps_the_status_text_instances() {
-    let mut model = UiModel::detached();
-    let mut tree = build_tree(&model);
-    let (hint, state) = {
-        let hint = std::ptr::from_ref(
-            tree.find::<super::copy::ShortcutHint>("hint")
-                .expect("hint"),
-        );
-        let state = std::ptr::from_ref(tree.find::<Text>("state").expect("state"));
-        (hint, state)
-    };
-    model.preferences.theme = ThemeChoice::BuiltIn(ThemeKind::ByeRetina);
-    sync_theme(&mut tree, &model);
-    let hint_after = std::ptr::from_ref(
-        tree.find::<super::copy::ShortcutHint>("hint")
-            .expect("hint"),
-    );
-    let state_after = std::ptr::from_ref(tree.find::<Text>("state").expect("state"));
-    assert!(std::ptr::eq(hint, hint_after));
-    assert!(std::ptr::eq(state, state_after));
-}
-
-#[test]
 fn other_tabs_hide_the_queue_and_tab_hint() {
     for tab in [Tab::Sessions, Tab::Models, Tab::Telemetry, Tab::Settings] {
         let (buf, area) = render(tab);

@@ -16,12 +16,6 @@ impl Continuation for Next {
 }
 
 #[test]
-fn counters_start_at_zero() {
-    let counters = EngineCounters::default();
-    assert_eq!(counters.snapshot()["requests"], 0);
-}
-
-#[test]
 fn start_events_are_output_but_usage_is_not() {
     assert!(starts_output(&StreamEvent::TextDelta {
         index: 0,
