@@ -275,6 +275,7 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let changed = Arc::clone(&child_record.changed);
         let mut timed_out = false;
         let mut detached = false;
+        let mut interrupted = false;
         loop {
             let complete = self
                 .children
@@ -294,6 +295,19 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                 break;
             }
             let cancellation = context.cancellation();
+            // The child's own turn can be cancelled while this waits (Ctrl-C on
+            // it, or the parent's cancel reaching it): its token is what says
+            // so, since a cancelled turn may not notify the registry at all.
+            let child_cancel = service
+                .lock_cancels()
+                .get(&child)
+                .map(|registration| registration.token.clone());
+            let child_cancelled = async {
+                match child_cancel {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 () = &mut notified => {}
                 () = tokio::time::sleep_until(deadline) => {
@@ -302,6 +316,10 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                 }
                 () = cancellation.cancelled() => {
                     return Ok(ToolOutput::error("CANCELLED: wait_agent was interrupted"));
+                }
+                () = child_cancelled => {
+                    interrupted = true;
+                    break;
                 }
                 () = context.detached() => {
                     detached = true;
@@ -322,6 +340,7 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                 .and_then(|child| child_state_reason(child, phase)),
             timed_out,
             detached,
+            interrupted,
         })))
     }
 }

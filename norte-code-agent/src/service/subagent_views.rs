@@ -137,6 +137,8 @@ pub(super) struct WaitView<'a> {
     pub(super) timed_out: bool,
     /// Whether the call was let go of: the child keeps running as a job.
     pub(super) detached: bool,
+    /// Whether the child's own turn was cancelled while this waited.
+    pub(super) interrupted: bool,
 }
 
 /// The result of one delegated run.
