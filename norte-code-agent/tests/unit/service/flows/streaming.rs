@@ -332,12 +332,12 @@ async fn history_preserves_turn_boundaries_in_storage() {
     assert!(
         history
             .iter()
-            .any(|(turn, _, _, text, _)| { *turn == Some(1) && text == "first turn" })
+            .any(|(turn, _, _, text, _, _)| { *turn == Some(1) && text == "first turn" })
     );
     assert!(
         history
             .iter()
-            .any(|(turn, _, _, text, _)| { *turn == Some(2) && text == "second turn" })
+            .any(|(turn, _, _, text, _, _)| { *turn == Some(2) && text == "second turn" })
     );
 
     let stored = service

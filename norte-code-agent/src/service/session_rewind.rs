@@ -106,9 +106,9 @@ impl Service {
         let history = self.session_history_with_turns(key).await?;
         let archived: Vec<_> = history
             .into_iter()
-            .filter_map(|(turn, role, kind, text, timestamp)| {
+            .filter_map(|(turn, role, kind, text, timestamp, call_id)| {
                 turn.filter(|turn| rewound_ids.contains(&format!("turn_{turn}")))
-                    .map(|turn| (turn, role, kind, text, timestamp))
+                    .map(|turn| (turn, role, kind, text, timestamp, call_id))
             })
             .collect();
         // Tool calls in the removed turns are reported, not refused.
@@ -207,11 +207,11 @@ impl Service {
         record
             .rewound_history
             .iter()
-            .filter(|(turn, _, kind, _, _)| {
+            .filter(|(turn, _, kind, _, _, _)| {
                 *kind == norte_code_wire::ReplayedKind::ToolCall
                     && turn_ids.contains(&format!("turn_{turn}"))
             })
-            .map(|(_, _, _, text, _)| {
+            .map(|(_, _, _, text, _, _)| {
                 let (name, arguments) = text.split_once(' ').unwrap_or((text.as_str(), ""));
                 norte_code_wire::SideEffect {
                     tool_call_id: String::new(),

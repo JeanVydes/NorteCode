@@ -338,6 +338,7 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
             turn_id: None,
             role: norte_code_wire::MessageRole::User,
             provenance: None,
+            call_id: None,
         }]))
         .expect("history event");
     let mut events = Some(receiver);

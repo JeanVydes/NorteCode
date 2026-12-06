@@ -104,6 +104,7 @@ pub(super) struct SessionRecord {
         norte_code_wire::ReplayedKind,
         String,
         i64,
+        Option<String>,
     )>,
     /// Origin metadata for imported session history.
     pub(super) imported_from: Option<serde_json::Value>,

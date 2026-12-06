@@ -100,6 +100,7 @@ fn history_page_payload_matches_the_raep_schema() {
         role: norte_code_wire::MessageRole::User,
         kind: norte_code_wire::ReplayedKind::Text,
         text: "hi".to_owned(),
+        call_id: None,
     }))
     .expect("standard history page");
     assert_eq!(
@@ -201,6 +202,7 @@ fn child_and_error_payloads_match_the_raep_schemas() {
         role: norte_code_wire::MessageRole::User,
         kind: norte_code_wire::ReplayedKind::Text,
         text: "hi".to_owned(),
+        call_id: None,
     }))
     .expect("standard history page");
     assert_eq!(

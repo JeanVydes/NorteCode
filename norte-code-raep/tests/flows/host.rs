@@ -1,7 +1,7 @@
 use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
 use norte_code_wire::events::*;
-use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
+use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
 
 use raep_types::FrameId;
@@ -439,6 +439,7 @@ fn history_items_keep_rewound_turn_identity() {
         rewound: true,
         origin: None,
         max_content_bytes: None,
+        call_id: None,
     });
     assert_eq!(item.turn_id.as_deref(), Some("turn_3"));
     assert!(item.rewound);
@@ -1564,40 +1565,24 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
 
 #[test]
 fn history_keeps_a_message_without_a_turn_after_the_turn_it_follows() {
-    let entries: Vec<HistoryEntry> = vec![
-        (
-            (
-                Some(1),
-                MessageRole::User,
-                ReplayedKind::Text,
-                "primero".to_owned(),
-                10,
-            ),
-            false,
-            None,
-        ),
-        (
-            (
-                Some(1),
-                MessageRole::Assistant,
-                ReplayedKind::Text,
-                "respuesta".to_owned(),
-                20,
-            ),
-            false,
-            None,
-        ),
-        (
-            (
-                None,
-                MessageRole::User,
-                ReplayedKind::Text,
-                "un job termino".to_owned(),
-                30,
-            ),
-            false,
-            None,
-        ),
+    let entry = |turn: Option<u64>, role: MessageRole, text: &str, timestamp: i64| {
+        let mut item = norte_code_wire::HistoryItemPayload {
+            turn_id: turn.map(|turn| format!("turn_{turn}")),
+            role: Some(role),
+            kind: Some(norte_code_wire::HistoryItemKind::User),
+            content: norte_code_wire::HistoryContentPayload::Text(text.to_owned()),
+            timestamp,
+            ..Default::default()
+        };
+        if role == MessageRole::Assistant {
+            item.kind = Some(norte_code_wire::HistoryItemKind::Assistant);
+        }
+        (item, false)
+    };
+    let entries: Vec<_> = vec![
+        entry(Some(1), MessageRole::User, "primero", 10),
+        entry(Some(1), MessageRole::Assistant, "respuesta", 20),
+        entry(None, MessageRole::User, "un job termino", 30),
     ];
 
     let ordered = order_history(entries);
@@ -1605,7 +1590,12 @@ fn history_keeps_a_message_without_a_turn_after_the_turn_it_follows() {
     assert_eq!(
         ordered
             .iter()
-            .map(|((_, _, _, text, _), ..)| text.as_str())
+            .map(|(item, _)| match &item.content {
+                norte_code_wire::HistoryContentPayload::Text(text) => text.as_str(),
+                norte_code_wire::HistoryContentPayload::Structured(details) => {
+                    details.content.as_str()
+                }
+            })
             .collect::<Vec<_>>(),
         vec!["primero", "respuesta", "un job termino"]
     );

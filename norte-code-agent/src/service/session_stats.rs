@@ -224,11 +224,21 @@ pub(super) struct RewoundItem {
     pub(super) text: String,
     /// When it was said, in Unix milliseconds.
     pub(super) timestamp: i64,
+    /// The call it belongs to, for a tool call or its result.
+    #[serde(default)]
+    pub(super) call_id: Option<String>,
 }
 
-impl From<(u64, MessageRole, ReplayedKind, String, i64)> for RewoundItem {
+impl From<(u64, MessageRole, ReplayedKind, String, i64, Option<String>)> for RewoundItem {
     fn from(
-        (turn, role, kind, text, timestamp): (u64, MessageRole, ReplayedKind, String, i64),
+        (turn, role, kind, text, timestamp, call_id): (
+            u64,
+            MessageRole,
+            ReplayedKind,
+            String,
+            i64,
+            Option<String>,
+        ),
     ) -> Self {
         Self {
             turn,
@@ -236,12 +246,20 @@ impl From<(u64, MessageRole, ReplayedKind, String, i64)> for RewoundItem {
             kind,
             text,
             timestamp,
+            call_id,
         }
     }
 }
 
-impl From<RewoundItem> for (u64, MessageRole, ReplayedKind, String, i64) {
+impl From<RewoundItem> for (u64, MessageRole, ReplayedKind, String, i64, Option<String>) {
     fn from(item: RewoundItem) -> Self {
-        (item.turn, item.role, item.kind, item.text, item.timestamp)
+        (
+            item.turn,
+            item.role,
+            item.kind,
+            item.text,
+            item.timestamp,
+            item.call_id,
+        )
     }
 }

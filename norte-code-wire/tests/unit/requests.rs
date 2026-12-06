@@ -310,6 +310,7 @@ fn a_history_page_event_round_trips() {
                 turn_id: Some("turn_1".to_owned()),
                 role: MessageRole::User,
                 provenance: Some(json!({"origin": "cli"})),
+                call_id: None,
             }],
             has_more: true,
         }),

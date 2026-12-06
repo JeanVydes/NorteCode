@@ -599,7 +599,7 @@ impl Transcript {
         self.items.clear();
         self.thinking = None;
         self.reset_render_cache();
-        let mut pending_calls = VecDeque::<(Option<String>, String)>::new();
+        let mut pending_calls = VecDeque::<(Option<String>, Option<String>, String)>::new();
         for item in items {
             self.append_history_item(item, &mut pending_calls);
         }
@@ -612,7 +612,7 @@ impl Transcript {
     fn append_history_item(
         &mut self,
         item: norte_code_wire::HistoryItem,
-        pending_calls: &mut VecDeque<(Option<String>, String)>,
+        pending_calls: &mut VecDeque<(Option<String>, Option<String>, String)>,
     ) {
         match item.kind {
             norte_code_wire::HistoryItemKind::User => {
@@ -640,6 +640,7 @@ impl Transcript {
             }),
             norte_code_wire::HistoryItemKind::ToolResult => {
                 self.attach_history_tool_result(
+                    item.call_id.as_deref(),
                     item.turn_id.as_deref(),
                     &item.content,
                     pending_calls,
@@ -689,7 +690,11 @@ impl Transcript {
                     None
                 };
                 let call_id = item.id;
-                pending_calls.push_back((item.turn_id.clone(), call_id.clone()));
+                pending_calls.push_back((
+                    item.call_id.clone(),
+                    item.turn_id.clone(),
+                    call_id.clone(),
+                ));
                 self.push(Item::Tool {
                     call_id,
                     name: if summary.len() > 40 {
@@ -713,21 +718,30 @@ impl Transcript {
 
     /// Gives a replayed result to the call it answers.
     ///
-    /// A result belongs to the call of its own turn. The page carries no call
-    /// id, so the turn is what keeps a missing result from shifting every
+    /// The call id decides when the page carries one. Without it, the turn is
+    /// the next best thing: it keeps a missing result from shifting every
     /// later one onto the wrong call.
     fn attach_history_tool_result(
         &mut self,
+        call_id: Option<&str>,
         turn_id: Option<&str>,
         content: &str,
-        pending_calls: &mut VecDeque<(Option<String>, String)>,
+        pending_calls: &mut VecDeque<(Option<String>, Option<String>, String)>,
     ) {
-        let position = pending_calls
-            .iter()
-            .position(|(turn, _)| turn.as_deref() == turn_id)
-            .or_else(|| pending_calls.iter().position(|(turn, _)| turn.is_none()));
+        let position = call_id
+            .and_then(|call_id| {
+                pending_calls
+                    .iter()
+                    .position(|(id, _, _)| id.as_deref() == Some(call_id))
+            })
+            .or_else(|| {
+                pending_calls
+                    .iter()
+                    .position(|(_, turn, _)| turn.as_deref() == turn_id)
+            })
+            .or_else(|| pending_calls.iter().position(|(_, turn, _)| turn.is_none()));
         match position.and_then(|position| pending_calls.remove(position)) {
-            Some((_, call_id)) => self.set_history_tool_result(&call_id, content),
+            Some((_, _, call_id)) => self.set_history_tool_result(&call_id, content),
             None => self.push(Item::Notice {
                 text: "tool result arrived without its call".to_owned(),
                 tone: Tone::Warn,
@@ -2065,7 +2079,7 @@ impl Transcript {
             return;
         }
         let mut older = Transcript::with_retention(self.retention);
-        let mut pending_calls = VecDeque::<(Option<String>, String)>::new();
+        let mut pending_calls = VecDeque::<(Option<String>, Option<String>, String)>::new();
         for item in items {
             older.append_history_item(item, &mut pending_calls);
         }

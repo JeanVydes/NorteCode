@@ -49,7 +49,7 @@ mod input;
 mod input_validation;
 mod modalities;
 #[cfg(test)]
-pub(crate) use history::{HistoryEntry, order_history};
+pub(crate) use history::order_history;
 mod jobs;
 mod overrides;
 pub(crate) mod payloads;

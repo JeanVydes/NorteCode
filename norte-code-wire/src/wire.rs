@@ -645,6 +645,12 @@ pub struct HistoryItem {
     /// What the host knows about where the item came from, when it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<serde_json::Value>,
+    /// The tool call this item belongs to, for a call or its result.
+    ///
+    /// It is what lets a client match a result to its call: the order alone
+    /// shifts every later result when one call has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 /// One page of a session's history, as the host sends it.
@@ -696,6 +702,9 @@ pub struct HistoryItemPayload {
     /// Whether the host cut the content short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+    /// The tool call this item belongs to, for a call or its result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 /// The content of one history item, in either shape a host has written.
@@ -746,6 +755,7 @@ impl HistoryItemPayload {
             turn_id: self.turn_id,
             role,
             provenance: self.origin,
+            call_id: self.call_id,
         }
     }
 }

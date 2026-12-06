@@ -636,6 +636,7 @@ pub(crate) fn server_event_from_frame(
                         role: decoded.role,
                         kind: decoded.kind,
                         text: decoded.text,
+                        call_id: decoded.call_id,
                     },
                 )
             }

@@ -252,6 +252,8 @@ enum CanonicalEvent<'a> {
         role: norte_code_wire::MessageRole,
         kind: norte_code_wire::ReplayedKind,
         text: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call_id: Option<&'a str>,
     },
     /// The current session todos.
     SessionTodos {

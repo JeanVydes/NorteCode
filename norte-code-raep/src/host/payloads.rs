@@ -48,6 +48,7 @@ pub(crate) struct HistoryItemView {
     pub(crate) rewound: bool,
     pub(crate) origin: Option<Value>,
     pub(crate) max_content_bytes: Option<usize>,
+    pub(crate) call_id: Option<String>,
 }
 
 pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::HistoryItemPayload {
@@ -77,6 +78,7 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::Hist
         origin: item.origin,
         rewound: item.rewound,
         truncated: truncated.then_some(true),
+        call_id: item.call_id,
     }
 }
 

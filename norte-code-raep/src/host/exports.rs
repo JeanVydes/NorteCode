@@ -226,6 +226,7 @@ pub(crate) type PortableHistoryEntry = (
     String,
     i64,
     Option<Value>,
+    Option<String>,
 );
 
 pub(crate) fn serialize_plain_text_history(
@@ -233,7 +234,7 @@ pub(crate) fn serialize_plain_text_history(
     max_bytes: usize,
 ) -> Result<Vec<u8>, HostError> {
     let mut bytes = Vec::new();
-    for (turn, role, kind, content, timestamp, origin) in history {
+    for (turn, role, kind, content, timestamp, origin, _) in history {
         // The bundle carries text, and a conversation is more than text: the
         // model reasons, calls tools, and reads their results. Exporting only
         // refused those, so any real session could not be exported at all.

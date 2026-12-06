@@ -84,6 +84,7 @@ fn replayed_history_keeps_upload_markers_in_the_user_text() {
         turn_id: None,
         role: MessageRole::User,
         provenance: None,
+        call_id: None,
     }]);
     assert!(matches!(
         transcript.items.as_slice(),
@@ -412,6 +413,7 @@ fn history_item(id: &str, kind: HistoryItemKind, content: &str) -> norte_code_wi
         turn_id: None,
         role: norte_code_wire::MessageRole::Tool,
         provenance: None,
+        call_id: None,
     }
 }
 
@@ -430,6 +432,7 @@ fn replayed_plugin_messages_show_their_origin() {
             "plugin_id": "browser",
             "call_id": "call_1",
         })),
+        call_id: None,
     }]);
 
     let Some(Item::User { text, .. }) = transcript.items.first() else {
@@ -659,6 +662,7 @@ fn replayed_edit_calls_keep_their_diff() {
         turn_id: None,
         role: norte_code_wire::MessageRole::Tool,
         provenance: None,
+        call_id: None,
     }]);
     let Some(Item::Tool { diff, target, .. }) = transcript.items.first() else {
         panic!("tool row");
@@ -716,6 +720,7 @@ fn replayed_tool_results_attach_to_their_call() {
             turn_id: None,
             role: MessageRole::Tool,
             provenance: None,
+            call_id: None,
         },
         HistoryItem {
             id: "result-1".to_owned(),
@@ -725,6 +730,7 @@ fn replayed_tool_results_attach_to_their_call() {
             turn_id: None,
             role: MessageRole::Tool,
             provenance: None,
+            call_id: None,
         },
     ]);
 
@@ -1644,6 +1650,7 @@ fn a_tool_result_attaches_to_the_call_of_its_own_turn() {
         turn_id: Some(turn.to_owned()),
         role: MessageRole::Assistant,
         provenance: None,
+        call_id: None,
     };
     let result = |turn: &str, content: &str| norte_code_wire::HistoryItem {
         id: format!("result-{turn}"),
@@ -1653,6 +1660,7 @@ fn a_tool_result_attaches_to_the_call_of_its_own_turn() {
         turn_id: Some(turn.to_owned()),
         role: MessageRole::Tool,
         provenance: None,
+        call_id: None,
     };
     // The first turn's call has no result: a blind FIFO would give its
     // answer to the second call.
@@ -1688,9 +1696,57 @@ fn a_tool_result_without_its_call_is_reported_not_dropped() {
         turn_id: Some("turn_9".to_owned()),
         role: MessageRole::Tool,
         provenance: None,
+        call_id: None,
     }]);
     assert!(matches!(
         transcript.items(),
         [Item::Notice { text, tone: Tone::Warn }] if text == "tool result arrived without its call"
     ));
+}
+
+#[test]
+fn a_tool_result_matches_its_call_by_id_inside_one_turn() {
+    let mut transcript = Transcript::new();
+    let call = |id: &str, call_id: &str| norte_code_wire::HistoryItem {
+        id: id.to_owned(),
+        kind: HistoryItemKind::ToolCall,
+        content: format!(r#"grep {{"pattern":"{id}"}}"#),
+        created_at: 0,
+        turn_id: Some("turn_1".to_owned()),
+        role: MessageRole::Assistant,
+        provenance: None,
+        call_id: Some(call_id.to_owned()),
+    };
+    let result = |call_id: &str, content: &str| norte_code_wire::HistoryItem {
+        id: format!("result-{call_id}"),
+        kind: HistoryItemKind::ToolResult,
+        content: content.to_owned(),
+        created_at: 0,
+        turn_id: Some("turn_1".to_owned()),
+        role: MessageRole::Tool,
+        provenance: None,
+        call_id: Some(call_id.to_owned()),
+    };
+    // Same turn, and the first call's result arrives after the second call:
+    // only the id can tell which call each result answers.
+    transcript.replace_history(vec![
+        call("first", "call-a"),
+        call("second", "call-b"),
+        result("call-b", "b answer"),
+        result("call-a", "a answer"),
+    ]);
+    let outputs: Vec<_> = transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool {
+                call_id, output, ..
+            } => Some((call_id.as_str(), output.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        vec![("first", Some("a answer")), ("second", Some("b answer"))]
+    );
 }

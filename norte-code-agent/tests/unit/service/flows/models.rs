@@ -551,7 +551,7 @@ async fn a_plugin_tool_effect_reaches_the_next_model_request() {
         .session_history_with_provenance(&key)
         .await
         .expect("history");
-    assert!(history.iter().any(|(_, _, _, text, _, provenance)| {
+    assert!(history.iter().any(|(_, _, _, text, _, provenance, _)| {
         text == "from plugin"
             && provenance
                 .as_ref()

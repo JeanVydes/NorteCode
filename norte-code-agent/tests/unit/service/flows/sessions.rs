@@ -880,7 +880,7 @@ async fn rewind_keeps_removed_text_history_readable_without_model_context() {
     assert!(
         active
             .iter()
-            .all(|(turn, _, _, text, _)| turn.is_none() && text.starts_with("system")),
+            .all(|(turn, _, _, text, _, _)| turn.is_none() && text.starts_with("system")),
         "active history after rewind: {active:?}"
     );
     let archived = service
@@ -889,7 +889,7 @@ async fn rewind_keeps_removed_text_history_readable_without_model_context() {
     assert_eq!(
         archived
             .iter()
-            .filter_map(|(turn, _, _, _, _)| *turn)
+            .filter_map(|(turn, _, _, _, _, _)| *turn)
             .collect::<std::collections::BTreeSet<_>>(),
         std::collections::BTreeSet::from([1, 2])
     );
@@ -2827,6 +2827,7 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
             norte_code_wire::ReplayedKind::ToolCall,
             "shell {\"command\":\"echo hi\"}".to_owned(),
             0,
+            None,
         ));
     }
 

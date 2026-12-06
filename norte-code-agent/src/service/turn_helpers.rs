@@ -6,21 +6,24 @@ use norte::domain::part::Part;
 
 use norte_code_wire::MessageRole;
 
+/// One replayed part: what it is, its text, and the call it belongs to.
+pub(super) type ReplayedPart = (norte_code_wire::ReplayedKind, String, Option<String>);
+
 /// The text of a message for the replay: each text, reasoning, tool call and
 /// tool result part on its own line, so a tool turn still reads.
-pub(super) fn replay_text(message: &Message) -> Vec<(norte_code_wire::ReplayedKind, String)> {
+pub(super) fn replay_text(message: &Message) -> Vec<ReplayedPart> {
     use norte_code_wire::ReplayedKind;
-    let mut out: Vec<(ReplayedKind, String)> = Vec::new();
+    let mut out: Vec<ReplayedPart> = Vec::new();
     for part in &message.parts {
         match part {
             Part::Text(text) if !text.text.trim().is_empty() => {
-                out.push((ReplayedKind::Text, text.text.clone()));
+                out.push((ReplayedKind::Text, text.text.clone(), None));
             }
             Part::Reasoning(reasoning) if !reasoning.text.trim().is_empty() => {
-                out.push((ReplayedKind::Reasoning, reasoning.text.clone()));
+                out.push((ReplayedKind::Reasoning, reasoning.text.clone(), None));
             }
             Part::Refusal(refusal) if !refusal.text.trim().is_empty() => {
-                out.push((ReplayedKind::Refusal, refusal.text.clone()));
+                out.push((ReplayedKind::Refusal, refusal.text.clone(), None));
             }
             Part::ToolCall(call) => {
                 let arguments = serde_json::to_string_pretty(&call.arguments)
@@ -28,6 +31,7 @@ pub(super) fn replay_text(message: &Message) -> Vec<(norte_code_wire::ReplayedKi
                 out.push((
                     ReplayedKind::ToolCall,
                     format!("{} {}", call.name, arguments),
+                    Some(call.call_id.to_string()),
                 ));
             }
             Part::ToolResult(result) => {
@@ -46,7 +50,11 @@ pub(super) fn replay_text(message: &Message) -> Vec<(norte_code_wire::ReplayedKi
                 } else {
                     text
                 };
-                out.push((ReplayedKind::ToolResult, text));
+                out.push((
+                    ReplayedKind::ToolResult,
+                    text,
+                    Some(result.call_id.to_string()),
+                ));
             }
             _ => {}
         }

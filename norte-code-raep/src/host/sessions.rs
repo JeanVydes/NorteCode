@@ -720,7 +720,7 @@ impl NorteCodeRaepHost {
         let history_summary = history
             .into_iter()
             .skip(history_start)
-            .map(|(turn, role, kind, text, timestamp, origin)| {
+            .map(|(turn, role, kind, text, timestamp, origin, call_id)| {
                 history_item_value(HistoryItemView {
                     turn,
                     role,
@@ -730,6 +730,7 @@ impl NorteCodeRaepHost {
                     rewound: false,
                     origin,
                     max_content_bytes: Some(2 * 1024),
+                    call_id,
                 })
             })
             .collect();

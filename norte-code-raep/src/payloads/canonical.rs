@@ -176,6 +176,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             role: replayed.role,
             kind: replayed.kind,
             text: &replayed.text,
+            call_id: replayed.call_id.as_deref(),
         },
         ServerEventKind::SessionTodos(todos) => CanonicalEvent::SessionTodos {
             todos: &todos.todos,

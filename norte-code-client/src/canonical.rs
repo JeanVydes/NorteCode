@@ -193,6 +193,8 @@ pub(crate) struct CanonicalHistoryMessage {
     pub(crate) role: norte_code_wire::MessageRole,
     pub(crate) kind: norte_code_wire::ReplayedKind,
     pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) call_id: Option<String>,
 }
 
 /// A canonical `session_todos` payload.

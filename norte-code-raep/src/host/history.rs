@@ -21,12 +21,7 @@ impl NorteCodeRaepHost {
             .map(|id| id.strip_prefix("turn_").unwrap_or(id).parse::<u64>())
             .transpose()
             .map_err(|_| HostError::InvalidFrame("before_turn_id must name a turn".to_owned()))?;
-        let limit = request.limit.unwrap_or(50);
-        if !(1..=100).contains(&limit) {
-            return Err(HostError::InvalidFrame(
-                "HISTORY_GET limit must be between 1 and 100".to_owned(),
-            ));
-        }
+        let limit = history_limit(request.limit)?;
         let active = self
             .service
             .session_history_with_provenance(&SessionKey::new(frame.session_id.clone()))
@@ -38,14 +33,23 @@ impl NorteCodeRaepHost {
         // in the engine's history; it just does not belong in a transcript.
         let mut history: Vec<_> = active
             .into_iter()
-            .filter(|(_, role, _, _, _, _)| {
+            .filter(|(_, role, _, _, _, _, _)| {
                 !matches!(
                     role,
                     norte_code_wire::MessageRole::System | norte_code_wire::MessageRole::Developer
                 )
             })
-            .map(|(turn, role, kind, text, timestamp, origin)| {
-                ((turn, role, kind, text, timestamp), false, origin)
+            .map(|(turn, role, kind, text, timestamp, origin, call_id)| {
+                let item = history_payload(ReplayedHistory {
+                    turn,
+                    role,
+                    kind,
+                    text,
+                    timestamp,
+                    origin,
+                    call_id,
+                });
+                (item, false)
             })
             .collect();
         if request.include_rewound {
@@ -53,13 +57,26 @@ impl NorteCodeRaepHost {
                 .service
                 .session_rewound_history_with_turns(&SessionKey::new(frame.session_id.clone()))
                 .map_err(|error| HostError::Service(error.to_string()))?;
-            history.extend(rewound.into_iter().map(|item| (item, true, None)));
+            history.extend(rewound.into_iter().map(
+                |(turn, role, kind, text, timestamp, call_id)| {
+                    let item = history_payload(ReplayedHistory {
+                        turn,
+                        role,
+                        kind,
+                        text,
+                        timestamp,
+                        origin: None,
+                        call_id,
+                    });
+                    (item, true)
+                },
+            ));
         }
         let history = order_history(history);
         if let Some(before) = before_turn
             && !history
                 .iter()
-                .any(|((turn, _, _, _, _), _, _)| *turn == Some(before))
+                .any(|(item, _)| parse_turn(item.turn_id.as_deref()) == Some(before))
         {
             return Err(HostError::InvalidFrame(format!(
                 "TURN_NOT_FOUND: `{}` is not in this session's indexed history",
@@ -68,31 +85,21 @@ impl NorteCodeRaepHost {
         }
         let mut eligible: Vec<_> = history
             .into_iter()
-            .filter(|((turn, _, _, _, _), _, _)| match (before_turn, turn) {
-                (Some(before), Some(turn)) => *turn < before,
-                (Some(_), None) => false,
-                (None, _) => true,
-            })
+            .filter(
+                |(item, _)| match (before_turn, parse_turn(item.turn_id.as_deref())) {
+                    (Some(before), Some(turn)) => turn < before,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                },
+            )
             .collect();
-        let limit = usize::try_from(limit).unwrap_or(100);
         let has_more = eligible.len() > limit;
         if has_more {
             eligible.drain(..eligible.len() - limit);
         }
         let items: Vec<norte_code_wire::HistoryItemPayload> = eligible
             .into_iter()
-            .map(|((turn, role, kind, text, timestamp), rewound, origin)| {
-                history_item_value(HistoryItemView {
-                    turn,
-                    role,
-                    kind,
-                    text,
-                    timestamp,
-                    rewound,
-                    origin,
-                    max_content_bytes: None,
-                })
-            })
+            .map(|(item, rewound)| norte_code_wire::HistoryItemPayload { rewound, ..item })
             .collect();
         Ok(vec![
             self.emit(
@@ -245,20 +252,6 @@ impl NorteCodeRaepHost {
     }
 }
 
-/// One history entry as the host reads it: the message, whether it was
-/// rewound, and where it came from.
-pub(crate) type HistoryEntry = (
-    (
-        Option<u64>,
-        norte_code_wire::MessageRole,
-        norte_code_wire::ReplayedKind,
-        String,
-        i64,
-    ),
-    bool,
-    Option<Value>,
-);
-
 /// Orders a history the way it happened.
 ///
 /// The service returns the history in order. A message the host injects
@@ -266,18 +259,81 @@ pub(crate) type HistoryEntry = (
 /// put it before every turn: it belongs to the turn it follows. The list is
 /// walked in order so each message without a turn inherits the turn of the
 /// message before it.
-pub(crate) fn order_history(history: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
-    let mut inherited: Vec<u64> = Vec::with_capacity(history.len());
+pub(crate) fn order_history(
+    history: Vec<(norte_code_wire::HistoryItemPayload, bool)>,
+) -> Vec<(norte_code_wire::HistoryItemPayload, bool)> {
+    // A message with no turn of its own belongs to the turn before it.
     let mut current_turn = 0_u64;
-    for ((turn, ..), ..) in &history {
-        if let Some(turn) = turn {
-            current_turn = *turn;
-        }
-        inherited.push(current_turn);
+    let mut ordered: Vec<_> = history
+        .into_iter()
+        .map(|(item, rewound)| {
+            if let Some(turn) = parse_turn(item.turn_id.as_deref()) {
+                current_turn = turn;
+            }
+            (current_turn, item, rewound)
+        })
+        .collect();
+    ordered.sort_by_key(|(turn, item, _)| (*turn, item.timestamp));
+    ordered
+        .into_iter()
+        .map(|(_, item, rewound)| (item, rewound))
+        .collect()
+}
+
+/// The page size, bounded: a request that asks for all history is refused.
+fn history_limit(limit: Option<u64>) -> Result<usize, HostError> {
+    let limit = usize::try_from(limit.unwrap_or(50)).unwrap_or(usize::MAX);
+    if !(1..=100).contains(&limit) {
+        return Err(HostError::InvalidFrame(
+            "HISTORY_GET limit must be between 1 and 100".to_owned(),
+        ));
     }
-    let mut ordered: Vec<_> = history.into_iter().zip(inherited).collect::<Vec<_>>();
-    ordered.sort_by_key(|(((turn, _, _, _, timestamp), rewound, _), inherited)| {
-        (turn.unwrap_or(*inherited), *timestamp, *rewound)
-    });
-    ordered.into_iter().map(|(item, _)| item).collect()
+    Ok(limit)
+}
+
+/// One replayed history entry, with what the wire carries for it.
+struct ReplayedHistory {
+    turn: Option<u64>,
+    role: norte_code_wire::MessageRole,
+    kind: norte_code_wire::ReplayedKind,
+    text: String,
+    timestamp: i64,
+    origin: Option<Value>,
+    call_id: Option<String>,
+}
+
+/// The wire form of one replayed entry.
+fn history_payload(item: ReplayedHistory) -> norte_code_wire::HistoryItemPayload {
+    norte_code_wire::HistoryItemPayload {
+        turn_id: item.turn.map(|turn| format!("turn_{turn}")),
+        role: Some(item.role),
+        kind: Some(history_kind(item.role, item.kind)),
+        content: norte_code_wire::HistoryContentPayload::Text(item.text),
+        timestamp: item.timestamp,
+        origin: item.origin,
+        rewound: false,
+        truncated: None,
+        id: None,
+        call_id: item.call_id,
+    }
+}
+
+/// The history kind a replayed part maps to.
+fn history_kind(
+    role: norte_code_wire::MessageRole,
+    kind: norte_code_wire::ReplayedKind,
+) -> norte_code_wire::HistoryItemKind {
+    use norte_code_wire::{HistoryItemKind, ReplayedKind};
+    match kind {
+        ReplayedKind::Text => role.history_item(),
+        ReplayedKind::Reasoning => HistoryItemKind::Reasoning,
+        ReplayedKind::ToolCall => HistoryItemKind::ToolCall,
+        ReplayedKind::ToolResult => HistoryItemKind::ToolResult,
+        ReplayedKind::Refusal => HistoryItemKind::Refusal,
+    }
+}
+
+/// The turn number a wire turn id names.
+fn parse_turn(turn_id: Option<&str>) -> Option<u64> {
+    turn_id.and_then(|id| id.strip_prefix("turn_").unwrap_or(id).parse().ok())
 }

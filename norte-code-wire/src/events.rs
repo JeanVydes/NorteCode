@@ -293,6 +293,12 @@ pub struct MessageReplayed {
     pub kind: ReplayedKind,
     /// The content's text.
     pub text: String,
+    /// The tool call this part belongs to, when it is a call or its result.
+    ///
+    /// A client matches a result to its call by this id. Without it the page
+    /// only has the order, and one missing result shifts every later one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 /// A `SESSION_TODOS` payload.

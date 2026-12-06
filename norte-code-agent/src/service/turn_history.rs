@@ -120,7 +120,7 @@ impl Service {
             .session_history_with_turns(key)
             .await?
             .into_iter()
-            .map(|(_, role, kind, text, _)| (role, kind, text))
+            .map(|(_, role, kind, text, _, _)| (role, kind, text))
             .collect())
     }
 
@@ -134,12 +134,24 @@ impl Service {
     pub async fn session_history_with_turns(
         &self,
         key: &SessionKey,
-    ) -> Result<Vec<(Option<u64>, MessageRole, ReplayedKind, String, i64)>, ServiceError> {
+    ) -> Result<
+        Vec<(
+            Option<u64>,
+            MessageRole,
+            ReplayedKind,
+            String,
+            i64,
+            Option<String>,
+        )>,
+        ServiceError,
+    > {
         Ok(self
             .session_history_with_provenance(key)
             .await?
             .into_iter()
-            .map(|(turn, role, kind, text, timestamp, _)| (turn, role, kind, text, timestamp))
+            .map(|(turn, role, kind, text, timestamp, _, call_id)| {
+                (turn, role, kind, text, timestamp, call_id)
+            })
             .collect())
     }
 
@@ -161,6 +173,7 @@ impl Service {
             String,
             i64,
             Option<serde_json::Value>,
+            Option<String>,
         )>,
         ServiceError,
     > {
@@ -202,7 +215,7 @@ impl Service {
                     plugin_message_provenance::from_message(&node.message)
                         .and_then(|origin| serde_json::to_value(origin).ok())
                 });
-                for (kind, text) in replay_text(&node.message) {
+                for (kind, text, call_id) in replay_text(&node.message) {
                     replayed.push((
                         turn,
                         role_name(node.message.role),
@@ -210,6 +223,7 @@ impl Service {
                         text,
                         node.created_at.timestamp_millis(),
                         provenance.clone(),
+                        call_id,
                     ));
                 }
             }
@@ -258,7 +272,17 @@ impl Service {
     pub fn session_rewound_history_with_turns(
         &self,
         key: &SessionKey,
-    ) -> Result<Vec<(Option<u64>, MessageRole, ReplayedKind, String, i64)>, ServiceError> {
+    ) -> Result<
+        Vec<(
+            Option<u64>,
+            MessageRole,
+            ReplayedKind,
+            String,
+            i64,
+            Option<String>,
+        )>,
+        ServiceError,
+    > {
         self.require_record(key)?;
         Ok(self
             .lock_sessions()
@@ -268,8 +292,8 @@ impl Service {
                     .rewound_history
                     .iter()
                     .cloned()
-                    .map(|(turn, role, kind, text, timestamp)| {
-                        (Some(turn), role, kind, text, timestamp)
+                    .map(|(turn, role, kind, text, timestamp, call_id)| {
+                        (Some(turn), role, kind, text, timestamp, call_id)
                     })
                     .collect()
             })
@@ -370,7 +394,7 @@ pub(super) async fn replay_events(
     let mut index = 0_u64;
     for message in &history[start..] {
         let parts = replay_text(message);
-        for (kind, text) in parts {
+        for (kind, text, call_id) in parts {
             index = index.saturating_add(1);
             out.push(ServerEvent::new(
                 request_id,
@@ -380,6 +404,7 @@ pub(super) async fn replay_events(
                     role: role_name(message.role),
                     kind,
                     text,
+                    call_id,
                 }),
             ));
         }
