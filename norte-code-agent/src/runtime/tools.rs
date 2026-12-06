@@ -149,25 +149,27 @@ impl Harness {
 
     /// The host metadata for one execution, consulted immediately before the
     /// executor runs.
-    pub(super) fn call_metadata(
+    pub(super) async fn call_metadata(
         &self,
         session: &Session,
         call: &ToolCallPart,
         tool: &ToolName,
         arguments: &Value,
     ) -> BTreeMap<String, Value> {
-        self.config
-            .tool_metadata
-            .as_ref()
-            .map_or_else(BTreeMap::new, |provider| {
-                provider.metadata(&ToolCallInfo {
-                    session: session.id,
-                    turn: session.turn,
-                    call_id: call.call_id,
-                    tool: tool.clone(),
-                    arguments: arguments.clone(),
-                })
-            })
+        match self.config.tool_metadata.as_ref() {
+            Some(provider) => {
+                provider
+                    .metadata(&ToolCallInfo {
+                        session: session.id,
+                        turn: session.turn,
+                        call_id: call.call_id,
+                        tool: tool.clone(),
+                        arguments: arguments.clone(),
+                    })
+                    .await
+            }
+            None => BTreeMap::new(),
+        }
     }
 
     /// Runs one call.
@@ -180,7 +182,9 @@ impl Harness {
     ) -> Result<()> {
         let tool_name = call.name.clone();
 
-        let metadata = self.call_metadata(turn.session, call, &tool_name, &call.arguments);
+        let metadata = self
+            .call_metadata(turn.session, call, &tool_name, &call.arguments)
+            .await;
         let result = execute_call(
             Arc::clone(&self.tools),
             Arc::clone(&self.observers),

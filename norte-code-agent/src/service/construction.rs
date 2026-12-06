@@ -435,18 +435,26 @@ impl Service {
                 let activity = Arc::clone(&self.activity);
                 let workspace_root = self.workspace_root.clone();
                 move |info| {
-                    effects.intent(info.session, info.call_id, info.tool.as_str());
-                    if info.tool.as_str() == "edit"
-                        && let Some(source) = edit_source(&workspace_root, &info.arguments)
-                    {
-                        activity.snapshot(info.call_id, source);
-                    }
-                    activity
-                        .arguments
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(info.call_id, info.arguments.clone());
-                    BTreeMap::new()
+                    let effects = Arc::clone(&effects);
+                    let activity = Arc::clone(&activity);
+                    let workspace_root = workspace_root.clone();
+                    let info = info.clone();
+                    Box::pin(async move {
+                        effects
+                            .intent(info.session, info.call_id, info.tool.as_str())
+                            .await;
+                        if info.tool.as_str() == "edit"
+                            && let Some(source) = edit_source(&workspace_root, &info.arguments)
+                        {
+                            activity.snapshot(info.call_id, source);
+                        }
+                        activity
+                            .arguments
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(info.call_id, info.arguments.clone());
+                        BTreeMap::new()
+                    })
                 }
             })
             .observers(vec![

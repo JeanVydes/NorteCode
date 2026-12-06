@@ -426,7 +426,7 @@ impl HarnessBuilder {
     #[must_use]
     pub fn tool_metadata(
         mut self,
-        provider: impl Fn(&ToolCallInfo) -> BTreeMap<String, Value> + Send + Sync + 'static,
+        provider: impl Fn(&ToolCallInfo) -> norte::MetadataFuture + Send + Sync + 'static,
     ) -> Self {
         self.config.tool_metadata = Some(ToolMetadataProvider::new(provider));
         self

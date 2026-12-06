@@ -17,6 +17,10 @@ use tokio::sync::watch;
 const MAX_SUBSCRIBED_WIDGETS: usize = 64;
 const MAX_WIDGET_RESPONSE_BYTES: usize = 64 * 1024;
 
+type SessionResolver =
+    dyn Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey> + Send + Sync;
+type SessionSteerer = dyn Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync;
+
 struct Registry {
     plugins: Arc<Plugins>,
     commands: CommandRegistry,
@@ -49,6 +53,8 @@ impl WidgetRevisions {
 pub(crate) struct PluginHostAdapter {
     registry: OnceLock<Registry>,
     revisions: Arc<watch::Sender<WidgetRevisions>>,
+    session_resolver: Arc<std::sync::RwLock<Option<Arc<SessionResolver>>>>,
+    steering: Arc<std::sync::RwLock<Option<Arc<SessionSteerer>>>>,
 }
 
 impl PluginHostAdapter {
@@ -56,11 +62,15 @@ impl PluginHostAdapter {
         Arc::new(Self {
             registry: OnceLock::new(),
             revisions: Arc::new(watch::Sender::new(WidgetRevisions::default())),
+            session_resolver: Arc::new(std::sync::RwLock::new(None)),
+            steering: Arc::new(std::sync::RwLock::new(None)),
         })
     }
 
     pub(crate) fn context(&self, plugin: &str) -> PluginContext {
         let revisions = Arc::clone(&self.revisions);
+        let session_resolver = Arc::clone(&self.session_resolver);
+        let steering = Arc::clone(&self.steering);
         let plugin = plugin.to_owned();
         PluginContext::new(move |id| {
             let key = WidgetKey {
@@ -69,6 +79,40 @@ impl PluginHostAdapter {
             };
             revisions.send_if_modified(|state| state.invalidate(&key));
         })
+        .with_steering(
+            move |session| {
+                session_resolver
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .and_then(|resolver| resolver(session))
+            },
+            move |session, text| {
+                steering
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(|handler| handler(session, text))
+            },
+        )
+    }
+
+    pub(crate) fn set_steering_handler(
+        &self,
+        resolver: impl Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey>
+        + Send
+        + Sync
+        + 'static,
+        handler: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
+    ) {
+        *self
+            .session_resolver
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(resolver));
+        *self
+            .steering
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(handler));
     }
 
     pub(crate) fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {

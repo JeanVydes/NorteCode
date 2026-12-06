@@ -6,7 +6,7 @@ use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 async fn costs_round_trip_and_replace_by_request_index() {
     use crate::costs::CostRecord;
 
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let record = CostRecord {
         session: "session".to_owned(),
         turn: 2,
@@ -37,7 +37,7 @@ async fn costs_round_trip_and_replace_by_request_index() {
 
 #[tokio::test]
 async fn request_rows_keep_the_sandbox_flags() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let record = RequestRecord {
         id: "request".to_owned(),
         session: "session".to_owned(),
@@ -94,7 +94,7 @@ async fn request_rows_keep_the_sandbox_flags() {
 
 #[tokio::test]
 async fn interrupted_streaming_sessions_become_idle() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     store
         .save_session(&StoredSession {
             key: "session".to_owned(),
@@ -121,12 +121,13 @@ async fn interrupted_streaming_sessions_become_idle() {
 
 #[tokio::test]
 async fn the_effect_journal_tracks_intents_until_they_finish() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let session = SessionId::new();
     let call = CallId::new();
     store
         .effect_started(session, call, "write", "epoch-one")
-        .expect("intent");
+        .await
+        .expect("effect");
     let pending = store.unfinished_effects().await.expect("pending");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].session, session);
@@ -135,6 +136,7 @@ async fn the_effect_journal_tracks_intents_until_they_finish() {
 
     store
         .effect_finished(session, call, false)
+        .await
         .expect("finished");
     assert!(
         store
@@ -156,7 +158,7 @@ async fn a_message_with_an_image_is_stored_and_comes_back() {
     // where the failure was visible.
     use norte::{MediaKind, MediaPart, MediaSource, MimeType};
 
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let session_id = SessionId::new();
     store
         .commit(Commit {
@@ -204,7 +206,7 @@ async fn a_message_with_an_image_is_stored_and_comes_back() {
 
 #[tokio::test]
 async fn oversized_nodes_are_not_deserialized() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let session_id = SessionId::new();
     store
         .commit(Commit {
@@ -250,7 +252,7 @@ async fn reopens_the_same_database() {
 
     let session_id = SessionId::new();
     {
-        let store = SqliteStore::open(&path).expect("open");
+        let store = SqliteStore::open(&path).await.expect("open");
         store
             .commit(Commit {
                 session_id,
@@ -278,7 +280,7 @@ async fn reopens_the_same_database() {
             .expect("append");
     }
 
-    let store = SqliteStore::open(&path).expect("reopen");
+    let store = SqliteStore::open(&path).await.expect("reopen");
     let session = store.load(session_id).await.expect("load");
     assert_eq!(session.version, 2);
     let history = store.history(session.head).await.expect("history");
@@ -290,7 +292,7 @@ async fn reopens_the_same_database() {
 
 #[tokio::test]
 async fn the_directory_round_trips_sessions() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let session = StoredSession {
         key: "abc".to_owned(),
         norte: SessionId::new(),
@@ -319,43 +321,59 @@ async fn the_directory_round_trips_sessions() {
 /// Counts the rows the database holds for one session: everything a delete
 /// has to reach. `heads` are the node ids the session's tree is made of,
 /// which is how nodes are found: they carry no session of their own.
-fn rows_for(
+async fn rows_for(
     store: &SqliteStore,
     key: &str,
     norte: SessionId,
     heads: &[NodeId],
 ) -> Vec<(&'static str, i64)> {
-    let connection = store.lock();
-    let count = |sql: &str, value: &str| -> i64 {
-        connection
-            .query_row(sql, params![value], |row| row.get::<_, i64>(0))
-            .expect("count")
-    };
+    async fn count(store: &SqliteStore, sql: &str, value: &str) -> i64 {
+        let query = sql.replace("?1", &format!("'{value}'"));
+        store
+            .query_text(&query)
+            .await
+            .first()
+            .and_then(|row| row.first())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_default()
+    }
     let norte = norte.to_string();
     let mut nodes = 0;
     for head in heads {
         nodes += count(
+            store,
             "SELECT count(*) FROM nodes WHERE id = ?1",
             &head.to_string(),
-        );
+        )
+        .await;
     }
     vec![
         (
             "sessions",
-            count("SELECT count(*) FROM sessions WHERE id = ?1", &norte),
+            count(store, "SELECT count(*) FROM sessions WHERE id = ?1", &norte).await,
         ),
         ("nodes", nodes),
         (
             "costs",
-            count("SELECT count(*) FROM costs WHERE session = ?1", key),
+            count(store, "SELECT count(*) FROM costs WHERE session = ?1", key).await,
         ),
         (
             "requests",
-            count("SELECT count(*) FROM requests WHERE session = ?1", key),
+            count(
+                store,
+                "SELECT count(*) FROM requests WHERE session = ?1",
+                key,
+            )
+            .await,
         ),
         (
             "effects",
-            count("SELECT count(*) FROM effects WHERE session = ?1", &norte),
+            count(
+                store,
+                "SELECT count(*) FROM effects WHERE session = ?1",
+                &norte,
+            )
+            .await,
         ),
     ]
 }
@@ -489,6 +507,7 @@ async fn seed_rows(store: &SqliteStore, key: &str, norte: SessionId) {
         .expect("request");
     store
         .effect_started(norte, CallId::new(), "write", "epoch")
+        .await
         .expect("effect");
 }
 
@@ -500,11 +519,11 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
     // database. The key names the logical row, the id names the rest, and
     // both spellings live in the `session` column of different tables, so
     // this seeds a row for each and checks that all of them are gone.
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let norte = SessionId::new();
     let nodes = seed_conversation(&store, "doomed", norte).await;
     seed_rows(&store, "doomed", norte).await;
-    let before = rows_for(&store, "doomed", norte, &nodes);
+    let before = rows_for(&store, "doomed", norte, &nodes).await;
     assert!(
         before.iter().all(|(_, count)| *count > 0),
         "every table was seeded: {before:?}"
@@ -515,7 +534,7 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
     let keeper = SessionId::new();
     let keeper_nodes = seed_conversation(&store, "keeper", keeper).await;
     seed_rows(&store, "keeper", keeper).await;
-    let before_keeper = rows_for(&store, "keeper", keeper, &keeper_nodes);
+    let before_keeper = rows_for(&store, "keeper", keeper, &keeper_nodes).await;
 
     store.delete_session("doomed").await.expect("delete");
 
@@ -524,13 +543,13 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
         gone.iter().all(|session| session.key != "doomed"),
         "the deleted session is not in the list"
     );
-    let after = rows_for(&store, "doomed", norte, &nodes);
+    let after = rows_for(&store, "doomed", norte, &nodes).await;
     assert!(
         after.iter().all(|(_, count)| *count == 0),
         "no table kept a row for it: {after:?}"
     );
     assert_eq!(
-        rows_for(&store, "keeper", keeper, &keeper_nodes),
+        rows_for(&store, "keeper", keeper, &keeper_nodes).await,
         before_keeper,
         "the other session is untouched"
     );
@@ -538,7 +557,7 @@ async fn deleting_a_session_takes_every_row_it_left_behind() {
 
 #[tokio::test]
 async fn clear_data_removes_sessions_metrics_and_blobs() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let norte = SessionId::new();
     seed_conversation(&store, "first", norte).await;
     seed_rows(&store, "first", norte).await;
@@ -558,7 +577,7 @@ async fn a_session_stored_before_the_directory_field_still_loads() {
     // optional: a row written before it existed decodes to `None` and the
     // session opens wherever the command was typed, which is what `resume`
     // did before there was anything to remember.
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let older = StoredSession {
         key: "older".to_owned(),
         norte: SessionId::new(),
@@ -583,19 +602,16 @@ async fn a_session_stored_before_the_directory_field_still_loads() {
 
 #[tokio::test]
 async fn a_session_stored_in_a_legacy_grant_envelope_still_loads() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let id = SessionId::new();
     let raw = format!(
         r#"{{"session":{{"id":"{id}","phase":"idle","version":1,"turn":0,"created_at":"2026-10-30T00:00:00Z","updated_at":"2026-10-30T00:00:00Z"}},"grants":[]}}"#
     );
     store
-        .run(move |conn| {
-            conn.execute(
-                "INSERT INTO sessions (id, version, data) VALUES (?1, 1, ?2)",
-                params![id.to_string(), raw],
-            )
-            .map_err(Fault::from)
-        })
+        .execute(
+            "INSERT INTO sessions (id, version, data) VALUES (?1, 1, ?2)",
+            vec![id.to_string().into(), raw.into()],
+        )
         .await
         .expect("insert");
     let session = store.load(id).await.expect("load");
@@ -608,7 +624,7 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
     use norte::domain::part::Part;
     use norte::{MediaKind, MediaPart, MediaSource, MimeType};
 
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     let removed = SessionId::new();
     let kept = SessionId::new();
     let old = seed_conversation(&store, "removed", removed).await;
@@ -664,11 +680,14 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
         })
         .await
         .expect("rewind");
-    store.lock().execute(
-        "INSERT INTO raep_uploads (upload_id, session_id, blob_id, mime_type, bytes, sha256, expires_at)
-         VALUES ('upl_staged', 'removed', ?1, 'image/png', 6, ?1, 0)",
-        [staged.to_string()],
-    ).expect("save expired upload metadata");
+    store
+        .execute(
+            "INSERT INTO raep_uploads (upload_id, session_id, blob_id, mime_type, bytes, sha256, expires_at)
+             VALUES ('upl_staged', 'removed', ?1, 'image/png', 6, ?1, 0)",
+            vec![staged.to_string().into()],
+        )
+        .await
+        .expect("save expired upload metadata");
 
     store
         .delete_session("removed")
@@ -750,7 +769,7 @@ fn query(
 
 #[tokio::test]
 async fn a_query_filters_orders_and_pages_the_ledger() {
-    let store = SqliteStore::in_memory().expect("open");
+    let store = SqliteStore::in_memory().await.expect("open");
     for (id, provider, duration, status) in [
         ("a", "subq", 10, RequestStatus::Ok),
         ("b", "subq", 30, RequestStatus::Error),

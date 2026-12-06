@@ -89,7 +89,7 @@ pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
     let input = if model.modalities.input.is_empty() {
         &[Modality::Text][..]
     } else {
-        &model.modalities.input
+        model.modalities.input.as_slice()
     };
     for modality in input {
         builder = builder.input(*modality);
@@ -97,7 +97,7 @@ pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
     let output = if model.modalities.output.is_empty() {
         &[Modality::Text][..]
     } else {
-        &model.modalities.output
+        model.modalities.output.as_slice()
     };
     for modality in output {
         builder = builder.output(*modality);

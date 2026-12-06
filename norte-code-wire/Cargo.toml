@@ -15,7 +15,7 @@ authors.workspace = true
 # The workspace entry turns on every provider adapter; the wire carries shapes
 # only, so it pins the same revision with no features and keeps the wasm build
 # free of the HTTP stack.
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486", default-features = false }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad", default-features = false }
 norte-types = { workspace = true }
 base64 = { workspace = true }
 schemars = { workspace = true }

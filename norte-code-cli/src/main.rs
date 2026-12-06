@@ -136,6 +136,12 @@ enum ServiceCommand {
         /// `NORTE_CODE_BIND` variable or `127.0.0.1:8787` when omitted.
         #[arg(long, value_name = "ADDR")]
         bind: Option<std::net::SocketAddr>,
+        /// Store state in this `SQLite` file instead of the default one.
+        #[arg(long, value_name = "PATH")]
+        database: Option<std::path::PathBuf>,
+        /// Store state under this directory instead of `$XDG_DATA_HOME`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<std::path::PathBuf>,
     },
 }
 
@@ -326,7 +332,11 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Serve { bind } => match service::serve(bind) {
+            ServiceCommand::Serve {
+                bind,
+                database,
+                data_dir,
+            } => match service::serve(bind, database, data_dir) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{} {}", output::red("✗"), error);

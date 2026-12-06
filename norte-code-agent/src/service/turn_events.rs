@@ -114,7 +114,8 @@ impl Service {
                 ..
             } => {
                 self.effects
-                    .finished(nid, *call_id, tool.as_str(), *is_error);
+                    .finished(nid, *call_id, tool.as_str(), *is_error)
+                    .await;
                 let recorded = self.activity.finished(call_id);
                 let fallback = if recorded.as_ref().and_then(output_text).is_none() {
                     if tool_results.is_none() {
@@ -307,7 +308,7 @@ impl Service {
                 session: key.to_string(),
                 turn: stats.turn,
                 index: stats.requests,
-                model: self.model_label(key),
+                model: origin.model.to_string(),
                 input_tokens: origin.usage.input_tokens,
                 output_tokens: origin.usage.output_tokens,
                 reasoning_tokens: origin.usage.reasoning_tokens,
@@ -319,8 +320,8 @@ impl Service {
             if let Err(error) = self.directory.record_cost(&record).await {
                 tracing::warn!(session = %key, %error, "could not record request cost");
             }
-            let telemetry = take_for_message(&mut stats.pending, origin.usage.input_tokens)
-                .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, &origin.usage));
+            let telemetry = take_for_message(&mut stats.pending, origin.request_digest)
+                .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, origin));
             let metrics = request_metrics(&telemetry);
             let mut record = telemetry.clone();
             // The waits the agent scheduled for this request, kept beside the
@@ -359,17 +360,18 @@ impl Service {
 }
 
 /// Takes the telemetry row that belongs to a committed message.
-///
-/// The row is matched by the input tokens the message carried: the provider
-/// reports the prompt size on both, so a cancelled request that left no row
-/// no longer shifts every later message onto another request's numbers.
 fn take_for_message(
     pending: &mut std::collections::VecDeque<norte_code_protocol::sqlite::RequestRecord>,
-    input_tokens: Option<u64>,
+    request_digest: Option<norte::id::Digest>,
 ) -> Option<norte_code_protocol::sqlite::RequestRecord> {
-    let position = pending
-        .iter()
-        .position(|record| record.input_tokens == input_tokens)?;
+    let digest = request_digest?.to_string();
+    let position = pending.iter().position(|record| {
+        record
+            .metadata
+            .get("request_digest")
+            .and_then(serde_json::Value::as_str)
+            == Some(digest.as_str())
+    })?;
     pending.remove(position)
 }
 

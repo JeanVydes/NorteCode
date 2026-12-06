@@ -101,10 +101,29 @@ pub struct Dist {
     pub sum: f64,
 }
 
+/// Number of rows that reported each token counter, including explicit zeros.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageCoverage {
+    /// Rows with a provider input-token count.
+    pub input: u64,
+    /// Rows with a provider output-token count.
+    pub output: u64,
+    /// Rows with a provider reasoning-token count.
+    pub reasoning: u64,
+    /// Rows with a provider cache-read count.
+    pub cache_read: u64,
+    /// Rows with a provider cache-write count.
+    pub cache_write: u64,
+    /// Rows with the local estimated input count.
+    pub estimated_input: u64,
+}
+
 /// Everything measured over a set of requests.
 ///
-/// Counters are over every row in the set; `dist` and the token fields are over
-/// the `ok` rows only, because a failed request has no latency to average.
+/// Request counters and token totals cover every row. Missing token counters
+/// contribute zero to totals; `usage_coverage` reports how many rows supplied
+/// each count. `dist` contains reported values from `ok` rows only, so its
+/// sample count can be lower than `ok`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bucket {
     /// What the bucket is: `all`, a provider, `provider/model`, a session id or
@@ -155,6 +174,9 @@ pub struct Bucket {
     /// One distribution per metric, by the names documented in
     /// [`METRIC_NAMES`].
     pub dist: BTreeMap<String, Dist>,
+    /// Rows that reported each token counter. Explicit zeroes count as reported.
+    #[serde(default)]
+    pub usage_coverage: UsageCoverage,
 }
 
 /// The metrics every bucket carries when they have samples.
@@ -170,12 +192,14 @@ pub const METRIC_NAMES: &[&str] = &[
     "cache_write",
     "estimated_input",
     "uncached_input",
-    // Ratios, in percent except the cache rate.
+    // Ratios, in percent. Cache and token ratios are per request, not weighted
+    // by the request's token volume.
     "cache_hit_pct",
     "output_input_pct",
     "reasoning_output_pct",
     "ttft_duration_pct",
-    // Throughput.
+    // Throughput. Prefill includes cached input; decode includes all reported
+    // output tokens, including reasoning when it is part of output usage.
     "decode_tps",
     "prefill_tps",
     "total_tps",
@@ -204,14 +228,17 @@ pub struct SeriesBucket {
     pub cache_read: u64,
     /// Cost the providers reported.
     pub cost: f64,
-    /// Mean time to first output, and how many requests had one.
+    /// Mean TTFT for successful requests with both TTFT and duration measured.
     pub ttft_avg_ms: f64,
-    /// Requests that had a time to first output.
+    /// Requests in the paired latency sample set.
     pub ttft_n: u64,
-    /// Mean duration, and how many requests had one.
+    /// Mean duration for the same paired latency sample set as `ttft_avg_ms`.
     pub duration_avg_ms: f64,
-    /// Requests that had a duration.
+    /// Requests in the paired latency sample set.
     pub duration_n: u64,
+    /// Rows that reported each token counter. Explicit zeroes count as reported.
+    #[serde(default)]
+    pub usage_coverage: UsageCoverage,
 }
 
 /// One recent request, trimmed to what a list and a detail panel show.

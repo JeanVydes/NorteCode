@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use norte_code_protocol::sqlite::RequestRecord;
 use norte_code_wire::{
-    Bucket, Dist, RequestSummary, SeriesBucket, TelemetryOverview, TelemetryWindow,
+    Bucket, Dist, RequestSummary, SeriesBucket, TelemetryOverview, TelemetryWindow, UsageCoverage,
 };
 
 /// Below this generation time a tokens-per-second figure is noise, not speed.
@@ -40,6 +40,7 @@ struct Acc {
     cost_usd: f64,
     cost_reported: u64,
     unpriced: u64,
+    usage_coverage: UsageCoverage,
     first: Option<String>,
     last: Option<String>,
     samples: BTreeMap<&'static str, Vec<f64>>,
@@ -92,6 +93,22 @@ fn ratio(num: Option<u64>, den: Option<u64>, scale: f64) -> Option<f64> {
     Some(num as f64 / den as f64 * scale)
 }
 
+fn ttft_duration_pct(record: &RequestRecord) -> Option<f64> {
+    let ttft = record.first_token_ms?;
+    if record.duration_ms == 0 || ttft > record.duration_ms {
+        return None;
+    }
+    ratio(Some(ttft), Some(record.duration_ms), 100.0)
+}
+
+fn cache_hit_pct(record: &RequestRecord) -> Option<f64> {
+    let (read, input) = (record.cache_read_tokens?, record.input_tokens?);
+    if read > input {
+        return None;
+    }
+    ratio(Some(read), Some(input), 100.0)
+}
+
 fn decode_seconds(record: &RequestRecord) -> Option<f64> {
     let (duration, ttft) = (record.duration_ms, record.first_token_ms?);
     if duration <= ttft {
@@ -136,6 +153,30 @@ impl Acc {
         self.tools = self
             .tools
             .saturating_add(u64::try_from(record.tool_calls.len()).unwrap_or(u64::MAX));
+        self.usage_coverage.input = self
+            .usage_coverage
+            .input
+            .saturating_add(u64::from(record.input_tokens.is_some()));
+        self.usage_coverage.output = self
+            .usage_coverage
+            .output
+            .saturating_add(u64::from(record.output_tokens.is_some()));
+        self.usage_coverage.reasoning = self
+            .usage_coverage
+            .reasoning
+            .saturating_add(u64::from(record.reasoning_tokens.is_some()));
+        self.usage_coverage.cache_read = self
+            .usage_coverage
+            .cache_read
+            .saturating_add(u64::from(record.cache_read_tokens.is_some()));
+        self.usage_coverage.cache_write = self
+            .usage_coverage
+            .cache_write
+            .saturating_add(u64::from(record.cache_write_tokens.is_some()));
+        self.usage_coverage.estimated_input = self
+            .usage_coverage
+            .estimated_input
+            .saturating_add(u64::from(record.estimated_input_tokens.is_some()));
         self.input_tokens = self
             .input_tokens
             .saturating_add(record.input_tokens.unwrap_or(0));
@@ -207,18 +248,11 @@ impl Acc {
         sample(
             "uncached_input",
             match (record.input_tokens, record.cache_read_tokens) {
-                (Some(input), Some(cache)) => {
-                    #[allow(clippy::cast_precision_loss)]
-                    let value = input as f64 - cache as f64;
-                    Some(value)
-                }
+                (Some(input), Some(cache)) => input.checked_sub(cache).map(|value| value as f64),
                 _ => None,
             },
         );
-        sample(
-            "cache_hit_pct",
-            ratio(record.cache_read_tokens, record.input_tokens, 100.0),
-        );
+        sample("cache_hit_pct", cache_hit_pct(record));
         sample(
             "output_input_pct",
             ratio(record.output_tokens, record.input_tokens, 100.0),
@@ -227,10 +261,7 @@ impl Acc {
             "reasoning_output_pct",
             ratio(record.reasoning_tokens, record.output_tokens, 100.0),
         );
-        sample(
-            "ttft_duration_pct",
-            ratio(record.first_token_ms, Some(record.duration_ms), 100.0),
-        );
+        sample("ttft_duration_pct", ttft_duration_pct(record));
         sample(
             "decode_tps",
             reliable_decode_seconds(record).and_then(|seconds| {
@@ -258,21 +289,36 @@ impl Acc {
         sample(
             "total_tps",
             (duration_s >= MIN_DECODE_S).then(|| {
-                let tokens = record.input_tokens.unwrap_or(0) + record.output_tokens.unwrap_or(0);
+                let tokens = record
+                    .input_tokens
+                    .unwrap_or(0)
+                    .saturating_add(record.output_tokens.unwrap_or(0));
                 tokens as f64 / duration_s
             }),
         );
         #[allow(clippy::cast_precision_loss)]
         {
             sample("duration_ms", Some(record.duration_ms as f64));
-            sample("ttft_ms", record.first_token_ms.map(|value| value as f64));
+            sample(
+                "ttft_ms",
+                record
+                    .first_token_ms
+                    .filter(|value| *value <= record.duration_ms)
+                    .map(|value| value as f64),
+            );
             sample(
                 "first_text_ms",
-                record.first_text_ms.map(|value| value as f64),
+                record
+                    .first_text_ms
+                    .filter(|value| *value <= record.duration_ms)
+                    .map(|value| value as f64),
             );
             sample(
                 "last_token_ms",
-                record.last_token_ms.map(|value| value as f64),
+                record
+                    .last_token_ms
+                    .filter(|value| *value <= record.duration_ms)
+                    .map(|value| value as f64),
             );
             sample(
                 "chunks",
@@ -280,7 +326,10 @@ impl Acc {
             );
             sample(
                 "max_gap_ms",
-                record.max_inter_chunk_gap_ms.map(|value| value as f64),
+                record
+                    .max_inter_chunk_gap_ms
+                    .filter(|value| *value <= record.duration_ms)
+                    .map(|value| value as f64),
             );
         }
         sample(
@@ -330,6 +379,7 @@ impl Acc {
             first: self.first,
             last: self.last,
             dist,
+            usage_coverage: self.usage_coverage,
         }
     }
 }
@@ -346,6 +396,7 @@ struct TimeAcc {
     ttft_n: u64,
     duration_total: u64,
     duration_n: u64,
+    usage_coverage: UsageCoverage,
 }
 
 impl TimeAcc {
@@ -358,13 +409,40 @@ impl TimeAcc {
         self.cache_read = self
             .cache_read
             .saturating_add(record.cache_read_tokens.unwrap_or(0));
+        self.usage_coverage.input = self
+            .usage_coverage
+            .input
+            .saturating_add(u64::from(record.input_tokens.is_some()));
+        self.usage_coverage.output = self
+            .usage_coverage
+            .output
+            .saturating_add(u64::from(record.output_tokens.is_some()));
+        self.usage_coverage.reasoning = self
+            .usage_coverage
+            .reasoning
+            .saturating_add(u64::from(record.reasoning_tokens.is_some()));
+        self.usage_coverage.cache_read = self
+            .usage_coverage
+            .cache_read
+            .saturating_add(u64::from(record.cache_read_tokens.is_some()));
+        self.usage_coverage.cache_write = self
+            .usage_coverage
+            .cache_write
+            .saturating_add(u64::from(record.cache_write_tokens.is_some()));
+        self.usage_coverage.estimated_input = self
+            .usage_coverage
+            .estimated_input
+            .saturating_add(u64::from(record.estimated_input_tokens.is_some()));
         self.cost += record.cost_usd.unwrap_or(0.0);
-        if let Some(ttft) = record.first_token_ms {
+        if record.status == norte_code_protocol::sqlite::RequestStatus::Ok
+            && let Some(ttft) = record.first_token_ms
+            && ttft <= record.duration_ms
+        {
             self.ttft_total = self.ttft_total.saturating_add(ttft);
+            self.duration_total = self.duration_total.saturating_add(record.duration_ms);
             self.ttft_n = self.ttft_n.saturating_add(1);
+            self.duration_n = self.duration_n.saturating_add(1);
         }
-        self.duration_total = self.duration_total.saturating_add(record.duration_ms);
-        self.duration_n = self.duration_n.saturating_add(1);
     }
 
     fn into_bucket(self, bucket: String) -> SeriesBucket {
@@ -391,6 +469,7 @@ impl TimeAcc {
             ttft_n: self.ttft_n,
             duration_avg_ms,
             duration_n: self.duration_n,
+            usage_coverage: self.usage_coverage,
         }
     }
 }
@@ -502,3 +581,7 @@ pub fn compute(
         recent_truncated: recent_start > 0,
     }
 }
+
+#[cfg(test)]
+#[path = "telemetry_overview_tests.rs"]
+mod tests;

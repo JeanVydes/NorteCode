@@ -25,11 +25,11 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486", features = ["openai", "anthropic", "gemini", "tools", "media", "mcp", "http"] }
-norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
-norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
-norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
-norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "9b1c486" }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad", features = ["openai", "anthropic", "gemini", "tools", "media", "mcp", "http"] }
+norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad" }
+norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad" }
+norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad" }
+norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "96bb8ad" }
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }
@@ -49,7 +49,7 @@ serde_ignored = "0.1"
 serde_json = "1"
 serde_norway = "0.9.42"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+sea-orm = { version = "2", features = ["sqlx-sqlite", "runtime-tokio"] }
 thiserror = "2.0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "signal", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }

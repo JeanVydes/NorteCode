@@ -1,10 +1,13 @@
 //! Storage shared by the session graph and RAEP's file index.
+//!
+//! The statements are raw SQL on purpose: they recurse through the JSON of a
+//! stored node (which blobs a message still references), and that is a query
+//! the builder does not express. They run on the same `SeaORM` connection as
+//! everything else, so they see the same transaction and the same pragmas.
 
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, params};
-
-use super::Fault;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, Statement};
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS raep_uploads (
@@ -42,126 +45,183 @@ CREATE TABLE IF NOT EXISTS session_compactions (
 );
 ";
 
-pub(super) fn migrate(connection: &Connection, old: &Path) -> rusqlite::Result<()> {
-    if !old.is_file()
-        || connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM raep_asset_migration WHERE id = 1)",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
-    {
+/// Copies the uploads index of an older database into this one, once.
+pub(super) async fn migrate(connection: &DatabaseConnection, old: &Path) -> Result<(), DbErr> {
+    let already = connection
+        .query_one_raw(Statement::from_string(
+            connection.get_database_backend(),
+            "SELECT EXISTS(SELECT 1 FROM raep_asset_migration WHERE id = 1) AS present".to_owned(),
+        ))
+        .await?;
+    let migrated = already.is_some_and(|row| row.try_get::<bool>("", "present").unwrap_or(true));
+    if !old.is_file() || migrated {
         return Ok(());
     }
-    connection.execute("ATTACH DATABASE ?1 AS old_uploads", [old.to_string_lossy()])?;
-    let result = (|| {
-        let tx = connection.unchecked_transaction()?;
-        tx.execute_batch(
-            "INSERT OR IGNORE INTO raep_uploads
-             (upload_id, session_id, owner, blob_id, mime_type, bytes, sha256, expires_at, referenced)
-             SELECT upload_id, session_id, owner, blob_id, mime_type, bytes, sha256, expires_at, referenced
-             FROM old_uploads.raep_uploads;
-             INSERT OR IGNORE INTO raep_session_owners
-             SELECT session_id, min(owner) FROM old_uploads.raep_uploads
-             WHERE owner IS NOT NULL
-             GROUP BY session_id HAVING count(DISTINCT owner) = 1;
-             INSERT OR IGNORE INTO raep_asset_migration VALUES (1);",
-        )?;
-        tx.commit()
-    })();
-    let detach = connection.execute_batch("DETACH DATABASE old_uploads");
-    result.and(detach)
+    connection
+        .execute_unprepared(&format!(
+            "ATTACH DATABASE '{}' AS old_uploads",
+            old.to_string_lossy().replace('\'', "''")
+        ))
+        .await?;
+    let result = async {
+        connection.execute_unprepared("BEGIN IMMEDIATE").await?;
+        connection
+            .execute_unprepared(
+                "INSERT OR IGNORE INTO raep_uploads
+                 (upload_id, session_id, owner, blob_id, mime_type, bytes, sha256, expires_at, referenced)
+                 SELECT upload_id, session_id, owner, blob_id, mime_type, bytes, sha256, expires_at, referenced
+                 FROM old_uploads.raep_uploads;
+                 INSERT OR IGNORE INTO raep_session_owners
+                 SELECT session_id, min(owner) FROM old_uploads.raep_uploads
+                 WHERE owner IS NOT NULL
+                 GROUP BY session_id HAVING count(DISTINCT owner) = 1;
+                 INSERT OR IGNORE INTO raep_asset_migration VALUES (1);",
+            )
+            .await?;
+        connection.execute_unprepared("COMMIT").await
+    }
+    .await;
+    if result.is_err() {
+        connection.execute_unprepared("ROLLBACK").await.ok();
+    }
+    let detach = connection
+        .execute_unprepared("DETACH DATABASE old_uploads")
+        .await;
+    result.and(detach).map(|_| ())
 }
 
-pub(super) fn delete_session(tx: &Transaction<'_>, key: &str) -> Result<(), Fault> {
-    tx.execute_batch(
-        "CREATE TEMP TABLE removed_sessions (id TEXT PRIMARY KEY);
-         CREATE TEMP TABLE removed_nodes (id TEXT PRIMARY KEY);
-         CREATE TEMP TABLE removed_blobs (id TEXT PRIMARY KEY);",
-    )?;
-    tx.execute(
-        "INSERT OR IGNORE INTO removed_sessions
-         SELECT norte FROM logical_sessions WHERE key = ?1
-         UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions WHERE key = ?1
-         UNION SELECT json_extract(boundary.value, '$.session')
-               FROM logical_sessions, json_each(stats, '$.turn_boundaries') AS boundary
-               WHERE logical_sessions.key = ?1",
-        params![key],
-    )?;
-    tx.execute(
-        "INSERT OR IGNORE INTO removed_blobs SELECT blob_id FROM pending_steer_blobs
-         WHERE session_id = ?1 AND blob_id IS NOT NULL",
-        [key],
-    )?;
-    tx.execute("DELETE FROM logical_sessions WHERE key = ?1", [key])?;
-    tx.execute(
-        "DELETE FROM raep_session_owners WHERE session_id = ?1",
-        [key],
-    )?;
-    tx.execute_batch(
-        "WITH RECURSIVE earlier(id) AS (
-             SELECT id FROM removed_sessions WHERE id IS NOT NULL
-             UNION SELECT previous_session_id FROM session_compactions JOIN earlier
-                   ON session_compactions.session_id = earlier.id
-         )
-         INSERT OR IGNORE INTO removed_sessions SELECT id FROM earlier;
-         DELETE FROM removed_sessions WHERE id IN (
-             SELECT norte FROM logical_sessions
-             UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions
+/// Removes a session and everything the database holds for it.
+pub(super) async fn delete_session(
+    transaction: &sea_orm::DatabaseTransaction,
+    key: &str,
+) -> Result<(), DbErr> {
+    transaction
+        .execute_unprepared(
+            "CREATE TEMP TABLE removed_sessions (id TEXT PRIMARY KEY);
+             CREATE TEMP TABLE removed_nodes (id TEXT PRIMARY KEY);
+             CREATE TEMP TABLE removed_blobs (id TEXT PRIMARY KEY);",
+        )
+        .await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "INSERT OR IGNORE INTO removed_sessions
+             SELECT norte FROM logical_sessions WHERE key = ?1
+             UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions WHERE key = ?1
              UNION SELECT json_extract(boundary.value, '$.session')
                    FROM logical_sessions, json_each(stats, '$.turn_boundaries') AS boundary
-         );
-         WITH RECURSIVE chain(id) AS (
-             SELECT coalesce(json_extract(data, '$.head'), json_extract(data, '$.session.head'))
-             FROM sessions WHERE id IN (SELECT id FROM removed_sessions)
-             UNION SELECT node_id FROM session_node_owners WHERE session_id IN (SELECT id FROM removed_sessions)
-             UNION SELECT nodes.parent FROM nodes JOIN chain ON nodes.id = chain.id
-             WHERE nodes.parent IS NOT NULL
-         )
-         INSERT OR IGNORE INTO removed_nodes SELECT id FROM chain;
-         DELETE FROM sessions WHERE id IN (SELECT id FROM removed_sessions);
-         DELETE FROM session_compactions WHERE session_id IN (SELECT id FROM removed_sessions);
-         WITH RECURSIVE kept(id) AS (
-             SELECT coalesce(json_extract(data, '$.head'), json_extract(data, '$.session.head')) FROM sessions
-             UNION SELECT nodes.parent FROM nodes JOIN kept ON nodes.id = kept.id
-             WHERE nodes.parent IS NOT NULL
-         )
-         DELETE FROM removed_nodes WHERE id IN (SELECT id FROM kept);",
-    )?;
-    collect_blobs(tx, key)?;
+                   WHERE logical_sessions.key = ?1",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "INSERT OR IGNORE INTO removed_blobs SELECT blob_id FROM pending_steer_blobs
+             WHERE session_id = ?1 AND blob_id IS NOT NULL",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "DELETE FROM logical_sessions WHERE key = ?1",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "DELETE FROM raep_session_owners WHERE session_id = ?1",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_unprepared(
+            "WITH RECURSIVE earlier(id) AS (
+                 SELECT id FROM removed_sessions WHERE id IS NOT NULL
+                 UNION SELECT previous_session_id FROM session_compactions JOIN earlier
+                       ON session_compactions.session_id = earlier.id
+             )
+             INSERT OR IGNORE INTO removed_sessions SELECT id FROM earlier;
+             DELETE FROM removed_sessions WHERE id IN (
+                 SELECT norte FROM logical_sessions
+                 UNION SELECT json_extract(data, '$.compacted_from') FROM logical_sessions
+                 UNION SELECT json_extract(boundary.value, '$.session')
+                       FROM logical_sessions, json_each(stats, '$.turn_boundaries') AS boundary
+             );
+             WITH RECURSIVE chain(id) AS (
+                 SELECT coalesce(json_extract(data, '$.head'), json_extract(data, '$.session.head'))
+                 FROM sessions WHERE id IN (SELECT id FROM removed_sessions)
+                 UNION SELECT node_id FROM session_node_owners WHERE session_id IN (SELECT id FROM removed_sessions)
+                 UNION SELECT nodes.parent FROM nodes JOIN chain ON nodes.id = chain.id
+                 WHERE nodes.parent IS NOT NULL
+             )
+             INSERT OR IGNORE INTO removed_nodes SELECT id FROM chain;
+             DELETE FROM sessions WHERE id IN (SELECT id FROM removed_sessions);
+             DELETE FROM session_compactions WHERE session_id IN (SELECT id FROM removed_sessions);
+             WITH RECURSIVE kept(id) AS (
+                 SELECT coalesce(json_extract(data, '$.head'), json_extract(data, '$.session.head')) FROM sessions
+                 UNION SELECT nodes.parent FROM nodes JOIN kept ON nodes.id = kept.id
+                 WHERE nodes.parent IS NOT NULL
+             )
+             DELETE FROM removed_nodes WHERE id IN (SELECT id FROM kept);",
+        )
+        .await?;
+    collect_blobs(transaction, key).await?;
     for sql in [
         "DELETE FROM costs WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
         "DELETE FROM requests WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
         "DELETE FROM effects WHERE session = ?1 OR session IN (SELECT id FROM removed_sessions)",
     ] {
-        tx.execute(sql, [key])?;
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                transaction.get_database_backend(),
+                sql,
+                [key.into()],
+            ))
+            .await?;
     }
-    tx.execute_batch(
-        "DROP TABLE removed_sessions; DROP TABLE removed_nodes; DROP TABLE removed_blobs;",
-    )?;
+    transaction
+        .execute_unprepared(
+            "DROP TABLE removed_sessions; DROP TABLE removed_nodes; DROP TABLE removed_blobs;",
+        )
+        .await?;
     Ok(())
 }
 
-fn collect_blobs(tx: &Transaction<'_>, key: &str) -> Result<(), Fault> {
-    tx.execute(
-        "INSERT OR IGNORE INTO removed_blobs SELECT blob_id FROM raep_uploads WHERE session_id = ?1",
-        [key],
-    )?;
-    tx.execute("DELETE FROM raep_uploads WHERE session_id = ?1", [key])?;
-    tx.execute_batch(
-        "INSERT OR IGNORE INTO removed_blobs
-         SELECT media_blob_parts.blob_id
-         FROM media_blob_parts JOIN removed_nodes ON removed_nodes.id = media_blob_parts.node_id
-         WHERE media_blob_parts.blob_id IS NOT NULL;
-         DELETE FROM nodes WHERE id IN (SELECT id FROM removed_nodes);
-         DELETE FROM blobs
-         WHERE id IN (SELECT id FROM removed_blobs)
-           AND NOT EXISTS (SELECT 1 FROM raep_uploads WHERE blob_id = blobs.id)
-           AND NOT EXISTS (SELECT 1 FROM raep_global_artifacts WHERE blob_id = blobs.id)
-           AND id NOT IN (SELECT blob_id FROM media_blob_parts WHERE blob_id IS NOT NULL)
-           AND id NOT IN (
-               SELECT blob_id FROM pending_steer_blobs WHERE blob_id IS NOT NULL
-           );",
-    )?;
+async fn collect_blobs(transaction: &sea_orm::DatabaseTransaction, key: &str) -> Result<(), DbErr> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "INSERT OR IGNORE INTO removed_blobs SELECT blob_id FROM raep_uploads WHERE session_id = ?1",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            "DELETE FROM raep_uploads WHERE session_id = ?1",
+            [key.into()],
+        ))
+        .await?;
+    transaction
+        .execute_unprepared(
+            "INSERT OR IGNORE INTO removed_blobs
+             SELECT media_blob_parts.blob_id
+             FROM media_blob_parts JOIN removed_nodes ON removed_nodes.id = media_blob_parts.node_id
+             WHERE media_blob_parts.blob_id IS NOT NULL;
+             DELETE FROM nodes WHERE id IN (SELECT id FROM removed_nodes);
+             DELETE FROM blobs
+             WHERE id IN (SELECT id FROM removed_blobs)
+               AND NOT EXISTS (SELECT 1 FROM raep_uploads WHERE blob_id = blobs.id)
+               AND NOT EXISTS (SELECT 1 FROM raep_global_artifacts WHERE blob_id = blobs.id)
+               AND id NOT IN (SELECT blob_id FROM media_blob_parts WHERE blob_id IS NOT NULL)
+               AND id NOT IN (
+                   SELECT blob_id FROM pending_steer_blobs WHERE blob_id IS NOT NULL
+               );",
+        )
+        .await?;
     Ok(())
 }
 

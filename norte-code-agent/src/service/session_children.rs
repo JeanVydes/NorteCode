@@ -357,6 +357,18 @@ impl Service {
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }
 
+    /// Finds the logical session that currently owns an engine session id.
+    ///
+    /// Norte Code's session key survives compaction, so plugins that retain an
+    /// engine id must resolve it at delivery time instead of assuming that the
+    /// engine id is the public session key.
+    #[must_use]
+    pub fn session_key_for_engine_id(&self, id: norte::SessionId) -> Option<SessionKey> {
+        self.lock_sessions()
+            .iter()
+            .find_map(|(key, record)| (record.id == id).then(|| key.clone()))
+    }
+
     /// The session a client named, which may be a prefix of its id.
     ///
     /// The footer names a session by the first eight characters of its id, and

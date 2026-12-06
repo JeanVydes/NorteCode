@@ -17,6 +17,7 @@ pub mod agent_commands;
 pub mod catalog;
 pub mod config;
 pub mod costs;
+pub mod entity;
 pub mod keys;
 pub mod plans;
 pub use norte_code_prompts as prompts;

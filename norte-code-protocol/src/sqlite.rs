@@ -12,8 +12,9 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::ops::AsyncFnOnce;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use crate::costs::CostRecord;
 use crate::request_query::RequestQuerySql;
@@ -22,7 +23,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
 use norte_code_wire::{Phase, SessionTitleSource};
-use rusqlite::{Connection, OptionalExtension, params};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -32,7 +33,7 @@ use thiserror::Error;
 pub enum SqliteError {
     /// The database could not be opened or migrated.
     #[error("sqlite: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(#[from] sea_orm::DbErr),
     /// The database directory could not be created.
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
@@ -387,13 +388,13 @@ pub trait SessionDirectory: Send + Sync {
     ) -> Result<Vec<RequestRecord>>;
     /// Records that a journaled tool is about to run.
     ///
-    /// Synchronous because the engine calls it from the tool-metadata callback,
-    /// immediately before the executor, with no await point in between.
+    /// The engine calls it from the tool-metadata callback, immediately before
+    /// the executor.
     ///
     /// # Errors
     ///
     /// Propagates a database failure.
-    fn effect_started(
+    async fn effect_started(
         &self,
         session: SessionId,
         call_id: CallId,
@@ -406,7 +407,12 @@ pub trait SessionDirectory: Send + Sync {
     /// # Errors
     ///
     /// Propagates a database failure.
-    fn effect_finished(&self, session: SessionId, call_id: CallId, is_error: bool) -> Result<()>;
+    async fn effect_finished(
+        &self,
+        session: SessionId,
+        call_id: CallId,
+        is_error: bool,
+    ) -> Result<()>;
     /// Every call that started and has no recorded finish, from any process.
     ///
     /// # Errors
@@ -595,7 +601,7 @@ impl SessionDirectory for InMemoryDirectory {
         Ok(records)
     }
 
-    fn effect_started(
+    async fn effect_started(
         &self,
         session: SessionId,
         call_id: CallId,
@@ -616,7 +622,12 @@ impl SessionDirectory for InMemoryDirectory {
         Ok(())
     }
 
-    fn effect_finished(&self, session: SessionId, call_id: CallId, is_error: bool) -> Result<()> {
+    async fn effect_finished(
+        &self,
+        session: SessionId,
+        call_id: CallId,
+        is_error: bool,
+    ) -> Result<()> {
         if let Some(entry) = self
             .effects
             .lock()
@@ -647,10 +658,18 @@ impl SessionDirectory for InMemoryDirectory {
 
 #[path = "sqlite_assets.rs"]
 mod assets;
+mod blobs;
+mod graph;
+mod telemetry;
 
 /// A `SQLite` store: Norte's graph and blobs, plus host tables.
+///
+/// The connection is a `SeaORM` database, which is `sqlx` underneath. The
+/// store's own SQL runs through it, and so do the queries the entity modules
+/// build, so both see one connection pool, one transaction and one set of
+/// pragmas.
 pub struct SqliteStore {
-    connection: Arc<Mutex<Connection>>,
+    db: sea_orm::DatabaseConnection,
 }
 
 impl std::fmt::Debug for SqliteStore {
@@ -665,14 +684,15 @@ impl SqliteStore {
     /// # Errors
     ///
     /// Returns [`SqliteError`] when the file cannot be opened or migrated.
-    pub fn open(path: impl AsRef<Path>) -> std::result::Result<Self, SqliteError> {
+    pub async fn open(path: impl AsRef<Path>) -> std::result::Result<Self, SqliteError> {
         if let Some(parent) = path.as_ref().parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent)?;
         }
-        let store = Self::from_connection(Connection::open(path.as_ref())?)?;
-        assets::migrate(&store.lock(), &path.as_ref().with_extension("uploads.db"))?;
+        let store =
+            Self::connect(&format!("sqlite://{}?mode=rwc", path.as_ref().display())).await?;
+        assets::migrate(&store.db, &path.as_ref().with_extension("uploads.db")).await?;
         Ok(store)
     }
 
@@ -681,264 +701,212 @@ impl SqliteStore {
     /// # Errors
     ///
     /// Returns [`SqliteError`] when the schema cannot be created.
-    pub fn in_memory() -> std::result::Result<Self, SqliteError> {
-        Self::from_connection(Connection::open_in_memory()?)
+    pub async fn in_memory() -> std::result::Result<Self, SqliteError> {
+        Self::connect("sqlite::memory:").await
     }
 
-    fn from_connection(connection: Connection) -> std::result::Result<Self, SqliteError> {
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    async fn connect(url: &str) -> std::result::Result<Self, SqliteError> {
+        use sea_orm::{ConnectOptions, ConnectionTrait};
+
+        let mut options = ConnectOptions::new(url.to_owned());
+        // One connection: SQLite allows one writer, and a pool of writers only
+        // turns lock contention into `database is locked` errors.
+        options.max_connections(1);
+        options.sqlx_logging(false);
+        let db = sea_orm::Database::connect(options).await?;
+        let store = Self { db };
+        let connection = &store.db;
+        // A second writer waits instead of failing straight away.
+        connection
+            .execute_unprepared("PRAGMA busy_timeout = 5000")
+            .await?;
         // WAL keeps readers from blocking the single writer; it is a no-op for
         // an in-memory database.
-        let _ = connection.pragma_update(None, "journal_mode", "WAL");
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
-        connection.execute_batch(SCHEMA)?;
-        connection.execute_batch(assets::SCHEMA)?;
-        connection.execute_batch(assets::MEDIA_VIEW)?;
-        Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-        })
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    async fn run<T, F>(&self, work: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Connection) -> std::result::Result<T, Fault> + Send + 'static,
-    {
-        let connection = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            let guard = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            work(&guard).map_err(Error::from)
-        })
-        .await
-        .map_err(|error| Error::Other(format!("the database task failed: {error}")))?
-    }
-
-    async fn transact<T, F>(&self, work: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, Fault> + Send + 'static,
-    {
-        self.run(move |connection| {
-            let transaction = connection.unchecked_transaction().map_err(Fault::from)?;
-            let value = work(&transaction)?;
-            transaction.commit().map_err(Fault::from)?;
-            Ok(value)
-        })
-        .await
-    }
-
-    async fn run_store<T, F>(&self, work: F) -> StoreResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Connection) -> std::result::Result<T, Fault> + Send + 'static,
-    {
-        let connection = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            let guard = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            work(&guard).map_err(StoreError::from)
-        })
-        .await
-        .map_err(|error| StoreError::Failure(format!("the database task failed: {error}")))?
-    }
-
-    async fn transact_store<T, F>(&self, work: F) -> StoreResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, Fault> + Send + 'static,
-    {
-        self.run_store(move |connection| {
-            let transaction = connection.unchecked_transaction().map_err(Fault::from)?;
-            let value = work(&transaction)?;
-            transaction.commit().map_err(Fault::from)?;
-            Ok(value)
-        })
-        .await
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn requests_filtered(
-        &self,
-        session: Option<String>,
-        since: Option<String>,
-    ) -> Result<Vec<RequestRecord>> {
-        let rows: Vec<RequestRow> = self
-            .run(move |connection| {
-                let sql = match (&session, &since) {
-                    (Some(_), _) =>
-                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
-                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                            input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                            params, extensions, metadata, cost_usd, finish_reason, status, error,
-                            error_kind, retry_after_ms, sandbox, sandbox_network
-                     FROM requests WHERE session = ?1 ORDER BY started_at, id",
-                    (None, Some(_)) =>
-                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
-                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                            input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                            params, extensions, metadata, cost_usd, finish_reason, status, error,
-                            error_kind, retry_after_ms, sandbox, sandbox_network
-                     FROM requests WHERE started_at >= ?1 ORDER BY started_at, id",
-                    (None, None) =>
-                    "SELECT id, session, norte_session, turn, provider, model, endpoint, started_at,
-                            duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                            retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                            input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                            estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                            params, extensions, metadata, cost_usd, finish_reason, status, error,
-                            error_kind, retry_after_ms, sandbox, sandbox_network
-                     FROM requests ORDER BY started_at, id"
-                };
-                let mut statement = connection.prepare(sql).map_err(Fault::from)?;
-                let mapped = match (&session, &since) {
-                    (Some(session), _) => statement
-                        .query_map(params![session], request_row)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?,
-                    (None, Some(since)) => statement
-                        .query_map(params![since], request_row)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?,
-                    (None, None) => statement
-                        .query_map([], request_row)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?,
-                };
-                Ok(mapped)
-            })
+        let _ = connection
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await;
+        connection
+            .execute_unprepared("PRAGMA foreign_keys = ON")
             .await?;
-        rows.into_iter().map(request_record).collect()
+        connection
+            .execute_unprepared("PRAGMA synchronous = NORMAL")
+            .await?;
+        create_tables(connection).await?;
+        connection.execute_unprepared(assets::SCHEMA).await?;
+        connection.execute_unprepared(assets::MEDIA_VIEW).await?;
+        Ok(store)
+    }
+
+    /// A transaction whose body awaits.
+    ///
+    /// The body gets the transaction by reference: it does not own it, so it
+    /// cannot commit or roll it back itself.
+    async fn transact_async<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> std::result::Result<T, Fault>
+            + Send,
+    {
+        use sea_orm::TransactionError;
+
+        match self.db.transaction_async(work).await {
+            Ok(value) => Ok(value),
+            Err(TransactionError::Connection(error)) => Err(Error::from(Fault::from(error))),
+            Err(TransactionError::Transaction(fault)) => Err(Error::from(fault)),
+        }
+    }
+
+    /// The database connection, for code that shares this store's file.
+    ///
+    /// The upload index writes the same database, so it goes through this
+    /// connection instead of opening a second one.
+    #[must_use]
+    pub fn connection(&self) -> sea_orm::DatabaseConnection {
+        self.db.clone()
+    }
+
+    /// The database handle, for a test that writes a row no public method
+    /// writes.
+    #[cfg(test)]
+    fn db(&self) -> &sea_orm::DatabaseConnection {
+        &self.db
+    }
+
+    /// Runs one statement outside the store, for a test that needs a row no
+    /// public method writes.
+    #[cfg(test)]
+    async fn execute(
+        &self,
+        sql: &str,
+        values: Vec<sea_orm::Value>,
+    ) -> std::result::Result<u64, sea_orm::DbErr> {
+        use sea_orm::ConnectionTrait;
+
+        let statement =
+            sea_orm::Statement::from_sql_and_values(sea_orm::DatabaseBackend::Sqlite, sql, values);
+        self.db
+            .execute_raw(statement)
+            .await
+            .map(|result| result.rows_affected())
+    }
+
+    /// Runs one query outside the store and returns every row as text.
+    ///
+    /// Every column is read as text, which is enough to compare a database
+    /// before and after a migration: a changed value changes its text.
+    #[cfg(test)]
+    async fn query_text(&self, sql: &str) -> Vec<Vec<String>> {
+        use sea_orm::ConnectionTrait;
+
+        let statement =
+            sea_orm::Statement::from_string(sea_orm::DatabaseBackend::Sqlite, sql.to_owned());
+        self.db
+            .query_all_raw(statement)
+            .await
+            .expect("query")
+            .into_iter()
+            .map(|row| {
+                (0..32)
+                    .map_while(|index| match row.try_get_by_index::<String>(index) {
+                        Ok(value) => Some(value),
+                        Err(_) => match row.try_get_by_index::<i64>(index) {
+                            Ok(number) => Some(number.to_string()),
+                            Err(_) => match row.try_get_by_index::<f64>(index) {
+                                Ok(number) => Some(number.to_string()),
+                                Err(_) => Some("<null or blob>".to_owned()),
+                            },
+                        },
+                    })
+                    .collect()
+            })
+            .collect()
     }
 }
 
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS sessions (
-    id      TEXT PRIMARY KEY,
-    version INTEGER NOT NULL,
-    data    TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS nodes (
-    seq    INTEGER PRIMARY KEY AUTOINCREMENT,
-    id     TEXT NOT NULL UNIQUE,
-    parent TEXT,
-    data   TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS nodes_parent ON nodes(parent);
-CREATE TABLE IF NOT EXISTS blobs (
-    id    TEXT PRIMARY KEY,
-    bytes BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS logical_sessions (
-    key        TEXT PRIMARY KEY,
-    norte      TEXT NOT NULL,
-    title      TEXT,
-    provider   TEXT NOT NULL DEFAULT '',
-    model      TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    phase      TEXT NOT NULL,
-    stats      TEXT NOT NULL,
-    data       TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS effects (
-    session    TEXT NOT NULL,
-    call_id    TEXT NOT NULL,
-    tool       TEXT NOT NULL,
-    status     TEXT NOT NULL,
-    epoch      TEXT NOT NULL,
-    is_error   INTEGER,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (session, call_id)
-);
-CREATE TABLE IF NOT EXISTS costs (
-    session             TEXT NOT NULL,
-    request_index       INTEGER NOT NULL,
-    turn                INTEGER NOT NULL,
-    model               TEXT NOT NULL,
-    input_tokens        INTEGER,
-    output_tokens       INTEGER,
-    reasoning_tokens    INTEGER,
-    cache_read_tokens   INTEGER,
-    cache_write_tokens  INTEGER,
-    cost_usd            REAL,
-    recorded_at         TEXT NOT NULL,
-    PRIMARY KEY (session, request_index)
-);
-CREATE INDEX IF NOT EXISTS costs_recorded_at ON costs(recorded_at);
-CREATE INDEX IF NOT EXISTS costs_session ON costs(session);
-CREATE TABLE IF NOT EXISTS requests (
-    id                      TEXT PRIMARY KEY,
-    session                 TEXT NOT NULL,
-    norte_session           TEXT NOT NULL,
-    turn                    INTEGER NOT NULL,
-    provider                TEXT NOT NULL,
-    model                   TEXT NOT NULL,
-    endpoint                TEXT,
-    started_at              TEXT NOT NULL,
-    duration_ms             INTEGER NOT NULL,
-    first_token_ms          INTEGER,
-    first_text_ms           INTEGER,
-    last_token_ms           INTEGER,
-    http_status             INTEGER,
-    retry_count             INTEGER,
-    stream_chunk_count      INTEGER,
-    max_inter_chunk_gap_ms  INTEGER,
-    resolved_model          TEXT,
-    input_tokens            INTEGER,
-    output_tokens           INTEGER,
-    reasoning_tokens        INTEGER,
-    cache_read_tokens       INTEGER,
-    cache_write_tokens      INTEGER,
-    estimated_input_tokens  INTEGER,
-    cache_hit               INTEGER NOT NULL,
-    tool_calls              TEXT NOT NULL,
-    reasoning               TEXT,
-    params                  TEXT NOT NULL,
-    extensions              TEXT NOT NULL,
-    metadata                TEXT NOT NULL,
-    cost_usd                REAL,
-    finish_reason           TEXT,
-    status                  TEXT NOT NULL,
-    error                   TEXT,
-    error_kind              TEXT,
-    retry_after_ms          INTEGER,
-    sandbox                 INTEGER NOT NULL DEFAULT 0,
-    sandbox_network         INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS requests_started_at ON requests(started_at);
-CREATE INDEX IF NOT EXISTS requests_session ON requests(session);
-CREATE INDEX IF NOT EXISTS requests_provider ON requests(provider);
-CREATE INDEX IF NOT EXISTS requests_model ON requests(model);
-";
+/// Creates the tables this crate owns, from their entities.
+///
+/// The entity is the one declaration of a table's columns, so the schema is
+/// generated from it instead of being written a second time as SQL. A table
+/// that already exists is left as it is, which is what
+/// `CREATE TABLE IF NOT EXISTS` does: an older database keeps the schema it was
+/// written with, and the entity queries only read columns it already has.
+async fn create_tables(
+    connection: &sea_orm::DatabaseConnection,
+) -> std::result::Result<(), sea_orm::DbErr> {
+    use sea_orm::sea_query::Index;
+    use sea_orm::{ConnectionTrait, Schema};
+
+    use crate::entity::{
+        blobs, costs, effects, logical_sessions, nodes, requests, session_compactions,
+        session_node_owners, sessions, settings,
+    };
+
+    let schema = Schema::new(connection.get_database_backend());
+    for mut table in [
+        schema.create_table_from_entity(sessions::Entity),
+        schema.create_table_from_entity(nodes::Entity),
+        schema.create_table_from_entity(blobs::Entity),
+        schema.create_table_from_entity(logical_sessions::Entity),
+        schema.create_table_from_entity(settings::Entity),
+        schema.create_table_from_entity(effects::Entity),
+        schema.create_table_from_entity(costs::Entity),
+        schema.create_table_from_entity(requests::Entity),
+        schema.create_table_from_entity(session_node_owners::Entity),
+        schema.create_table_from_entity(session_compactions::Entity),
+    ] {
+        let table = table.if_not_exists().to_owned();
+        connection.execute(&table).await?;
+    }
+    // The indexes the store had, kept by name so an existing database keeps
+    // them: the entity declares the table, and these are the columns a query
+    // filters on.
+    for index in [
+        Index::create()
+            .name("nodes_parent")
+            .table(nodes::Entity)
+            .col(nodes::Column::Parent),
+        Index::create()
+            .name("costs_recorded_at")
+            .table(costs::Entity)
+            .col(costs::Column::RecordedAt),
+        Index::create()
+            .name("costs_session")
+            .table(costs::Entity)
+            .col(costs::Column::Session),
+        Index::create()
+            .name("requests_started_at")
+            .table(requests::Entity)
+            .col(requests::Column::StartedAt),
+        Index::create()
+            .name("requests_session")
+            .table(requests::Entity)
+            .col(requests::Column::Session),
+        Index::create()
+            .name("requests_provider")
+            .table(requests::Entity)
+            .col(requests::Column::Provider),
+        Index::create()
+            .name("requests_model")
+            .table(requests::Entity)
+            .col(requests::Column::Model),
+    ] {
+        let index = index.if_not_exists().to_owned();
+        connection.execute(&index).await?;
+    }
+    Ok(())
+}
 
 /// The internal error a blocking section can raise.
 ///
-/// It exists because a `SQLite` call fails with a `rusqlite` error while the
+/// It exists because a `SQLite` call fails with a driver error while the
 /// store also has to raise Norte's typed errors; the conversion happens at the
 /// boundary, once.
 #[derive(Debug, Error)]
 enum Fault {
     #[error("sqlite: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[from] sea_orm::DbErr),
+    #[error("sqlite: {0}")]
+    Sqlx(#[from] sea_orm::sqlx::Error),
     #[error("store conflict on session {session}: expected {expected:?}, found {actual}")]
     Conflict {
         session: SessionId,
@@ -947,8 +915,6 @@ enum Fault {
     },
     #[error("session not found: {0}")]
     SessionNotFound(SessionId),
-    #[error("node not found: {0}")]
-    NodeNotFound(NodeId),
     #[error("{0}")]
     InvalidInput(String),
     #[error("{what} is corrupt: {reason}")]
@@ -956,16 +922,6 @@ enum Fault {
 }
 
 const MAX_NODE_JSON_BYTES: i64 = 1_048_576;
-
-fn oversized_node(length: i64) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(
-        1,
-        rusqlite::types::Type::Text,
-        Box::new(std::io::Error::other(format!(
-            "node JSON of {length} bytes exceeds {MAX_NODE_JSON_BYTES}"
-        ))),
-    )
-}
 
 fn sqlite_u64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
@@ -984,6 +940,7 @@ impl From<Fault> for Error {
     fn from(fault: Fault) -> Self {
         match fault {
             Fault::Db(error) => Error::Other(format!("sqlite: {error}")),
+            Fault::Sqlx(error) => Error::Other(format!("sqlite: {error}")),
             Fault::Conflict {
                 session,
                 expected,
@@ -994,7 +951,6 @@ impl From<Fault> for Error {
             Fault::SessionNotFound(session) => {
                 Error::Other(format!("session not found: {session}"))
             }
-            Fault::NodeNotFound(node) => Error::Other(format!("node not found: {node}")),
             Fault::InvalidInput(message) => Error::InvalidInput(message),
             Fault::Corrupt { what, reason } => Error::Other(format!("{what} is corrupt: {reason}")),
         }
@@ -1014,7 +970,6 @@ impl From<Fault> for StoreError {
                 actual,
             },
             Fault::SessionNotFound(session) => Self::SessionNotFound(session),
-            Fault::NodeNotFound(node) => Self::NodeNotFound(node),
             Fault::InvalidInput(message) => Self::InvalidInput(message),
             fault => Self::Failure(fault.to_string()),
         }
@@ -1052,780 +1007,6 @@ fn decode_session(text: &str) -> std::result::Result<Session, Fault> {
         return Ok(envelope.session);
     }
     decode::<Session>(text, "session")
-}
-
-#[async_trait]
-impl Store for SqliteStore {
-    async fn commit(&self, commit: Commit) -> StoreResult<Session> {
-        commit.validate().map_err(StoreError::from)?;
-        let session_id = commit.session_id;
-        self.transact_store(move |transaction| {
-            let existing: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT version, data FROM sessions WHERE id = ?1",
-                    params![session_id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(Fault::from)?;
-            let mut session = match (commit.expected_version, existing) {
-                (None, Some((version, _))) => {
-                    return Err(Fault::Conflict {
-                        session: session_id,
-                        expected: None,
-                        actual: u64::try_from(version).unwrap_or(0),
-                    });
-                }
-                (None, None) => {
-                    let mut session = Session::new();
-                    session.id = session_id;
-                    session
-                }
-                (Some(_), None) => return Err(Fault::SessionNotFound(session_id)),
-                (Some(expected), Some((version, data))) => {
-                    if u64::try_from(version).ok() != Some(expected) {
-                        return Err(Fault::Conflict {
-                            session: session_id,
-                            expected: Some(expected),
-                            actual: u64::try_from(version).unwrap_or(0),
-                        });
-                    }
-                    decode_session(&data)?
-                }
-            };
-            for node in &commit.nodes {
-                let exists: Option<i64> = transaction
-                    .query_row(
-                        "SELECT 1 FROM nodes WHERE id = ?1",
-                        params![node.id.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(Fault::from)?;
-                if exists.is_some() {
-                    return Err(Fault::InvalidInput(format!(
-                        "node {} already exists",
-                        node.id
-                    )));
-                }
-                transaction
-                    .execute(
-                        "INSERT INTO nodes (id, parent, data) VALUES (?1, ?2, ?3)",
-                        params![
-                            node.id.to_string(),
-                            node.parent.map(|parent| parent.to_string()),
-                            encode(node, "node")?,
-                        ],
-                    )
-                    .map_err(Fault::from)?;
-                transaction.execute(
-                    "INSERT INTO session_node_owners (session_id, node_id) VALUES (?1, ?2)",
-                    params![session_id.to_string(), node.id.to_string()],
-                ).map_err(Fault::from)?;
-            }
-            commit.apply(&mut session);
-            transaction
-                .execute(
-                    "INSERT INTO sessions (id, version, data) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(id) DO UPDATE SET version = excluded.version, data = excluded.data",
-                    params![
-                        session.id.to_string(),
-                        i64::try_from(session.version).unwrap_or(i64::MAX),
-                        encode_session(&session)?,
-                    ],
-                )
-                .map_err(Fault::from)?;
-            Ok(session)
-        })
-        .await
-    }
-
-    async fn load(&self, session: SessionId) -> StoreResult<Session> {
-        let data: Option<String> = self
-            .run_store(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT data FROM sessions WHERE id = ?1",
-                        params![session.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        data.map_or_else(
-            || Err(StoreError::SessionNotFound(session)),
-            |data| decode_session(&data).map_err(StoreError::from),
-        )
-    }
-
-    async fn node(&self, id: NodeId) -> StoreResult<Node> {
-        let data: Option<String> = self
-            .run_store(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT length(data), data FROM nodes WHERE id = ?1",
-                        params![id.to_string()],
-                        |row| {
-                            let length: i64 = row.get(0)?;
-                            if length > MAX_NODE_JSON_BYTES {
-                                return Err(oversized_node(length));
-                            }
-                            row.get(1)
-                        },
-                    )
-                    .optional()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        data.map_or_else(
-            || Err(StoreError::NodeNotFound(id)),
-            |data| decode(&data, "node").map_err(StoreError::from),
-        )
-    }
-
-    async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        let ids: Vec<String> = self
-            .run_store(move |connection| {
-                let mut cursor = Some(id.to_string());
-                let mut chain = Vec::new();
-                while let Some(current) = cursor {
-                    let row: Option<Option<String>> = connection
-                        .query_row(
-                            "SELECT parent FROM nodes WHERE id = ?1",
-                            params![current],
-                            |row| row.get(0),
-                        )
-                        .optional()
-                        .map_err(Fault::from)?;
-                    match row {
-                        None => return Err(Fault::NodeNotFound(id)),
-                        Some(parent) => {
-                            chain.push(current);
-                            cursor = parent;
-                        }
-                    }
-                }
-                chain.reverse();
-                Ok(chain)
-            })
-            .await?;
-        ids.into_iter()
-            .map(|value| value.parse().map_err(StoreError::from))
-            .collect()
-    }
-
-    async fn children(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        let ids: Vec<String> = self
-            .run_store(move |connection| {
-                let mut statement = connection
-                    .prepare("SELECT id FROM nodes WHERE parent = ?1 ORDER BY seq")
-                    .map_err(Fault::from)?;
-                let mapped = statement
-                    .query_map(params![id.to_string()], |row| row.get(0))
-                    .map_err(Fault::from)?;
-                mapped
-                    .collect::<rusqlite::Result<Vec<String>>>()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        ids.into_iter()
-            .map(|value| value.parse().map_err(StoreError::from))
-            .collect()
-    }
-}
-
-#[async_trait]
-impl BlobStore for SqliteStore {
-    async fn put(&self, bytes: &[u8]) -> Result<BlobId> {
-        let id = BlobId::of(bytes);
-        let key = id;
-        let bytes = bytes.to_vec();
-        self.run(move |connection| {
-            connection
-                .execute(
-                    "INSERT OR IGNORE INTO blobs (id, bytes) VALUES (?1, ?2)",
-                    params![key.to_string(), bytes],
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await?;
-        Ok(id)
-    }
-
-    async fn get(&self, id: BlobId) -> Result<Vec<u8>> {
-        let bytes: Option<Vec<u8>> = self
-            .run(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT bytes FROM blobs WHERE id = ?1",
-                        params![id.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        bytes.ok_or(Error::BlobNotFound(id))
-    }
-
-    async fn contains(&self, id: BlobId) -> Result<bool> {
-        let found: Option<i64> = self
-            .run(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT 1 FROM blobs WHERE id = ?1",
-                        params![id.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        Ok(found.is_some())
-    }
-}
-
-#[async_trait]
-#[allow(clippy::too_many_lines)]
-impl SessionDirectory for SqliteStore {
-    async fn sessions(&self) -> Result<Vec<StoredSession>> {
-        let rows: Vec<(
-            String,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-        )> = self
-            .run(|connection| {
-                let mut statement = connection
-                    .prepare(
-                        "SELECT key, norte, title, provider, model, created_at, phase, stats, data
-                         FROM logical_sessions ORDER BY created_at DESC",
-                    )
-                    .map_err(Fault::from)?;
-                let mapped = statement
-                    .query_map([], |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
-                            row.get(6)?,
-                            row.get(7)?,
-                            row.get(8)?,
-                        ))
-                    })
-                    .map_err(Fault::from)?;
-                mapped
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        rows.into_iter()
-            .map(
-                |(key, norte, title, provider, model, created_at, phase, stats, data)| {
-                    let extra: StoredSession = decode(&data, "stored session")?;
-                    Ok(StoredSession {
-                        key,
-                        norte: norte.parse()?,
-                        title,
-                        title_source: extra.title_source,
-                        provider,
-                        model,
-                        created_at: created_at.parse().map_err(|error: chrono::ParseError| {
-                            Fault::Corrupt {
-                                what: "stored session".to_owned(),
-                                reason: error.to_string(),
-                            }
-                        })?,
-                        phase: serde_json::from_value::<Phase>(serde_json::Value::String(phase))
-                            .map_err(|error| {
-                                Error::from(Fault::Corrupt {
-                                    what: "stored session phase".to_owned(),
-                                    reason: error.to_string(),
-                                })
-                            })?,
-                        stats: decode(&stats, "session stats")?,
-                        denied_tools: extra.denied_tools,
-                        allowed_tools: extra.allowed_tools,
-                        compacted_from: extra.compacted_from,
-                        workdir: extra.workdir,
-                    })
-                },
-            )
-            .collect()
-    }
-
-    async fn save_session(&self, session: &StoredSession) -> Result<()> {
-        let session = session.clone();
-        self.transact(move |connection| {
-            if let Some(old) = session.compacted_from {
-                connection.execute(
-                    "INSERT OR IGNORE INTO session_compactions (session_id, previous_session_id) VALUES (?1, ?2)",
-                    params![session.norte.to_string(), old.to_string()],
-                )?;
-            }
-            let stats = encode(&session.stats, "session stats")?;
-            let data = encode(&session, "stored session")?;
-            connection
-                .execute(
-                    "INSERT INTO logical_sessions (key, norte, title, provider, model, created_at, phase, stats, data)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                     ON CONFLICT(key) DO UPDATE SET norte = excluded.norte, title = excluded.title,
-                       provider = excluded.provider, model = excluded.model,
-                       created_at = excluded.created_at,
-                       phase = excluded.phase, stats = excluded.stats, data = excluded.data",
-                    params![
-                        session.key,
-                        session.norte.to_string(),
-                        session.title,
-                        session.provider,
-                        session.model,
-                        session.created_at.to_rfc3339(),
-                        session.phase.to_string(),
-                        stats,
-                        data,
-                    ],
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn delete_session(&self, key: &str) -> Result<()> {
-        let key = key.to_owned();
-        self.run(move |connection| {
-            let transaction = rusqlite::Transaction::new_unchecked(
-                connection,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            assets::delete_session(&transaction, &key)?;
-            transaction.commit()?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn blob_size(&self, id: BlobId) -> Result<Option<u64>> {
-        self.run(move |connection| {
-            connection
-                .query_row(
-                    "SELECT length(bytes) FROM blobs WHERE id = ?1",
-                    [id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(Fault::from)
-        })
-        .await
-    }
-
-    async fn clear_data(&self) -> Result<()> {
-        self.transact(|transaction| {
-            transaction
-                .execute_batch(
-                    "DROP TABLE IF EXISTS questions;
-                     DELETE FROM effects;
-                     DELETE FROM costs;
-                     DELETE FROM requests;
-                     DELETE FROM logical_sessions;
-                     DELETE FROM sessions;
-                     DELETE FROM session_compactions;
-                     DELETE FROM raep_session_owners;
-                     DELETE FROM nodes;
-                     DELETE FROM raep_uploads;
-                     DELETE FROM raep_global_artifacts;
-                     DELETE FROM blobs;",
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn repair_interrupted(&self) -> Result<usize> {
-        self.run(|connection| {
-            connection
-                .execute(
-                    "UPDATE logical_sessions SET phase = 'idle' WHERE phase = 'streaming'",
-                    [],
-                )
-                .map_err(Fault::from)
-        })
-        .await
-    }
-
-    async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
-        self.requests_filtered(session.map(str::to_owned), None)
-            .await
-    }
-
-    async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
-        self.requests_filtered(None, since.map(str::to_owned)).await
-    }
-
-    async fn requests_query(
-        &self,
-        query: &norte_code_wire::request_query::RequestQuery,
-    ) -> Result<Vec<RequestRecord>> {
-        query
-            .validate()
-            .map_err(|error| Error::Other(error.to_string()))?;
-        let (where_, values) = query.where_clause();
-        let (page, page_values) = query.page_clause();
-        let sql = format!(
-            "SELECT {} FROM requests{where_}{}{page}",
-            request_columns(),
-            query.order_clause()
-        );
-        let mut bound: Vec<rusqlite::types::Value> = values
-            .into_iter()
-            .map(rusqlite::types::Value::Text)
-            .collect();
-        bound.extend(page_values.into_iter().map(|value| {
-            rusqlite::types::Value::Integer(i64::try_from(value).unwrap_or(i64::MAX))
-        }));
-        let rows: Vec<RequestRow> = self
-            .run(move |connection| {
-                let mut statement = connection.prepare(&sql).map_err(Fault::from)?;
-                statement
-                    .query_map(rusqlite::params_from_iter(bound), request_row)
-                    .map_err(Fault::from)?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        rows.into_iter().map(request_record).collect()
-    }
-
-    async fn record_cost(&self, record: &CostRecord) -> Result<()> {
-        let record = record.clone();
-        self.run(move |connection| {
-            connection
-                .execute(
-                    "INSERT INTO costs (
-                         session, request_index, turn, model, input_tokens, output_tokens,
-                         reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-                         recorded_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                     ON CONFLICT(session, request_index) DO UPDATE SET
-                         turn = excluded.turn,
-                         model = excluded.model,
-                         input_tokens = excluded.input_tokens,
-                         output_tokens = excluded.output_tokens,
-                         reasoning_tokens = excluded.reasoning_tokens,
-                         cache_read_tokens = excluded.cache_read_tokens,
-                         cache_write_tokens = excluded.cache_write_tokens,
-                         cost_usd = excluded.cost_usd,
-                         recorded_at = excluded.recorded_at",
-                    params![
-                        record.session,
-                        sqlite_u64(record.index),
-                        sqlite_u64(record.turn),
-                        record.model,
-                        record.input_tokens.map(sqlite_u64),
-                        record.output_tokens.map(sqlite_u64),
-                        record.reasoning_tokens.map(sqlite_u64),
-                        record.cache_read_tokens.map(sqlite_u64),
-                        record.cache_write_tokens.map(sqlite_u64),
-                        record.cost_usd,
-                        record.recorded_at.to_rfc3339(),
-                    ],
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn costs(&self, session: Option<&str>) -> Result<Vec<CostRecord>> {
-        let session = session.map(str::to_owned);
-        let rows: Vec<(
-            String,
-            i64,
-            i64,
-            String,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<f64>,
-            String,
-        )> = self
-            .run(move |connection| {
-                let sql = if session.is_some() {
-                    "SELECT session, request_index, turn, model, input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-                            recorded_at
-                     FROM costs WHERE session = ?1 ORDER BY recorded_at, request_index"
-                } else {
-                    "SELECT session, request_index, turn, model, input_tokens, output_tokens,
-                            reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-                            recorded_at
-                     FROM costs ORDER BY recorded_at, session, request_index"
-                };
-                let mut statement = connection.prepare(sql).map_err(Fault::from)?;
-                let map = |row: &rusqlite::Row<'_>| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                        row.get(10)?,
-                    ))
-                };
-                let mapped = if let Some(session) = session.as_deref() {
-                    statement
-                        .query_map(params![session], map)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?
-                } else {
-                    statement
-                        .query_map([], map)
-                        .map_err(Fault::from)?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map_err(Fault::from)?
-                };
-                Ok(mapped)
-            })
-            .await?;
-        rows.into_iter()
-            .map(|row| {
-                let (
-                    session,
-                    index,
-                    turn,
-                    model,
-                    input_tokens,
-                    output_tokens,
-                    reasoning_tokens,
-                    cache_read_tokens,
-                    cache_write_tokens,
-                    cost_usd,
-                    recorded_at,
-                ) = row;
-                Ok(CostRecord {
-                    session,
-                    turn: rust_u64(turn, "cost turn")?,
-                    index: rust_u64(index, "cost request index")?,
-                    model,
-                    input_tokens: input_tokens
-                        .map(|value| rust_u64(value, "input tokens"))
-                        .transpose()?,
-                    output_tokens: output_tokens
-                        .map(|value| rust_u64(value, "output tokens"))
-                        .transpose()?,
-                    reasoning_tokens: reasoning_tokens
-                        .map(|value| rust_u64(value, "reasoning tokens"))
-                        .transpose()?,
-                    cache_read_tokens: cache_read_tokens
-                        .map(|value| rust_u64(value, "cache read tokens"))
-                        .transpose()?,
-                    cache_write_tokens: cache_write_tokens
-                        .map(|value| rust_u64(value, "cache write tokens"))
-                        .transpose()?,
-                    cost_usd,
-                    recorded_at: recorded_at.parse().map_err(|error: chrono::ParseError| {
-                        Fault::Corrupt {
-                            what: "cost record".to_owned(),
-                            reason: error.to_string(),
-                        }
-                    })?,
-                })
-            })
-            .collect()
-    }
-
-    async fn record_request(&self, record: &RequestRecord) -> Result<()> {
-        let record = record.clone();
-        self.run(move |connection| {
-            connection
-                .execute(
-                    "INSERT INTO requests (
-                         id, session, norte_session, turn, provider, model, endpoint, started_at,
-                         duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status,
-                         retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model,
-                         input_tokens, output_tokens,
-                         reasoning_tokens, cache_read_tokens, cache_write_tokens,
-                         estimated_input_tokens, cache_hit, tool_calls, reasoning,
-                         params, extensions, metadata, cost_usd, finish_reason, status, error,
-                         error_kind, retry_after_ms, sandbox, sandbox_network
-                     ) VALUES (
-                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27,
-                         ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37
-                     )
-                     ON CONFLICT(id) DO UPDATE SET
-                         session = excluded.session,
-                         norte_session = excluded.norte_session,
-                         turn = excluded.turn,
-                         provider = excluded.provider,
-                         model = excluded.model,
-                         endpoint = excluded.endpoint,
-                         started_at = excluded.started_at,
-                         duration_ms = excluded.duration_ms,
-                         first_token_ms = excluded.first_token_ms,
-                         first_text_ms = excluded.first_text_ms,
-                         last_token_ms = excluded.last_token_ms,
-                         http_status = excluded.http_status,
-                         retry_count = excluded.retry_count,
-                         stream_chunk_count = excluded.stream_chunk_count,
-                         max_inter_chunk_gap_ms = excluded.max_inter_chunk_gap_ms,
-                         resolved_model = excluded.resolved_model,
-                         input_tokens = excluded.input_tokens,
-                         output_tokens = excluded.output_tokens,
-                         reasoning_tokens = excluded.reasoning_tokens,
-                         cache_read_tokens = excluded.cache_read_tokens,
-                         cache_write_tokens = excluded.cache_write_tokens,
-                         estimated_input_tokens = excluded.estimated_input_tokens,
-                         cache_hit = excluded.cache_hit,
-                         tool_calls = excluded.tool_calls,
-                         reasoning = excluded.reasoning,
-                         params = excluded.params,
-                         extensions = excluded.extensions,
-                         metadata = excluded.metadata,
-                         cost_usd = excluded.cost_usd,
-                         finish_reason = excluded.finish_reason,
-                         status = excluded.status,
-                         error = excluded.error,
-                         error_kind = excluded.error_kind,
-                         retry_after_ms = excluded.retry_after_ms,
-                         sandbox = excluded.sandbox,
-                         sandbox_network = excluded.sandbox_network",
-                    params![
-                        record.id,
-                        record.session,
-                        record.norte_session,
-                        sqlite_u64(record.turn),
-                        record.provider,
-                        record.model,
-                        record.endpoint,
-                        record.started_at.to_rfc3339(),
-                        sqlite_u64(record.duration_ms),
-                        record.first_token_ms.map(sqlite_u64),
-                        record.first_text_ms.map(sqlite_u64),
-                        record.last_token_ms.map(sqlite_u64),
-                        record.http_status.map(i64::from),
-                        record.retry_count.map(i64::from),
-                        record.stream_chunk_count.map(sqlite_u64),
-                        record.max_inter_chunk_gap_ms.map(sqlite_u64),
-                        record.resolved_model,
-                        record.input_tokens.map(sqlite_u64),
-                        record.output_tokens.map(sqlite_u64),
-                        record.reasoning_tokens.map(sqlite_u64),
-                        record.cache_read_tokens.map(sqlite_u64),
-                        record.cache_write_tokens.map(sqlite_u64),
-                        record.estimated_input_tokens.map(sqlite_u64),
-                        i64::from(record.cache_hit),
-                        encode(&record.tool_calls, "request tool calls")?,
-                        record.reasoning,
-                        encode(&record.params, "request params")?,
-                        encode(&record.extensions, "request extensions")?,
-                        encode(&record.metadata, "request metadata")?,
-                        record.cost_usd,
-                        record.finish_reason,
-                        record.status.as_str(),
-                        record.error,
-                        record.error_kind,
-                        record.retry_after_ms.map(sqlite_u64),
-                        i64::from(record.sandbox),
-                        i64::from(record.sandbox_network),
-                    ],
-                )
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    fn effect_started(
-        &self,
-        session: SessionId,
-        call_id: CallId,
-        tool: &str,
-        epoch: &str,
-    ) -> Result<()> {
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO effects (session, call_id, tool, status, epoch, is_error, updated_at)
-                 VALUES (?1, ?2, ?3, 'intent', ?4, NULL, ?5)
-                 ON CONFLICT(session, call_id) DO UPDATE SET tool = excluded.tool,
-                   status = 'intent', epoch = excluded.epoch, is_error = NULL,
-                   updated_at = excluded.updated_at",
-                params![
-                    session.to_string(),
-                    call_id.to_string(),
-                    tool,
-                    epoch,
-                    Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(Fault::from)?;
-        Ok(())
-    }
-
-    fn effect_finished(&self, session: SessionId, call_id: CallId, is_error: bool) -> Result<()> {
-        let connection = self.lock();
-        connection
-            .execute(
-                "UPDATE effects SET status = 'done', is_error = ?3, updated_at = ?4
-                 WHERE session = ?1 AND call_id = ?2",
-                params![
-                    session.to_string(),
-                    call_id.to_string(),
-                    is_error,
-                    Utc::now().to_rfc3339(),
-                ],
-            )
-            .map_err(Fault::from)?;
-        Ok(())
-    }
-
-    async fn unfinished_effects(&self) -> Result<Vec<PendingEffect>> {
-        let rows: Vec<(String, String, String)> = self
-            .run(|connection| {
-                let mut statement = connection
-                    .prepare(
-                        "SELECT session, call_id, tool FROM effects
-                         WHERE status = 'intent' ORDER BY updated_at",
-                    )
-                    .map_err(Fault::from)?;
-                let mapped = statement
-                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                    .map_err(Fault::from)?;
-                mapped
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                    .map_err(Fault::from)
-            })
-            .await?;
-        rows.into_iter()
-            .map(|(session, call_id, tool)| {
-                Ok(PendingEffect {
-                    session: session.parse()?,
-                    call_id: call_id.parse()?,
-                    tool,
-                })
-            })
-            .collect()
-    }
 }
 
 /// The transport shape of a stored request row.
@@ -1943,96 +1124,11 @@ impl TryFrom<norte_code_wire::TelemetryRecord> for RequestRecord {
     }
 }
 
-/// The columns a request row selects, in the order [`request_row`] reads them.
+/// The columns a request row selects.
 fn request_columns() -> &'static str {
     "id, session, norte_session, turn, provider, model, endpoint, started_at, duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status, retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, estimated_input_tokens, cache_hit, tool_calls, reasoning, params, extensions, metadata, cost_usd, finish_reason, status, error, error_kind, retry_after_ms, sandbox, sandbox_network"
 }
 
-/// One stored request, column by column.
-type RequestRow = (
-    String,
-    String,
-    String,
-    i64,
-    String,
-    String,
-    Option<String>,
-    String,
-    i64,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    i64,
-    String,
-    Option<String>,
-    String,
-    String,
-    String,
-    Option<f64>,
-    Option<String>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-    i64,
-    i64,
-);
-
-/// Reads one request row.
-fn request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestRow> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
-        row.get(12)?,
-        row.get(13)?,
-        row.get(14)?,
-        row.get(15)?,
-        row.get(16)?,
-        row.get(17)?,
-        row.get(18)?,
-        row.get(19)?,
-        row.get(20)?,
-        row.get(21)?,
-        row.get(22)?,
-        row.get(23)?,
-        row.get(24)?,
-        row.get(25)?,
-        row.get(26)?,
-        row.get(27)?,
-        row.get(28)?,
-        row.get(29)?,
-        row.get(30)?,
-        row.get(31)?,
-        row.get(32)?,
-        row.get(33)?,
-        row.get(34)?,
-        row.get(35)?,
-        row.get(36)?,
-    ))
-}
-
-/// Turns one row into a record, or names what is corrupt.
 /// Whether a record passes one filter.
 fn keeps(record: &RequestRecord, filter: &norte_code_wire::request_query::Filter) -> bool {
     use norte_code_wire::request_query::Match;
@@ -2167,111 +1263,10 @@ fn compare(
 }
 
 #[allow(clippy::too_many_lines)]
-fn request_record(row: RequestRow) -> Result<RequestRecord> {
-    let (
-        id,
-        session,
-        norte_session,
-        turn,
-        provider,
-        model,
-        endpoint,
-        started_at,
-        duration_ms,
-        first_token_ms,
-        first_text_ms,
-        last_token_ms,
-        http_status,
-        retry_count,
-        stream_chunk_count,
-        max_inter_chunk_gap_ms,
-        resolved_model,
-        input_tokens,
-        output_tokens,
-        reasoning_tokens,
-        cache_read_tokens,
-        cache_write_tokens,
-        estimated_input_tokens,
-        cache_hit,
-        tool_calls,
-        reasoning,
-        params,
-        extensions,
-        metadata,
-        cost_usd,
-        finish_reason,
-        status,
-        error,
-        error_kind,
-        retry_after_ms,
-        sandbox,
-        sandbox_network,
-    ) = row;
-    let status = RequestStatus::parse(&status, &id)?;
-    let token =
-        |value: Option<i64>, what: &str| value.map(|value| rust_u64(value, what)).transpose();
-    Ok(RequestRecord {
-        id,
-        session,
-        norte_session,
-        turn: rust_u64(turn, "request turn")?,
-        provider,
-        model,
-        endpoint,
-        started_at: started_at
-            .parse()
-            .map_err(|error: chrono::ParseError| Fault::Corrupt {
-                what: "request started_at".to_owned(),
-                reason: error.to_string(),
-            })?,
-        duration_ms: rust_u64(duration_ms, "request duration")?,
-        first_token_ms: token(first_token_ms, "first token")?,
-        first_text_ms: token(first_text_ms, "first text")?,
-        last_token_ms: token(last_token_ms, "last token")?,
-        http_status: http_status
-            .map(|value| {
-                u16::try_from(value).map_err(|_| Fault::Corrupt {
-                    what: "HTTP status".to_owned(),
-                    reason: "outside u16 range".to_owned(),
-                })
-            })
-            .transpose()?,
-        retry_count: retry_count
-            .map(|value| {
-                u32::try_from(value).map_err(|_| Fault::Corrupt {
-                    what: "retry count".to_owned(),
-                    reason: "outside u32 range".to_owned(),
-                })
-            })
-            .transpose()?,
-        stream_chunk_count: token(stream_chunk_count, "stream chunk count")?,
-        max_inter_chunk_gap_ms: token(max_inter_chunk_gap_ms, "maximum stream gap")?,
-        resolved_model,
-        input_tokens: token(input_tokens, "input tokens")?,
-        output_tokens: token(output_tokens, "output tokens")?,
-        reasoning_tokens: token(reasoning_tokens, "reasoning tokens")?,
-        cache_read_tokens: token(cache_read_tokens, "cache read tokens")?,
-        cache_write_tokens: token(cache_write_tokens, "cache write tokens")?,
-        estimated_input_tokens: token(estimated_input_tokens, "estimated input tokens")?,
-        cache_hit: cache_hit != 0,
-        tool_calls: decode(&tool_calls, "request tool calls")?,
-        reasoning,
-        sandbox: sandbox != 0,
-        sandbox_network: sandbox_network != 0,
-        params: decode(&params, "request params")?,
-        extensions: decode(&extensions, "request extensions")?,
-        metadata: decode(&metadata, "request metadata")?,
-        cost_usd,
-        finish_reason,
-        status,
-        error,
-        error_kind,
-        retry_after_ms: retry_after_ms
-            .map(|value| rust_u64(value, "retry after"))
-            .transpose()?,
-    })
-}
-
 #[cfg(test)]
 #[path = "sqlite_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sqlite_round_trip_tests.rs"]
+mod round_trip_tests;

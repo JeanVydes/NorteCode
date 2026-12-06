@@ -27,7 +27,7 @@ use norte_code_wire::plugin_widgets::{
 /// The check is an exact match on purpose: a plugin built against another
 /// version is a plugin whose method table this host cannot call safely, so it
 /// is refused with the two numbers named rather than loaded on a guess.
-pub const PLUGIN_ABI_VERSION: u32 = 4;
+pub const PLUGIN_ABI_VERSION: u32 = 5;
 
 /// The symbol a plugin exports to say which version it was built against.
 ///
@@ -137,6 +137,9 @@ pub struct WidgetDefinition {
 #[derive(Clone)]
 pub struct PluginContext {
     invalidate_widget: Arc<dyn Fn(&WidgetId) + Send + Sync>,
+    resolve_session:
+        Arc<dyn Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey> + Send + Sync>,
+    request_steer: Arc<dyn Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync>,
 }
 
 impl PluginContext {
@@ -144,12 +147,44 @@ impl PluginContext {
     pub fn new(invalidate_widget: impl Fn(&WidgetId) + Send + Sync + 'static) -> Self {
         Self {
             invalidate_widget: Arc::new(invalidate_widget),
+            resolve_session: Arc::new(|_| None),
+            request_steer: Arc::new(|_, _| false),
         }
+    }
+
+    /// Routes a delayed message to the session that scheduled it.
+    #[must_use]
+    pub fn with_steering(
+        mut self,
+        resolve_session: impl Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey>
+        + Send
+        + Sync
+        + 'static,
+        request_steer: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.resolve_session = Arc::new(resolve_session);
+        self.request_steer = Arc::new(request_steer);
+        self
+    }
+
+    /// Resolves the engine session to its stable logical key before scheduling.
+    #[must_use]
+    pub fn resolve_session(
+        &self,
+        session: norte::SessionId,
+    ) -> Option<norte_code_wire::SessionKey> {
+        (self.resolve_session)(session)
     }
 
     /// Requests new content for one of this plugin's registered widgets.
     pub fn request_widget_update(&self, id: &WidgetId) {
         (self.invalidate_widget)(id);
+    }
+
+    /// Asks the host to steer a message into a session.
+    #[must_use]
+    pub fn request_steer(&self, session: norte_code_wire::SessionKey, text: String) -> bool {
+        (self.request_steer)(session, text)
     }
 }
 

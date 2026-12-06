@@ -50,23 +50,34 @@ impl EffectJournal {
         Ok(())
     }
 
-    pub(super) fn intent(&self, session: SessionId, call_id: CallId, tool: &str) {
+    pub(super) async fn intent(&self, session: SessionId, call_id: CallId, tool: &str) {
         if !is_journaled(tool) {
             return;
         }
         if let Err(error) = self
             .directory
             .effect_started(session, call_id, tool, &self.epoch)
+            .await
         {
             tracing::warn!(%error, %call_id, "could not journal a tool intent");
         }
     }
 
-    pub(super) fn finished(&self, session: SessionId, call_id: CallId, tool: &str, is_error: bool) {
+    pub(super) async fn finished(
+        &self,
+        session: SessionId,
+        call_id: CallId,
+        tool: &str,
+        is_error: bool,
+    ) {
         if !is_journaled(tool) {
             return;
         }
-        if let Err(error) = self.directory.effect_finished(session, call_id, is_error) {
+        if let Err(error) = self
+            .directory
+            .effect_finished(session, call_id, is_error)
+            .await
+        {
             tracing::warn!(%error, %call_id, "could not journal a tool result");
         }
     }

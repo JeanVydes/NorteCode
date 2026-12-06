@@ -14,10 +14,10 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
-use crate::runtime::{EngineEvent, Observer};
+use crate::runtime::{EngineEvent, Observer, digest_of};
 use chrono::{DateTime, Utc};
 use futures_core::Stream;
-use norte::id::{VendorExtensionKey, WireFamily};
+use norte::id::{Digest, VendorExtensionKey, WireFamily};
 use norte::{
     Continuation, Layer, LayerContext, ModelRequest, ModelStream, ReasoningRequest, StreamEvent,
     Usage,
@@ -296,8 +296,13 @@ impl Layer for TelemetryLayer {
     ) -> norte::Result<ModelStream> {
         let started_at = Utc::now();
         let started = Instant::now();
-        let metadata =
-            RequestMetadata::from_request(&request, &self.spec, self.sandbox, self.sandbox_network);
+        let metadata = RequestMetadata::from_request(
+            &request,
+            digest_of(&request),
+            &self.spec,
+            self.sandbox,
+            self.sandbox_network,
+        );
         match next.call(context, request).await {
             Ok(stream) => Ok(Box::pin(TelemetryStream {
                 inner: stream,
@@ -354,6 +359,7 @@ impl Layer for TelemetryLayer {
 }
 
 struct RequestMetadata {
+    request_digest: Digest,
     reasoning: Option<String>,
     sandbox: bool,
     sandbox_network: bool,
@@ -365,12 +371,15 @@ struct RequestMetadata {
 impl RequestMetadata {
     fn from_request(
         request: &ModelRequest,
+        request_digest: Digest,
         spec: &ModelSpec,
         sandbox: bool,
         sandbox_network: bool,
     ) -> Self {
-        let bytes = serde_json::to_vec(&request.messages).map_or(0, |bytes| bytes.len());
+        let bytes =
+            serde_json::to_vec(&(&request.messages, &request.tools)).map_or(0, |bytes| bytes.len());
         Self {
+            request_digest,
             reasoning: Some(reasoning_label(request.reasoning)),
             sandbox,
             sandbox_network,
@@ -378,11 +387,14 @@ impl RequestMetadata {
             extensions: serde_json::to_value(&request.extensions).unwrap_or(Value::Null),
             metadata: json!({
                 "wire": format!("{:?}", spec.schema),
-                // A count and an estimate, never the messages themselves.
+                // Keep the estimate's basis visible without storing message content.
                 "messages": request.messages.len(),
                 "tool_declarations": request.tools.len(),
                 "cache_boundaries": request.cache_boundaries.len(),
                 "estimated_input_tokens": u64::try_from(bytes / 4).unwrap_or(0),
+                "estimated_input_method": "serialized_messages_and_tools_bytes_divided_by_four",
+                "estimated_input_bytes": bytes,
+                "request_digest": request_digest.to_string(),
                 // Which upstream the request asked for, and which one served it.
                 // `requested` is the vendor extension as it went out: for
                 // OpenRouter, `openai.chat:provider`. `served` is what the

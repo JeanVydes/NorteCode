@@ -2049,7 +2049,7 @@ async fn a_resume_sends_the_task_list_the_session_last_had() {
         ModelId::new("scripted").expect("model"),
     );
     let model = Arc::new(ScriptedModel::new(reference).turn_text("done"));
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
+    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
     let build = |store: Arc<SqliteStore>| {
         let model = Arc::clone(&model) as Arc<dyn Model>;
         async move {
@@ -2434,7 +2434,7 @@ async fn a_reopened_session_keeps_the_turn_count_and_the_last_activity_it_earned
         ModelId::new("scripted").expect("model"),
     );
     let model = Arc::new(ScriptedModel::new(reference).turn_text("done"));
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
+    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
     let build = |store: Arc<SqliteStore>| {
         let model = Arc::clone(&model) as Arc<dyn Model>;
         async move {
@@ -4139,7 +4139,7 @@ async fn a_stop_after_the_input_is_appended_leaves_the_session_idle() {
     let model = Arc::new(ScriptedModel::new(reference).turn_text("never"));
     // `with_interceptor` builds the service, so the store is made here and
     // handed to both the interceptor's service and the assertions.
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
+    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
     let service = Arc::new(
         Service::with_directory(
             config(),
@@ -4214,7 +4214,7 @@ async fn reasoning_and_steering_survive_a_restart() {
         ModelId::new("scripted").expect("model"),
     );
     let model = Arc::new(ScriptedModel::new(reference).turn_text("ok"));
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
+    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
     let first = persistent_scripted_service(
         spec("scripted"),
         Arc::clone(&model) as Arc<dyn Model>,
@@ -4337,7 +4337,7 @@ async fn persistent_service_with_config(
     config: Config,
     model: Arc<dyn Model>,
 ) -> (Arc<Service>, Arc<SqliteStore>) {
-    let store = Arc::new(SqliteStore::in_memory().expect("store"));
+    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
     let service = Service::with_directory(
         config,
         catalog(),
@@ -6577,6 +6577,7 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
         .norte;
     store
         .effect_started(norte, call, "write", "crashed-process")
+        .await
         .expect("intent");
     assert!(
         !target.exists(),
@@ -6734,7 +6735,7 @@ async fn sqlite_service(
     path: &std::path::Path,
     model: Arc<ScriptedModel>,
 ) -> (Arc<SqliteStore>, Arc<Service>) {
-    let store = Arc::new(SqliteStore::open(path).expect("open"));
+    let store = Arc::new(SqliteStore::open(path).await.expect("open"));
     let session_store: Arc<dyn Store> = store.clone();
     let blobs: Arc<dyn BlobStore> = store.clone();
     let directory: Arc<dyn SessionDirectory> = store.clone();

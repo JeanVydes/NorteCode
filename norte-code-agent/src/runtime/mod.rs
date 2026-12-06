@@ -612,7 +612,7 @@ fn stream_delta(event: &StreamEvent) -> Option<StreamDelta> {
 }
 
 /// The digest of a request, over its canonical JSON text.
-fn digest_of(request: &ModelRequest) -> Digest {
+pub(crate) fn digest_of(request: &ModelRequest) -> Digest {
     Digest::of_json(&serde_json::to_value(request).unwrap_or(Value::Null))
 }
 

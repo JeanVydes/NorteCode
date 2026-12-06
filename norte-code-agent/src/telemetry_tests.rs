@@ -70,6 +70,7 @@ async fn an_exhausted_stream_records_an_ok_row() {
         cache_boundaries: Vec::new(),
         extensions: std::collections::BTreeMap::new(),
     };
+    let request_digest = crate::runtime::digest_of(&request);
     let context = LayerContext {
         session: norte::SessionId::new(),
         turn: 1,
@@ -79,6 +80,10 @@ async fn an_exhausted_stream_records_an_ok_row() {
     let records = telemetry.take(context.session);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].status, RequestStatus::Ok);
+    assert_eq!(
+        records[0].metadata["request_digest"],
+        request_digest.to_string()
+    );
     assert!(records[0].sandbox);
     assert!(!records[0].sandbox_network);
 }

@@ -2,14 +2,13 @@
 
 use chrono::Utc;
 
-use norte::Usage;
+use norte::domain::message::MessageOrigin;
 use norte::id::SessionId;
 use norte_code_protocol::sqlite::RequestStatus;
 use norte_code_wire::SessionKey;
 
 use super::Service;
 use super::mapping::reported_cost;
-use crate::provider::ModelSpec;
 
 impl Service {
     /// Takes the requests the telemetry layer finished since the last look.
@@ -41,36 +40,16 @@ impl Service {
         key: &SessionKey,
         nid: SessionId,
         turn: u64,
-        usage: &Usage,
+        origin: &MessageOrigin,
     ) -> norte_code_protocol::sqlite::RequestRecord {
-        // Both halves come from the session's own spec, which carries them
-        // apart. They used to be recovered by splitting the label, which put an
-        // empty provider on the row whenever a model id carried a slash of its
-        // own: the label is for people to read, not for the host to take apart.
-        let (provider, model) = self.lock_sessions().get(key).map_or_else(
-            || (String::new(), String::new()),
-            |record| {
-                (
-                    record
-                        .spec
-                        .as_ref()
-                        .map(|s| s.provider.clone())
-                        .unwrap_or_default(),
-                    record
-                        .spec
-                        .as_ref()
-                        .map(|s| s.model.clone())
-                        .unwrap_or_default(),
-                )
-            },
-        );
+        let usage = &origin.usage;
         norte_code_protocol::sqlite::RequestRecord {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: origin.generation.to_string(),
             session: key.to_string(),
             norte_session: nid.to_string(),
             turn,
-            provider,
-            model,
+            provider: origin.model.provider.to_string(),
+            model: origin.model.model.to_string(),
             endpoint: None,
             started_at: Utc::now(),
             duration_ms: 0,
@@ -95,7 +74,10 @@ impl Service {
             sandbox_network: self.config().tools.confinement.sandbox.network,
             params: serde_json::Value::Null,
             extensions: serde_json::Value::Null,
-            metadata: serde_json::json!({"source": "history"}),
+            metadata: serde_json::json!({
+                "source": "history",
+                "timestamp_is_reconstructed": true,
+            }),
             cost_usd: reported_cost(usage),
             finish_reason: None,
             status: RequestStatus::Reconstructed,
@@ -103,18 +85,5 @@ impl Service {
             error_kind: None,
             retry_after_ms: None,
         }
-    }
-
-    /// The `provider/model` a session currently uses.
-    pub(super) fn model_label(&self, key: &SessionKey) -> String {
-        self.lock_sessions()
-            .get(key)
-            .map_or_else(String::new, |record| {
-                record
-                    .spec
-                    .as_ref()
-                    .map(ModelSpec::label)
-                    .unwrap_or_default()
-            })
     }
 }

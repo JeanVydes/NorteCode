@@ -302,7 +302,25 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 pub async fn run_server_at(
     bind: Option<std::net::SocketAddr>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = prepare_router().await?;
+    run_server_at_with_data(bind, None, None).await
+}
+
+/// Runs the server, storing its state where the caller says.
+///
+/// `database` names the `SQLite` file, and `data_dir` the directory it would
+/// live in when no file is named. Both are only used when set, so a caller
+/// that passes nothing gets the configured location.
+///
+/// # Errors
+///
+/// Returns an error when the store cannot be opened, the router cannot be
+/// built, or the address cannot be bound.
+pub async fn run_server_at_with_data(
+    bind: Option<std::net::SocketAddr>,
+    database: Option<&std::path::Path>,
+    data_dir: Option<&std::path::Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = prepare_router_with(database, data_dir).await?;
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -319,7 +337,10 @@ pub async fn run_server_at(
     served.await?;
     Ok(())
 }
-async fn prepare_router() -> Result<axum::Router, Box<dyn std::error::Error>> {
+async fn prepare_router_with(
+    database: Option<&std::path::Path>,
+    data_dir: Option<&std::path::Path>,
+) -> Result<axum::Router, Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
     tracing::info!(workspace = %workspace.display(), "starting RAEP service");
     let project = project_config_path(&workspace);
@@ -355,8 +376,9 @@ async fn prepare_router() -> Result<axum::Router, Box<dyn std::error::Error>> {
         "provider catalogue loaded"
     );
     let catalog = Arc::new(catalog);
-    let database = database_path()?;
-    let store = Arc::new(SqliteStore::open(&database)?);
+    let database = database_path(database, data_dir)?;
+    let store = Arc::new(SqliteStore::open(&database).await?);
+    let store_db = store.connection();
     tracing::info!(database = %database.display(), "session database opened");
     let session_store: Arc<dyn norte_code_protocol::Store> = store.clone();
     let blobs: Arc<dyn norte::BlobStore> = store.clone();
@@ -400,7 +422,7 @@ async fn prepare_router() -> Result<axum::Router, Box<dyn std::error::Error>> {
     host_config.replay_dir = database.with_extension("replay");
     host_config.legacy_pins_dir = Some(database.with_file_name("pins"));
     let replay_log = ReplayLog::new(host_config.replay_dir.clone(), host_config.replay_bytes);
-    let upload_index = Arc::new(SqliteUploadIndex::open(&database));
+    let upload_index = Arc::new(SqliteUploadIndex::open(store_db.clone()));
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
@@ -410,6 +432,7 @@ async fn prepare_router() -> Result<axum::Router, Box<dyn std::error::Error>> {
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
+    host.bind_plugin_steering();
     host.restore_session_owners(session_owners).await;
     // The service's delegation events are emitted on their own broadcast;
     // this drain is what turns them into the standard RAEP frames on the
@@ -459,12 +482,19 @@ async fn shutdown_signal() {
 /// equivalent), not `./norte-code.db`: a service whose state files land in
 /// whatever directory it happens to be launched from spreads its files
 /// across the filesystem and, on the project root, pollutes the repository.
-/// `NORTE_CODE_DATABASE` overrides it.
-fn database_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+/// `NORTE_CODE_DATABASE` overrides it, and the `database` argument (from
+/// `--database`) overrides both. `data_dir` (from `--data-dir`) replaces the
+/// base directory, so the upload index and the replay log follow the file.
+fn database_path(
+    database: Option<&std::path::Path>,
+    data_dir: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     use std::path::PathBuf;
 
-    if let Some(path) = std::env::var_os("NORTE_CODE_DATABASE") {
-        let path = PathBuf::from(path);
+    if let Some(path) = database
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::var_os("NORTE_CODE_DATABASE").map(PathBuf::from))
+    {
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -473,14 +503,17 @@ fn database_path() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
         }
         return Ok(path);
     }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
+    let base = data_dir
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
         .or_else(|| {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
         })
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .ok_or("neither `XDG_DATA_HOME`, `HOME` nor `APPDATA` is set; set NORTE_CODE_DATABASE")?;
     let default = base.join("norte-code").join("sessions.db");
+    // `--data-dir` moves the whole directory, so the replay log and the
+    // upload index follow the database instead of staying behind.
     if let Some(parent) = default.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

@@ -183,14 +183,24 @@ impl Harness {
                 // when it is cancelled before its first part; there is no
                 // request to report and no stream to drain. Dropping the other
                 // future closes the HTTP connection.
-                let message = interrupted_message(self, model_ref, digest_of(&reconstructed)).await?;
+                let message = interrupted_message(
+                    self,
+                    model_ref,
+                    digest_of(&reconstructed),
+                )
+                .await?;
                 return Ok((message, true));
             }
             stream = self.layered_call(&context, request, &continuation, session.id, sender, cancellation) => {
                 match stream {
                     Ok(stream) => stream,
                     Err(Error::Cancelled) => {
-                        let message = interrupted_message(self, model_ref, digest_of(&reconstructed)).await?;
+                        let message = interrupted_message(
+                            self,
+                            model_ref,
+                            digest_of(&reconstructed),
+                        )
+                        .await?;
                         return Ok((message, true));
                     }
                     Err(error) => return Err(error),
