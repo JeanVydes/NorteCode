@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::ConfigError;
 use super::loading::{invalid, read_value};
+use super::mcp::McpServerConfig;
 
 /// The file a change to an agent is written to.
 ///
@@ -77,19 +78,25 @@ pub fn edit_agent_mcp(path: &Path, agent: &str, edit: &McpEdit) -> Result<(), Co
                 target,
                 enabled,
             } => {
-                let mut configured = serde_json::Map::new();
+                let mut configured = McpServerConfig {
+                    enabled: *enabled,
+                    ..McpServerConfig::default()
+                };
                 match target {
                     norte_code_wire::McpTarget::Stdio { command, args, env } => {
-                        configured.insert("command".to_owned(), Value::String(command.clone()));
-                        configured.insert("args".to_owned(), serde_json::json!(args));
-                        configured.insert("env".to_owned(), serde_json::json!(env));
+                        configured.command.clone_from(command);
+                        configured.args.clone_from(args);
+                        configured.env.clone_from(env);
                     }
                     norte_code_wire::McpTarget::Remote { url } => {
-                        configured.insert("url".to_owned(), Value::String(url.clone()));
+                        configured.url = Some(url.clone());
                     }
                 }
-                configured.insert("enabled".to_owned(), Value::Bool(*enabled));
-                servers.insert(server.clone(), Value::Object(configured));
+                servers.insert(
+                    server.clone(),
+                    serde_json::to_value(configured)
+                        .map_err(|error| invalid("mcpServers", error.to_string()))?,
+                );
             }
             McpEdit::Remove { server } => {
                 if servers.remove(server).is_none() {
@@ -216,12 +223,18 @@ pub fn set_agent_compaction(
             .ok_or_else(|| invalid("compaction", "must be a JSON object"))?;
         let (key, value) = match edit {
             CompactionEdit::Enabled(enabled) => ("enabled", Value::Bool(enabled)),
-            CompactionEdit::Threshold(threshold) => ("threshold", serde_json::json!(threshold)),
+            CompactionEdit::Threshold(threshold) => (
+                "threshold",
+                serde_json::to_value(threshold).unwrap_or(Value::Null),
+            ),
             CompactionEdit::Trigger(trigger) => (
                 "trigger",
                 serde_json::to_value(trigger).unwrap_or(Value::Null),
             ),
-            CompactionEdit::KeepRecent(keep) => ("keep_recent", serde_json::json!(keep)),
+            CompactionEdit::KeepRecent(keep) => (
+                "keep_recent",
+                serde_json::to_value(keep).unwrap_or(Value::Null),
+            ),
         };
         compaction.insert(key.to_owned(), value);
         Ok(())

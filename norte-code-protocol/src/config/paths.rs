@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 
 use super::loading::{invalid, read_value};
-use super::{ConfigError, ServiceConfig};
+use super::{ConfigError, McpServerConfig, ServiceConfig};
 
 /// The user service path: `$XDG_CONFIG_HOME/norte-code/service.json`, or the
 /// platform equivalent.
@@ -418,13 +418,16 @@ pub fn add_user_mcp_server(
     }
     edit_config(path, |root| {
         let servers = mcp_servers_mut(root)?;
+        let entry = McpServerConfig {
+            command: command.trim().to_owned(),
+            args: args.to_vec(),
+            enabled: true,
+            ..McpServerConfig::default()
+        };
         servers.insert(
             name.to_owned(),
-            serde_json::json!({
-                "command": command.trim(),
-                "args": args,
-                "enabled": true,
-            }),
+            serde_json::to_value(entry)
+                .map_err(|error| invalid("mcpServers", error.to_string()))?,
         );
         Ok(())
     })

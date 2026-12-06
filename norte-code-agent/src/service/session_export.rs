@@ -52,31 +52,6 @@ impl Service {
     ///
     /// Returns an error when the session is unknown or its directory record
     /// cannot be updated.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn export_session(
-        &self,
-        _request_id: u64,
-        _session: &SessionKey,
-        _include: Option<norte_code_wire::ExportInclude>,
-        _quiesce: Option<norte_code_wire::ExportQuiesce>,
-    ) -> Result<crate::EventStream, crate::ServiceError> {
-        Err(crate::ServiceError::Unsupported(
-            "session export not implemented",
-        ))
-    }
-
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn import_session(
-        &self,
-        _request_id: u64,
-        _bundle: serde_json::Value,
-        _decryption_jwk: Option<serde_json::Value>,
-    ) -> Result<crate::EventStream, crate::ServiceError> {
-        Err(crate::ServiceError::Unsupported(
-            "session import not implemented",
-        ))
-    }
-
     /// Returns whether the imported session was activated.
     ///
     /// # Errors

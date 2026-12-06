@@ -406,21 +406,6 @@ impl Service {
             }
             Kind::SessionRewind { session, .. } => self.rewind_event(request_id, session).await,
             Kind::HistoryGet { session, .. } => self.history_get_event(request_id, session).await,
-            Kind::SessionExport {
-                session,
-                include,
-                quiesce,
-            } => {
-                self.export_session(request_id, &session, include, quiesce)
-                    .await
-            }
-            Kind::SessionImport {
-                bundle,
-                decryption_jwk,
-            } => {
-                self.import_session(request_id, bundle, decryption_jwk)
-                    .await
-            }
             Kind::SaveSecret { provider, key } => {
                 let store = self
                     .key_store()
@@ -443,6 +428,15 @@ impl Service {
                     ServerEventKind::SecretDeleted(norte_code_wire::SecretDeleted { provider }),
                 ))
             }
+            // Export and import are the RAEP host's HTTP workflows, not
+            // service requests: the host builds the bundle and serves
+            // `/raep/v1/exports` and `/raep/v1/imports` itself.
+            Kind::SessionExport { .. } => Err(ServiceError::Unsupported(
+                "session export is an HTTP workflow; use the host's export endpoint",
+            )),
+            Kind::SessionImport { .. } => Err(ServiceError::Unsupported(
+                "session import is an HTTP workflow; use POST /raep/v1/imports",
+            )),
             Kind::ListPlugins
             | Kind::RunCommand { .. }
             | Kind::InstallPlugin { .. }
