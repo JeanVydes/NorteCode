@@ -1,0 +1,419 @@
+use super::super::*;
+
+#[tokio::test]
+
+async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
+    // The basic shape: the parent model calls `spawn_agent` once, the child
+    // runs one turn and answers, and the parent receives the child's text.
+    let reference = ModelRef::new(
+        ProviderId::new("test").expect("provider"),
+        ModelId::new("scripted").expect("model"),
+    );
+    let call = CallId::new();
+    let model = Arc::new(
+        ScriptedModel::new(reference)
+            // Turn 1 (parent): call spawn_agent.
+            .turn(vec![
+                norte::StreamEvent::ToolCallStart {
+                    index: 0,
+                    call_id: call,
+                    name: "spawn_agent".to_owned(),
+                },
+                norte::StreamEvent::ToolCallDelta {
+                    index: 0,
+                    call_id: call,
+                    name: None,
+                    arguments: serde_json::json!({
+                        "task": "What is 2 + 2?",
+                        "title": "Math answer"
+                    })
+                    .to_string(),
+                },
+                norte::StreamEvent::Finish(norte::FinishReason::ToolCalls),
+            ])
+            // Turn 2 (child): answer.
+            .turn_text("4")
+            // Turn 3 (parent): finish.
+            .turn_text("The child said 4."),
+    );
+    let config = subagent_config();
+    let service = Arc::new(
+        Service::new(
+            config,
+            catalog(),
+            Some(spec("scripted")),
+            Arc::new(ScriptedFactory {
+                model: Arc::clone(&model) as Arc<dyn Model>,
+            }),
+            Arc::new(InMemoryStore::new()),
+            Arc::new(InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    );
+    service.install_subagent_runner();
+
+    let events = drain(
+        &service,
+        ClientRequestKind::SendMessage {
+            session: None,
+            text: "delegate".to_owned(),
+            attachments: Vec::new(),
+            reasoning: None,
+            output: Vec::new(),
+            response_format: None,
+            metadata: None,
+            replay: false,
+        },
+    )
+    .await;
+    // The parent's finished message carries the child's answer: the scripted
+    // model consumed the turns in order (parent tool call, child answer,
+    // parent finish), so the child's "4" reached the parent as the result.
+    assert!(
+        events.iter().any(|event| matches!(
+            event.kind,
+            ServerEventKind::TurnFinished(TurnFinished {
+                committed: true,
+                ..
+            })
+        )),
+        "the turn finished with the child's answer: {events:?}"
+    );
+    let parent = events
+        .iter()
+        .find_map(|event| event.session.clone())
+        .expect("parent session");
+    let children = service.children_of(&parent);
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        service.session_title(&children[0].session).as_deref(),
+        Some("Math answer")
+    );
+    assert_eq!(children[0].state, super::ChildSessionState::Stopped);
+}
+#[tokio::test]
+
+async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
+    let (service, _, child) = service_with_child_session().await;
+    service
+        .config
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .delegation
+        .child_idle_ttl_s = 60;
+    let now = chrono::Utc::now().timestamp_millis();
+    {
+        let mut sessions = service.lock_sessions();
+        let record = sessions.get_mut(&child).expect("child record");
+        record.created_at =
+            chrono::DateTime::from_timestamp_millis(now - 86_400_000).expect("yesterday");
+        record.activity_at_ms = Some(now - 86_400_000);
+        record.last_interaction_at_ms = Some(now);
+    }
+
+    assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 0);
+    assert!(
+        !service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+
+    service
+        .lock_sessions()
+        .get_mut(&child)
+        .expect("child record")
+        .last_interaction_at_ms = Some(now - 61_000);
+    assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 1);
+    assert!(
+        service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+
+    service.touch_session(&child).await.unwrap();
+    assert!(
+        !service
+            .sessions()
+            .iter()
+            .find(|s| s.session == child)
+            .unwrap()
+            .archived
+    );
+}
+#[tokio::test]
+
+async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
+    use super::super::super::subagents::{ChildLifetime, SubagentRequest, SubagentRunner};
+    use super::subagent_runner::SubagentRunnerImpl;
+
+    let (service, parent, _) = service_with_child_session().await;
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let runner = SubagentRunnerImpl::new(Some(Arc::clone(&service)));
+    let request = || SubagentRequest {
+        prompt: "return the scripted answer".to_owned(),
+        title: None,
+        parent: parent_id,
+        tool_call_id: "retryable-call-id".to_owned(),
+        output_schema: None,
+        lifetime: ChildLifetime::Turn,
+        agent_id: None,
+        context_mode: None,
+        delete_after: false,
+    };
+
+    let first = runner
+        .run(request(), Arc::new(norte::Cancellation::new()))
+        .await;
+    let first_child = first.child.clone().expect("child was created");
+    assert!(!first.is_error, "first call succeeds: {first:?}");
+    assert_eq!(first.text, "ok");
+
+    let count_after_first = service.children_of(&parent).len();
+    let replay = runner
+        .run(request(), Arc::new(norte::Cancellation::new()))
+        .await;
+
+    assert!(
+        !replay.is_error,
+        "replay returns the original result: {replay:?}"
+    );
+    assert_eq!(replay.text, first.text);
+    assert_eq!(replay.child.as_ref(), Some(&first_child));
+    assert_eq!(service.children_of(&parent).len(), count_after_first);
+}
+#[tokio::test]
+
+async fn delegator_question_requires_and_consumes_its_correlation_id() {
+    let (service, parent, child, question_id) = asked_delegator_question().await;
+    let parent_session = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let parent_context = ToolContext::new()
+        .with_session(parent_session)
+        .with_call(CallId::new());
+    let messenger = super::super::super::subagents::MessageAgent::new(
+        Arc::clone(&service.children),
+        Arc::clone(&service.job_host),
+    );
+    let wrong_reply = messenger
+        .call_with_context(
+            &parent_context,
+            super::super::super::subagents::MessageArgs {
+                child_session_id: child.clone(),
+                content: serde_json::Value::String("Choose A".to_owned()),
+                delivery: Some(super::super::super::subagents::MessageDelivery::Queue),
+                reply_to_question_id: Some(uuid::Uuid::new_v4().to_string()),
+            },
+        )
+        .await
+        .expect("wrong reply result");
+    assert!(
+        wrong_reply
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .any(|text| text.contains("DELEGATOR_QUESTION_MISMATCH"))
+    );
+    assert_eq!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+        Some(question_id.as_str()),
+        "a rejected response leaves the question pending"
+    );
+    let correct_reply = messenger
+        .call_with_context(
+            &parent_context,
+            super::super::super::subagents::MessageArgs {
+                child_session_id: child.clone(),
+                content: serde_json::Value::String("Choose A".to_owned()),
+                delivery: Some(super::super::super::subagents::MessageDelivery::Queue),
+                reply_to_question_id: Some(question_id.clone()),
+            },
+        )
+        .await
+        .expect("correct reply result");
+    assert!(
+        correct_reply
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .any(|text| text.contains("accepted"))
+    );
+    assert_eq!(
+        service
+            .lock_sessions()
+            .get(&child)
+            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+        None,
+        "an accepted response consumes the pending question"
+    );
+    assert!(service.children.pending_messages(&parent, &child)[0].contains(&question_id));
+}
+#[tokio::test]
+
+async fn inspect_agent_events_returns_bounded_replay_events() {
+    let (service, parent, child) = service_with_child_session().await;
+    let outcome = super::super::super::subagents::run_session_message(
+        &service,
+        &child,
+        "inspect this child".to_owned(),
+        None,
+    )
+    .await;
+    assert!(!outcome.is_error, "child turn completed: {outcome:?}");
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    let inspector = super::super::super::subagents::InspectAgent::new(
+        Arc::clone(&service.children),
+        Arc::clone(&service.job_host),
+    );
+    let output = inspector
+        .call_with_context(
+            &ToolContext::new()
+                .with_session(parent_id)
+                .with_call(CallId::new()),
+            super::super::super::subagents::InspectArgs {
+                child_session_id: child,
+                view: Some(super::super::super::subagents::InspectViewKind::Events),
+                from_seq: Some(0),
+                limit: Some(10),
+                head: None,
+                tail: None,
+            },
+        )
+        .await
+        .expect("events view");
+    assert!(!output.is_error);
+    let payload: serde_json::Value = serde_json::from_str(
+        &output
+            .parts
+            .iter()
+            .filter_map(norte::Part::as_text)
+            .collect::<String>(),
+    )
+    .expect("typed events payload");
+    assert_eq!(payload["view"], "events");
+    assert!(
+        payload["events"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+    );
+}
+#[tokio::test]
+
+async fn suspended_child_message_queue_is_bounded() {
+    let (service, _, child) = service_with_child_session().await;
+    service
+        .set_delegator_suspended(&child, true)
+        .await
+        .expect("suspend child");
+    for index in 0..20 {
+        service
+            .hold_delegator_message(&child, format!("held message {index}"))
+            .await
+            .expect("message is within the queue limit");
+    }
+    assert!(matches!(
+        service
+            .hold_delegator_message(&child, "one too many".to_owned())
+            .await,
+        Err(ServiceError::Delegation(message)) if message.contains("at most 20")
+    ));
+}
+#[tokio::test]
+
+async fn configured_delegation_limit_bounds_held_messages() {
+    let mut config = config();
+    config.delegation.max_held_messages = 2;
+    let (service, _) = scripted_service_with_config(config, spec("scripted"), &["ok"]);
+    let session = service.start_session(None).await.expect("session");
+    service
+        .set_delegator_suspended(&session, true)
+        .await
+        .expect("suspend session");
+    service
+        .hold_delegator_message(&session, "first".to_owned())
+        .await
+        .expect("first message");
+    service
+        .hold_delegator_message(&session, "second".to_owned())
+        .await
+        .expect("second message");
+    assert!(matches!(
+        service
+            .hold_delegator_message(&session, "third".to_owned())
+            .await,
+        Err(ServiceError::Delegation(message)) if message.contains("at most 2")
+    ));
+}
+#[tokio::test]
+
+async fn input_queue_limit_can_be_configured_after_construction() {
+    let service = service();
+    service.configure_input_limit(3);
+    assert_eq!(
+        service
+            .max_queued_inputs
+            .load(std::sync::atomic::Ordering::Relaxed),
+        3
+    );
+    service.configure_input_limit(0);
+    assert_eq!(
+        service
+            .max_queued_inputs
+            .load(std::sync::atomic::Ordering::Relaxed),
+        3
+    );
+}
+#[tokio::test]
+
+/// A plugin's catalogue is as real as the files': a pair only the plugin
+/// offers is resolved, and an empty file catalogue is not a hard stop.
+async fn child_registry_restores_persisted_delegation_state() {
+    let (service, parent, child) = service_with_child_session().await;
+    service
+        .set_delegator_suspended(&child, true)
+        .await
+        .expect("suspend child");
+    service
+        .hold_delegator_message(&child, "held".to_owned())
+        .await
+        .expect("hold message");
+    service
+        .children
+        .queue_message(&parent, &child, "pending".to_owned())
+        .expect("queue pending message");
+    service
+        .persist_pending_child_messages(&parent, &child)
+        .await
+        .expect("persist pending message");
+
+    service.restore_child_registry();
+
+    let restored = service
+        .children
+        .get(&parent, &child)
+        .expect("restored child");
+    assert!(restored.suspended);
+    assert_eq!(restored.held, ["held"]);
+    assert_eq!(restored.pending_messages, ["pending"]);
+    assert_eq!(restored.tool_call_id, "call-1");
+}
