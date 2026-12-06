@@ -1268,5 +1268,5 @@ fn compare(
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/sqlite_round_trip.rs"]
+#[path = "../tests/flows/session_storage.rs"]
 mod round_trip_tests;
