@@ -1,0 +1,120 @@
+use super::*;
+
+#[test]
+
+fn a_turn_active_event_restores_the_running_turn() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let mut model = UiModel::detached();
+    model.focus_session(&SessionKey::new("session_1"));
+    assert!(model.session().active_turn.is_none());
+    let event = ServerEvent {
+        request_id: 0,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::TurnActive(TurnActive {
+            turn: norte_code_wire::ActiveTurnInfo {
+                turn_id: "turn_9".to_owned(),
+                phase: norte_code_wire::ActiveTurnPhase::ExecutingTool,
+            },
+        }),
+    };
+
+    fold(&event, &mut tree, &mut model, &mut None);
+
+    let active = model
+        .session()
+        .active_turn
+        .as_ref()
+        .expect("the turn is back");
+    assert_eq!(active.id, "turn_9");
+    assert_eq!(model.session().turn, TurnState::Streaming);
+}
+#[test]
+
+fn an_uploaded_image_gets_its_chip_and_wire_part() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    assert!(fold_upload_event(&image_event(), &mut tree));
+    let composer = tree.find::<Composer>("composer").expect("composer");
+    assert_eq!(composer.expanded_text(), "[Image #1]");
+    assert_eq!(composer.wire_parts().len(), 1);
+}
+#[test]
+
+fn a_failed_upload_leaves_no_chip() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let event = ClientEvent::UploadFailed {
+        reason: crate::client_error::ClientError::upload("host refused the bytes"),
+    };
+    assert!(fold_upload_event(&event, &mut tree));
+    let composer = tree.find::<Composer>("composer").expect("composer");
+    assert_eq!(composer.expanded_text(), "");
+    assert_eq!(composer.wire_parts(), []);
+}
+#[test]
+
+fn a_plugin_message_event_is_drawn_in_the_transcript() {
+    let mut tree = ui::build_tree(&UiModel::detached());
+    let mut model = UiModel::detached();
+    let mut commands = None;
+    let event = norte_code_wire::ServerEvent {
+        request_id: 1,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::PluginMessageInjected(PluginMessageInjected {
+            plugin_id: PluginId::new("browser"),
+            call_id: "call_1".to_owned(),
+            parts: 2,
+        }),
+    };
+
+    fold(&event, &mut tree, &mut model, &mut commands);
+
+    let transcript = tree.find::<ui::Transcript>("stream").expect("stream");
+    let snapshot = serde_json::to_string(transcript).expect("transcript snapshot");
+    assert!(snapshot.contains("plugin browser added a message with 2 part(s)"));
+}
+#[test]
+
+fn a_plugin_message_rejection_is_drawn_as_a_warning() {
+    let mut tree = ui::build_tree(&UiModel::detached());
+    let mut model = UiModel::detached();
+    let mut commands = None;
+    let event = norte_code_wire::ServerEvent {
+        request_id: 1,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::PluginMessageRejected(PluginMessageRejected {
+            plugin_id: PluginId::new("browser"),
+            call_id: "call_1".to_owned(),
+            reason: norte_code_wire::PluginMessageRejection::MediaNotAllowed,
+        }),
+    };
+
+    fold(&event, &mut tree, &mut model, &mut commands);
+
+    let transcript = tree.find::<ui::Transcript>("stream").expect("stream");
+    let snapshot = serde_json::to_string(transcript).expect("transcript snapshot");
+    assert!(snapshot.contains("media is not allowed in plugin messages"));
+    assert!(snapshot.contains("warn"));
+}
+#[test]
+
+fn a_refused_prompt_clears_the_loading_row() {
+    let mut model = UiModel::detached();
+    let mut tree = ui::build_tree(&model);
+    tree.find_mut::<ui::Transcript>("stream")
+        .expect("stream")
+        .start_thinking();
+    assert!(painted_text(&mut tree, &model).matches("thinking").count() > 1);
+
+    let (send, receive) = mpsc::channel(4);
+    send.try_send(ClientEvent::SendFailed {
+        reason: crate::client_error::ClientError::send_prompt("session busy"),
+    })
+    .expect("queued failure");
+    let mut events = Some(receive);
+    let mut commands = None;
+
+    let outcome = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+
+    assert_eq!(outcome.events, 1);
+    let painted = painted_text(&mut tree, &model);
+    assert_eq!(painted.matches("thinking").count(), 1, "{painted}");
+}
