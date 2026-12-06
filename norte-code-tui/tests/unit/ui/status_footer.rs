@@ -3,8 +3,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use terminalui::Text;
-
 use crate::theme::{ThemeChoice, ThemeKind};
 use crate::ui::{build_tree, sync_theme, sync_views};
 use crate::ui_model::{Tab, UiModel};
