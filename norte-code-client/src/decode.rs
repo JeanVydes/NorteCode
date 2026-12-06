@@ -937,6 +937,30 @@ pub(crate) fn server_event_from_frame(
             CanonicalKind::TurnStateChanged => {
                 let decoded: CanonicalTurnStateChanged = canonical.decode()?;
                 match decoded.state {
+                    CanonicalTurnState::Queued => {
+                        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                            turn: decoded.turn,
+                            phase: norte_code_wire::TurnPhaseName::Queued,
+                        })
+                    }
+                    CanonicalTurnState::CallingProvider => {
+                        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                            turn: decoded.turn,
+                            phase: norte_code_wire::TurnPhaseName::CallingProvider,
+                        })
+                    }
+                    CanonicalTurnState::ExecutingTool => {
+                        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                            turn: decoded.turn,
+                            phase: norte_code_wire::TurnPhaseName::ExecutingTool,
+                        })
+                    }
+                    CanonicalTurnState::AwaitingApproval => {
+                        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                            turn: decoded.turn,
+                            phase: norte_code_wire::TurnPhaseName::AwaitingApproval,
+                        })
+                    }
                     CanonicalTurnState::Started
                     | CanonicalTurnState::Reasoning
                     | CanonicalTurnState::Responding

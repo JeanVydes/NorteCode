@@ -271,6 +271,7 @@ fn session_phase_label(phase: norte_code_wire::Phase) -> &'static str {
     match phase {
         norte_code_wire::Phase::Idle => "ready",
         norte_code_wire::Phase::AwaitingTool => "running a tool",
-        _ => "working",
+        // Running, and any phase a later host adds: the session is working.
+        _ => "running",
     }
 }

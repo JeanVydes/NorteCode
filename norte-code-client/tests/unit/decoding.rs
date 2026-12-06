@@ -476,3 +476,56 @@ fn a_truncated_attachment_requests_history_recovery() {
             if error.code == norte_code_wire::ErrorCode::ReplayUnavailable
     ));
 }
+
+#[test]
+fn every_turn_state_the_host_sends_is_understood() {
+    // The canonical enum is what the host writes; a variant missing here is a
+    // frame the client refuses with "unknown variant" while the turn goes on.
+    let phase = |state: &str| {
+        frame(
+            FrameType::Extension("norte_code.turn_state_changed".to_owned()),
+            "session-1",
+            serde_json::json!({
+                "event": "turn_state_changed",
+                "turn": 3,
+                "state": state,
+            }),
+        )
+    };
+    for (state, expected) in [
+        ("queued", norte_code_wire::TurnPhaseName::Queued),
+        ("started", norte_code_wire::TurnPhaseName::Started),
+        (
+            "calling_provider",
+            norte_code_wire::TurnPhaseName::CallingProvider,
+        ),
+        ("reasoning", norte_code_wire::TurnPhaseName::Reasoning),
+        ("responding", norte_code_wire::TurnPhaseName::Responding),
+        (
+            "preparing_tool",
+            norte_code_wire::TurnPhaseName::PreparingTool,
+        ),
+        (
+            "executing_tool",
+            norte_code_wire::TurnPhaseName::ExecutingTool,
+        ),
+        (
+            "awaiting_approval",
+            norte_code_wire::TurnPhaseName::AwaitingApproval,
+        ),
+        ("compacting", norte_code_wire::TurnPhaseName::Compacting),
+        ("retrying", norte_code_wire::TurnPhaseName::Retrying),
+    ] {
+        let event = server_event_from_frame(&phase(state))
+            .unwrap_or_else(|error| panic!("{state} is refused: {error}"))
+            .expect("an event");
+        assert!(
+            matches!(
+                event.kind,
+                norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase { phase, .. })
+                    if phase == expected
+            ),
+            "{state} decodes as {expected:?}"
+        );
+    }
+}
