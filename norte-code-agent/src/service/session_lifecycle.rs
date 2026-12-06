@@ -314,7 +314,7 @@ impl Service {
         title: Option<String>,
         items: Vec<super::ImportedHistoryItem>,
         imported_from: serde_json::Value,
-        usage_total: Option<serde_json::Value>,
+        usage_total: Option<norte_code_wire::usage::UsageTotal>,
     ) -> Result<SessionKey, ServiceError> {
         const MAX_ITEMS: usize = 100_000;
         const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
@@ -368,12 +368,12 @@ impl Service {
             record.imported_suspended = true;
             record.billed = billed;
             if let Some(usage) = usage_total {
-                record.input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                record.output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
-                record.cache_read_tokens = usage["cached_tokens"].as_u64().unwrap_or(0);
-                record.cost = usage["cost"]["amount"].as_f64().unwrap_or(0.0);
-                record.requests = usage["extra"]["requests"].as_u64().unwrap_or(0);
-                record.unpriced = usage["extra"]["unpriced_requests"].as_u64().unwrap_or(0);
+                record.input_tokens = usage.input_tokens.unwrap_or(0);
+                record.output_tokens = usage.output_tokens.unwrap_or(0);
+                record.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
+                record.cost = usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
+                record.requests = usage.extra.requests.unwrap_or(0);
+                record.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
             }
         }
         self.persist(&key).await?;

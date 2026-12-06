@@ -35,7 +35,7 @@ pub struct BundleSession {
     /// Last event sequence included in the bundle.
     pub last_seq: Option<u64>,
     /// Usage snapshot, when available.
-    pub usage_total: Option<serde_json::Value>,
+    pub usage_total: Option<norte_code_wire::usage::UsageTotal>,
 }
 
 /// The versioned manifest at the root of a portable RAEP ZIP.

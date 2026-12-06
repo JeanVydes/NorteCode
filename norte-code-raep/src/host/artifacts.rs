@@ -344,9 +344,6 @@ impl NorteCodeRaepHost {
             ));
         }
         let session = &manifest.sessions[0];
-        if let Some(usage) = session.usage_total.as_ref() {
-            validate_bundle_usage(usage)?;
-        }
         let items = parse_portable_history(files.get(&session.history_file).ok_or_else(|| {
             HostError::InvalidFrame("BUNDLE_INVALID: history file is missing".to_owned())
         })?)?;
@@ -384,6 +381,7 @@ impl NorteCodeRaepHost {
             &self.config.replay_dir.join("imports"),
             &StoredImportPayload {
                 manifest: manifest.clone(),
+                usage_total: session.usage_total.clone(),
                 history: items,
                 title,
             },
@@ -457,7 +455,7 @@ impl NorteCodeRaepHost {
         let usage_total = request
             .carry_usage
             .unwrap_or(true)
-            .then(|| source.usage_total.clone())
+            .then(|| imported.usage_total.clone())
             .flatten();
         let agent_id = source
             .agent

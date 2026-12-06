@@ -12,22 +12,32 @@ use super::{Service, ServiceError};
 impl Service {
     /// Returns the usage counters in the portable RAEP usage shape.
     #[must_use]
-    pub fn session_usage_total(&self, key: &SessionKey) -> Option<serde_json::Value> {
+    pub fn session_usage_total(
+        &self,
+        key: &SessionKey,
+    ) -> Option<norte_code_wire::usage::UsageTotal> {
         let sessions = self.lock_sessions();
         let record = sessions.get(key)?;
-        Some(serde_json::json!({
-            "input_tokens": record.input_tokens,
-            "output_tokens": record.output_tokens,
-            "cached_tokens": record.cache_read_tokens.saturating_add(record.cache_write_tokens),
-            "cost": {
-                "amount": record.cost.max(0.0),
-                "currency": "USD",
+        Some(norte_code_wire::usage::UsageTotal {
+            input_tokens: Some(record.input_tokens),
+            output_tokens: Some(record.output_tokens),
+            cached_tokens: Some(
+                record
+                    .cache_read_tokens
+                    .saturating_add(record.cache_write_tokens),
+            ),
+            reasoning_tokens: None,
+            tool_calls: None,
+            duration_ms: None,
+            cost: Some(norte_code_wire::usage::UsageCost {
+                amount: record.cost.max(0.0),
+                currency: "USD".to_owned(),
+            }),
+            extra: norte_code_wire::usage::UsageExtra {
+                requests: Some(record.requests),
+                unpriced_requests: Some(record.unpriced),
             },
-            "extra": {
-                "requests": record.requests,
-                "unpriced_requests": record.unpriced,
-            },
-        }))
+        })
     }
 
     /// Returns importer provenance stored with a portable session.

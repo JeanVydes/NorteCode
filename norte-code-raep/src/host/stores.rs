@@ -141,6 +141,7 @@ pub(super) struct StoredImport {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct StoredImportPayload {
     pub(super) manifest: crate::bundle::BundleManifest,
+    pub(super) usage_total: Option<norte_code_wire::usage::UsageTotal>,
     pub(super) history: Vec<norte_code_agent::service::ImportedHistoryItem>,
     pub(super) title: Option<String>,
 }

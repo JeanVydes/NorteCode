@@ -161,13 +161,20 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
                 },
             ],
             json!({"session_id": "original"}),
-            Some(json!({
-                "input_tokens": 11,
-                "output_tokens": 7,
-                "cached_tokens": 3,
-                "cost": {"amount": 0.25, "currency": "USD"},
-                "extra": {"requests": 2}
-            })),
+            Some(norte_code_wire::usage::UsageTotal {
+                input_tokens: Some(11),
+                output_tokens: Some(7),
+                cached_tokens: Some(3),
+                cost: Some(norte_code_wire::usage::UsageCost {
+                    amount: 0.25,
+                    currency: "USD".to_owned(),
+                }),
+                extra: norte_code_wire::usage::UsageExtra {
+                    requests: Some(2),
+                    unpriced_requests: None,
+                },
+                ..norte_code_wire::usage::UsageTotal::default()
+            }),
         )
         .await
         .expect("seed source history");
@@ -291,13 +298,20 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
         service
             .session_usage_total(&norte_code_wire::SessionKey::new(imported_id))
             .expect("carried usage"),
-        json!({
-            "input_tokens": 11,
-            "output_tokens": 7,
-            "cached_tokens": 3,
-            "cost": {"amount": 0.25, "currency": "USD"},
-            "extra": {"requests": 2, "unpriced_requests": 0}
-        })
+        norte_code_wire::usage::UsageTotal {
+            input_tokens: Some(11),
+            output_tokens: Some(7),
+            cached_tokens: Some(3),
+            cost: Some(norte_code_wire::usage::UsageCost {
+                amount: 0.25,
+                currency: "USD".to_owned(),
+            }),
+            extra: norte_code_wire::usage::UsageExtra {
+                requests: Some(2),
+                unpriced_requests: Some(0),
+            },
+            ..norte_code_wire::usage::UsageTotal::default()
+        }
     );
     assert_eq!(
         host.session_summary(imported_id, "alice")

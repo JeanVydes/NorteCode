@@ -20,6 +20,7 @@ pub mod payload;
 pub mod request_query;
 pub mod resource;
 pub mod types;
+pub mod usage;
 pub mod wire;
 
 pub use artifact::*;
