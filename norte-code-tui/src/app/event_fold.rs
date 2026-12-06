@@ -39,6 +39,19 @@ pub(in crate::app) fn fold(
     if fold_error_event(&event.kind, tree, model) {
         return;
     }
+    if let ServerEventKind::SessionPhaseChanged(changed) = &event.kind {
+        // A phase frame names its turn: one for a turn that is no longer the
+        // active one is late, and painting it would describe a turn that ended.
+        let active = model
+            .session()
+            .active_turn
+            .as_ref()
+            .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)));
+        if changed.turn.is_none() || active == changed.turn {
+            model.session_mut().session_phase = Some(changed.phase);
+        }
+        return;
+    }
     match &event.kind {
         kind @ (ServerEventKind::TurnStarted { .. }
         | ServerEventKind::InputAccepted { .. }
@@ -115,7 +128,8 @@ pub(in crate::app) fn fold(
         | ServerEventKind::OutputPartStarted { .. }
         | ServerEventKind::OutputPartFinished { .. }
         | ServerEventKind::SecretSaved { .. }
-        | ServerEventKind::SecretDeleted { .. } => {}
+        | ServerEventKind::SecretDeleted { .. }
+        | ServerEventKind::SessionPhaseChanged { .. } => {}
     }
 }
 

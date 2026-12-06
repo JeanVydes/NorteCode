@@ -605,7 +605,7 @@ async fn service_turn_events_keep_the_client_turn_id() {
         .await
         .expect("turn events");
     assert_eq!(frames.len(), 7);
-    assert_eq!(frames[0].payload["state"], "CALLING_PROVIDER");
+    assert_eq!(frames[0].payload["state"], "STARTED");
     assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
     assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
     assert_eq!(
@@ -918,7 +918,7 @@ async fn a_steer_on_an_occupied_session_is_accepted_without_queueing() {
     // The turn the steer started ran, aliased to the id the client chose.
     assert!(response.iter().any(|frame| {
         frame.kind == standard(StandardFrameType::TurnStateChanged)
-            && frame.payload["state"].as_str() == Some("CALLING_PROVIDER")
+            && frame.payload["state"].as_str() == Some("STARTED")
             && frame.turn_id.as_ref().map(TurnId::as_str) == Some("steer_turn")
     }));
     assert!(response.iter().any(|frame| {

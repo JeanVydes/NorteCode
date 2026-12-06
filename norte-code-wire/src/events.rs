@@ -301,6 +301,22 @@ pub struct MessageReplayed {
     pub call_id: Option<String>,
 }
 
+/// The session moved to a new phase.
+///
+/// It is the session's own phase (`idle`, `streaming`, `awaiting_tool`), not
+/// the turn's finer phase in [`TurnPhase`]. It explains itself: the session
+/// travels in the event's envelope, and the turn it belongs to is here, so a
+/// late frame can be dropped instead of painted over a later turn.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPhaseChanged {
+    /// The turn running when the phase changed, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
+    /// The phase now.
+    pub phase: Phase,
+}
+
 /// A `SESSION_TODOS` payload.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct SessionTodosEvent {

@@ -103,6 +103,10 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 reason: None,
             },
         },
+        ServerEventKind::SessionPhaseChanged(changed) => CanonicalEvent::SessionPhaseChanged {
+            turn: changed.turn,
+            phase: changed.phase,
+        },
         ServerEventKind::TurnPhase(phase_event) => CanonicalEvent::TurnStateChanged {
             turn: Some(phase_event.turn),
             state: TurnStateChangedPayload {

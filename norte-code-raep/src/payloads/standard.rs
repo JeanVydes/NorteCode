@@ -7,8 +7,11 @@ use super::*;
 #[allow(clippy::too_many_lines)]
 pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
     match kind {
+        // The turn has begun to be processed, but the provider has not
+        // produced anything yet: `STARTED` says exactly that, while
+        // `CALLING_PROVIDER` would claim a generation that has not started.
         ServerEventKind::TurnStarted { .. } => Some(payload(TurnStateChanged {
-            state: TurnState::CallingProvider,
+            state: TurnState::Started,
             stop_reason: None,
             usage: None,
             error: None,

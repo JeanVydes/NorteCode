@@ -248,6 +248,12 @@ enum CanonicalEvent<'a> {
     },
     /// A turn began.
     TurnStarted { turn: u64 },
+    /// The session's own phase changed.
+    SessionPhaseChanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn: Option<u64>,
+        phase: norte_code_wire::Phase,
+    },
     /// A model token delta.
     TokenDelta { turn: u64, delta: Value },
     /// A committed turn.

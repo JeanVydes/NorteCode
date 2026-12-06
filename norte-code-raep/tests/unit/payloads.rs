@@ -311,7 +311,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
     assert_eq!(
         standard_event_payload(&ServerEventKind::TurnStarted(TurnStarted { turn: 2 }))
             .expect("turn start"),
-        json!({"state": "CALLING_PROVIDER"})
+        json!({"state": "STARTED"})
     );
     let failed = standard_event_payload(&ServerEventKind::TurnStopped(TurnStopped {
         reason: "provider_failure".to_owned(),

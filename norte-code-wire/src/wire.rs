@@ -1216,6 +1216,8 @@ pub enum ServerEventKind {
     /// state so a client can say what the turn is doing. They are not turn
     /// boundaries: `TurnFinished`/`TurnStopped` still end the turn.
     TurnPhase(TurnPhase),
+    /// The session's own phase changed.
+    SessionPhaseChanged(SessionPhaseChanged),
     /// The host accepted a user input and named the turn it will run as.
     InputAccepted(InputAccepted),
     /// A stream delta.

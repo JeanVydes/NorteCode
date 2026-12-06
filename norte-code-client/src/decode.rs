@@ -648,6 +648,15 @@ pub(crate) fn server_event_from_frame(
                     turn: decoded.turn,
                 })
             }
+            CanonicalKind::SessionPhaseChanged => {
+                let decoded: CanonicalSessionPhaseChanged = canonical.decode()?;
+                norte_code_wire::ServerEventKind::SessionPhaseChanged(
+                    norte_code_wire::events::SessionPhaseChanged {
+                        turn: decoded.turn,
+                        phase: decoded.phase,
+                    },
+                )
+            }
             CanonicalKind::TokenDelta => {
                 let decoded: CanonicalTokenDelta = canonical.decode()?;
                 norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {

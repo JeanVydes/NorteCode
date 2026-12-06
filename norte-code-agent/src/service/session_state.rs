@@ -268,8 +268,22 @@ impl Service {
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
-        if let Some(Some(parent)) = changed {
-            self.emit_child_phase(&parent, key, phase);
+        match changed {
+            // A child's phase is the parent's business: it watches its children.
+            Some(Some(parent)) => self.emit_child_phase(&parent, key, phase),
+            // The session's own phase goes to its own stream, with the turn it
+            // belongs to, so a late frame is not painted over a later turn.
+            Some(None) => {
+                let turn = self.active_turn(key);
+                self.emit_delegation(ServerEvent::new(
+                    0,
+                    Some(key.clone()),
+                    ServerEventKind::SessionPhaseChanged(
+                        norte_code_wire::events::SessionPhaseChanged { turn, phase },
+                    ),
+                ));
+            }
+            None => {}
         }
     }
 

@@ -28,6 +28,8 @@ pub(crate) struct SessionScopedState {
     pub(crate) attachment: SessionAttachmentState,
     /// Where the running turn is.
     pub(crate) turn: TurnState,
+    /// The session's own phase, as the host last reported it.
+    pub(crate) session_phase: Option<norte_code_wire::Phase>,
     /// The turn the host is running, when known; cleared on turn end.
     pub(crate) active_turn: Option<ActiveTurn>,
     /// The session's key, when the host assigned one.
@@ -67,6 +69,7 @@ impl Default for SessionScopedState {
         Self {
             attachment: SessionAttachmentState::Disconnected,
             turn: TurnState::Idle,
+            session_phase: None,
             active_turn: None,
             key: None,
             is_subagent: false,

@@ -120,3 +120,30 @@ fn a_refused_prompt_clears_the_loading_row() {
     let painted = painted_text(&mut tree, &model);
     assert_eq!(painted.matches("thinking").count(), 1, "{painted}");
 }
+
+#[test]
+fn a_session_phase_frame_for_the_active_turn_is_kept() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let mut model = UiModel::detached();
+    model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
+        id: "turn_7".to_owned(),
+    });
+    let phase = |turn: Option<u64>| ServerEvent {
+        request_id: 0,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::SessionPhaseChanged(norte_code_wire::events::SessionPhaseChanged {
+            turn,
+            phase: norte_code_wire::Phase::AwaitingTool,
+        }),
+    };
+
+    fold(&phase(Some(7)), &mut tree, &mut model, &mut None);
+    assert_eq!(
+        model.session().session_phase,
+        Some(norte_code_wire::Phase::AwaitingTool)
+    );
+    // A frame for a turn that is no longer active is late, not news.
+    model.session_mut().session_phase = None;
+    fold(&phase(Some(3)), &mut tree, &mut model, &mut None);
+    assert_eq!(model.session().session_phase, None);
+}
