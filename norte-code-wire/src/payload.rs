@@ -358,25 +358,6 @@ pub struct SideEffectReport {
     pub side_effects: String,
 }
 
-/// An `OUTPUT_PART_FINISHED` payload: a non-text part the model produced.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct OutputPart {
-    /// The part's id.
-    pub part_id: String,
-    /// What it is, as a media type or a modality name.
-    #[serde(default)]
-    pub modality: String,
-    /// How many bytes it holds.
-    #[serde(default)]
-    pub bytes: u64,
-    /// The stored blob's digest, when the host kept it.
-    #[serde(default)]
-    pub blob: Option<String>,
-    /// Why it failed, when it did.
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
 /// Usage one model request reported.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[allow(clippy::struct_field_names)]

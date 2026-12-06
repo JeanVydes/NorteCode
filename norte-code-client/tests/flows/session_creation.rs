@@ -1,4 +1,3 @@
-
 #[test]
 fn creating_a_session_with_a_model_serializes_the_provider_override() {
     let body = norte_code_wire::CreateSessionRequest {
