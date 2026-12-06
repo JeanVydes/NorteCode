@@ -1,0 +1,478 @@
+use super::*;
+
+#[test]
+
+fn decodes_a_standard_payload() {
+    let mut frame = frame(
+        FrameType::Standard(StandardFrameType::TokenDelta),
+        "session-1",
+        serde_json::json!({"delta": "canonical", "index": 2, "channel": "text"}),
+    );
+    frame.turn_id = raep_types::TurnId::new("7").ok();
+    let event = server_event_from_frame(&frame)
+        .expect("standard token delta")
+        .expect("standard token delta event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
+            turn: 7,
+            delta: norte_code_wire::Delta::Text { index: 2, ref text }
+        }) if text == "canonical"
+    ));
+}
+#[test]
+
+fn decodes_history_pages_with_flat_or_raep_content() {
+    let payloads = [
+        serde_json::json!({
+            "items": [{
+                "role": "assistant",
+                "kind": "assistant",
+                "content": "flat history content",
+                "turn_id": "turn_1",
+                "timestamp": 10
+            }],
+            "has_more": false
+        }),
+        serde_json::json!({
+            "items": [{
+                "id": "0",
+                "kind": "assistant",
+                "content": {
+                    "role": "assistant",
+                    "content": "RAEP history content"
+                },
+                "timestamp": 10
+            }],
+            "next": null
+        }),
+    ];
+
+    for (payload, expected) in payloads
+        .into_iter()
+        .zip(["flat history content", "RAEP history content"])
+    {
+        let frame = frame(
+            FrameType::Standard(StandardFrameType::HistoryPage),
+            "session-1",
+            payload,
+        );
+        let event = server_event_from_frame(&frame)
+            .expect("history page")
+            .expect("history page event");
+        assert!(matches!(
+            event.kind,
+            norte_code_wire::ServerEventKind::HistoryPage(ref page)
+                if page.items.len() == 1 && page.items[0].content == expected
+        ));
+    }
+}
+#[test]
+
+fn decodes_history_origin_as_provenance() {
+    let payload = serde_json::json!({
+        "items": [{
+            "role": "user",
+            "kind": "user",
+            "content": "a screenshot",
+            "timestamp": 10,
+            "origin": {"plugin_id": "browser", "call_id": "call_1"}
+        }],
+        "has_more": false
+    });
+    let frame = frame(
+        FrameType::Standard(StandardFrameType::HistoryPage),
+        "session-1",
+        payload,
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("history page")
+        .expect("history page event");
+
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::HistoryPage(ref page)
+            if page.items.len() == 1
+                && page.items[0].provenance
+                    == Some(serde_json::json!({"plugin_id": "browser", "call_id": "call_1"}))
+    ));
+}
+#[test]
+
+fn rejects_an_unsupported_wire_version() {
+    let mut frame = frame(
+        FrameType::Standard(StandardFrameType::TokenDelta),
+        "",
+        serde_json::json!({"delta": "hi", "index": 0}),
+    );
+    frame.version = "2.0".to_owned();
+    let error = server_event_from_frame(&frame).expect_err("unsupported version");
+    assert!(error.to_string().contains("wire version"), "{error}");
+}
+#[test]
+
+fn keeps_an_accepted_turn_and_a_steer_report_apart() {
+    let payload = serde_json::to_value(norte_code_wire::UserInputAccepted {
+        turn_id: "turn_1".to_owned(),
+        content: vec![norte_code_wire::AcceptedPart {
+            kind: norte_code_wire::AcceptedContentKind::Text,
+            text: "hello".to_owned(),
+        }],
+        ..Default::default()
+    })
+    .expect("accepted payload");
+    let kind = FrameType::Standard(StandardFrameType::UserInputAccepted);
+
+    let mut accepted = frame(kind.clone(), "session-1", payload.clone());
+    accepted.turn_id = raep_types::TurnId::new("turn_1").ok();
+    let event = server_event_from_frame(&accepted)
+        .expect("accepted frame")
+        .expect("accepted event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::InputAccepted(ref accepted) if accepted.turn_id == "turn_1" && !accepted.queued
+    ));
+
+    // The host reports applied steering on the same frame type, with the
+    // steered message id in the payload and no turn id on the envelope.
+    let mut steered = frame(kind, "session-1", payload);
+    steered.turn_id = None;
+    let event = server_event_from_frame(&steered)
+        .expect("steer frame")
+        .expect("steer event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::SteerApplied(ref steered)
+            if steered.ids == ["turn_1".to_owned()] && steered.messages == ["hello".to_owned()]
+    ));
+}
+#[test]
+
+fn decodes_a_standard_tool_start() {
+    let mut frame = frame(
+        FrameType::Standard(StandardFrameType::ToolCallStarted),
+        "session-1",
+        serde_json::json!({
+            "tool_call_id": "call-1",
+            "tool_name": "shell",
+            "arguments": {"command": "ls"}
+        }),
+    );
+    frame.turn_id = raep_types::TurnId::new("3").ok();
+    let event = server_event_from_frame(&frame)
+        .expect("standard tool start")
+        .expect("standard tool start event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::ToolStarted(ref started)
+            if started.turn == 3 && started.call_id == "call-1" && started.tool == "shell"
+    ));
+}
+#[test]
+
+fn decodes_the_legacy_model_changed_extension() {
+    let frame = frame(
+        FrameType::Extension("norte_code.model_changed".to_owned()),
+        "session-1",
+        serde_json::json!({ "from_agent": {"id": ""}, "to_agent": {"id": "tokenlab", "version": "MiniCPM-V-4.7-35B-A3B"} }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("legacy model changed event")
+        .expect("legacy model changed event payload");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::ModelChanged(ref changed)
+            if changed.provider == "tokenlab" && changed.model == "MiniCPM-V-4.7-35B-A3B"
+    ));
+}
+#[test]
+
+fn decodes_the_legacy_model_queued_extension() {
+    let frame = frame(
+        FrameType::Extension("norte_code.model_queued".to_owned()),
+        "session-1",
+        serde_json::json!({ "from_agent": {"id": ""}, "to_agent": {"id": "tokenlab", "version": "Qwen3.8-27B"} }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("legacy model queued event")
+        .expect("legacy model queued event payload");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::ModelQueued(ref changed)
+            if changed.provider == "tokenlab" && changed.model == "Qwen3.8-27B"
+    ));
+}
+#[test]
+
+fn ignores_retired_question_frames_in_replay() {
+    let frame = frame(
+        FrameType::Extension("norte_code.question_asked".to_owned()),
+        "session-1",
+        serde_json::json!({"question":"q-1"}),
+    );
+    assert!(
+        server_event_from_frame(&frame)
+            .expect("retired extension")
+            .is_none()
+    );
+}
+#[test]
+
+fn decodes_canonical_service_data_without_the_compatibility_extension() {
+    let frame = frame(
+        FrameType::Extension("norte_code".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "service_data",
+            "kind": "tool_list",
+            "data": [{
+                "name": "read",
+                "allowed": true,
+                "scope": "default"
+            }]
+        }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("canonical service event")
+        .expect("canonical service event event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::ToolList(ref listed)
+            if listed.tools[0].name == "read"
+    ));
+}
+#[test]
+
+fn decodes_canonical_session_stats_and_jobs() {
+    let stats = frame(
+        FrameType::Extension("norte_code".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "session_stats",
+            "input_tokens": 10,
+            "output_tokens": 4,
+            "cache_read_tokens": 2,
+            "cache_write_tokens": 1,
+            "cost_usd": 0.25,
+            "requests": 2,
+            "context_used": 14,
+            "context_window": 100
+        }),
+    );
+    let event = server_event_from_frame(&stats)
+        .expect("canonical stats")
+        .expect("canonical stats event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::SessionStats(ref stats)
+            if stats.context_used == 14 && stats.context_window == Some(100)
+    ));
+
+    let jobs = frame(
+        FrameType::Extension("norte_code".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "job_list",
+            "jobs": []
+        }),
+    );
+    let event = server_event_from_frame(&jobs)
+        .expect("canonical jobs")
+        .expect("canonical jobs event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::JobList(ref listed) if listed.jobs.is_empty()
+    ));
+}
+#[test]
+
+fn reads_a_standard_frame_by_its_wire_type() {
+    // The envelope spells the frame kind `type`; a reader that looks for
+    // `kind` treats every standard frame as an unknown canonical one and
+    // drops it, which is how an answer streamed into nothing while the
+    // usage footer still arrived.
+    let mut buffer = Vec::from(
+        "event: TOKEN_DELTA\ndata: {\"version\":\"1.0\",\"session_id\":\"s\",\"timestamp\":1,\"type\":\"TOKEN_DELTA\",\"payload\":{\"channel\":\"text\",\"delta\":\"hi\",\"index\":0}}\n\n"
+            .as_bytes(),
+    );
+    let events = take_sse_events(&mut buffer);
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0].event.kind,
+        norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
+            delta: norte_code_wire::Delta::Text { ref text, .. },
+            ..
+        }) if text == "hi"
+    ));
+}
+#[test]
+fn keeps_a_multibyte_character_split_across_chunks() {
+    let text = "data: {\"session_id\":\"s\",\"payload\":{\"event\":\"session_created\",\"title\":\"café\"}}\n\n";
+    let bytes = text.as_bytes();
+    let split = text.find('é').expect("accented character") + 1;
+    let mut buffer = Vec::new();
+    buffer.extend_from_slice(&bytes[..split]);
+    assert!(
+        drain_sse_buffer(&mut buffer).is_empty(),
+        "a partial block must wait for the rest"
+    );
+    buffer.extend_from_slice(&bytes[split..]);
+    let drained = drain_sse_buffer(&mut buffer);
+    assert_eq!(drained.len(), 1);
+    assert!(matches!(
+        drained[0].0.as_ref().unwrap().kind,
+        norte_code_wire::ServerEventKind::SessionCreated(ref created) if created.title.as_deref() == Some("café")
+    ));
+}
+#[test]
+
+fn decodes_bare_retry_extension_payloads() {
+    let scheduled = frame(
+        FrameType::Extension("norte_code.retry_scheduled".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "turn_id": 4,
+            "attempt": 2,
+            "delay_ms": 1500,
+            "reason": "Rate limit exceeded"
+        }),
+    );
+    let event = server_event_from_frame(&scheduled)
+        .expect("retry scheduled")
+        .expect("retry scheduled event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::RetryScheduled(ref retry)
+            if retry.turn == 4 && retry.attempt == 2 && retry.delay_ms == 1500 && retry.reason == "Rate limit exceeded"
+    ));
+
+    let started = frame(
+        FrameType::Extension("norte_code.retry_started".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "turn_id": 4,
+            "attempt": 2
+        }),
+    );
+    let event = server_event_from_frame(&started)
+        .expect("retry started")
+        .expect("retry started event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::RetryStarted(ref retry)
+            if retry.turn == 4 && retry.attempt == 2
+    ));
+}
+#[test]
+
+fn surfaces_unsupported_bare_extension_as_protocol_error() {
+    let unknown = frame(
+        FrameType::Extension("norte_code.unknown_thing".to_owned()),
+        "session-1",
+        serde_json::json!({ "foo": "bar" }),
+    );
+    let event = server_event_from_frame(&unknown)
+        .expect("protocol error event")
+        .expect("protocol error event value");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::Error(ref error)
+            if error.code == norte_code_wire::ErrorCode::Internal
+                && error.message.contains("unsupported RAEP extension event")
+    ));
+}
+#[test]
+
+fn decodes_the_plans_the_host_sends_as_an_agent_catalog() {
+    // The host answers LIST_PLANS with the same `agent_catalog` envelope the
+    // other catalogues use, with `kind: plans`. A decoder that refused it left
+    // the plans page permanently empty.
+    let frame = frame(
+        FrameType::Extension("norte_code.plan_list".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "agent_catalog",
+            "kind": "plans",
+            "entries": [
+                {
+                    "id": "plan-1",
+                    "content": "# The plan",
+                    "status": "pending",
+                    "title": "The plan",
+                    "revision": 0,
+                    "model": null
+                }
+            ]
+        }),
+    );
+
+    let event = server_event_from_frame(&frame)
+        .expect("plans decode")
+        .expect("a plans event");
+
+    match event.kind {
+        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
+            let plans = &listed.plans;
+            assert_eq!(plans.len(), 1);
+            assert_eq!(plans[0].id, "plan-1");
+        }
+        other => panic!("expected a plan list, got {other:?}"),
+    }
+}
+#[test]
+
+fn an_empty_plan_list_still_decodes() {
+    let frame = frame(
+        FrameType::Extension("norte_code.plan_list".to_owned()),
+        "session-1",
+        serde_json::json!({"event": "agent_catalog", "kind": "plans", "entries": []}),
+    );
+
+    let event = server_event_from_frame(&frame)
+        .expect("plans decode")
+        .expect("a plans event");
+
+    match event.kind {
+        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
+            assert!(
+                listed.plans.is_empty(),
+                "expected no plans, got {:?}",
+                listed.plans
+            );
+        }
+        other => panic!("expected a plan list, got {other:?}"),
+    }
+}
+#[test]
+
+fn a_truncated_attachment_requests_history_recovery() {
+    #[derive(serde::Serialize)]
+    struct Replay {
+        truncated: bool,
+    }
+    #[derive(serde::Serialize)]
+    struct Attached {
+        replay: Replay,
+    }
+    let mut frame = Envelope::new(
+        FrameType::Standard(StandardFrameType::SessionAttached),
+        serde_json::to_value(Attached {
+            replay: Replay { truncated: true },
+        })
+        .expect("payload"),
+        0,
+    );
+    frame.session_id = "session-1".to_owned();
+    frame.seq = Some(5);
+    let mut buffer = format!(
+        "data: {}\n\n",
+        serde_json::to_string(&frame).expect("frame")
+    )
+    .into_bytes();
+    let events = take_sse_events(&mut buffer);
+    assert!(matches!(
+        events.first().map(|event| &event.event.kind),
+        Some(norte_code_wire::ServerEventKind::Error(error))
+            if error.code == norte_code_wire::ErrorCode::ReplayUnavailable
+    ));
+}
