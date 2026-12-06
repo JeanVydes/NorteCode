@@ -189,5 +189,5 @@ fn plugin_dir() -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../tests/unit/abi.rs"]
 mod tests;
