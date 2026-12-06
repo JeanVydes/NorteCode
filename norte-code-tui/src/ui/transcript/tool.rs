@@ -203,6 +203,8 @@ pub(super) fn paint_tool(
             theme.accent,
         ),
         ToolState::Failed => ("!", theme.destructive),
+        ToolState::Interrupted => ("-", theme.muted),
+        ToolState::Detached => ("…", theme.accent),
     };
     paint_header(buf, area, (mark, mark_color), header, layout, clip, theme);
     let mut y = area.y.saturating_add(1);
@@ -334,8 +336,9 @@ impl ToolState {
     fn color(self, theme: &Theme) -> Color {
         match self {
             Self::Done => theme.success,
-            Self::Running => theme.accent,
+            Self::Running | Self::Detached => theme.accent,
             Self::Failed => theme.destructive,
+            Self::Interrupted => theme.muted,
         }
     }
 }

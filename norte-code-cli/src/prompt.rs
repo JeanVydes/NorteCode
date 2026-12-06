@@ -569,6 +569,8 @@ impl<'a> Printer<'a> {
                         tool: &finished.tool,
                         call_id: &finished.call_id,
                         is_error: finished.is_error,
+                        detached: finished.detached,
+                        truncated: finished.truncated,
                         output: finished.output.as_deref(),
                         error: finished.error.as_deref(),
                     })
@@ -685,6 +687,8 @@ enum TranscriptLine<'a> {
         tool: &'a str,
         call_id: &'a str,
         is_error: bool,
+        detached: bool,
+        truncated: bool,
         output: Option<&'a str>,
         error: Option<&'a str>,
     },

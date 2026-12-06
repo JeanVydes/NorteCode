@@ -170,6 +170,7 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
         agent_id: None,
         context_mode: None,
         delete_after: false,
+        child_started: None,
     };
 
     let first = runner
@@ -416,4 +417,45 @@ async fn child_registry_restores_persisted_delegation_state() {
     assert_eq!(restored.held, ["held"]);
     assert_eq!(restored.pending_messages, ["pending"]);
     assert_eq!(restored.tool_call_id, "call-1");
+}
+
+#[tokio::test]
+async fn list_agents_names_each_child_with_its_title_phase_and_result() {
+    use norte::ToolContext;
+
+    let (service, parent, child) = service_with_child_session().await;
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent record")
+        .id;
+    if let Some(record) = service.lock_sessions().get_mut(&child) {
+        record.title = Some("research the parser".to_owned());
+    }
+    let output = service
+        .tools(Some(&parent))
+        .expect("tools")
+        .execute(
+            &ToolContext::new().with_session(parent_id),
+            &norte::ToolName::new("list_agents").expect("tool name"),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("list_agents result");
+    let text = output
+        .parts
+        .iter()
+        .find_map(|part| part.as_text())
+        .expect("text");
+    let listed: serde_json::Value = serde_json::from_str(text).expect("json");
+    let entry = &listed["children"][0];
+    assert_eq!(entry["child_session_id"], child.as_str());
+    assert_eq!(entry["tool_call_id"], "call-1");
+    assert_eq!(entry["title"], "research the parser");
+    assert_eq!(entry["state"], "IDLE");
+    assert_eq!(entry["phase"], "idle");
+    assert!(
+        entry.get("last_result").is_none(),
+        "no run has answered yet"
+    );
 }

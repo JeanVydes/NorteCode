@@ -135,6 +135,8 @@ pub(super) struct WaitView<'a> {
     pub(super) reason: Option<String>,
     /// Whether the wait gave up before the child changed.
     pub(super) timed_out: bool,
+    /// Whether the call was let go of: the child keeps running as a job.
+    pub(super) detached: bool,
 }
 
 /// The result of one delegated run.
@@ -166,6 +168,15 @@ pub(super) struct ListedChild {
     pub(super) reason: Option<String>,
     /// The call that spawned it.
     pub(super) tool_call_id: String,
+    /// Its title, as its session names it.
+    pub(super) title: String,
+    /// The session phase right now, so `idle` with a turn still streaming is
+    /// visibly one or the other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) phase: Option<norte_code_wire::Phase>,
+    /// What its last run answered, clipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) last_result: Option<String>,
 }
 
 /// The answer to `list_agents`.

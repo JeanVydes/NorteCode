@@ -141,6 +141,10 @@ fn pass_to_tree(
         {
             return false;
         }
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) if model.session().turn != TurnState::Idle => {
+            detach_active_call(tree, commands, model);
+            return false;
+        }
         (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
             let copied = tree
                 .find_mut::<ui::Composer>("composer")
@@ -465,6 +469,34 @@ fn send_current_prompt(
     if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
         composer.clear();
     }
+}
+
+/// Ask the host to stop waiting for the running call.
+///
+/// The turn and any child keep running as a job: this is not a cancel, so the
+/// session stays busy and the answer arrives as a job report.
+fn detach_active_call(
+    tree: &mut terminalui::Tree,
+    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &mut UiModel,
+) {
+    let Some(session) = model.session().key.clone() else {
+        notice(
+            tree,
+            "there is no session to detach the call from".to_string(),
+            ui::Tone::Warn,
+        );
+        return;
+    };
+    let Some(commands) = commands.as_ref() else {
+        return;
+    };
+    let _ = commands.try_send(UiCommand::DetachTurn { session });
+    toast(
+        tree,
+        "call detached; it keeps running as a job",
+        ui::Tone::Neutral,
+    );
 }
 
 /// Ask the host to cancel the running turn; keeps the TUI up.

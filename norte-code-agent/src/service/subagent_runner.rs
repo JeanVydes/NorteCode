@@ -39,6 +39,7 @@ impl SubagentRunner for SubagentRunnerImpl {
             agent_id,
             context_mode,
             delete_after,
+            child_started,
         } = request;
         let Some(service) = self.service.clone() else {
             return SubagentOutcome {
@@ -80,6 +81,9 @@ impl SubagentRunner for SubagentRunnerImpl {
                     output_schema_valid: None,
                 };
             };
+            if let Some(child_started) = child_started {
+                let _ = child_started.send(existing_child.clone());
+            }
             if !phase.is_idle() {
                 return SubagentOutcome {
                     text: format!(
@@ -188,6 +192,9 @@ impl SubagentRunner for SubagentRunnerImpl {
                 };
             }
         };
+        if let Some(child_started) = child_started {
+            let _ = child_started.send(child_key.clone());
+        }
         let (_, spec, _) = match service.require_record(&child_key) {
             Ok(found) => found,
             Err(error) => {

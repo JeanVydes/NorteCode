@@ -99,12 +99,18 @@ pub(crate) fn registered_child_state(
             norte_code_wire::ChildState::Stopped
         };
     }
-    if child.is_finished() {
-        return norte_code_wire::ChildState::Idle;
-    }
-    phase.map_or(norte_code_wire::ChildState::Running, |phase| {
-        child_state_label(phase)
-    })
+    // The phase is the live truth: a registry that still says idle while the
+    // session streams must not make the child look free.
+    phase.map_or_else(
+        || {
+            if child.is_finished() {
+                norte_code_wire::ChildState::Idle
+            } else {
+                norte_code_wire::ChildState::Running
+            }
+        },
+        child_state_label,
+    )
 }
 
 /// Why a child stands where it does, for a report that lists its state.

@@ -20,7 +20,7 @@ fn failed_tool_activity() -> Tree {
         error: None,
         console: None,
     });
-    transcript.finish_tool("edit-1", true, None, Some("file not found"));
+    transcript.finish_tool("edit-1", true, false, None, Some("file not found"));
     transcript.finish_activity();
     Tree::new(node("stream", transcript))
 }

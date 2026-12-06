@@ -288,6 +288,12 @@ pub(crate) enum UiCommand {
     },
     /// Erase all operational data from the connected service.
     ClearData,
+    /// Ask the host to stop waiting for the running call; the turn and any
+    /// child keep going as a job.
+    DetachTurn {
+        /// The session running the call.
+        session: norte_code_wire::SessionKey,
+    },
     /// Ask the host to cancel the running turn.
     CancelTurn {
         /// The session running the turn.
@@ -1472,6 +1478,20 @@ async fn apply_command(
         },
         UiCommand::CancelTurn { session, turn_id } => {
             cancel_turn(api, events, &session, turn_id).await;
+        }
+        UiCommand::DetachTurn { session } => {
+            let kind = norte_code_wire::ClientRequestKind::DetachTurn {
+                session: session.clone(),
+            };
+            if let Err(reason) = api
+                .command(Some(session.as_str()), kind)
+                .await
+                .map_err(ClientError::cancel)
+            {
+                let _ = events
+                    .send(ClientEvent::SendFailed { reason }.for_session(&session))
+                    .await;
+            }
         }
         UiCommand::Compact { session } => {
             compact_session(api, &session, events).await;

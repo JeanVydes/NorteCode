@@ -767,7 +767,7 @@ fn verbose_activity_groups_reasoning_and_live_tools() {
     assert_eq!(name, "shell");
     assert_eq!(context.as_deref(), Some("cargo check"));
 
-    transcript.finish_tool("shell-1", false, None, None);
+    transcript.finish_tool("shell-1", false, false, None, None);
     transcript.finish_activity();
     assert!(matches!(
         transcript.items.first(),
@@ -1632,3 +1632,65 @@ mod activity;
 
 #[path = "transcript/tool.rs"]
 mod tool_rendering;
+
+#[test]
+fn a_tool_result_attaches_to_the_call_of_its_own_turn() {
+    let mut transcript = Transcript::new();
+    let call = |id: &str, turn: &str| norte_code_wire::HistoryItem {
+        id: id.to_owned(),
+        kind: HistoryItemKind::ToolCall,
+        content: "grep {\"pattern\":\"x\"}".to_owned(),
+        created_at: 0,
+        turn_id: Some(turn.to_owned()),
+        role: MessageRole::Assistant,
+        provenance: None,
+    };
+    let result = |turn: &str, content: &str| norte_code_wire::HistoryItem {
+        id: format!("result-{turn}"),
+        kind: HistoryItemKind::ToolResult,
+        content: content.to_owned(),
+        created_at: 0,
+        turn_id: Some(turn.to_owned()),
+        role: MessageRole::Tool,
+        provenance: None,
+    };
+    // The first turn's call has no result: a blind FIFO would give its
+    // answer to the second call.
+    transcript.replace_history(vec![
+        call("call-1", "turn_1"),
+        call("call-2", "turn_2"),
+        result("turn_2", "second answer"),
+    ]);
+    let outputs: Vec<_> = transcript
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool {
+                call_id, output, ..
+            } => Some((call_id.as_str(), output.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        vec![("call-1", None), ("call-2", Some("second answer"))]
+    );
+}
+
+#[test]
+fn a_tool_result_without_its_call_is_reported_not_dropped() {
+    let mut transcript = Transcript::new();
+    transcript.replace_history(vec![norte_code_wire::HistoryItem {
+        id: "orphan".to_owned(),
+        kind: HistoryItemKind::ToolResult,
+        content: "lost output".to_owned(),
+        created_at: 0,
+        turn_id: Some("turn_9".to_owned()),
+        role: MessageRole::Tool,
+        provenance: None,
+    }]);
+    assert!(matches!(
+        transcript.items(),
+        [Item::Notice { text, tone: Tone::Warn }] if text == "tool result arrived without its call"
+    ));
+}

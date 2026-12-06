@@ -66,9 +66,12 @@ struct DelayedSubagentRunner;
 impl super::subagents::SubagentRunner for DelayedSubagentRunner {
     async fn run(
         &self,
-        _request: super::subagents::SubagentRequest,
+        request: super::subagents::SubagentRequest,
         _cancel: Arc<norte::Cancellation>,
     ) -> super::subagents::SubagentOutcome {
+        if let Some(child_started) = request.child_started {
+            let _ = child_started.send(norte_code_wire::SessionKey::new("child-0".to_owned()));
+        }
         tokio::time::sleep(Duration::from_millis(20)).await;
         super::subagents::SubagentOutcome {
             text: "child done".to_owned(),

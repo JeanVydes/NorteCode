@@ -61,8 +61,11 @@ pub(in crate::app) fn fold_turn_event(
         }
         return;
     }
-    if let ServerEventKind::TurnFinished { .. } | ServerEventKind::TurnStopped { .. } = kind {
-        finish_turn(tree, model, commands);
+    if let ServerEventKind::TurnFinished { .. } = kind {
+        finish_turn(tree, model, commands, None);
+    }
+    if let ServerEventKind::TurnStopped(stopped) = kind {
+        finish_turn(tree, model, commands, Some(&stopped.reason));
     }
 }
 
@@ -96,6 +99,8 @@ pub(in crate::app) fn fold_tool_event(
                 call_id: &finished.call_id,
                 tool: &finished.tool,
                 is_error: finished.is_error,
+                detached: finished.detached,
+                truncated: finished.truncated,
                 output: finished.output.as_deref(),
                 error: finished.error.as_deref(),
             },
@@ -116,6 +121,8 @@ struct ToolCompletion<'a> {
     call_id: &'a str,
     tool: &'a str,
     is_error: bool,
+    detached: bool,
+    truncated: bool,
     output: Option<&'a str>,
     error: Option<&'a str>,
 }
@@ -130,9 +137,16 @@ fn fold_tool_finished(
         stream.finish_tool(
             completion.call_id,
             completion.is_error,
+            completion.detached,
             completion.output,
             completion.error,
         );
+        if completion.truncated {
+            stream.push(ui::Item::Notice {
+                text: format!("{} output was truncated by the host", completion.tool),
+                tone: ui::Tone::Neutral,
+            });
+        }
         stream.start_thinking();
     }
     model.session_mut().turn = TurnState::Thinking;
@@ -245,13 +259,20 @@ fn finish_turn(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
+    stopped: Option<&str>,
 ) {
     model.session_mut().turn = TurnState::Idle;
     model.session_mut().active_turn = None;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();
-        stream.complete_running_tools();
+        stream.interrupt_running_tools();
         stream.finish_activity();
+        if let Some(reason) = stopped {
+            stream.push(ui::Item::Notice {
+                text: format!("turn stopped · {reason}"),
+                tone: ui::Tone::Warn,
+            });
+        }
     }
     if let Some(commands) = commands
         && let Some(session) = model.session().key.clone()

@@ -192,3 +192,46 @@ fn expanding_a_shell_event_reveals_its_full_script_without_output() {
             .any(|row| row.contains("    printf second-line"))
     );
 }
+
+#[test]
+fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
+    use norte_code_wire::events::TurnStopped;
+    use terminalui::Tree;
+
+    use crate::app::event_fold::stream::fold_turn_event;
+    use crate::ui::ToolState;
+
+    let mut model = UiModel::detached();
+    model.tab = crate::ui_model::Tab::Chat;
+    let mut tree = Tree::new(terminalui::node("stream", ui::Transcript::new()));
+    let mut commands = None;
+    fold_tool_event(
+        &started("shell", json!({"script": "sleep 5"})),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    let stopped = ServerEventKind::TurnStopped(TurnStopped {
+        reason: "cancelled".to_owned(),
+    });
+    fold_turn_event(&stopped, &mut tree, &mut model, &mut commands);
+
+    let transcript = tree.find::<ui::Transcript>("stream").expect("stream");
+    let (state, console_running) = transcript
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            ui::Item::Tool { state, console, .. } => Some((
+                *state,
+                console.as_ref().is_some_and(|console| console.is_running()),
+            )),
+            _ => None,
+        })
+        .expect("tool row");
+    assert_eq!(state, ToolState::Interrupted, "never answered is not done");
+    assert!(!console_running, "the console stops claiming to be live");
+    assert!(transcript.items().iter().any(|item| matches!(
+        item,
+        ui::Item::Notice { text, .. } if text == "turn stopped · cancelled"
+    )));
+}

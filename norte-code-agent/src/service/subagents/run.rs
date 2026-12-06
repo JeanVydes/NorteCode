@@ -11,7 +11,7 @@ use norte::Cancellation;
 use std::sync::Arc;
 
 impl SubagentTool {
-    fn spawn_detached(&self, run: DetachedRun) -> ToolOutput {
+    async fn spawn_detached(&self, run: DetachedRun) -> ToolOutput {
         let DetachedRun {
             parent,
             call_id,
@@ -38,16 +38,18 @@ impl SubagentTool {
         let children = Arc::clone(&self.children);
         let service_slot = Arc::clone(&self.service);
         let gate = Arc::clone(&self.gate);
+        let (child_started, child_reported) = tokio::sync::oneshot::channel();
         let request = SubagentRequest {
             prompt: args.prompt,
             title: args.title,
             parent,
-            tool_call_id,
+            tool_call_id: tool_call_id.clone(),
             output_schema: args.output_schema,
             lifetime: args.lifetime,
             agent_id: args.agent_id,
             context_mode: args.context_mode,
             delete_after: args.delete_after,
+            child_started: Some(child_started),
         };
         let job_id = id.clone();
         tokio::spawn(async move {
@@ -84,7 +86,22 @@ impl SubagentTool {
             emit_child_update(&children, &service_slot, parent, &outcome);
         });
         self.detaches.release(parent, &token);
-        started(&id, &label)
+        // The job id and the child id are two names for the same work, and the
+        // detached answer used to give only the job: a parent that wanted to
+        // inspect, message or stop the child had to hunt for the session.
+        // The child is created at the start of the run, so this waits for that
+        // registration and not for the turn.
+        // A runner that never reports must not hold the answer: past this
+        // wait the call still returns, with the job id alone.
+        let child = tokio::time::timeout(std::time::Duration::from_secs(5), child_reported)
+            .await
+            .ok()
+            .and_then(Result::ok);
+        started(
+            &id,
+            &label,
+            child.as_ref().map(norte_code_wire::SessionKey::as_str),
+        )
     }
 }
 
@@ -141,15 +158,17 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
         self.detaches.attach(parent, Arc::clone(&token));
 
         if args.detach {
-            return Ok(self.spawn_detached(DetachedRun {
-                parent,
-                call_id,
-                tool_call_id,
-                label,
-                args,
-                cancel,
-                token,
-            }));
+            return Ok(self
+                .spawn_detached(DetachedRun {
+                    parent,
+                    call_id,
+                    tool_call_id,
+                    label,
+                    args,
+                    cancel,
+                    token,
+                })
+                .await);
         }
 
         // A waited call remains part of the parent turn and can be detached
@@ -166,6 +185,7 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
                 agent_id: args.agent_id.clone(),
                 context_mode: args.context_mode,
                 delete_after: args.delete_after,
+                child_started: None,
             },
             Arc::clone(&cancel),
         );

@@ -120,7 +120,7 @@ fn stop_with_notice(
     toast(tree, &text, tone);
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();
-        stream.complete_running_tools();
+        stream.interrupt_running_tools();
         stream.push(ui::Item::Notice { text, tone });
     }
     true

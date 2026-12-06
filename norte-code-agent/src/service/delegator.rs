@@ -90,6 +90,11 @@ pub(super) struct Child {
     /// What the last run ended as, even when a queued message has already
     /// started the next one: the report of a failure outlives its turn.
     pub(super) last_end: Option<RunEnd>,
+    /// The last answer of the child, clipped to what a listing shows.
+    ///
+    /// In memory only, like `last_error`: a restored child is re-read from its
+    /// session history when the full answer matters.
+    pub(super) last_result: Option<String>,
     /// Wakes `wait_agent` when the child settles.
     pub(super) changed: Arc<Notify>,
 }
@@ -108,6 +113,7 @@ impl Child {
             cancel: None,
             last_error: None,
             last_end: None,
+            last_result: None,
             changed: Arc::new(Notify::new()),
         }
     }
@@ -214,6 +220,17 @@ impl ChildRegistry {
             return true;
         }
         false
+    }
+
+    /// Stores the last answer, so `list_agents` can show it.
+    pub(super) fn record_result(&self, parent: &SessionKey, id: &SessionKey, result: String) {
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(child) = children
+            .get_mut(parent)
+            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
+        {
+            child.last_result = Some(result);
+        }
     }
 
     /// Stores what a run failed with, so `reason` names the cause.

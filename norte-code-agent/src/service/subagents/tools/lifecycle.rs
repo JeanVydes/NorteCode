@@ -274,6 +274,7 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
         let deadline = tokio::time::Instant::now() + timeout;
         let changed = Arc::clone(&child_record.changed);
         let mut timed_out = false;
+        let mut detached = false;
         loop {
             let complete = self
                 .children
@@ -302,6 +303,10 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                 () = cancellation.cancelled() => {
                     return Ok(ToolOutput::error("CANCELLED: wait_agent was interrupted"));
                 }
+                () = context.detached() => {
+                    detached = true;
+                    break;
+                }
             }
         }
         let final_child = self.children.get(&parent_key, &child);
@@ -316,6 +321,7 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
                 .as_ref()
                 .and_then(|child| child_state_reason(child, phase)),
             timed_out,
+            detached,
         })))
     }
 }

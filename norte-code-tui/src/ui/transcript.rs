@@ -58,6 +58,10 @@ pub(crate) enum ToolState {
     Running,
     /// The tool ended with an error.
     Failed,
+    /// The turn ended before the tool answered.
+    Interrupted,
+    /// The call stopped being waited for; it keeps running as a job.
+    Detached,
 }
 
 /// The activity summarized by an expandable group.
@@ -595,7 +599,7 @@ impl Transcript {
         self.items.clear();
         self.thinking = None;
         self.reset_render_cache();
-        let mut pending_calls = VecDeque::<String>::new();
+        let mut pending_calls = VecDeque::<(Option<String>, String)>::new();
         for item in items {
             self.append_history_item(item, &mut pending_calls);
         }
@@ -608,7 +612,7 @@ impl Transcript {
     fn append_history_item(
         &mut self,
         item: norte_code_wire::HistoryItem,
-        pending_calls: &mut VecDeque<String>,
+        pending_calls: &mut VecDeque<(Option<String>, String)>,
     ) {
         match item.kind {
             norte_code_wire::HistoryItemKind::User => {
@@ -635,9 +639,11 @@ impl Transcript {
                 tone: Tone::Warn,
             }),
             norte_code_wire::HistoryItemKind::ToolResult => {
-                if let Some(call_id) = pending_calls.pop_front() {
-                    self.set_history_tool_result(&call_id, &item.content);
-                }
+                self.attach_history_tool_result(
+                    item.turn_id.as_deref(),
+                    &item.content,
+                    pending_calls,
+                );
             }
             norte_code_wire::HistoryItemKind::SystemEvent
             | norte_code_wire::HistoryItemKind::Tool
@@ -683,7 +689,7 @@ impl Transcript {
                     None
                 };
                 let call_id = item.id;
-                pending_calls.push_back(call_id.clone());
+                pending_calls.push_back((item.turn_id.clone(), call_id.clone()));
                 self.push(Item::Tool {
                     call_id,
                     name: if summary.len() > 40 {
@@ -702,6 +708,30 @@ impl Transcript {
                     console,
                 });
             }
+        }
+    }
+
+    /// Gives a replayed result to the call it answers.
+    ///
+    /// A result belongs to the call of its own turn. The page carries no call
+    /// id, so the turn is what keeps a missing result from shifting every
+    /// later one onto the wrong call.
+    fn attach_history_tool_result(
+        &mut self,
+        turn_id: Option<&str>,
+        content: &str,
+        pending_calls: &mut VecDeque<(Option<String>, String)>,
+    ) {
+        let position = pending_calls
+            .iter()
+            .position(|(turn, _)| turn.as_deref() == turn_id)
+            .or_else(|| pending_calls.iter().position(|(turn, _)| turn.is_none()));
+        match position.and_then(|position| pending_calls.remove(position)) {
+            Some((_, call_id)) => self.set_history_tool_result(&call_id, content),
+            None => self.push(Item::Notice {
+                text: "tool result arrived without its call".to_owned(),
+                tone: Tone::Warn,
+            }),
         }
     }
 
@@ -844,14 +874,19 @@ impl Transcript {
         self.streaming = None;
     }
 
-    /// Flip every `Running` tool block to `Done`.
-    pub(crate) fn complete_running_tools(&mut self) {
+    /// Close every `Running` tool block the turn left open.
+    ///
+    /// `Interrupted` and not `Done`: the call never answered, so a check mark
+    /// would claim a success nobody saw.
+    pub(crate) fn interrupt_running_tools(&mut self) {
         for_each_tool_mut(&mut self.items, &mut |item| {
             if let Item::Tool { state, console, .. } = item
                 && *state == ToolState::Running
             {
-                *state = ToolState::Done;
-                if let Some(console) = console {
+                *state = ToolState::Interrupted;
+                if let Some(console) = console
+                    && console.is_running()
+                {
                     console.set_exit(None);
                 }
             }
@@ -890,6 +925,7 @@ impl Transcript {
         &mut self,
         call_id: &str,
         is_error: bool,
+        detached: bool,
         output: Option<&str>,
         error: Option<&str>,
     ) {
@@ -909,13 +945,21 @@ impl Transcript {
                 && *id == call_id
                 && *state == ToolState::Running
             {
-                *state = if is_error {
+                *state = if detached {
+                    ToolState::Detached
+                } else if is_error {
                     ToolState::Failed
                 } else {
                     ToolState::Done
                 };
                 if let Some(console) = console {
-                    console.set_exit(if is_error { Some(1) } else { Some(0) });
+                    // A detached process has not exited: it keeps the running
+                    // status instead of borrowing an exit code it never had.
+                    if detached {
+                        console.set_exit(None);
+                    } else {
+                        console.set_exit(if is_error { Some(1) } else { Some(0) });
+                    }
                 }
                 let output = output.filter(|text| !text.is_empty());
                 let duplicate_console_output = matches!(name.as_str(), "shell" | "bash")
@@ -925,6 +969,7 @@ impl Transcript {
                 *tool_output = if (name == "edit"
                     && diff.as_ref().is_some_and(|diff| diff.number_width() > 0))
                     || duplicate_console_output
+                    || detached
                 {
                     None
                 } else {
@@ -2020,7 +2065,7 @@ impl Transcript {
             return;
         }
         let mut older = Transcript::with_retention(self.retention);
-        let mut pending_calls = VecDeque::<String>::new();
+        let mut pending_calls = VecDeque::<(Option<String>, String)>::new();
         for item in items {
             older.append_history_item(item, &mut pending_calls);
         }

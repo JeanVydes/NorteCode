@@ -97,6 +97,9 @@ pub(super) struct SubagentRequest {
     pub(super) agent_id: Option<String>,
     pub(super) context_mode: Option<ContextMode>,
     pub(super) delete_after: bool,
+    /// Where the runner reports the child as soon as it exists, so a detached
+    /// call can answer with both its job id and the session id.
+    pub(super) child_started: Option<tokio::sync::oneshot::Sender<ChildId>>,
 }
 
 struct DetachedRun {
@@ -300,6 +303,11 @@ fn emit_child_update(
         if outcome.is_error {
             children.record_error(&parent_key, child, outcome.text.clone());
         }
+        children.record_result(
+            &parent_key,
+            child,
+            clip_report(&outcome.text, REPORT_LIMIT).0,
+        );
         let next_message = children.finish_and_take_message(
             &parent_key,
             child,
@@ -420,12 +428,15 @@ fn emit_child_state(
 /// It is a normal tool result, which is the point: the conversation stays
 /// coherent: a `tool_call` always has its `tool_result`: and the child
 /// reports separately when it has something to say.
-fn started(id: &str, label: &str) -> ToolOutput {
+fn started(id: &str, label: &str, child: Option<&str>) -> ToolOutput {
+    let child = child.map_or_else(String::new, |child| {
+        format!("\nChild session id (use it with inspect_agent, message_agent, wait_agent or stop_agent): `{child}`.")
+    });
     ToolOutput::text(format!(
         "Subagent `{id}` is running in the background: {label}\n\n\
          Its result will arrive as a message when it ends. Use `manage_jobs` with \
          `action: check` and this id to read what it has written so far, or `action: stop` \
-         to end it."
+         to end it.{child}"
     ))
 }
 

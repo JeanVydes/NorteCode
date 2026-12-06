@@ -119,11 +119,19 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
             {
                 continue;
             }
+            let title = service
+                .lock_sessions()
+                .get(&child.child)
+                .and_then(|record| record.title.clone())
+                .unwrap_or_default();
             items.push(ListedChild {
                 child_session_id: child.child.as_str().to_owned(),
                 state,
                 reason: child_state_reason(&child, phase),
                 tool_call_id: child.tool_call_id.clone(),
+                title,
+                phase,
+                last_result: child.last_result.clone(),
             });
             if items.len() >= limit {
                 break;
