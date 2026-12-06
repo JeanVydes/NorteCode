@@ -97,15 +97,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::TurnActive(active) => CanonicalEvent::TurnStateChanged {
             turn: active.turn.turn_id.parse().ok(),
             state: TurnStateChangedPayload {
-                state: match active.turn.phase {
-                    norte_code_wire::ActiveTurnPhase::Accepted
-                    | norte_code_wire::ActiveTurnPhase::CallingProvider => {
-                        CanonicalTurnState::CallingProvider
-                    }
-                    norte_code_wire::ActiveTurnPhase::ExecutingTool => {
-                        CanonicalTurnState::ExecutingTool
-                    }
-                },
+                state: active_turn_state(active.turn.phase),
                 phase: None,
                 committed: None,
                 reason: None,
@@ -116,6 +108,14 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             state: TurnStateChangedPayload {
                 state: match phase_event.phase {
                     norte_code_wire::TurnPhaseName::Queued => CanonicalTurnState::Queued,
+                    norte_code_wire::TurnPhaseName::Started => CanonicalTurnState::Started,
+                    norte_code_wire::TurnPhaseName::Reasoning => CanonicalTurnState::Reasoning,
+                    norte_code_wire::TurnPhaseName::Responding => CanonicalTurnState::Responding,
+                    norte_code_wire::TurnPhaseName::PreparingTool => {
+                        CanonicalTurnState::PreparingTool
+                    }
+                    norte_code_wire::TurnPhaseName::Compacting => CanonicalTurnState::Compacting,
+                    norte_code_wire::TurnPhaseName::Retrying => CanonicalTurnState::Retrying,
                     norte_code_wire::TurnPhaseName::CallingProvider => {
                         CanonicalTurnState::CallingProvider
                     }
@@ -412,4 +412,19 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         },
     };
     serialized(payload)
+}
+
+/// The wire turn state a client attached mid-turn is told about.
+fn active_turn_state(phase: norte_code_wire::ActiveTurnPhase) -> CanonicalTurnState {
+    use norte_code_wire::ActiveTurnPhase;
+    match phase {
+        ActiveTurnPhase::Accepted => CanonicalTurnState::Queued,
+        ActiveTurnPhase::CallingProvider => CanonicalTurnState::CallingProvider,
+        ActiveTurnPhase::Reasoning => CanonicalTurnState::Reasoning,
+        ActiveTurnPhase::Responding => CanonicalTurnState::Responding,
+        ActiveTurnPhase::PreparingTool => CanonicalTurnState::PreparingTool,
+        ActiveTurnPhase::ExecutingTool => CanonicalTurnState::ExecutingTool,
+        ActiveTurnPhase::Compacting => CanonicalTurnState::Compacting,
+        ActiveTurnPhase::Retrying => CanonicalTurnState::Retrying,
+    }
 }

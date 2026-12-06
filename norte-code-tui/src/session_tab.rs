@@ -24,7 +24,10 @@ pub(crate) enum TabStatus {
 impl TabStatus {
     pub(crate) fn of(turn: TurnState) -> Self {
         match turn {
-            TurnState::Connecting | TurnState::Thinking | TurnState::Streaming => Self::Working,
+            TurnState::Connecting
+            | TurnState::Thinking
+            | TurnState::Streaming
+            | TurnState::RunningTool => Self::Working,
             TurnState::AwaitingApproval => Self::Waiting,
             TurnState::Idle => Self::Idle,
         }

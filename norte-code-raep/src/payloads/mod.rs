@@ -44,6 +44,12 @@ pub(crate) fn serialized<T: Serialize>(value: T) -> Value {
 #[serde(rename_all = "snake_case")]
 enum CanonicalTurnState {
     Queued,
+    Started,
+    Reasoning,
+    Responding,
+    PreparingTool,
+    Compacting,
+    Retrying,
     CallingProvider,
     ExecutingTool,
     AwaitingApproval,

@@ -97,6 +97,7 @@ impl Header {
             TurnState::Connecting => CONNECTING,
             TurnState::Thinking => THINKING,
             TurnState::Streaming => WORKING,
+            TurnState::RunningTool => crate::ui::copy::RUNNING_TOOL,
             TurnState::AwaitingApproval => WAITING,
         }
     }
@@ -181,7 +182,9 @@ impl Header {
         let (dot, color) = match self.turn {
             TurnState::Idle => ("●", theme.success),
             TurnState::Connecting | TurnState::AwaitingApproval => ("●", theme.warning),
-            TurnState::Thinking | TurnState::Streaming => ("●", theme.accent),
+            TurnState::Thinking | TurnState::Streaming | TurnState::RunningTool => {
+                ("●", theme.accent)
+            }
         };
         let available_text = area.width.saturating_sub(3);
         let state = self.state_text(available_text);

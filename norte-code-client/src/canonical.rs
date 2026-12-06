@@ -90,6 +90,12 @@ use norte_code_wire::{AgentChange, CatalogKind, ServiceDataKind};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CanonicalTurnState {
+    Started,
+    Reasoning,
+    Responding,
+    PreparingTool,
+    Compacting,
+    Retrying,
     Finished,
     Stopped,
 }

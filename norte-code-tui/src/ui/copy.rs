@@ -15,6 +15,7 @@ pub(crate) const READY_TEXT: &str = "ready";
 pub(crate) const CONNECTING: &str = "connecting";
 pub(crate) const THINKING: &str = "thinking";
 pub(crate) const WORKING: &str = "working";
+pub(crate) const RUNNING_TOOL: &str = "running a tool";
 pub(crate) const WAITING: &str = "waiting";
 
 pub(crate) const TAB_HINT: &str = "tabs";

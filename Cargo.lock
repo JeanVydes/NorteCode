@@ -16,6 +16,7 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "version_check",
@@ -3007,7 +3008,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "raep-types"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/RAEP.git?rev=ddc595d2f95909e904d2f335b7a2e77532ffb0d4#ddc595d2f95909e904d2f335b7a2e77532ffb0d4"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec#462d687c65903face0507422eddbdce8c58a92ec"
 dependencies = [
  "serde",
  "serde_json",

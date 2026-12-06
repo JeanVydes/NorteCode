@@ -1117,8 +1117,18 @@ pub enum ActiveTurnPhase {
     Accepted,
     /// Waiting on the provider.
     CallingProvider,
+    /// The provider is streaming reasoning.
+    Reasoning,
+    /// The provider is streaming the answer.
+    Responding,
+    /// A tool call's name and arguments are streaming.
+    PreparingTool,
     /// Running a tool call.
     ExecutingTool,
+    /// The context is being compacted.
+    Compacting,
+    /// A transient failure is being retried.
+    Retrying,
 }
 
 /// A turn that was still running when a client attached.
@@ -1147,10 +1157,22 @@ pub const TURN_CANCELLED_REASON: &str = "cancelled";
 pub enum TurnPhaseName {
     /// Accepted, waiting for the turn already running.
     Queued,
+    /// Being processed: the work began, nothing from the provider yet.
+    Started,
     /// Waiting on the provider.
     CallingProvider,
+    /// The provider is streaming reasoning.
+    Reasoning,
+    /// The provider is streaming the answer.
+    Responding,
+    /// A tool call's name and arguments are streaming.
+    PreparingTool,
     /// Running a tool call.
     ExecutingTool,
+    /// The context is being compacted.
+    Compacting,
+    /// A transient failure is being retried.
+    Retrying,
     /// Waiting for a person to approve a call.
     AwaitingApproval,
 }

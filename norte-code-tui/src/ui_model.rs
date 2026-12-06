@@ -22,6 +22,8 @@ pub(crate) enum TurnState {
     Thinking,
     /// A turn is streaming in.
     Streaming,
+    /// The turn is running a tool call.
+    RunningTool,
     /// The host is waiting for an approval.
     AwaitingApproval,
 }

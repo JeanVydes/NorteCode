@@ -39,9 +39,15 @@ pub(in crate::app) fn fold_turn_event(
     }
     if let ServerEventKind::TurnPhase(phase_event) = kind {
         model.session_mut().turn = match phase_event.phase {
-            norte_code_wire::TurnPhaseName::Queued
-            | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Connecting,
-            norte_code_wire::TurnPhaseName::ExecutingTool => TurnState::Streaming,
+            norte_code_wire::TurnPhaseName::Queued => TurnState::Connecting,
+            norte_code_wire::TurnPhaseName::Started
+            | norte_code_wire::TurnPhaseName::CallingProvider
+            | norte_code_wire::TurnPhaseName::Compacting
+            | norte_code_wire::TurnPhaseName::Retrying => TurnState::Thinking,
+            norte_code_wire::TurnPhaseName::Reasoning
+            | norte_code_wire::TurnPhaseName::Responding
+            | norte_code_wire::TurnPhaseName::PreparingTool => TurnState::Streaming,
+            norte_code_wire::TurnPhaseName::ExecutingTool => TurnState::RunningTool,
             norte_code_wire::TurnPhaseName::AwaitingApproval => TurnState::AwaitingApproval,
         };
         return;
@@ -317,9 +323,14 @@ fn resume_turn(
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn { id: turn.turn_id });
     }
     model.session_mut().turn = match turn.phase {
-        norte_code_wire::ActiveTurnPhase::Accepted
-        | norte_code_wire::ActiveTurnPhase::CallingProvider => TurnState::Connecting,
-        norte_code_wire::ActiveTurnPhase::ExecutingTool => TurnState::Streaming,
+        norte_code_wire::ActiveTurnPhase::Accepted => TurnState::Connecting,
+        norte_code_wire::ActiveTurnPhase::CallingProvider
+        | norte_code_wire::ActiveTurnPhase::Compacting
+        | norte_code_wire::ActiveTurnPhase::Retrying => TurnState::Thinking,
+        norte_code_wire::ActiveTurnPhase::Reasoning
+        | norte_code_wire::ActiveTurnPhase::Responding
+        | norte_code_wire::ActiveTurnPhase::PreparingTool => TurnState::Streaming,
+        norte_code_wire::ActiveTurnPhase::ExecutingTool => TurnState::RunningTool,
     };
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.start_thinking();

@@ -182,11 +182,16 @@ pub(crate) fn standard_event_from_frame(
                     // from serde, not a silent drop or a hand-rolled lookup.
                     let changed: raep_types::TurnStateChanged = from_payload(payload)?;
                     match changed.state {
-                        raep_types::TurnState::Queued => {
+                        state
+                        @ (raep_types::TurnState::Queued | raep_types::TurnState::Started) => {
                             event(norte_code_wire::ServerEventKind::TurnPhase(
                                 norte_code_wire::TurnPhase {
                                     turn,
-                                    phase: norte_code_wire::TurnPhaseName::Queued,
+                                    phase: if state == raep_types::TurnState::Queued {
+                                        norte_code_wire::TurnPhaseName::Queued
+                                    } else {
+                                        norte_code_wire::TurnPhaseName::Started
+                                    },
                                 },
                             ))
                         }
@@ -240,6 +245,35 @@ pub(crate) fn standard_event_from_frame(
                                 norte_code_wire::TurnPhase {
                                     turn,
                                     phase: norte_code_wire::TurnPhaseName::CallingProvider,
+                                },
+                            ))
+                        }
+                        // The provider's finer phases are detail on top of
+                        // `CALLING_PROVIDER`: a client that does not know one
+                        // still knows the turn is working.
+                        state @ (raep_types::TurnState::Reasoning
+                        | raep_types::TurnState::Responding
+                        | raep_types::TurnState::PreparingTool
+                        | raep_types::TurnState::Compacting
+                        | raep_types::TurnState::Retrying) => {
+                            event(norte_code_wire::ServerEventKind::TurnPhase(
+                                norte_code_wire::TurnPhase {
+                                    turn,
+                                    phase: match state {
+                                        raep_types::TurnState::Reasoning => {
+                                            norte_code_wire::TurnPhaseName::Reasoning
+                                        }
+                                        raep_types::TurnState::Responding => {
+                                            norte_code_wire::TurnPhaseName::Responding
+                                        }
+                                        raep_types::TurnState::PreparingTool => {
+                                            norte_code_wire::TurnPhaseName::PreparingTool
+                                        }
+                                        raep_types::TurnState::Compacting => {
+                                            norte_code_wire::TurnPhaseName::Compacting
+                                        }
+                                        _ => norte_code_wire::TurnPhaseName::Retrying,
+                                    },
                                 },
                             ))
                         }
@@ -894,6 +928,33 @@ pub(crate) fn server_event_from_frame(
             CanonicalKind::TurnStateChanged => {
                 let decoded: CanonicalTurnStateChanged = canonical.decode()?;
                 match decoded.state {
+                    CanonicalTurnState::Started
+                    | CanonicalTurnState::Reasoning
+                    | CanonicalTurnState::Responding
+                    | CanonicalTurnState::PreparingTool
+                    | CanonicalTurnState::Compacting
+                    | CanonicalTurnState::Retrying => {
+                        let phase = match decoded.state {
+                            CanonicalTurnState::Started => norte_code_wire::TurnPhaseName::Started,
+                            CanonicalTurnState::Reasoning => {
+                                norte_code_wire::TurnPhaseName::Reasoning
+                            }
+                            CanonicalTurnState::Responding => {
+                                norte_code_wire::TurnPhaseName::Responding
+                            }
+                            CanonicalTurnState::PreparingTool => {
+                                norte_code_wire::TurnPhaseName::PreparingTool
+                            }
+                            CanonicalTurnState::Compacting => {
+                                norte_code_wire::TurnPhaseName::Compacting
+                            }
+                            _ => norte_code_wire::TurnPhaseName::Retrying,
+                        };
+                        norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                            turn: decoded.turn,
+                            phase,
+                        })
+                    }
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
                             turn: decoded.turn,

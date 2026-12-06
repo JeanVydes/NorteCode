@@ -26,7 +26,7 @@ fn a_turn_active_event_restores_the_running_turn() {
         .as_ref()
         .expect("the turn is back");
     assert_eq!(active.id, "turn_9");
-    assert_eq!(model.session().turn, TurnState::Streaming);
+    assert_eq!(model.session().turn, TurnState::RunningTool);
 }
 #[test]
 
