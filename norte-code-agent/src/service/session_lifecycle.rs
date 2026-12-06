@@ -1,5 +1,7 @@
 //! Loading, persisting and creating sessions.
 
+use std::sync::PoisonError;
+
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey};
 
 use super::mapping::to_phase;
@@ -325,7 +327,7 @@ impl Service {
         let spec = self
             .default_spec
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         self.create_session_with_settings(
             title,

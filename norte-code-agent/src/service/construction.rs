@@ -282,7 +282,7 @@ impl Service {
         let spec = service
             .default_spec
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         if let Some(spec) = spec
             && !spec.model.trim().is_empty()
@@ -301,7 +301,7 @@ impl Service {
         *self
             .agent_profiles
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = profiles;
+            .unwrap_or_else(PoisonError::into_inner) = profiles;
         self
     }
 
@@ -322,7 +322,7 @@ impl Service {
         *self
             .plugin_tools
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = tools;
+            .unwrap_or_else(PoisonError::into_inner) = tools;
     }
 
     /// Supplies which plugin declared each plugin tool, by tool name.
@@ -333,14 +333,14 @@ impl Service {
         *self
             .plugin_tool_origins
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = origins;
+            .unwrap_or_else(PoisonError::into_inner) = origins;
     }
 
     /// The plugin that declared a tool, when it was a plugin tool.
     pub(crate) fn plugin_tool_origin(&self, tool: &str) -> Option<String> {
         self.plugin_tool_origins
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .get(tool)
             .cloned()
     }

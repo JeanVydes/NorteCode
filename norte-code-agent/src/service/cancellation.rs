@@ -9,7 +9,9 @@ use super::*;
 
 impl Service {
     pub(super) fn lock_cancels(&self) -> MutexGuard<'_, BTreeMap<SessionKey, CancelRegistration>> {
-        self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
+        self.cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(super) fn register_cancel(&self, key: SessionKey, token: CancellationToken) -> u64 {
         let generation = self.next_cancel_generation.fetch_add(1, Ordering::Relaxed);
@@ -87,7 +89,7 @@ impl Service {
     pub(crate) fn active_turn(&self, key: &SessionKey) -> Option<u64> {
         self.active_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(key)
             .copied()
     }

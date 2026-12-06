@@ -284,17 +284,12 @@ impl Service {
     ///
     /// The caller rebuilds what was derived from it; this only swaps the value.
     pub(super) fn replace_config(&self, next: Config) {
-        *self
-            .config
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
     /// The config lock, for reads that must not copy the whole value.
     pub(super) fn lock_config(&self) -> std::sync::RwLockReadGuard<'_, Config> {
-        self.config
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.config.read().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

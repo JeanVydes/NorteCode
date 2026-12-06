@@ -1,6 +1,6 @@
 //! Reading a child's state from the session records.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use norte::Cancellation;
 use norte::id::SessionId;
@@ -135,9 +135,7 @@ pub(crate) fn child_state_reason(
 
 /// The service behind a delegating tool, when one is installed.
 pub(crate) fn service_of(slot: &Arc<RwLock<Option<Arc<Service>>>>) -> Option<Arc<Service>> {
-    slot.read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+    slot.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 pub(crate) async fn run_session_message(

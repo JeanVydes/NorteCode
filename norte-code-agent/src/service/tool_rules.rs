@@ -164,7 +164,7 @@ impl Service {
         let secrets = self
             .secrets
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         // One builder for both, so nothing but the flag can drift apart.
         let build = |limits: ShellLimits| -> ToolDeclaration<ShellRequest> {
@@ -321,7 +321,7 @@ impl Service {
         let runner: Arc<dyn SubagentRunner> = self
             .subagent_runner
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .unwrap_or_else(|| Arc::new(SubagentRunnerImpl::new(None)) as Arc<dyn SubagentRunner>);
         let subagent = SubagentTool::with_children(

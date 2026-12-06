@@ -395,17 +395,15 @@ fn persist_child_terminal(service: &Arc<Service>, child: &SessionKey, failed: bo
 
 fn emit_child_state(
     service_slot: &Arc<RwLock<Option<Arc<Service>>>>,
-    parent: SessionId,
+    parent_key: &SessionKey,
     child: &SessionKey,
     state: ChildState,
     reason: &str,
 ) {
-    if let Some(service) = service_of(service_slot)
-        && let Some(parent_key) = parent_key(&service, parent)
-    {
+    if let Some(service) = service_of(service_slot) {
         service.emit_delegation(ServerEvent::new(
             0,
-            Some(parent_key),
+            Some(parent_key.clone()),
             ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
                 child_session_id: child.as_str().to_owned(),
                 state,
@@ -644,13 +642,15 @@ fn schedule_child_turn(
     if let Some(parent_key) = parent_key(&service, parent) {
         children.set_cancel(&parent_key, &child, Arc::clone(&cancel));
     }
-    emit_child_state(
-        &service_slot,
-        parent,
-        &child,
-        ChildState::Running,
-        "state_change",
-    );
+    if let Some(key) = parent_key(&service, parent) {
+        emit_child_state(
+            &service_slot,
+            &key,
+            &child,
+            ChildState::Running,
+            "state_change",
+        );
+    }
     tokio::spawn(async move {
         let outcome = run_session_message(&service, &child, message, Some(&cancel)).await;
         emit_child_update(&children, &service_slot, parent, &outcome);

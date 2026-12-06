@@ -69,10 +69,7 @@ impl Service {
         if value.is_empty() {
             return;
         }
-        let mut secrets = self
-            .secrets
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut secrets = self.secrets.write().unwrap_or_else(PoisonError::into_inner);
         if secrets.iter().any(|secret| secret == value) {
             return;
         }
@@ -99,7 +96,7 @@ impl Service {
         let path = self
             .config_path
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let project = self
             .workspace_root
@@ -186,15 +183,12 @@ impl Service {
         *self
             .agent_profiles
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = agent_profiles;
-        *self
-            .secrets
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = secrets;
+            .unwrap_or_else(PoisonError::into_inner) = agent_profiles;
+        *self.secrets.write().unwrap_or_else(PoisonError::into_inner) = secrets;
         *self
             .default_spec
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = spec;
+            .unwrap_or_else(PoisonError::into_inner) = spec;
         *self.lock_skills_write() = skills;
 
         // Every open session's spec is rebuilt from the new configuration. A
@@ -329,7 +323,7 @@ impl Service {
     pub fn default_spec(&self) -> Option<ModelSpec> {
         self.default_spec
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
     /// The catalogue in use.

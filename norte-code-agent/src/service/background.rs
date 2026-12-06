@@ -27,7 +27,7 @@
 //! without touching the turn, and cancelling the turn still kills the call.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use norte::{
@@ -424,7 +424,7 @@ impl ShellProgress {
     fn job_id(&self) -> Option<String> {
         self.job
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
@@ -432,7 +432,7 @@ impl ShellProgress {
         let service = self
             .service
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         if let Some(service) = service {
             service.emit_delegation(ServerEvent {
@@ -463,10 +463,7 @@ impl ShellProgress {
     /// afterwards, which no chunk would ever register.
     fn adopt(&self) -> std::result::Result<(), super::jobs::JobStartError> {
         {
-            let mut job = self
-                .job
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut job = self.job.lock().unwrap_or_else(PoisonError::into_inner);
             if job.is_some() {
                 return Ok(());
             }
@@ -481,8 +478,7 @@ impl ShellProgress {
                     *self
                         .detach_error
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(error.to_string());
+                        .unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
                     self.cancel.cancel();
                     return Err(error);
                 }
@@ -500,7 +496,7 @@ impl ShellProgress {
     fn take_detach_error(&self) -> Option<String> {
         self.detach_error
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
     }
 
@@ -509,7 +505,7 @@ impl ShellProgress {
         *self
             .terminal_result
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(terminal);
+            .unwrap_or_else(PoisonError::into_inner) = Some(terminal);
     }
 
     fn record_foreground(&self, stream: norte::ToolStream, text: &str) {
@@ -520,7 +516,7 @@ impl ShellProgress {
         };
         output
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push_str(text);
     }
 
@@ -528,12 +524,12 @@ impl ShellProgress {
         let stdout = self
             .foreground_stdout
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let stderr = self
             .foreground_stderr
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         if stderr.is_empty() {
             stdout
@@ -599,7 +595,7 @@ impl ShellProgress {
         let terminal_result = *self
             .terminal_result
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         let Some((exit_code, timed_out)) = terminal_result else {
             return;
         };
@@ -616,7 +612,7 @@ impl ShellProgress {
         let service = self
             .service
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let reserved_turn = service
             .as_ref()

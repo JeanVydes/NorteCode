@@ -8,9 +8,9 @@ use norte_code_wire::ChildState;
 
 use super::super::{
     DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, ResolvedChild,
-    RwLock, Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer, child_key,
-    child_not_found, child_state_reason, emit_child_state, parent_key, persist_child_terminal,
-    phase_of, registered_child_state, resolve_child, service_of,
+    RwLock, Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer,
+    child_not_found, child_state_reason, emit_child_state, persist_child_terminal, phase_of,
+    registered_child_state, resolve_child,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -91,17 +91,13 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         if let Some(error) = validate_stop_args(&args) {
             return Ok(ToolOutput::error(error));
         }
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
-            return Ok(ToolOutput::error(
-                "stop_agent needs a client attached: a child belongs to a parent session",
-            ));
-        };
-        let Some(parent_key) = parent_key(&service, parent) else {
-            return Ok(ToolOutput::error("stop_agent: parent session is unknown"));
-        };
-        let child = match child_key(&args.child_session_id) {
-            Ok(child) => child,
-            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
+        let ResolvedChild {
+            service,
+            parent_key,
+            child,
+        } = match resolve_child(context, &self.service, "stop_agent", &args.child_session_id) {
+            Ok(resolved) => resolved,
+            Err(output) => return Ok(output),
         };
         let Some(registered) = self.children.get(&parent_key, &child) else {
             return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
@@ -184,7 +180,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         persist_child_terminal(&service, &child, false);
         emit_child_state(
             &self.service,
-            parent,
+            &parent_key,
             &child,
             ChildState::Stopped,
             args.reason.as_deref().unwrap_or("state_change"),
@@ -364,23 +360,21 @@ impl FnExecutor<DeleteArgs, ToolOutput> for DeleteAgent {
         context: &ToolContext,
         args: DeleteArgs,
     ) -> norte::Result<ToolOutput> {
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
-            return Ok(ToolOutput::error(
-                "delete_agent needs a client attached: a child belongs to a parent session",
-            ));
-        };
-        let Some(parent_key) = parent_key(&service, parent) else {
-            return Ok(ToolOutput::error("delete_agent: parent session is unknown"));
-        };
-        let child = match child_key(&args.child_session_id) {
-            Ok(child) => child,
-            Err(error) => return Ok(ToolOutput::error(format!("INVALID_CHILD_ID: {error}"))),
+        let ResolvedChild {
+            service,
+            parent_key,
+            child,
+        } = match resolve_child(
+            context,
+            &self.service,
+            "delete_agent",
+            &args.child_session_id,
+        ) {
+            Ok(resolved) => resolved,
+            Err(output) => return Ok(output),
         };
         let Some(registered) = self.children.get(&parent_key, &child) else {
-            return Ok(ToolOutput::error(format!(
-                "CHILD_NOT_FOUND: `{}` is not a child spawned by this session. Use list_agents to find a child_session_id you own.",
-                args.child_session_id
-            )));
+            return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
         };
         if !registered.is_finished() {
             return Ok(ToolOutput::error(format!(

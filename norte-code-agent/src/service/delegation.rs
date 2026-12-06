@@ -59,7 +59,7 @@ impl Service {
     ) -> std::sync::MutexGuard<'_, Option<tokio::sync::broadcast::Receiver<ServerEvent>>> {
         self.delegation_rx
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     /// Takes the delegation event receiver, once.
     ///
@@ -70,7 +70,7 @@ impl Service {
     pub fn delegation_rx_take(&self) -> Option<tokio::sync::broadcast::Receiver<ServerEvent>> {
         self.delegation_rx
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     }
     /// Emits a delegation event to the host subscribers.
@@ -118,7 +118,7 @@ impl Service {
         let policy = self
             .job_turn_policies
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&session)
             .copied()
             .unwrap_or_else(|| {
@@ -134,7 +134,7 @@ impl Service {
         let key = self.reserve_auto_turn(session)?;
         self.job_auto_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(job.id.clone(), None);
         Some(key)
     }
@@ -172,21 +172,21 @@ impl Service {
             .map(|(key, _)| key.clone())?;
         self.active_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&key)
             .copied()
     }
     pub(crate) fn set_active_turn(&self, key: SessionKey, turn: u64) {
         self.active_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(key, turn);
     }
     pub(crate) fn clear_active_turn(&self, key: &SessionKey, turn: u64) {
         let mut active_turns = self
             .active_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if active_turns.get(key) == Some(&turn) {
             active_turns.remove(key);
         }
@@ -235,7 +235,7 @@ impl Service {
                         let turn = started.turn;
                         self.job_auto_turns
                             .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .insert(job.id.clone(), Some(turn));
                         self.job_auto_turn_changed.notify_waiters();
                         if emit_event {
@@ -259,7 +259,7 @@ impl Service {
         if !reported {
             self.job_auto_turns
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&job.id);
             self.job_auto_turn_changed.notify_waiters();
             if emit_event {
@@ -268,7 +268,7 @@ impl Service {
         }
         self.auto_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&key);
     }
     pub(crate) fn reserve_auto_turn(&self, session: norte::SessionId) -> Option<SessionKey> {
@@ -286,7 +286,7 @@ impl Service {
         }
         self.auto_turns
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(key.clone())
             .then_some(key)
     }

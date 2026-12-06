@@ -120,7 +120,7 @@ impl Service {
         let profiles = self
             .agent_profiles
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         let parent_profile = self
             .lock_sessions()
             .get(parent)

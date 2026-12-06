@@ -9,15 +9,19 @@ use super::*;
 
 impl Service {
     pub(crate) fn lock_catalog(&self) -> RwLockReadGuard<'_, Arc<Catalog>> {
-        self.catalog.read().unwrap_or_else(PoisonError::into_inner)
+        self.catalog
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(crate) fn lock_catalog_write(&self) -> RwLockWriteGuard<'_, Arc<Catalog>> {
-        self.catalog.write().unwrap_or_else(PoisonError::into_inner)
+        self.catalog
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(crate) fn lock_plugin_catalogue(&self) -> RwLockReadGuard<'_, (Providers, Models)> {
         self.plugin_catalogue
             .read()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     /// The plugin catalogue folded over the catalogue on disk.
     ///
@@ -42,12 +46,16 @@ impl Service {
     pub(crate) fn lock_plugin_catalogue_write(&self) -> RwLockWriteGuard<'_, (Providers, Models)> {
         self.plugin_catalogue
             .write()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(crate) fn lock_skills(&self) -> RwLockReadGuard<'_, Arc<SkillRegistry>> {
-        self.skills.read().unwrap_or_else(PoisonError::into_inner)
+        self.skills
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(crate) fn lock_skills_write(&self) -> RwLockWriteGuard<'_, Arc<SkillRegistry>> {
-        self.skills.write().unwrap_or_else(PoisonError::into_inner)
+        self.skills
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
