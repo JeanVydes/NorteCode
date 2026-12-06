@@ -268,15 +268,16 @@ impl Service {
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
-        match changed {
-            // A child's phase is the parent's business: it watches its children.
-            Some(Some(parent)) => self.emit_child_phase(&parent, key, phase),
+        if changed.is_some() {
             // The session's own phase goes to its own stream, with the turn it
             // belongs to, so a late frame is not painted over a later turn.
-            Some(None) => {
-                self.emit_session_phase(key, phase);
-            }
-            None => {}
+            self.emit_session_phase(key, phase);
+        }
+        if let Some(Some(parent)) = changed {
+            // And a child's phase is also its parent's business: the parent
+            // rail lists its children, and a phase it only learns when it
+            // polls is a child shown idle while it works.
+            self.emit_child_phase(&parent, key, phase);
         }
     }
 

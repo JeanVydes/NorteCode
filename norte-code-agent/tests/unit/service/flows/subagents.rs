@@ -594,11 +594,30 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
     service
         .set_phase(&child, norte_code_wire::Phase::Running)
         .await;
-    let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
-        .await
-        .expect("the change is announced")
-        .expect("an event");
-    match event.kind {
+    // Both readers hear it: the child's own stream (it may be open in the
+    // interface) and the parent's (its rail lists its children).
+    let mut heard = Vec::new();
+    for _ in 0..2 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+            .await
+            .expect("the change is announced")
+            .expect("an event");
+        heard.push(event);
+    }
+    let own = heard
+        .iter()
+        .find(|event| event.session.as_ref() == Some(&child))
+        .expect("the child's own stream is told");
+    assert!(matches!(
+        &own.kind,
+        ServerEventKind::SessionPhaseChanged(changed)
+            if changed.phase == norte_code_wire::Phase::Running
+    ));
+    let parent_view = heard
+        .iter()
+        .find(|event| event.session.as_ref() == Some(&parent))
+        .expect("the parent is told");
+    match &parent_view.kind {
         ServerEventKind::ChildSessionUpdated(updated) => {
             assert_eq!(updated.child_session_id, child.as_str());
             assert_eq!(updated.phase, Some(norte_code_wire::Phase::Running));
@@ -607,7 +626,6 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
         }
         other => panic!("unexpected event: {other:?}"),
     }
-    assert_eq!(event.session.as_ref(), Some(&parent));
 
     // The same phase again is not a change, so it is not announced twice.
     service
