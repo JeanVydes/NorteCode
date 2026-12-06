@@ -7,11 +7,14 @@ use norte_code_wire::SessionKey;
 
 use crate::ServiceError;
 use crate::provider::ModelSpec;
+use crate::service::subagent_views::{DelegateMcp, DelegateProfile, DelegateTools};
 
 use super::Service;
 
 /// How much of a delegate's system prompt the listing shows.
 const DELEGATE_PROMPT_CHARS: usize = 32;
+/// What replaces a secret in a listing: the value is never shown.
+const REDACTED: &str = "[redacted]";
 
 pub(super) struct SubagentSettings {
     pub(super) agent_id: String,
@@ -117,14 +120,10 @@ impl Service {
 
     /// The parent profile's delegates, as the profiles they name.
     ///
-    /// Each one is the profile as `service.json` declares it, with two
-    /// adjustments so the model reads it the way the interface would show it:
-    /// the system prompt is cut to [`DELEGATE_PROMPT_CHARS`], and `tools.enabled`
-    /// is written out when it was left empty. An empty `enabled` means "every
-    /// tool", not "none", so it is replaced by every tool the profile reaches,
-    /// which is the registry's own answer minus `tools.disabled`. `disabled` is
-    /// never touched: it wins over both.
-    pub(super) fn delegates_for(&self, parent: &SessionKey) -> Vec<Config> {
+    /// Each one is the profile read as [`DelegateProfile`]: its system prompt
+    /// cut to [`DELEGATE_PROMPT_CHARS`], and `tools.enabled` written out when
+    /// it was left empty. An empty `enabled` means "every tool", not "none".
+    pub(super) fn delegates_for(&self, parent: &SessionKey) -> Vec<DelegateProfile> {
         let root_config = self.config();
         let profiles = self
             .agent_profiles
@@ -135,41 +134,105 @@ impl Service {
             .get(parent)
             .and_then(|record| record.agent_profile.clone())
             .unwrap_or_else(|| root_config.name.clone());
-        let names = profiles.get(&parent_profile).map_or_else(
-            || root_config.delegates.clone(),
-            |config| config.delegates.clone(),
-        );
-        drop(profiles);
-        names
+        let parent_config = profiles
+            .get(&parent_profile)
+            .cloned()
+            .unwrap_or_else(|| root_config.clone());
+        let delegates: Vec<Config> = parent_config
+            .delegates
             .iter()
-            .filter_map(|name| self.delegate_profile(name))
+            .map(|name| {
+                profiles.get(name).map_or_else(
+                    || {
+                        // The profile is not in the registry (a test that only
+                        // declares the name, a list written by hand): it is
+                        // still listed, under its own name and with the
+                        // parent's settings, which is what it would run with.
+                        let mut fallback = parent_config.clone();
+                        fallback.name.clone_from(name);
+                        fallback
+                    },
+                    Clone::clone,
+                )
+            })
+            .collect();
+        drop(profiles);
+        delegates
+            .into_iter()
+            .map(|profile| self.delegate_profile(profile))
             .collect()
     }
 
-    /// One delegate profile, adjusted for the listing.
-    fn delegate_profile(&self, name: &str) -> Option<Config> {
-        let profiles = self
-            .agent_profiles
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut profile = profiles.get(name)?.clone();
-        drop(profiles);
-        if let Some(prompt) = &profile.system_prompt {
-            profile.system_prompt = Some(prompt.chars().take(DELEGATE_PROMPT_CHARS).collect());
-        }
-        if profile.tools.enabled.is_empty() {
-            // The same selection a session of this profile would get: every
-            // tool, minus what the profile disables.
+    /// One delegate profile, read for the listing.
+    fn delegate_profile(&self, profile: Config) -> DelegateProfile {
+        // An empty `enabled` means every tool, so the listing writes out what
+        // the profile reaches: the registry's own answer, which already leaves
+        // out `disabled`. `disabled` itself is reported unchanged.
+        let enabled = if profile.tools.enabled.is_empty() {
             let selection = super::ToolSelection::from(&profile.tools);
-            if let Ok(tools) = self.tools_with(&selection, None) {
-                profile.tools.enabled = tools
-                    .specs()
-                    .into_iter()
-                    .map(|spec| spec.name.to_string())
-                    .collect();
-            }
+            self.tools_with(&selection, None).map_or_else(
+                |_| Vec::new(),
+                |tools| {
+                    tools
+                        .specs()
+                        .into_iter()
+                        .map(|spec| spec.name.to_string())
+                        .collect()
+                },
+            )
+        } else {
+            profile.tools.enabled.clone()
+        };
+        DelegateProfile {
+            name: profile.name.clone(),
+            description: profile.description.clone(),
+            author: profile.author.clone(),
+            default_provider: profile.default_provider.clone(),
+            default_model: profile.default_model.clone(),
+            delegates: profile.delegates.clone(),
+            default_subagent_delegation: profile.default_subagent_delegation.clone(),
+            system_prompt: profile
+                .system_prompt
+                .as_ref()
+                .map(|prompt| prompt.chars().take(DELEGATE_PROMPT_CHARS).collect()),
+            delegation: profile.delegation,
+            reasoning: profile.reasoning.clone(),
+            approvals: profile.approvals.clone(),
+            max_iterations: profile.max_iterations,
+            extensions: profile.extensions.clone(),
+            tools: DelegateTools {
+                enabled,
+                disabled: profile.tools.disabled.clone(),
+                auto_turn_on_job_end: profile.tools.auto_turn_on_job_end,
+                confinement: profile.tools.confinement.clone(),
+            },
+            skills: profile.skills.clone(),
+            mcp_servers: profile
+                .mcp_servers
+                .into_iter()
+                .map(|(name, server)| {
+                    let redacted = |values: std::collections::BTreeMap<String, String>| {
+                        values
+                            .into_keys()
+                            .map(|key| (key, REDACTED.to_owned()))
+                            .collect::<std::collections::BTreeMap<_, _>>()
+                    };
+                    (
+                        name,
+                        DelegateMcp {
+                            command: server.command,
+                            url: server.url,
+                            args: server.args,
+                            env: redacted(server.env),
+                            headers: redacted(server.headers),
+                            enabled: server.enabled,
+                            allow: server.allow,
+                            deny: server.deny,
+                        },
+                    )
+                })
+                .collect(),
         }
-        Some(profile)
     }
 
     pub(super) async fn delegation_context_summary(

@@ -700,3 +700,43 @@ async fn detaching_a_call_answers_nothing_and_keeps_the_turn() {
         "the session's phase is untouched by a detach"
     );
 }
+
+#[tokio::test]
+async fn a_listed_delegate_never_shows_its_mcp_secrets() {
+    use norte_code_protocol::config::McpServerConfig;
+
+    let (service, _, _) = service_with_child_session().await;
+    let mut profile = Config::clone(&service.config());
+    profile.mcp_servers.insert(
+        "search".to_owned(),
+        McpServerConfig {
+            command: "search-server".to_owned(),
+            env: [("SEARCH_TOKEN".to_owned(), "s3cret".to_owned())].into(),
+            headers: [("Authorization".to_owned(), "Bearer s3cret".to_owned())].into(),
+            ..McpServerConfig::default()
+        },
+    );
+    // The delegate is the parent profile itself, so the server is on it.
+    let model = Arc::new(ScriptedModel::new(ModelRef::new(
+        ProviderId::new("test").expect("provider"),
+        ModelId::new("scripted").expect("model"),
+    )));
+    let (service, _store) = persistent_service_with_config(profile, model).await;
+    let key = service.create_session(None).await.expect("session");
+    let delegates = service.delegates_for(&key);
+    let serialized = serde_json::to_string(&delegates).expect("serializable");
+    assert!(!serialized.contains("s3cret"), "no secret is ever listed");
+    let profile = &delegates[0];
+    let server = profile
+        .mcp_servers
+        .get("search")
+        .expect("the server is listed");
+    assert_eq!(
+        server.env.get("SEARCH_TOKEN").map(String::as_str),
+        Some("[redacted]")
+    );
+    assert_eq!(
+        server.headers.get("Authorization").map(String::as_str),
+        Some("[redacted]")
+    );
+}

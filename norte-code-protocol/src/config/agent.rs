@@ -13,7 +13,7 @@ use crate::keys::KeyStore;
 use super::loading::{invalid, merge, read_text, read_value, validate_pair};
 use super::{
     ApiKey, ApprovalsConfig, CONFIG_VERSION, CliConfig, CompactionConfig, Config, ConfigError,
-    CostConfig, DelegationConfig, Loaded, MAX_SHELL_TIMEOUT_MS, McpLimitsConfig, McpServerConfig,
+    DelegationConfig, Loaded, MAX_SHELL_TIMEOUT_MS, McpLimitsConfig, McpServerConfig,
     PluginPolicies, ProviderHttpConfig, ReasoningConfig, RetryConfig, SkillsConfig, ToolsConfig,
 };
 
@@ -87,8 +87,6 @@ pub struct Agent {
     /// `service.json`. The CLI loads its settings from `cli.json` through [`CliConfig::load`].
     #[serde(skip)]
     pub ui: CliConfig,
-    /// Display settings for cost.
-    pub cost: CostConfig,
     /// Tool switches.
     pub tools: ToolsConfig,
     /// Plugin permissions, keyed by the name the plugin reports.
@@ -139,7 +137,6 @@ impl Default for Agent {
             max_iterations: None,
             extensions: BTreeMap::new(),
             ui: CliConfig::default(),
-            cost: CostConfig::default(),
             tools: ToolsConfig::default(),
             plugins: BTreeMap::new(),
             skills: SkillsConfig::default(),

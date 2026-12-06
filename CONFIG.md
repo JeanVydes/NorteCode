@@ -169,8 +169,6 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.compaction.keep_recent` | integer | `6` | >= 0 | How many recent messages to keep verbatim. |
 | `agents.<index>.compaction.threshold` | number | `0.9` |  | The used-context fraction that triggers it. |
 | `agents.<index>.compaction.trigger` | string |  | `idle` or `eager` | When an automatic compaction may run. |
-| `agents.<index>.cost` | object |  |  | Cost display settings. |
-| `agents.<index>.cost.show` | boolean | `true` |  | Whether to show cost in the UI and the CLI. |
 | `agents.<index>.default_model` | string or null | `null` |  | The model a new session uses when none is named. |
 | `agents.<index>.default_provider` | string or null | `null` |  | The provider a new session uses when none is named. |
 | `agents.<index>.default_subagent_delegation` | string or null | `null` |  | Agent a delegation uses when the request names none. |

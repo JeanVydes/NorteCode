@@ -188,10 +188,88 @@ pub(super) struct ListedChildren {
     pub(super) children: Vec<ListedChild>,
     /// The agent profiles this session may spawn with `spawn_agent`'s
     /// `agent_id`, in the order the parent profile lists them.
+    pub(super) delegates: Vec<DelegateProfile>,
+}
+
+/// What a listing says about one delegable profile.
+///
+/// It is the part of `service.json`'s agent that decides what the profile can
+/// do, not the whole declaration: models, compaction, retry and the rest are
+/// the profile's own business, and a prompt is not the place for them.
+#[derive(Serialize)]
+pub(super) struct DelegateProfile {
+    /// The profile's id, as `spawn_agent` names it.
+    pub(super) name: String,
+    /// What it is for.
+    pub(super) description: Option<String>,
+    /// Who publishes it.
+    pub(super) author: Option<String>,
+    /// The model a session of it uses when none is named.
+    pub(super) default_provider: Option<String>,
+    /// The model id for that provider.
+    pub(super) default_model: Option<String>,
+    /// The profiles it may itself delegate to.
+    pub(super) delegates: Vec<String>,
+    /// The agent a delegation from it uses when none is named.
+    pub(super) default_subagent_delegation: Option<String>,
+    /// Its system prompt, cut to what a listing can afford to show.
+    pub(super) system_prompt: Option<String>,
+    /// Depth and concurrency bounds for the children it spawns.
+    pub(super) delegation: norte_code_protocol::config::DelegationConfig,
+    /// Its default reasoning setting.
+    pub(super) reasoning: norte_code_protocol::config::ReasoningConfig,
+    /// Tool names always allowed or denied across its sessions.
+    pub(super) approvals: norte_code_protocol::config::ApprovalsConfig,
+    /// How many model iterations one turn may run.
+    pub(super) max_iterations: Option<usize>,
+    /// Vendor request extras, by `<wire-family>:<dotted.path>`.
+    pub(super) extensions: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The tools it may reach.
+    pub(super) tools: DelegateTools,
+    /// Its Agent Skills settings.
+    pub(super) skills: norte_code_protocol::config::SkillsConfig,
+    /// The MCP servers whose tools it may call, with their secrets redacted.
+    pub(super) mcp_servers: std::collections::BTreeMap<String, DelegateMcp>,
+}
+
+/// One MCP server of a delegate, as a listing may show it.
+#[derive(Serialize)]
+pub(super) struct DelegateMcp {
+    /// The program to run, for a local server.
+    pub(super) command: String,
+    /// The endpoint, for a remote server.
+    pub(super) url: Option<String>,
+    /// Its arguments, in order.
+    pub(super) args: Vec<String>,
+    /// Extra environment variables, with every value redacted: they are where
+    /// a server's token lives, and a token has no place in a prompt.
+    pub(super) env: std::collections::BTreeMap<String, String>,
+    /// Request headers, redacted for the same reason.
+    pub(super) headers: std::collections::BTreeMap<String, String>,
+    /// Whether the server is started.
+    pub(super) enabled: bool,
+    /// The tools of it that may reach the model.
+    pub(super) allow: Vec<String>,
+    /// The tools of it that never do.
+    pub(super) deny: Vec<String>,
+}
+
+/// The tool switches a delegate is listed with.
+#[derive(Serialize)]
+pub(super) struct DelegateTools {
+    /// The exact tools it may get.
     ///
-    /// Each is the profile as `service.json` declares it, with its system
-    /// prompt cut short and its empty `tools.enabled` written out.
-    pub(super) delegates: Vec<norte_code_protocol::config::Config>,
+    /// An empty `enabled` in the profile means every tool, so the listing
+    /// writes them out: all the tools it reaches, which is what remains after
+    /// `disabled` is applied.
+    pub(super) enabled: Vec<String>,
+    /// The tools it never gets. It is the profile's own list, unchanged: it
+    /// wins over `enabled`, and rewriting it would hide that.
+    pub(super) disabled: Vec<String>,
+    /// Whether a finished job starts a turn by itself.
+    pub(super) auto_turn_on_job_end: bool,
+    /// How far its tools may reach.
+    pub(super) confinement: norte_code_protocol::config::ConfinementConfig,
 }
 
 /// A question a child returns to its parent agent.

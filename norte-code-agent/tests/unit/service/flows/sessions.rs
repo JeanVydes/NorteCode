@@ -2659,9 +2659,13 @@ async fn list_agents_shows_the_profiles_this_session_may_delegate_to() {
                         let delegates = json["delegates"].as_array().expect("a delegate list");
                         delegates.len() == 1
                             && delegates[0]["name"] == serde_json::json!(name)
-                            // The whole profile, not just its name.
+                            // The declared fields, and not the whole agent:
+                            // the prompt is cut and the tools are spelled out.
                             && delegates[0]["tools"]["disabled"].is_array()
-                            && delegates[0]["compaction"].is_object()
+                            && delegates[0]["system_prompt"]
+                                .as_str()
+                                .is_none_or(|prompt| prompt.chars().count() <= 32)
+                            && delegates[0].get("cost").is_none()
                     })
                 })
         )),
