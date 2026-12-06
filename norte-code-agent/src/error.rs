@@ -61,9 +61,6 @@ pub enum ServiceError {
         /// The ids it matches.
         matches: Vec<String>,
     },
-    /// A budget is malformed or cannot be measured.
-    #[error("budget: {0}")]
-    Budget(String),
     /// A reasoning setting is malformed or unsupported by the model.
     #[error("reasoning: {0}")]
     Reasoning(#[from] crate::ReasoningError),

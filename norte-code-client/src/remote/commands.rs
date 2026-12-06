@@ -9,6 +9,13 @@ use crate::decode::{server_event_from_frame, session_from_request, timestamp_mil
 use crate::error::ClientError;
 use crate::frame::CommandResponseBody;
 
+/// The `SESSION_CONFIGURE` payload: an override fragment, applied at once.
+#[derive(serde::Serialize)]
+struct SessionConfigure {
+    agent_override: serde_json::Value,
+    apply: &'static str,
+}
+
 impl RemoteClient {
     pub(crate) async fn submit_configure(
         &self,
@@ -19,10 +26,10 @@ impl RemoteClient {
             .post_standard(
                 session,
                 FrameType::Standard(StandardFrameType::SessionConfigure),
-                serde_json::to_value(serde_json::json!({
-                    "agent_override": agent_override,
-                    "apply": "now",
-                }))
+                serde_json::to_value(SessionConfigure {
+                    agent_override,
+                    apply: "now",
+                })
                 .map_err(|error| ClientError::new(format!("serialize command: {error}")))?,
             )
             .await?;

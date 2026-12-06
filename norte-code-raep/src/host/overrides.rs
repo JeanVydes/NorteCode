@@ -13,47 +13,20 @@ use super::HostError;
 pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
 pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError> {
-    let Value::Object(fields) = value else {
-        return Err(HostError::InvalidFrame(
-            "overrides must be an object".to_owned(),
-        ));
-    };
-    let mut reasoning = None;
-    let mut model = None;
-    for (key, field) in fields {
-        match key.as_str() {
-            "reasoning" => {
-                reasoning = Some(decode_reasoning_override(field)?);
-            }
-            "model" => {
-                let id = field.get("id").and_then(Value::as_str).ok_or_else(|| {
-                    HostError::InvalidFrame("model override requires `id`".to_owned())
-                })?;
-                let provider = field
-                    .get("provider")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                model = Some((provider, id.to_owned()));
-            }
-            "provider" => {
-                let id = field.as_str().ok_or_else(|| {
-                    HostError::InvalidFrame("provider override must be a string".to_owned())
-                })?;
-                model = Some((id.to_owned(), model.map(|(_, m)| m).unwrap_or_default()));
-            }
-            "budgets" | "budget" => {
-                return Err(HostError::InvalidFrame(
-                    "a budget override is not supported: spending limits were removed".to_owned(),
-                ));
-            }
-            other => {
-                return Err(HostError::InvalidFrame(format!(
-                    "override field `{other}` is not supported by this host"
-                )));
-            }
+    let decoded: norte_code_wire::overrides::AgentOverride = serde_json::from_value(value.clone())
+        .map_err(|error| HostError::InvalidFrame(format!("AGENT_OVERRIDE_DENIED: {error}")))?;
+    let reasoning = decoded
+        .reasoning
+        .as_ref()
+        .map(decode_reasoning_override)
+        .transpose()?;
+    let model = match (decoded.model, decoded.provider) {
+        (Some(model), provider) => {
+            Some((model.provider.or(provider).unwrap_or_default(), model.id))
         }
-    }
+        (None, Some(provider)) => Some((provider, String::new())),
+        (None, None) => None,
+    };
     Ok((reasoning, model))
 }
 
@@ -93,41 +66,18 @@ pub(crate) fn validate_override(
 /// without an effort maps to `Effort` with the service's default effort;
 /// `mode: auto` maps to `Automatic` and `mode: off` to `Disabled`.
 pub(crate) fn decode_reasoning_override(
-    value: &Value,
+    value: &norte_code_wire::overrides::ReasoningOverride,
 ) -> Result<norte_code_wire::Reasoning, HostError> {
-    let Some(fields) = value.as_object() else {
-        return Err(HostError::InvalidFrame(
-            "reasoning override must be an object".to_owned(),
-        ));
-    };
-    for key in fields.keys() {
-        match key.as_str() {
-            "mode" | "effort" | "budget_tokens" => {}
-            other => {
-                return Err(HostError::InvalidFrame(format!(
-                    "reasoning override field `{other}` is not supported"
-                )));
-            }
-        }
-    }
-    let mode = fields.get("mode").and_then(Value::as_str).unwrap_or("auto");
-    let effort = fields.get("effort").and_then(Value::as_str);
-    let budget_tokens = fields.get("budget_tokens").and_then(Value::as_u64);
+    let mode = value.mode.as_deref().unwrap_or("auto");
     Ok(match mode {
         "off" | "disabled" => norte_code_wire::Reasoning::Disabled,
         "auto" | "automatic" => norte_code_wire::Reasoning::Automatic,
         "on" => {
-            if let Some(tokens) = budget_tokens {
-                norte_code_wire::Reasoning::Budget {
-                    tokens: u32::try_from(tokens).map_err(|_| {
-                        HostError::InvalidFrame(
-                            "reasoning.budget_tokens is out of range".to_owned(),
-                        )
-                    })?,
-                }
-            } else if let Some(effort) = effort {
+            if let Some(tokens) = value.budget_tokens {
+                norte_code_wire::Reasoning::Budget { tokens }
+            } else if let Some(effort) = &value.effort {
                 norte_code_wire::Reasoning::Effort {
-                    effort: effort.to_owned(),
+                    effort: effort.clone(),
                 }
             } else {
                 norte_code_wire::Reasoning::Effort {

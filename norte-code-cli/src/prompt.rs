@@ -79,12 +79,12 @@ impl Failure {
 
     /// The object as one line of JSON.
     pub fn to_json(&self) -> String {
-        serde_json::json!({
-            "kind": self.kind,
-            "message": self.message,
-            "session": self.session,
+        serde_json::to_string(&FailureLine {
+            kind: self.kind,
+            message: &self.message,
+            session: self.session.as_deref(),
         })
-        .to_string()
+        .unwrap_or_default()
     }
 }
 
@@ -501,11 +501,14 @@ impl<'a> Printer<'a> {
     /// Starts the transcript with what was on the session before this run.
     fn seed(&mut self, history: Vec<norte_code_wire::HistoryItem>) {
         for item in history {
-            self.line(serde_json::json!({
-                "kind": history_kind(item.kind),
-                "role": item.role,
-                "text": item.content,
-            }));
+            self.line(
+                serde_json::to_value(TranscriptLine::Message {
+                    role: item.role,
+                    text: &item.content,
+                    message_kind: history_kind(item.kind),
+                })
+                .unwrap_or_default(),
+            );
         }
     }
 
@@ -518,7 +521,9 @@ impl<'a> Printer<'a> {
 
     /// Records a diagnostic as a transcript item.
     fn note(&mut self, message: &str) {
-        self.line(serde_json::json!({"kind": "notice", "text": message}));
+        self.line(
+            serde_json::to_value(TranscriptLine::Notice { text: message }).unwrap_or_default(),
+        );
     }
 
     /// Folds one event into what is printed.
@@ -548,23 +553,27 @@ impl<'a> Printer<'a> {
             },
             ServerEventKind::ToolStarted(started) => {
                 self.flush();
-                self.line(serde_json::json!({
-                    "kind": "tool_call",
-                    "tool": started.tool,
-                    "call_id": started.call_id,
-                    "arguments": started.arguments,
-                }));
+                self.line(
+                    serde_json::to_value(TranscriptLine::ToolCall {
+                        tool: &started.tool,
+                        call_id: &started.call_id,
+                        arguments: started.arguments.as_ref(),
+                    })
+                    .unwrap_or_default(),
+                );
             }
             ServerEventKind::ToolFinished(finished) => {
                 self.flush();
-                self.line(serde_json::json!({
-                    "kind": "tool_result",
-                    "tool": finished.tool,
-                    "call_id": finished.call_id,
-                    "is_error": finished.is_error,
-                    "output": finished.output,
-                    "error": finished.error,
-                }));
+                self.line(
+                    serde_json::to_value(TranscriptLine::ToolResult {
+                        tool: &finished.tool,
+                        call_id: &finished.call_id,
+                        is_error: finished.is_error,
+                        output: finished.output.as_deref(),
+                        error: finished.error.as_deref(),
+                    })
+                    .unwrap_or_default(),
+                );
             }
             _ => {}
         }
@@ -580,12 +589,25 @@ impl<'a> Printer<'a> {
             return;
         }
         let text = std::mem::take(&mut self.pending);
+        let kind = self.pending_kind;
         if self.options.stream {
             for piece in text.split_inclusive('\n') {
-                self.line(serde_json::json!({"kind": self.pending_kind, "text": piece}));
+                self.line(
+                    serde_json::to_value(TranscriptLine::Text {
+                        text_kind: kind,
+                        text: piece,
+                    })
+                    .unwrap_or_default(),
+                );
             }
         } else {
-            self.line(serde_json::json!({"kind": self.pending_kind, "text": text}));
+            self.line(
+                serde_json::to_value(TranscriptLine::Text {
+                    text_kind: kind,
+                    text: &text,
+                })
+                .unwrap_or_default(),
+            );
         }
         self.pending_kind = "assistant";
     }
@@ -625,4 +647,45 @@ impl<'a> Printer<'a> {
         }
         Ok(())
     }
+}
+
+/// The one-line JSON a failure writes to stderr.
+#[derive(serde::Serialize)]
+struct FailureLine<'a> {
+    kind: &'a str,
+    message: &'a str,
+    session: Option<&'a str>,
+}
+
+/// One item of the transcript, tagged by what it is.
+///
+/// A reader consumes these lines as a stream, so the tag is the first thing it
+/// can decide on, and every field is named rather than positional.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum TranscriptLine<'a> {
+    /// A message the session already held.
+    Message {
+        role: norte_code_wire::MessageRole,
+        text: &'a str,
+        message_kind: &'a str,
+    },
+    /// A diagnostic, not part of the conversation.
+    Notice { text: &'a str },
+    /// Text the model produced, streamed or joined.
+    Text { text_kind: &'a str, text: &'a str },
+    /// A call the model made.
+    ToolCall {
+        tool: &'a str,
+        call_id: &'a str,
+        arguments: Option<&'a serde_json::Value>,
+    },
+    /// What the call answered.
+    ToolResult {
+        tool: &'a str,
+        call_id: &'a str,
+        is_error: bool,
+        output: Option<&'a str>,
+        error: Option<&'a str>,
+    },
 }

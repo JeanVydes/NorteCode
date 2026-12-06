@@ -10,6 +10,13 @@ use norte_code_wire::SessionKey;
 use super::Service;
 use super::mapping::reported_cost;
 
+/// The metadata of a request row rebuilt from committed history.
+#[derive(serde::Serialize)]
+struct ReconstructedMetadata {
+    source: &'static str,
+    timestamp_is_reconstructed: bool,
+}
+
 impl Service {
     /// Takes the requests the telemetry layer finished since the last look.
     pub(super) fn telemetry_for(
@@ -74,10 +81,11 @@ impl Service {
             sandbox_network: self.config().tools.confinement.sandbox.network,
             params: serde_json::Value::Null,
             extensions: serde_json::Value::Null,
-            metadata: serde_json::json!({
-                "source": "history",
-                "timestamp_is_reconstructed": true,
-            }),
+            metadata: serde_json::to_value(ReconstructedMetadata {
+                source: "history",
+                timestamp_is_reconstructed: true,
+            })
+            .unwrap_or_default(),
             cost_usd: reported_cost(usage),
             finish_reason: None,
             status: RequestStatus::Reconstructed,

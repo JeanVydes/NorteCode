@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use norte_code_wire::ClientRequest;
+use norte_code_wire::overrides::{AgentOverride, ModelOverride};
 use raep_types::{FrameType, StandardFrameType, TurnId};
 use reqwest::header::{AUTHORIZATION, HeaderMap};
 use serde_json::Value;
@@ -87,13 +88,19 @@ impl AgentClient for RemoteClient {
         model: &str,
     ) -> Result<EventStream, ClientError> {
         // `SESSION_CONFIGURE.agent_override` with the `model` fragment.
-        let mut override_value = serde_json::json!({
-            "model": { "id": model },
-        });
-        if !provider.is_empty() {
-            override_value["provider"] = serde_json::Value::String(provider.to_owned());
-        }
-        self.submit_configure(session, override_value).await
+        let agent_override = AgentOverride {
+            model: Some(ModelOverride {
+                id: model.to_owned(),
+                provider: None,
+            }),
+            provider: (!provider.is_empty()).then(|| provider.to_owned()),
+            ..AgentOverride::default()
+        };
+        self.submit_configure(
+            session,
+            serde_json::to_value(agent_override).unwrap_or_default(),
+        )
+        .await
     }
 
     async fn set_reasoning(
@@ -159,7 +166,10 @@ impl AgentClient for RemoteClient {
             .post_standard(
                 session,
                 FrameType::Standard(StandardFrameType::SessionExport),
-                serde_json::json!({ "include": {} }),
+                serde_json::to_value(ExportRequest {
+                    include: ExportInclude::default(),
+                })
+                .unwrap_or_default(),
             )
             .await?;
         let events = frames
@@ -178,7 +188,7 @@ impl AgentClient for RemoteClient {
             .post_standard(
                 session,
                 FrameType::Standard(StandardFrameType::SessionImport),
-                serde_json::json!({ "bundle": bundle }),
+                serde_json::to_value(ImportRequest { bundle }).unwrap_or_default(),
             )
             .await?;
         let events = frames
@@ -289,6 +299,22 @@ use super::RemoteClient;
 use crate::agent::{AgentClient, EventStream, SessionSummary};
 use crate::decode::{percent_encode, server_event_from_frame};
 use crate::error::ClientError;
+
+/// The `SESSION_EXPORT` request: what to include in the bundle.
+#[derive(serde::Serialize)]
+struct ExportRequest {
+    include: ExportInclude,
+}
+
+/// Everything an export can carry; the default is the text-only bundle.
+#[derive(Default, serde::Serialize)]
+struct ExportInclude {}
+
+/// The `SESSION_IMPORT` request: the bundle to import.
+#[derive(serde::Serialize)]
+struct ImportRequest {
+    bundle: Value,
+}
 use crate::frame::ForkPayload;
 
 /// A session list body from the RAEP management resource.

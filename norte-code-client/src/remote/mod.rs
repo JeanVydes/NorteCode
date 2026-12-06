@@ -184,20 +184,16 @@ impl RemoteClient {
     /// Converts a Norte Code [`norte_code_wire::Reasoning`] into the
     /// `reasoning` fragment of a RAEP `agent_override` object (RFC 7).
     fn reasoning_override(reasoning: &norte_code_wire::Reasoning) -> serde_json::Value {
-        match reasoning {
-            norte_code_wire::Reasoning::Automatic => serde_json::json!({
-                "reasoning": { "mode": "auto" }
-            }),
-            norte_code_wire::Reasoning::Disabled => serde_json::json!({
-                "reasoning": { "mode": "off" }
-            }),
-            norte_code_wire::Reasoning::Effort { effort } => serde_json::json!({
-                "reasoning": { "mode": "on", "effort": effort }
-            }),
-            norte_code_wire::Reasoning::Budget { tokens } => serde_json::json!({
-                "reasoning": { "mode": "on", "budget_tokens": tokens }
-            }),
-        }
+        let reasoning = match reasoning {
+            norte_code_wire::Reasoning::Automatic => ReasoningOverride::automatic(),
+            norte_code_wire::Reasoning::Disabled => ReasoningOverride::disabled(),
+            norte_code_wire::Reasoning::Effort { effort } => ReasoningOverride::effort(effort),
+            norte_code_wire::Reasoning::Budget { tokens } => ReasoningOverride::budget(*tokens),
+        };
+        serde_json::to_value(ReasoningFragment {
+            reasoning: Some(reasoning),
+        })
+        .unwrap_or_default()
     }
 
     /// Fetches the public RAEP discovery information.
@@ -601,4 +597,56 @@ impl RemoteClient {
             .insert(session_id.to_owned());
         Ok(())
     }
+}
+
+/// The `reasoning` half of an `agent_override` fragment (RFC 7).
+///
+/// The fields are optional because the host reads each mode by what it carries:
+/// `off` and `auto` name only the mode, while `on` adds an effort or a budget.
+#[derive(serde::Serialize)]
+struct ReasoningOverride {
+    mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget_tokens: Option<u32>,
+}
+
+impl ReasoningOverride {
+    fn automatic() -> Self {
+        Self::mode("auto")
+    }
+
+    fn disabled() -> Self {
+        Self::mode("off")
+    }
+
+    fn effort(effort: &str) -> Self {
+        Self {
+            effort: Some(effort.to_owned()),
+            ..Self::mode("on")
+        }
+    }
+
+    fn budget(tokens: u32) -> Self {
+        Self {
+            budget_tokens: Some(tokens),
+            ..Self::mode("on")
+        }
+    }
+
+    fn mode(mode: &'static str) -> Self {
+        Self {
+            mode,
+            effort: None,
+            budget_tokens: None,
+        }
+    }
+}
+
+/// The object an override fragment wraps its reasoning in.
+#[derive(serde::Serialize)]
+struct ReasoningFragment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ReasoningOverride>,
 }

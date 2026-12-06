@@ -49,7 +49,7 @@ fn sources_path() -> PathBuf {
 }
 
 /// Where an installed plugin came from.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PluginSource {
     url: String,
     package: Option<String>,
@@ -69,19 +69,13 @@ fn parse_sources(text: &str) -> Option<BTreeMap<String, PluginSource>> {
     stored
         .iter()
         .map(|(stem, source)| {
-            let source = if let Some(url) = source.as_str() {
-                PluginSource {
-                    url: url.to_owned(),
+            // Older sidecars stored the bare URL instead of an object.
+            let source = match source {
+                serde_json::Value::String(url) => PluginSource {
+                    url: url.clone(),
                     package: None,
-                }
-            } else {
-                PluginSource {
-                    url: source.get("url")?.as_str()?.to_owned(),
-                    package: source
-                        .get("package")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned),
-                }
+                },
+                stored => serde_json::from_value(stored.clone()).ok()?,
             };
             Some((stem.clone(), source))
         })
@@ -95,18 +89,7 @@ fn save_sources(sources: &BTreeMap<String, PluginSource>) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let sources: BTreeMap<_, _> = sources
-        .iter()
-        .map(|(stem, source)| {
-            let mut value = serde_json::Map::new();
-            value.insert("url".to_owned(), serde_json::json!(source.url));
-            if let Some(package) = &source.package {
-                value.insert("package".to_owned(), serde_json::json!(package));
-            }
-            (stem.clone(), serde_json::Value::Object(value))
-        })
-        .collect();
-    if let Ok(text) = serde_json::to_string_pretty(&sources) {
+    if let Ok(text) = serde_json::to_string_pretty(sources) {
         let _ = std::fs::write(path, text);
     }
 }

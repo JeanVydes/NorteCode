@@ -15,6 +15,7 @@ pub mod builtin;
 pub mod catalog;
 pub mod event;
 pub mod events;
+pub mod overrides;
 pub mod overview;
 pub mod payload;
 pub mod request_query;

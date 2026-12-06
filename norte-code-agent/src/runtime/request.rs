@@ -98,7 +98,7 @@ impl Harness {
         };
         let Some((history, invalidated)) = prepared else {
             let message =
-                interrupted_message(self, model_ref, Digest::of_json(&serde_json::json!(null)))
+                interrupted_message(self, model_ref, Digest::of_json(&serde_json::Value::Null))
                     .await?;
             return Ok((message, true));
         };
@@ -121,7 +121,7 @@ impl Harness {
         };
         let Some(reconstructed) = reconstructed else {
             let message =
-                interrupted_message(self, model_ref, Digest::of_json(&serde_json::json!(null)))
+                interrupted_message(self, model_ref, Digest::of_json(&serde_json::Value::Null))
                     .await?;
             return Ok((message, true));
         };

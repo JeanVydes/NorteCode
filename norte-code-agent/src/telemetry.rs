@@ -40,6 +40,62 @@ static ROUTE_EXTENSION: LazyLock<VendorExtensionKey> = LazyLock::new(|| {
     .expect("valid route extension key")
 });
 
+/// The metadata a request row carries, beside the provider's own usage.
+///
+/// It is a struct and not a `json!` object so a key renamed in one place cannot
+/// leave a reader looking up the old name: the keys are the field names, and
+/// the query layer reads them through [`metadata_key`].
+#[derive(serde::Serialize)]
+struct RequestMetadataRow {
+    wire: String,
+    messages: usize,
+    tool_declarations: usize,
+    cache_boundaries: usize,
+    estimated_input_tokens: u64,
+    estimated_input_method: String,
+    estimated_input_bytes: u64,
+    request_digest: String,
+    route: RequestRoute,
+}
+
+/// Which upstream a request asked for, and which one answered it.
+#[derive(serde::Serialize)]
+struct RequestRoute {
+    requested: Option<Value>,
+    served: Value,
+}
+
+/// The generation parameters a request carried, with null meaning "not sent".
+#[derive(serde::Serialize)]
+struct RequestParamsRow {
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    top_k: Option<u32>,
+    min_p: Option<f32>,
+    top_a: Option<f32>,
+    frequency_penalty: Option<f32>,
+    presence_penalty: Option<f32>,
+    repetition_penalty: Option<f32>,
+    logit_bias: Option<std::collections::BTreeMap<String, f32>>,
+    max_output_tokens: Option<u64>,
+    stop_sequences: Vec<String>,
+    seed: Option<u64>,
+    output_schema: bool,
+    logprobs: Option<u8>,
+}
+
+/// The keys of [`RequestMetadataRow`] the code writes or reads by name.
+pub mod metadata_key {
+    /// Chunks that carried visible text.
+    pub const TEXT_CHUNK_COUNT: &str = "text_chunk_count";
+    /// Tokens carried by the streamed deltas.
+    pub const DELTA_TOKENS: &str = "delta_tokens";
+    /// The retry waits the agent scheduled for a request.
+    pub const RETRY_WAITS_MS: &str = "retry_waits_ms";
+    /// The retry waits as the clock measured them.
+    pub const RETRY_WAITED_MS: &str = "retry_waited_ms";
+}
+
 /// Engine-event counters that an observer can update without blocking.
 #[derive(Debug, Default)]
 pub struct EngineCounters {
@@ -383,25 +439,27 @@ impl RequestMetadata {
             sandbox_network,
             params: params_value(&request.params),
             extensions: serde_json::to_value(&request.extensions).unwrap_or(Value::Null),
-            metadata: json!({
-                "wire": format!("{:?}", spec.schema),
+            metadata: serde_json::to_value(RequestMetadataRow {
+                wire: format!("{:?}", spec.schema),
                 // Keep the estimate's basis visible without storing message content.
-                "messages": request.messages.len(),
-                "tool_declarations": request.tools.len(),
-                "cache_boundaries": request.cache_boundaries.len(),
-                "estimated_input_tokens": u64::try_from(bytes / 4).unwrap_or(0),
-                "estimated_input_method": "serialized_messages_and_tools_bytes_divided_by_four",
-                "estimated_input_bytes": bytes,
-                "request_digest": request_digest.to_string(),
+                messages: request.messages.len(),
+                tool_declarations: request.tools.len(),
+                cache_boundaries: request.cache_boundaries.len(),
+                estimated_input_tokens: u64::try_from(bytes / 4).unwrap_or(0),
+                estimated_input_method: "serialized_messages_and_tools_bytes_divided_by_four"
+                    .to_owned(),
+                estimated_input_bytes: u64::try_from(bytes).unwrap_or(u64::MAX),
+                request_digest: request_digest.to_string(),
                 // Which upstream the request asked for, and which one served it.
                 // `requested` is the vendor extension as it went out: for
                 // OpenRouter, `openai.chat:provider`. `served` is what the
                 // response named, and stays null until Norte exposes it.
-                "route": json!({
-                    "requested": request.extensions.get(&*ROUTE_EXTENSION),
-                    "served": Value::Null,
-                }),
-            }),
+                route: RequestRoute {
+                    requested: request.extensions.get(&*ROUTE_EXTENSION).cloned(),
+                    served: Value::Null,
+                },
+            })
+            .unwrap_or_default(),
         }
     }
 
@@ -522,8 +580,8 @@ impl TelemetryStream {
         record.http_status = self.http_status;
         record.retry_count = self.retry_count;
         record.stream_chunk_count = Some(self.chunk_count);
-        record.metadata["text_chunk_count"] = json!(self.text_chunk_count);
-        record.metadata["delta_tokens"] = json!(self.delta_tokens);
+        record.metadata[metadata_key::TEXT_CHUNK_COUNT] = json!(self.text_chunk_count);
+        record.metadata[metadata_key::DELTA_TOKENS] = json!(self.delta_tokens);
         record.max_inter_chunk_gap_ms = self
             .max_chunk_gap
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
@@ -644,22 +702,23 @@ fn params_value(params: &norte::GenerationParams) -> Value {
     // Explicit keys, not the serializer: every field is skip_serializing_if
     // none/empty, so the default request serialized to `{}` and the row could
     // not be audited. Nulls here mean "sent nothing", which is the answer.
-    json!({
-        "temperature": params.temperature,
-        "top_p": params.top_p,
-        "top_k": params.top_k,
-        "min_p": params.min_p,
-        "top_a": params.top_a,
-        "frequency_penalty": params.frequency_penalty,
-        "presence_penalty": params.presence_penalty,
-        "repetition_penalty": params.repetition_penalty,
-        "logit_bias": params.logit_bias,
-        "max_output_tokens": params.max_output_tokens,
-        "stop_sequences": params.stop_sequences,
-        "seed": params.seed,
-        "output_schema": params.output_schema.is_some(),
-        "logprobs": params.logprobs,
+    serde_json::to_value(RequestParamsRow {
+        temperature: params.temperature,
+        top_p: params.top_p,
+        top_k: params.top_k,
+        min_p: params.min_p,
+        top_a: params.top_a,
+        frequency_penalty: params.frequency_penalty,
+        presence_penalty: params.presence_penalty,
+        repetition_penalty: params.repetition_penalty,
+        logit_bias: params.logit_bias.clone(),
+        max_output_tokens: params.max_output_tokens,
+        stop_sequences: params.stop_sequences.clone(),
+        seed: params.seed,
+        output_schema: params.output_schema.is_some(),
+        logprobs: params.logprobs,
     })
+    .unwrap_or_default()
 }
 
 /// Tokens carried by one delta.

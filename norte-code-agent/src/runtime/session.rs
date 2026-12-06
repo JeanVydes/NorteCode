@@ -27,25 +27,26 @@ impl Harness {
         let mut session = Session::new();
         session.metadata.insert(
             "observers".to_owned(),
-            serde_json::json!(self.observers.names()),
+            serde_json::to_value(self.observers.names()).unwrap_or_default(),
         );
         session.metadata.insert(
             "layers".to_owned(),
-            serde_json::json!(
+            serde_json::to_value(
                 self.layers
                     .layers()
                     .iter()
                     .map(|layer| layer.name().to_owned())
-                    .collect::<Vec<_>>()
-            ),
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
         );
         session.metadata.insert(
             "transforms".to_owned(),
-            serde_json::json!(self.observers.transform_names()),
+            serde_json::to_value(self.observers.transform_names()).unwrap_or_default(),
         );
         session.metadata.insert(
             "interceptors".to_owned(),
-            serde_json::json!(self.interceptors.names()),
+            serde_json::to_value(self.interceptors.names()).unwrap_or_default(),
         );
         let commit = Commit {
             session_id: session.id,

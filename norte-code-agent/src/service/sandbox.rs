@@ -147,7 +147,10 @@ pub(super) fn sandboxed_arguments(
         line.push_str(&shell_quote(argument));
     }
     request.insert("script".to_owned(), serde_json::Value::String(line));
-    request.insert("shell".to_owned(), serde_json::json!("sh"));
+    request.insert(
+        "shell".to_owned(),
+        serde_json::Value::String("sh".to_owned()),
+    );
     Ok(serde_json::Value::Object(request))
 }
 

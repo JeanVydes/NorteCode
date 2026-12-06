@@ -170,6 +170,17 @@ pub(super) struct SessionRecord {
     pub(super) pending_delegator_question_id: Option<String>,
 }
 
+/// Where a node came from, recorded beside its message.
+///
+/// An imported node says so, and keeps the source turn's origin and time: the
+/// graph has no other place for them once the messages are chained by hand.
+#[derive(serde::Serialize)]
+struct NodeProvenance {
+    kind: &'static str,
+    origin: Option<serde_json::Value>,
+    source_timestamp: Option<i64>,
+}
+
 /// Builds the record of a stored session.
 pub(super) fn record_from(
     entry: StoredSession,
@@ -280,11 +291,12 @@ pub(super) fn imported_history_nodes(
         let mut node = crate::runtime::Node::message(message, parent);
         node.metadata.insert(
             "provenance".to_owned(),
-            serde_json::json!({
-                "kind": "imported",
-                "origin": item.origin,
-                "source_timestamp": item.timestamp,
-            }),
+            serde_json::to_value(NodeProvenance {
+                kind: "imported",
+                origin: item.origin,
+                source_timestamp: item.timestamp,
+            })
+            .unwrap_or_default(),
         );
         if let Some(timestamp) = item.timestamp
             && let Some(created_at) = DateTime::from_timestamp_millis(timestamp)

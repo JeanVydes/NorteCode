@@ -326,10 +326,10 @@ impl Service {
             let mut record = telemetry.clone();
             // The waits the agent scheduled for this request, kept beside the
             // provider hint so a report can tell the two apart.
-            record.metadata["retry_waits_ms"] =
-                serde_json::json!(self.telemetry.take_retry_waits(nid));
-            record.metadata["retry_waited_ms"] =
-                serde_json::json!(self.telemetry.take_retry_waited(nid));
+            record.metadata[crate::telemetry::metadata_key::RETRY_WAITS_MS] =
+                serde_json::to_value(self.telemetry.take_retry_waits(nid)).unwrap_or_default();
+            record.metadata[crate::telemetry::metadata_key::RETRY_WAITED_MS] =
+                serde_json::to_value(self.telemetry.take_retry_waited(nid)).unwrap_or_default();
             self.record_request(key, &record).await;
             let event = ServerEvent::new(
                 request_id,

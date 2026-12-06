@@ -21,6 +21,12 @@ type CommandOutcome = oneshot::Receiver<Result<(), ClientError>>;
 const ACK_INTERVAL: Duration = Duration::from_millis(250);
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The caller metadata a prompt carries (RFC 12.4): opaque to the model.
+#[derive(serde::Serialize)]
+struct ClientMetadata {
+    client_id: &'static str,
+}
+
 /// The pieces the event reader takes from the client.
 struct EventReader {
     http: reqwest::Client,
@@ -54,7 +60,9 @@ impl RemoteClient {
             queue_policy: Some(queue_policy),
             // Caller metadata (RFC 12.4): opaque to the model, stored with
             // the turn. The CLI sends only which client it is.
-            metadata: Some(serde_json::json!({ "client_id": "cli" })),
+            metadata: Some(
+                serde_json::to_value(ClientMetadata { client_id: "cli" }).unwrap_or_default(),
+            ),
             ..UserInput::default()
         })
         .map_err(|error| ClientError::new(format!("serialize prompt: {error}")))?;

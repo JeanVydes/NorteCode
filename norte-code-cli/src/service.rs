@@ -459,9 +459,6 @@ pub(crate) fn status() {
     output::print_kv("endpoint", &url);
     if let Some(pid) = pidfile_service_pid().or_else(find_service_pid) {
         output::print_kv("pid", &pid.to_string());
-        if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
-            let _ = stat; // kept for future uptime parsing
-        }
     } else {
         output::print_kv("pid", output::muted("(none)").as_str());
     }
