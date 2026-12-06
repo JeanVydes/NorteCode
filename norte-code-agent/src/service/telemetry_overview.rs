@@ -60,7 +60,9 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
-    let k = (sorted.len() - 1) as f64 * p / 100.0;
+    // The percentile is a position: a request past the last one reads the
+    // last, instead of indexing out of bounds.
+    let k = (sorted.len() - 1) as f64 * p.clamp(0.0, 100.0) / 100.0;
     let lo = k.floor() as usize;
     if lo + 1 >= sorted.len() {
         return sorted[lo];
@@ -76,15 +78,16 @@ fn dist(values: &[f64]) -> Option<Dist> {
     sorted.sort_by(f64::total_cmp);
     #[allow(clippy::cast_precision_loss)]
     let n = sorted.len() as f64;
+    let sum: f64 = sorted.iter().sum();
     Some(Dist {
         n: values.len() as u64,
-        mean: sorted.iter().sum::<f64>() / n,
+        mean: sum / n,
         median: percentile(&sorted, 50.0),
         p90: percentile(&sorted, 90.0),
         p99: percentile(&sorted, 99.0),
         min: sorted[0],
         max: sorted[sorted.len() - 1],
-        sum: sorted.iter().sum(),
+        sum,
     })
 }
 
@@ -133,6 +136,36 @@ fn reliable_decode_seconds(record: &RequestRecord) -> Option<f64> {
         })
 }
 
+/// Counts what one request reported into a coverage, so the summary and the
+/// time buckets agree on what "covered" means. A local trait because the
+/// coverage type lives in the wire crate and cannot gain methods here.
+trait ObserveUsage {
+    fn observe(&mut self, record: &RequestRecord);
+}
+
+impl ObserveUsage for UsageCoverage {
+    fn observe(&mut self, record: &RequestRecord) {
+        self.input = self
+            .input
+            .saturating_add(u64::from(record.input_tokens.is_some()));
+        self.output = self
+            .output
+            .saturating_add(u64::from(record.output_tokens.is_some()));
+        self.reasoning = self
+            .reasoning
+            .saturating_add(u64::from(record.reasoning_tokens.is_some()));
+        self.cache_read = self
+            .cache_read
+            .saturating_add(u64::from(record.cache_read_tokens.is_some()));
+        self.cache_write = self
+            .cache_write
+            .saturating_add(u64::from(record.cache_write_tokens.is_some()));
+        self.estimated_input = self
+            .estimated_input
+            .saturating_add(u64::from(record.estimated_input_tokens.is_some()));
+    }
+}
+
 impl Acc {
     #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
     fn add(&mut self, record: &RequestRecord) {
@@ -163,30 +196,7 @@ impl Acc {
         self.tools = self
             .tools
             .saturating_add(u64::try_from(record.tool_calls.len()).unwrap_or(u64::MAX));
-        self.usage_coverage.input = self
-            .usage_coverage
-            .input
-            .saturating_add(u64::from(record.input_tokens.is_some()));
-        self.usage_coverage.output = self
-            .usage_coverage
-            .output
-            .saturating_add(u64::from(record.output_tokens.is_some()));
-        self.usage_coverage.reasoning = self
-            .usage_coverage
-            .reasoning
-            .saturating_add(u64::from(record.reasoning_tokens.is_some()));
-        self.usage_coverage.cache_read = self
-            .usage_coverage
-            .cache_read
-            .saturating_add(u64::from(record.cache_read_tokens.is_some()));
-        self.usage_coverage.cache_write = self
-            .usage_coverage
-            .cache_write
-            .saturating_add(u64::from(record.cache_write_tokens.is_some()));
-        self.usage_coverage.estimated_input = self
-            .usage_coverage
-            .estimated_input
-            .saturating_add(u64::from(record.estimated_input_tokens.is_some()));
+        self.usage_coverage.observe(record);
         self.input_tokens = self
             .input_tokens
             .saturating_add(record.input_tokens.unwrap_or(0));
@@ -209,7 +219,9 @@ impl Acc {
             }
             None => self.unpriced = self.unpriced.saturating_add(1),
         }
-        let started = record.started_at.to_rfc3339();
+        // UTC always: the string is compared and sliced, which only holds
+        // when every timestamp carries the same offset.
+        let started = record.started_at.to_utc().to_rfc3339();
         if self
             .first
             .as_deref()
@@ -298,11 +310,18 @@ impl Acc {
                 record.first_token_ms,
                 record.last_token_ms,
             ) {
-                (Some(out), Some(first), Some(last)) if out >= MIN_RATE_TOKENS && last > first => {
-                    #[allow(clippy::cast_precision_loss)]
-                    {
-                        Some(out as f64 / ((last - first) as f64 / 1000.0))
-                    }
+                (Some(out), Some(first), Some(last))
+                    if out >= MIN_RATE_TOKENS && last > first && last <= record.duration_ms =>
+                {
+                    // The same minimum window as the other rates: a few tokens
+                    // over a millisecond is noise, not speed.
+                    let seconds = (last - first) as f64 / 1000.0;
+                    (seconds >= MIN_DECODE_S).then(|| {
+                        #[allow(clippy::cast_precision_loss)]
+                        {
+                            out as f64 / seconds
+                        }
+                    })
                 }
                 _ => None,
             },
@@ -438,10 +457,14 @@ struct TimeAcc {
     output: u64,
     cache_read: u64,
     cost: f64,
+    cost_reported: u64,
+    unpriced: u64,
     ttft_total: u64,
-    ttft_n: u64,
     duration_total: u64,
-    duration_n: u64,
+    /// Requests with both a TTFT and a duration measured: the TTFT total and
+    /// the duration total are only ever added together, so one count serves
+    /// both means.
+    latency_n: u64,
     usage_coverage: UsageCoverage,
 }
 
@@ -455,52 +478,34 @@ impl TimeAcc {
         self.cache_read = self
             .cache_read
             .saturating_add(record.cache_read_tokens.unwrap_or(0));
-        self.usage_coverage.input = self
-            .usage_coverage
-            .input
-            .saturating_add(u64::from(record.input_tokens.is_some()));
-        self.usage_coverage.output = self
-            .usage_coverage
-            .output
-            .saturating_add(u64::from(record.output_tokens.is_some()));
-        self.usage_coverage.reasoning = self
-            .usage_coverage
-            .reasoning
-            .saturating_add(u64::from(record.reasoning_tokens.is_some()));
-        self.usage_coverage.cache_read = self
-            .usage_coverage
-            .cache_read
-            .saturating_add(u64::from(record.cache_read_tokens.is_some()));
-        self.usage_coverage.cache_write = self
-            .usage_coverage
-            .cache_write
-            .saturating_add(u64::from(record.cache_write_tokens.is_some()));
-        self.usage_coverage.estimated_input = self
-            .usage_coverage
-            .estimated_input
-            .saturating_add(u64::from(record.estimated_input_tokens.is_some()));
-        self.cost += record.cost_usd.unwrap_or(0.0);
+        self.usage_coverage.observe(record);
+        match record.cost_usd {
+            Some(cost) => {
+                self.cost += cost;
+                self.cost_reported = self.cost_reported.saturating_add(1);
+            }
+            None => self.unpriced = self.unpriced.saturating_add(1),
+        }
         if record.status == norte_code_protocol::sqlite::RequestStatus::Ok
             && let Some(ttft) = record.first_token_ms
             && ttft <= record.duration_ms
         {
             self.ttft_total = self.ttft_total.saturating_add(ttft);
             self.duration_total = self.duration_total.saturating_add(record.duration_ms);
-            self.ttft_n = self.ttft_n.saturating_add(1);
-            self.duration_n = self.duration_n.saturating_add(1);
+            self.latency_n = self.latency_n.saturating_add(1);
         }
     }
 
     fn into_bucket(self, bucket: String) -> SeriesBucket {
         #[allow(clippy::cast_precision_loss)]
-        let ttft_avg_ms = if self.ttft_n > 0 {
-            self.ttft_total as f64 / self.ttft_n as f64
+        let ttft_avg_ms = if self.latency_n > 0 {
+            self.ttft_total as f64 / self.latency_n as f64
         } else {
             0.0
         };
         #[allow(clippy::cast_precision_loss)]
-        let duration_avg_ms = if self.duration_n > 0 {
-            self.duration_total as f64 / self.duration_n as f64
+        let duration_avg_ms = if self.latency_n > 0 {
+            self.duration_total as f64 / self.latency_n as f64
         } else {
             0.0
         };
@@ -511,10 +516,12 @@ impl TimeAcc {
             output: self.output,
             cache_read: self.cache_read,
             cost: self.cost,
+            cost_reported: self.cost_reported,
+            unpriced: self.unpriced,
             ttft_avg_ms,
-            ttft_n: self.ttft_n,
+            ttft_n: self.latency_n,
             duration_avg_ms,
-            duration_n: self.duration_n,
+            duration_n: self.latency_n,
             usage_coverage: self.usage_coverage,
         }
     }
@@ -574,7 +581,9 @@ pub fn compute(
             .entry(record.session.clone())
             .or_default()
             .add(record);
-        let started = record.started_at.to_rfc3339();
+        // UTC always: the string is compared and sliced, which only holds
+        // when every timestamp carries the same offset.
+        let started = record.started_at.to_utc().to_rfc3339();
         let hour = started.get(..13).unwrap_or(&started).to_owned();
         let day = started.get(..10).unwrap_or(&started).to_owned();
         hourly.entry(hour).or_default().add(record);

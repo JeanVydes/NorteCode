@@ -329,3 +329,41 @@ fn a_handful_of_tokens_is_not_a_rate_sample() {
         );
     }
 }
+
+#[test]
+fn a_short_last_token_window_is_not_a_rate_sample() {
+    // Eight tokens in one millisecond is 8000 t/s: the same noise the minimum
+    // window removes from the other rates.
+    let mut record: norte_code_protocol::sqlite::RequestRecord =
+        serde_json::from_value(serde_json::json!({
+            "id": "row",
+            "session": "session",
+            "norte_session": "norte",
+            "turn": 1,
+            "provider": "test",
+            "model": "scripted",
+            "started_at": "2026-11-20T00:00:00Z",
+            "duration_ms": 2_000,
+            "first_token_ms": 500,
+            "last_token_ms": 501,
+            "output_tokens": 8,
+            "cache_hit": false,
+            "tool_calls": [],
+            "params": {},
+            "extensions": {},
+            "metadata": {},
+            "status": "ok"
+        }))
+        .expect("request record");
+    record.output_tokens = Some(8);
+    let overview = crate::service::telemetry_overview::compute(
+        &[record],
+        norte_code_wire::TelemetryWindow::All,
+        10,
+        String::new(),
+    );
+    assert!(
+        !overview.summary.dist.contains_key("last_token_tps"),
+        "a 1 ms window has no rate"
+    );
+}

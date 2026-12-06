@@ -228,6 +228,12 @@ pub struct SeriesBucket {
     pub cache_read: u64,
     /// Cost the providers reported.
     pub cost: f64,
+    /// Requests in this bucket whose cost the provider reported.
+    #[serde(default)]
+    pub cost_reported: u64,
+    /// Requests in this bucket with no cost at all: `cost` leaves them out.
+    #[serde(default)]
+    pub unpriced: u64,
     /// Mean TTFT for successful requests with both TTFT and duration measured.
     pub ttft_avg_ms: f64,
     /// Requests in the paired latency sample set.
