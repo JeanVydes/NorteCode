@@ -483,29 +483,15 @@ pub struct JobsStoppedEvent {
     pub stopped: usize,
 }
 
-/// A detached tool call became a background job.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct JobStartedEvent {
-    /// The job's stable id.
-    pub job_id: String,
-    /// The tool call that started it.
-    pub tool_call_id: String,
-    /// The command or task description.
-    pub command: String,
-    /// Unix timestamp in milliseconds when the job started.
-    #[serde(default)]
-    pub started_at: u64,
-    /// Effective runtime and output limits.
-    #[serde(default)]
-    pub limits: JobLimits,
-}
-
 /// A detached job wrote a chunk of output.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobProgressDelta {
-    /// The job the output belongs to.
+    /// The job the output belongs to, when the frame names it in the body.
+    ///
+    /// The envelope carries it too; a reader that has only the payload keeps
+    /// this one, and a writer that has only the envelope leaves it out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub job_id: String,
     /// Which output stream produced the chunk.
     pub stream: OutputStream,

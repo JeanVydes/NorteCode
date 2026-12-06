@@ -36,7 +36,7 @@ pub(in crate::app) fn fold_runtime_event(
         return;
     }
     if let ServerEventKind::JobStarted(started) = kind {
-        fold_job_started(&started.job_id, &started.command, tree, model);
+        fold_job_started(&started.id, &started.label, tree, model);
         return;
     }
     if let ServerEventKind::JobFinished(finished) = kind {

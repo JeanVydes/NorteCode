@@ -1269,7 +1269,7 @@ pub enum ServerEventKind {
     /// needs to know how many it reached.
     JobsStopped(JobsStoppedEvent),
     /// A detached tool call became a background job.
-    JobStarted(JobStartedEvent),
+    JobStarted(JobInfo),
     /// A detached job wrote a chunk of output.
     JobProgressDelta(JobProgressDelta),
     /// A background job reached a terminal state.

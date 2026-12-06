@@ -133,6 +133,9 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
             output: "done".to_owned(),
             dropped: false,
             output_bytes_total: 4,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         },
         None,
         true,
@@ -212,6 +215,9 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         output: "done".to_owned(),
         dropped: false,
         output_bytes_total: 4,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     };
     let reserved_turn = service
         .reserve_job_auto_turn(session_id, &job)
@@ -258,6 +264,9 @@ fn job_turn_policy_selects_terminal_results() {
         output: String::new(),
         dropped: false,
         output_bytes_total: 0,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     };
     let failed = norte_code_wire::JobInfo {
         exit_code: Some(2),

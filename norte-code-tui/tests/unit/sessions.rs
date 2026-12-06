@@ -372,12 +372,19 @@ fn a_started_job_appears_in_the_rail_model() {
     let event = norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::JobStarted(JobStartedEvent {
-            job_id: "job_1".to_owned(),
+        kind: norte_code_wire::ServerEventKind::JobStarted(norte_code_wire::JobInfo {
+            id: "job_1".to_owned(),
+            label: "echo hello".to_owned(),
             tool_call_id: "call_1".to_owned(),
-            command: "echo hello".to_owned(),
             started_at: 0,
-            limits: norte_code_wire::JobLimits::default(),
+            limits: None,
+            state: norte_code_wire::JobState::Running,
+            exit_code: None,
+            timed_out: false,
+            elapsed_ms: 0,
+            output: String::new(),
+            dropped: false,
+            output_bytes_total: 0,
         }),
     };
 
@@ -517,6 +524,9 @@ fn background_jobs_are_not_shown_in_the_rail() {
         output_bytes_total: 0,
         dropped: false,
         elapsed_ms: 0,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     }];
     let mut tree = ui::build_tree(&model);
     sync_chrome(&mut tree, &model);

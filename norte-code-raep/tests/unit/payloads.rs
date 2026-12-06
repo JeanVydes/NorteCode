@@ -152,6 +152,9 @@ fn history_page_payload_matches_the_raep_schema() {
             output: String::new(),
             dropped: false,
             output_bytes_total: 0,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         }],
     }))
     .expect("standard job list");
@@ -253,6 +256,9 @@ fn job_list_payload_matches_the_raep_schema() {
             output: String::new(),
             dropped: false,
             output_bytes_total: 0,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         }],
     }))
     .expect("standard job list");
@@ -358,21 +364,27 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
 
 #[test]
 fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
-    let started = standard_event_payload(&ServerEventKind::JobStarted(JobStartedEvent {
-        job_id: "job-1".to_owned(),
+    let started = standard_event_payload(&ServerEventKind::JobStarted(norte_code_wire::JobInfo {
+        id: "job-1".to_owned(),
+        label: "make".to_owned(),
         tool_call_id: "call-1".to_owned(),
-        command: "make".to_owned(),
         started_at: 1_700_000_000_000,
-        limits: norte_code_wire::JobLimits {
+        limits: Some(norte_code_wire::JobLimits {
             timeout_s: Some(120),
             max_output_bytes: Some(1_048_576),
-        },
+        }),
+        state: norte_code_wire::JobState::Running,
+        exit_code: None,
+        timed_out: false,
+        elapsed_ms: 0,
+        output: String::new(),
+        dropped: false,
+        output_bytes_total: 0,
     }))
     .expect("job started");
-    assert_eq!(started["job_id"], "job-1");
+    assert_eq!(started["id"], "job-1");
     assert_eq!(started["tool_call_id"], "call-1");
-    assert_eq!(started["command"], "make");
-    assert_eq!(started["detached"], true);
+    assert_eq!(started["label"], "make");
     assert_eq!(started["started_at"], 1_700_000_000_000_u64);
     assert_eq!(
         started["limits"],
@@ -388,7 +400,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
     .expect("job progress");
     assert_eq!(
         progress,
-        json!({"stream": "stderr", "delta": "warning\n", "index": 17})
+        json!({"job_id": "job-1", "stream": "stderr", "delta": "warning\n", "index": 17})
     );
 
     let finished = standard_event_payload(&ServerEventKind::JobFinished(JobFinishedEvent {
@@ -402,6 +414,9 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
             output: "done\n".to_owned(),
             dropped: false,
             output_bytes_total: 5,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         },
         triggered_new_turn: true,
         new_turn_id: Some(12),

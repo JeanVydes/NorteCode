@@ -444,16 +444,20 @@ impl ShellProgress {
     }
 
     fn started(&self, job_id: &str) {
-        self.emit_service_event(ServerEventKind::JobStarted(
-            norte_code_wire::JobStartedEvent {
-                job_id: job_id.to_owned(),
-                tool_call_id: self.call_id.to_string(),
-                command: self.script.clone(),
-                started_at: u64::try_from(norte_code_protocol::time::now_millis())
-                    .unwrap_or(u64::MAX),
-                limits: self.job_limits.clone(),
-            },
-        ));
+        self.emit_service_event(ServerEventKind::JobStarted(norte_code_wire::JobInfo {
+            id: job_id.to_owned(),
+            label: self.script.clone(),
+            tool_call_id: self.call_id.to_string(),
+            started_at: u64::try_from(norte_code_protocol::time::now_millis()).unwrap_or(u64::MAX),
+            limits: Some(self.job_limits.clone()),
+            state: norte_code_wire::JobState::Running,
+            exit_code: None,
+            timed_out: false,
+            elapsed_ms: 0,
+            output: String::new(),
+            dropped: false,
+            output_bytes_total: 0,
+        }));
     }
 
     /// Registers the job for a call that was not one when it started.

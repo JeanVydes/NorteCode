@@ -16,6 +16,9 @@ fn job(state: JobState, exit_code: Option<i32>) -> JobInfo {
         output: String::new(),
         dropped: false,
         output_bytes_total: 0,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     }
 }
 

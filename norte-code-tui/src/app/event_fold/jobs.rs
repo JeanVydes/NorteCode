@@ -27,6 +27,9 @@ pub(in crate::app) fn fold_job_started(
             output: String::new(),
             dropped: false,
             output_bytes_total: 0,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         },
     );
     notice(

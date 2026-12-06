@@ -2,8 +2,8 @@
 
 use norte_code_wire::payload::{
     AgentChange, AgentChanged, ChildSessionStarted, ChildSessionUpdated, CompactionFinished,
-    DelegatorStateChanged, JobProgress, JobStarted, TokenChannel, TokenDelta, ToolFinished,
-    ToolOutput, ToolStarted, ToolStatus,
+    DelegatorStateChanged, TokenChannel, TokenDelta, ToolFinished, ToolOutput, ToolStarted,
+    ToolStatus,
 };
 use norte_code_wire::{CatalogKind, ServiceDataKind};
 use norte_code_wire::{Delta, JobInfo};
@@ -314,7 +314,7 @@ enum CanonicalEvent<'a> {
         tool_call_id: &'a str,
         command: &'a str,
         started_at: u64,
-        limits: &'a norte_code_wire::JobLimits,
+        limits: Option<&'a norte_code_wire::JobLimits>,
     },
     /// A detached job wrote a chunk of output.
     DetachedJobProgress {

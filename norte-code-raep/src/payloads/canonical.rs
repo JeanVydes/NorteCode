@@ -71,11 +71,11 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             stopped: stopped.stopped,
         },
         ServerEventKind::JobStarted(started) => CanonicalEvent::JobStarted {
-            job_id: &started.job_id,
+            job_id: &started.id,
             tool_call_id: &started.tool_call_id,
-            command: &started.command,
+            command: &started.label,
             started_at: started.started_at,
-            limits: &started.limits,
+            limits: started.limits.as_ref(),
         },
         ServerEventKind::JobProgressDelta(progress) => CanonicalEvent::DetachedJobProgress {
             job_id: &progress.job_id,

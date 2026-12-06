@@ -156,42 +156,6 @@ pub struct ToolOutput {
     pub index: u64,
 }
 
-/// A detached tool call became a job.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct JobStarted {
-    /// The job's id.
-    pub job_id: String,
-    /// The call it came from.
-    #[serde(default)]
-    pub tool_call_id: String,
-    /// The script it runs.
-    #[serde(default)]
-    pub command: String,
-    /// Whether it outlived the call that started it.
-    #[serde(default)]
-    pub detached: bool,
-    /// When it started, in milliseconds since the epoch.
-    #[serde(default)]
-    pub started_at: u64,
-    /// The bounds the runner was given, when it has any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limits: Option<crate::JobLimits>,
-}
-
-/// One output chunk from a detached job.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct JobProgress {
-    /// Which stream: standard output or standard error.
-    #[serde(default)]
-    pub stream: OutputStream,
-    /// The text that arrived.
-    #[serde(default)]
-    pub delta: String,
-    /// Its position within the output.
-    #[serde(default)]
-    pub index: u64,
-}
-
 /// Why a compaction ran.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

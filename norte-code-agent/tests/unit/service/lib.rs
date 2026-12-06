@@ -1107,7 +1107,7 @@ async fn recv_job_events_until_finished(
 fn assert_detached_job_events(events: &[ServerEventKind]) {
     assert!(matches!(
         events.first(),
-        Some(ServerEventKind::JobStarted (JobStartedEvent { job_id, .. })) if job_id == "job-1"
+        Some(ServerEventKind::JobStarted (norte_code_wire::JobInfo { id: job_id, .. })) if job_id == "job-1"
     ));
     let progress = events
         .iter()

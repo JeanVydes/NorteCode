@@ -22,7 +22,7 @@ pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
 
 pub(crate) fn job_id_for_event(kind: &ServerEventKind) -> Option<String> {
     match kind {
-        ServerEventKind::JobStarted(started) => Some(started.job_id.clone()),
+        ServerEventKind::JobStarted(started) => Some(started.id.clone()),
         ServerEventKind::JobProgressDelta(progress) => Some(progress.job_id.clone()),
         ServerEventKind::JobFinished(finished) => Some(finished.job.id.clone()),
         _ => None,

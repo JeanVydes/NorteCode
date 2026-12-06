@@ -116,6 +116,9 @@ fn job_info(finished: &norte_code_wire::JobFinished) -> norte_code_wire::JobInfo
         output: finished.output_snapshot.clone(),
         dropped: finished.output_truncated,
         output_bytes_total: finished.output_bytes_total,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     }
 }
 
@@ -378,27 +381,15 @@ pub(crate) fn standard_event_from_frame(
                     ))
                 }
                 FrameKind::JobStarted => {
-                    let decoded: norte_code_wire::JobStarted = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::JobStarted(
-                        norte_code_wire::JobStartedEvent {
-                            job_id: decoded.job_id,
-                            tool_call_id: decoded.tool_call_id,
-                            command: decoded.command,
-                            started_at: decoded.started_at,
-                            limits: decoded.limits.unwrap_or_default(),
-                        },
-                    ))
+                    let decoded: norte_code_wire::JobInfo = from_payload(payload)?;
+                    event(norte_code_wire::ServerEventKind::JobStarted(decoded))
                 }
                 FrameKind::JobProgressDelta => {
-                    let decoded: norte_code_wire::JobProgress = from_payload(payload)?;
-                    event(norte_code_wire::ServerEventKind::JobProgressDelta(
-                        norte_code_wire::JobProgressDelta {
-                            job_id: job_id.unwrap_or_default(),
-                            stream: decoded.stream,
-                            delta: decoded.delta,
-                            index: decoded.index,
-                        },
-                    ))
+                    let mut decoded: norte_code_wire::JobProgressDelta = from_payload(payload)?;
+                    if decoded.job_id.is_empty() {
+                        decoded.job_id = job_id.unwrap_or_default().to_owned();
+                    }
+                    event(norte_code_wire::ServerEventKind::JobProgressDelta(decoded))
                 }
                 FrameKind::JobFinished => {
                     let decoded: norte_code_wire::JobFinished = from_payload(payload)?;

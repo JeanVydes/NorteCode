@@ -391,6 +391,9 @@ fn test_job_info(
         output: output.to_owned(),
         dropped: output_bytes_total > output.len() as u64,
         output_bytes_total,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     }
 }
 
@@ -1910,15 +1913,22 @@ fn job_list_status_filters_use_the_closed_status_enum() {
 
 #[test]
 fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
-    let started = ServerEventKind::JobStarted(JobStartedEvent {
-        job_id: "job-1".to_owned(),
+    let started = ServerEventKind::JobStarted(norte_code_wire::JobInfo {
+        id: "job-1".to_owned(),
+        label: "make".to_owned(),
         tool_call_id: "call-1".to_owned(),
-        command: "make".to_owned(),
         started_at: 1_700_000_000_000,
-        limits: norte_code_wire::JobLimits {
+        limits: Some(norte_code_wire::JobLimits {
             timeout_s: Some(120),
             max_output_bytes: Some(1_048_576),
-        },
+        }),
+        state: norte_code_wire::JobState::Running,
+        exit_code: None,
+        timed_out: false,
+        elapsed_ms: 0,
+        output: String::new(),
+        dropped: false,
+        output_bytes_total: 0,
     });
     assert_eq!(
         frame_type_for_event(&started),
@@ -1950,6 +1960,9 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
             output: "ok\n".to_owned(),
             dropped: false,
             output_bytes_total: 3,
+            tool_call_id: String::new(),
+            started_at: 0,
+            limits: None,
         },
         triggered_new_turn: false,
         new_turn_id: None,

@@ -75,19 +75,15 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             delta: output.text.clone(),
             index: 0,
         })),
-        ServerEventKind::JobStarted(started) => Some(payload(JobStarted {
-            job_id: started.job_id.clone(),
-            tool_call_id: started.tool_call_id.clone(),
-            command: started.command.clone(),
-            detached: true,
-            started_at: started.started_at,
-            limits: Some(started.limits.clone()),
-        })),
-        ServerEventKind::JobProgressDelta(progress) => Some(payload(JobProgress {
-            stream: progress.stream,
-            delta: progress.delta.clone(),
-            index: progress.index,
-        })),
+        ServerEventKind::JobStarted(started) => Some(payload(started.clone())),
+        ServerEventKind::JobProgressDelta(progress) => {
+            Some(payload(norte_code_wire::JobProgressDelta {
+                job_id: progress.job_id.clone(),
+                stream: progress.stream,
+                delta: progress.delta.clone(),
+                index: progress.index,
+            }))
+        }
         ServerEventKind::JobFinished(finished) => {
             let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
             let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());

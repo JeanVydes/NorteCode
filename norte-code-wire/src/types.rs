@@ -582,6 +582,15 @@ pub struct JobInfo {
     /// The id the model was given.
     #[serde(default)]
     pub id: String,
+    /// The tool call that started it, when a call did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool_call_id: String,
+    /// Unix timestamp in milliseconds when it started.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub started_at: u64,
+    /// The runtime and output bounds it was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<JobLimits>,
     /// The label, clipped to one line: a shell's script, a subagent's title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,

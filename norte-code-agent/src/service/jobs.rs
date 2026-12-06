@@ -463,6 +463,9 @@ pub(super) fn job_info(job: &JobSummary) -> JobInfo {
         output: job.output.clone(),
         dropped: job.dropped,
         output_bytes_total: job.output_bytes_total,
+        tool_call_id: String::new(),
+        started_at: 0,
+        limits: None,
     }
 }
 
