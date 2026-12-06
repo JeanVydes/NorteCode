@@ -708,7 +708,12 @@ async fn an_empty_catalogue_names_the_setup_step() {
         .expect("service"),
     );
     let error = service
-        .default_spec_for_test("missing", "whatever")
+        .default_spec_for(
+            &service.lock_config(),
+            &service.catalog_with_plugins(),
+            "missing",
+            "whatever",
+        )
         .expect_err("no provider");
     let text = error.to_string();
     assert!(text.contains("providers.json"), "{text}");

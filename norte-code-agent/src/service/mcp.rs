@@ -36,9 +36,7 @@ impl McpServer {
     pub(super) fn is_active(&self) -> bool {
         self.active
     }
-}
 
-impl McpServer {
     /// The program that was started, as the startup line names it.
     pub(super) fn label(&self) -> String {
         self.command.clone()

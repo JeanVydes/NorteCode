@@ -296,9 +296,8 @@ impl Service {
                 "there is no conversation to compact yet".to_owned(),
             ));
         }
-        let summary_spec = Self::summary_spec(&spec);
         let summary_engine = self
-            .engine_with_layers(&summary_spec, Some(key), None, None)?
+            .engine_with_layers(&spec, Some(key), None, None)?
             .with_store(Arc::new(norte_code_protocol::store::InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
         let mut request_messages = history.clone();
@@ -309,7 +308,7 @@ impl Service {
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
             &self.config().reasoning.default,
-            &summary_spec.capabilities.reasoning,
+            &spec.capabilities.reasoning,
         )?;
         let turn = summary_engine
             .turn(scratch.id)
@@ -382,10 +381,6 @@ impl Service {
             fresh: fresh.id,
             summary,
         })
-    }
-
-    fn summary_spec(session: &ModelSpec) -> ModelSpec {
-        session.clone()
     }
 
     /// The cost the summary of a compaction reported.

@@ -245,50 +245,9 @@ impl Service {
                 .unwrap_or_default(),
             created_at: record.created_at,
             phase: record.phase,
-            stats: StoredStats {
-                billed: record.billed,
-                requests: record.requests,
-                cost: record.cost,
-                unpriced: record.unpriced,
-                input_tokens: record.input_tokens,
-                context_used: record.context_used,
-                last_turn: record.last_turn,
-                activity_at_ms: record.activity_at_ms,
-                last_interaction_at_ms: record.last_interaction_at_ms,
-                archived: record.archived,
-                turn_boundaries: record.turn_boundaries.clone(),
-                rewound_history: record
-                    .rewound_history
-                    .iter()
-                    .cloned()
-                    .map(Into::into)
-                    .collect(),
-                imported_from: record.imported_from.clone(),
-                imported_suspended: record.imported_suspended,
-                output_tokens: record.output_tokens,
-                cache_read_tokens: record.cache_read_tokens,
-                cache_write_tokens: record.cache_write_tokens,
-                agent_profile: record.agent_profile.clone(),
-                compaction_baseline: record.compaction_baseline,
-                reasoning: record.reasoning.clone(),
-                pending_reasoning: record.pending_reasoning.clone(),
-                pending_steers: record.pending_steers.clone(),
-                pending_provider: record.pending_provider.clone(),
-                pending_model: record.pending_model.clone(),
-                tool_selection: record.tool_selection.clone(),
-                parent_client: record.parent_client.clone(),
-                parent_tool_call_id: record.parent_tool_call_id.clone(),
-                child_state: record.child_terminal,
-                child_lifetime: record.child_lifetime,
-                depth: record.depth,
-                delegator_suspended: record.delegator_suspended,
-                delegator_queue: record.delegator_queue.clone(),
-                pending_delegator_messages: record.pending_delegator_messages.clone(),
-                pending_delegator_question_id: record.pending_delegator_question_id.clone(),
-                pinned_turn_ids: record.pinned_turn_ids.clone(),
-            }
-            .value()
-            .map_err(|error| ServiceError::History(error.to_string()))?,
+            stats: StoredStats::from_record(record)
+                .value()
+                .map_err(|error| ServiceError::History(error.to_string()))?,
             denied_tools: record.denied_tools.clone(),
             allowed_tools: record.allowed_tools.clone(),
             compacted_from: record.compacted_from,

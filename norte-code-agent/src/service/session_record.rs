@@ -50,7 +50,6 @@ pub(super) struct ChildSessionMetadata {
 
 /// What the service remembers about a session.
 #[derive(Debug)]
-#[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)] // These are independent lifecycle flags, not one shared state.
 pub(super) struct SessionRecord {
     pub(super) id: norte::SessionId,

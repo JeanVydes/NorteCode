@@ -274,15 +274,6 @@ impl Service {
     ///
     /// Returns [`ServiceError`] when the pair names neither a catalogue
     /// provider nor a configured one.
-    #[allow(dead_code)]
-    pub(super) fn default_spec_for_test(
-        &self,
-        provider: &str,
-        model: &str,
-    ) -> Result<ModelSpec, ServiceError> {
-        let catalog = self.catalog_with_plugins();
-        self.default_spec_for(&self.lock_config(), &catalog, provider, model)
-    }
     pub(super) fn default_spec_for(
         &self,
         config: &Config,
