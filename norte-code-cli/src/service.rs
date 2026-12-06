@@ -44,7 +44,7 @@ fn worker_count(config: &ServiceLifecycleConfig) -> usize {
 }
 
 #[cfg(test)]
-#[path = "service_tests.rs"]
+#[path = "../tests/unit/service.rs"]
 mod tests;
 
 use crate::output;

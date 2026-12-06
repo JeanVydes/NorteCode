@@ -167,5 +167,5 @@ impl Drop for TerminalSession {
 }
 
 #[cfg(test)]
-#[path = "terminal_tests.rs"]
+#[path = "../tests/unit/terminal.rs"]
 mod tests;

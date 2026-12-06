@@ -202,5 +202,5 @@ fn parse_color(text: &str) -> Option<Color> {
 }
 
 #[cfg(test)]
-#[path = "palette_tests.rs"]
+#[path = "../tests/unit/palette.rs"]
 mod tests;

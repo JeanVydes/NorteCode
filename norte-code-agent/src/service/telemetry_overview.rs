@@ -583,5 +583,5 @@ pub fn compute(
 }
 
 #[cfg(test)]
-#[path = "telemetry_overview_tests.rs"]
+#[path = "../../tests/unit/service/telemetry_overview.rs"]
 mod tests;

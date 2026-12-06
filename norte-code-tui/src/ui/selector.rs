@@ -162,5 +162,5 @@ impl View for Selector {
 }
 
 #[cfg(test)]
-#[path = "selector_tests.rs"]
+#[path = "../../tests/unit/ui/selector.rs"]
 mod tests;

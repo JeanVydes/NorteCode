@@ -737,5 +737,5 @@ fn parse<T: serde::de::DeserializeOwned>(
 }
 
 #[cfg(test)]
-#[path = "schema_tests.rs"]
+#[path = "../../tests/unit/catalog/schema.rs"]
 mod tests;

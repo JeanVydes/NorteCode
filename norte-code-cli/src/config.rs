@@ -300,5 +300,5 @@ fn diff(before: &str, after: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
+#[path = "../tests/unit/config.rs"]
 mod tests;

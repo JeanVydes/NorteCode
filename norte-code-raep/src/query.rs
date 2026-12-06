@@ -46,5 +46,5 @@ fn decode(text: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "query_tests.rs"]
+#[path = "../tests/unit/query.rs"]
 mod tests;

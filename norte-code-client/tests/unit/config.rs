@@ -39,7 +39,7 @@ fn a_reconnect_ceiling_below_the_base_is_refused() {
 
 #[test]
 fn checked_in_cli_template_supplies_the_runtime_blocks() {
-    let raw = include_str!("../../default/cli.json");
+    let raw = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../default/cli.json"));
     let config: CliRuntimeConfig = serde_json::from_str(raw).expect("cli template");
     config.validate().expect("cli template limits");
     assert_eq!(config.service_lifecycle.tokio_workers, 4);

@@ -69,5 +69,5 @@ pub(crate) fn human_count(count: u64) -> String {
 }
 
 #[cfg(test)]
-#[path = "context_tests.rs"]
+#[path = "../tests/unit/context.rs"]
 mod tests;

@@ -210,5 +210,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "theme_tests.rs"]
+#[path = "../tests/unit/theme.rs"]
 mod tests;

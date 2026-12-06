@@ -1687,7 +1687,7 @@ async fn drive_stream(
 }
 
 #[cfg(test)]
-#[path = "client_tests.rs"]
+#[path = "../tests/unit/client.rs"]
 mod tests;
 
 fn turn_id(turn: u64) -> String {

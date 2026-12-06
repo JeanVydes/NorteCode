@@ -308,5 +308,5 @@ pub(super) fn output_text(output: &ToolOutput) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "tooling_tests.rs"]
+#[path = "../../tests/unit/service/tooling.rs"]
 mod tests;

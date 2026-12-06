@@ -1264,9 +1264,9 @@ fn compare(
 
 #[allow(clippy::too_many_lines)]
 #[cfg(test)]
-#[path = "sqlite_tests.rs"]
+#[path = "../tests/unit/sqlite.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "sqlite_round_trip_tests.rs"]
+#[path = "../tests/unit/sqlite_round_trip.rs"]
 mod round_trip_tests;

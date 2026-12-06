@@ -289,5 +289,5 @@ fn redact_value(value: &mut serde_json::Value, secrets: &[String]) {
 }
 
 #[cfg(test)]
-#[path = "image_read_tests.rs"]
+#[path = "../../tests/unit/service/image_read.rs"]
 mod tests;

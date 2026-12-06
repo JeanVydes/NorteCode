@@ -81,5 +81,5 @@ impl<T> Default for SessionCache<T> {
 }
 
 #[cfg(test)]
-#[path = "session_cache_tests.rs"]
+#[path = "../../tests/unit/remote/session_cache.rs"]
 mod tests;

@@ -149,5 +149,5 @@ fn rows(len: usize) -> u16 {
 }
 
 #[cfg(test)]
-#[path = "settings_layout_tests.rs"]
+#[path = "../../tests/unit/ui/settings_layout.rs"]
 mod tests;

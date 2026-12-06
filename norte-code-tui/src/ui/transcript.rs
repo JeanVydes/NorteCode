@@ -3243,5 +3243,5 @@ fn paint_thinking(buf: &mut Buffer, area: Rect, elapsed: Duration, theme: &Theme
 }
 
 #[cfg(test)]
-#[path = "transcript_tests.rs"]
+#[path = "../../tests/unit/ui/transcript.rs"]
 mod tests;

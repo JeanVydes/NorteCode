@@ -1075,5 +1075,5 @@ impl View for SettingsPage {
 }
 
 #[cfg(test)]
-#[path = "settings_page_tests.rs"]
+#[path = "../../tests/unit/ui/settings_page.rs"]
 mod tests;

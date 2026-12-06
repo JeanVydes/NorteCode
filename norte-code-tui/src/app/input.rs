@@ -5,10 +5,10 @@ mod key;
 #[path = "input/modals.rs"]
 mod modals;
 #[cfg(test)]
-#[path = "input/mouse_session_tabs_tests.rs"]
+#[path = "../../tests/unit/app/input/mouse_session_tabs.rs"]
 mod mouse_session_tabs_tests;
 #[cfg(test)]
-#[path = "input/multisession_tests.rs"]
+#[path = "../../tests/unit/app/input/multisession.rs"]
 mod multisession_tests;
 #[path = "input/navigation.rs"]
 mod navigation;
@@ -21,7 +21,7 @@ mod selectors;
 #[path = "input/slash_actions.rs"]
 mod slash_actions;
 #[cfg(test)]
-#[path = "input/slash_actions_tests.rs"]
+#[path = "../../tests/unit/app/input/slash_actions.rs"]
 mod slash_actions_tests;
 #[path = "input/slash_command.rs"]
 mod slash_command;

@@ -96,5 +96,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "bounded_map_tests.rs"]
+#[path = "../../tests/unit/host/bounded_map.rs"]
 mod tests;

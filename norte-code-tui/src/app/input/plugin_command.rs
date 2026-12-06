@@ -73,5 +73,5 @@ pub(super) fn suggestions(input: &str, plugins: &[PluginSummary]) -> Vec<String>
 }
 
 #[cfg(test)]
-#[path = "plugin_command_tests.rs"]
+#[path = "../../../tests/unit/app/input/plugin_command.rs"]
 mod tests;

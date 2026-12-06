@@ -73,5 +73,5 @@ pub(super) fn remove(path: &Path) {
 }
 
 #[cfg(test)]
-#[path = "bundle_store_tests.rs"]
+#[path = "../../tests/unit/host/bundle_store.rs"]
 mod tests;

@@ -60,5 +60,5 @@ fn walk(root: &Path) -> Walk {
 }
 
 #[cfg(test)]
-#[path = "tools_tests.rs"]
+#[path = "../../tests/unit/tools/tools.rs"]
 mod tests;

@@ -91,5 +91,5 @@ pub fn upload_part(kind: InputPartKind, upload_id: &str, mime_type: &str) -> Use
 }
 
 #[cfg(test)]
-#[path = "upload_tests.rs"]
+#[path = "../tests/unit/upload.rs"]
 mod tests;

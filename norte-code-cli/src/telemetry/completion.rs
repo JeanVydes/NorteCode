@@ -53,5 +53,5 @@ pub(crate) fn flags() -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "completion_tests.rs"]
+#[path = "../../tests/unit/telemetry/completion.rs"]
 mod tests;

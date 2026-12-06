@@ -204,5 +204,5 @@ pub fn effort_of(effort: SupportedEffort) -> Option<ReasoningEffort> {
 }
 
 #[cfg(test)]
-#[path = "map_tests.rs"]
+#[path = "../../tests/unit/catalog/map.rs"]
 mod tests;

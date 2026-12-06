@@ -272,5 +272,5 @@ impl View for ClearDataOverlay {
 }
 
 #[cfg(test)]
-#[path = "clear_data_overlay_tests.rs"]
+#[path = "../../tests/unit/ui/clear_data_overlay.rs"]
 mod tests;

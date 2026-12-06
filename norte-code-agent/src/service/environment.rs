@@ -59,5 +59,5 @@ impl ToolEnvironment {
 }
 
 #[cfg(test)]
-#[path = "environment_tests.rs"]
+#[path = "../../tests/unit/service/environment.rs"]
 mod tests;

@@ -432,5 +432,5 @@ fn animating(tree: &terminalui::Tree, model: &UiModel) -> bool {
 }
 
 #[cfg(test)]
-#[path = "app_tests.rs"]
+#[path = "../tests/unit/app.rs"]
 mod tests;

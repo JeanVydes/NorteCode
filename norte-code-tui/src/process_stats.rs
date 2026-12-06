@@ -70,5 +70,5 @@ fn mib(kib: u64) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "process_stats_tests.rs"]
+#[path = "../tests/unit/process_stats.rs"]
 mod tests;

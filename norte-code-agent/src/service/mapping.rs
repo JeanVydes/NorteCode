@@ -1,7 +1,7 @@
 //! Protocol mapping and usage metrics.
 
 #[cfg(test)]
-#[path = "mapping_tests.rs"]
+#[path = "../../tests/unit/service/mapping.rs"]
 mod tests;
 
 use std::collections::HashMap;

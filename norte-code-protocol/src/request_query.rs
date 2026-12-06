@@ -110,5 +110,5 @@ impl RequestQuerySql for RequestQuery {
 }
 
 #[cfg(test)]
-#[path = "request_query_tests.rs"]
+#[path = "../tests/unit/request_query.rs"]
 mod tests;

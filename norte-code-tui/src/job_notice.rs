@@ -38,5 +38,5 @@ pub(crate) fn tone(job: &JobInfo) -> Tone {
 }
 
 #[cfg(test)]
-#[path = "job_notice_tests.rs"]
+#[path = "../tests/unit/job_notice.rs"]
 mod tests;

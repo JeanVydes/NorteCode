@@ -32,7 +32,7 @@ mod charts;
 #[path = "telemetry_page_heatmap.rs"]
 mod heatmap;
 #[cfg(test)]
-#[path = "telemetry_page_heatmap_tests.rs"]
+#[path = "../../tests/unit/ui/telemetry_page_heatmap.rs"]
 mod heatmap_tests;
 #[path = "telemetry_page_leaderboards.rs"]
 mod leaderboards;

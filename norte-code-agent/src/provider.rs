@@ -311,5 +311,5 @@ fn build_with_profile(
 }
 
 #[cfg(test)]
-#[path = "provider_tests.rs"]
+#[path = "../tests/unit/provider.rs"]
 mod tests;

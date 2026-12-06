@@ -12,8 +12,8 @@ pub use host_effects::{HOST_EFFECTS_KEY, HostEffects};
 pub use user_message_draft::UserMessageDraft;
 
 #[cfg(test)]
-#[path = "host_effects_tests.rs"]
+#[path = "../tests/unit/host_effects.rs"]
 mod host_effects_tests;
 #[cfg(test)]
-#[path = "user_message_draft_tests.rs"]
+#[path = "../tests/unit/user_message_draft.rs"]
 mod user_message_draft_tests;

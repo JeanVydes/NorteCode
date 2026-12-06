@@ -299,7 +299,8 @@ impl Service {
 }
 
 #[cfg(test)]
-#[path = "plugin_messages_tests.rs"]
+#[path = "../../tests/unit/service/plugin_messages.rs"]
 mod plugin_messages_tests;
 #[cfg(test)]
+#[path = "../../tests/unit/service/lib.rs"]
 mod tests;

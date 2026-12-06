@@ -446,5 +446,5 @@ impl EventReader {
 }
 
 #[cfg(test)]
-#[path = "main_tests.rs"]
+#[path = "../tests/unit/main_tests.rs"]
 mod tests;

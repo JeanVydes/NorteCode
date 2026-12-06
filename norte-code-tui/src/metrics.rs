@@ -301,5 +301,5 @@ fn rate(log: &VecDeque<Instant>, now: Instant) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "metrics_tests.rs"]
+#[path = "../tests/unit/metrics.rs"]
 mod tests;

@@ -666,7 +666,7 @@ fn parse_reasoning(
 }
 
 #[cfg(test)]
-#[path = "slash_command_tests.rs"]
+#[path = "../../../tests/unit/app/input/slash_command.rs"]
 mod tests;
 
 #[cfg(test)]

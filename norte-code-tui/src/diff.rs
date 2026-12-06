@@ -103,5 +103,5 @@ fn fragment(arguments: &EditArgs) -> Option<Diff> {
     Some(Diff::from_lines(lines, MAX_LINES))
 }
 #[cfg(test)]
-#[path = "diff_tests.rs"]
+#[path = "../tests/unit/diff.rs"]
 mod tests;

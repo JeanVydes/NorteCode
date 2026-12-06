@@ -29,5 +29,5 @@ pub(crate) fn sparkline(values: &[f64]) -> String {
 }
 
 #[cfg(test)]
-#[path = "series_tests.rs"]
+#[path = "../../tests/unit/telemetry/series.rs"]
 mod tests;

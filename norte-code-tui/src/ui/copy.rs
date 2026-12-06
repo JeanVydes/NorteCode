@@ -191,5 +191,5 @@ impl View for ShortcutHint {
 }
 
 #[cfg(test)]
-#[path = "copy_tests.rs"]
+#[path = "../../tests/unit/ui/copy.rs"]
 mod tests;

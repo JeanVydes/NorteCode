@@ -37,5 +37,5 @@ fn trim_output(console: &mut Console, retention: RetentionConfig) {
 }
 
 #[cfg(test)]
-#[path = "console_log_tests.rs"]
+#[path = "../tests/unit/console_log.rs"]
 mod tests;

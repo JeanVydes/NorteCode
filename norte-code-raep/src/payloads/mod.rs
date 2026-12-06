@@ -494,5 +494,5 @@ enum CanonicalEvent<'a> {
 }
 
 #[cfg(test)]
-#[path = "../payloads_tests.rs"]
+#[path = "../../tests/unit/payloads.rs"]
 mod tests;

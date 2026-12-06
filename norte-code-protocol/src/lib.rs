@@ -37,5 +37,5 @@ pub use store::*;
 pub const PROTOCOL_VERSION: u32 = 1;
 
 #[cfg(test)]
-#[path = "src_tests.rs"]
+#[path = "../tests/unit/src.rs"]
 mod tests;

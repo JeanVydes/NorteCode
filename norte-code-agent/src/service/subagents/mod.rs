@@ -662,5 +662,5 @@ fn answer<T: serde::Serialize>(value: &T) -> String {
 }
 
 #[cfg(test)]
-#[path = "validation_tests.rs"]
+#[path = "../../../tests/unit/service/subagents/validation.rs"]
 mod validation_tests;

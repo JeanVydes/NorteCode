@@ -11,5 +11,5 @@ pub(crate) use management::{AskDelegator, ListAgents};
 pub(crate) use messaging::MessageAgent;
 
 #[cfg(test)]
-#[path = "subagents_tools_tests.rs"]
+#[path = "../../../tests/unit/service/subagents/subagents_tools.rs"]
 mod validation_tests;

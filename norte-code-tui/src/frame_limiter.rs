@@ -46,5 +46,5 @@ impl FrameLimiter {
 }
 
 #[cfg(test)]
-#[path = "frame_limiter_tests.rs"]
+#[path = "../tests/unit/frame_limiter.rs"]
 mod tests;

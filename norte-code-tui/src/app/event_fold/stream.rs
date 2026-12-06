@@ -306,5 +306,5 @@ fn resume_turn(
 }
 
 #[cfg(test)]
-#[path = "stream_tests.rs"]
+#[path = "../../../tests/unit/app/event_fold/stream.rs"]
 mod tests;

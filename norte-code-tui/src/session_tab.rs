@@ -50,5 +50,5 @@ impl SessionTab {
 }
 
 #[cfg(test)]
-#[path = "session_tab_tests.rs"]
+#[path = "../tests/unit/session_tab.rs"]
 mod tests;

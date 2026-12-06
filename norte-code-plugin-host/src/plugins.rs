@@ -438,5 +438,5 @@ impl fmt::Debug for Plugins {
 }
 
 #[cfg(test)]
-#[path = "plugins_tests.rs"]
+#[path = "../tests/unit/plugins.rs"]
 mod tests;

@@ -677,5 +677,5 @@ impl NorteCodeRaepHost {
 }
 
 #[cfg(test)]
-#[path = "artifacts_tests.rs"]
+#[path = "../../tests/unit/host/artifacts.rs"]
 mod tests;

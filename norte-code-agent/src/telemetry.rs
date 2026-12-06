@@ -767,5 +767,5 @@ fn reasoning_label(reasoning: ReasoningRequest) -> String {
 }
 
 #[cfg(test)]
-#[path = "telemetry_tests.rs"]
+#[path = "../tests/unit/telemetry.rs"]
 mod tests;

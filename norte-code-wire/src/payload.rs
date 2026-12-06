@@ -445,7 +445,7 @@ pub struct UserInputAccepted {
 }
 
 #[cfg(test)]
-#[path = "payload_tests.rs"]
+#[path = "../tests/unit/payload.rs"]
 mod tests;
 
 /// Who originated an accepted input.

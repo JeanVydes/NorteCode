@@ -221,5 +221,5 @@ impl Leaderboard {
 }
 
 #[cfg(test)]
-#[path = "leaderboard_tests.rs"]
+#[path = "../tests/unit/leaderboard.rs"]
 mod tests;

@@ -233,5 +233,5 @@ fn widget_updates(
 }
 
 #[cfg(test)]
-#[path = "plugin_host_tests.rs"]
+#[path = "../tests/unit/plugin_host.rs"]
 mod tests;

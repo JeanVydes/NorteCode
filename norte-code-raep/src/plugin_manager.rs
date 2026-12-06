@@ -843,5 +843,5 @@ pub fn recorded_sources() -> std::collections::BTreeMap<String, (String, Option<
 }
 
 #[cfg(test)]
-#[path = "plugin_manager_tests.rs"]
+#[path = "../tests/unit/plugin_manager.rs"]
 mod tests;

@@ -285,5 +285,5 @@ impl KeyStore for FileKeyStore {
 }
 
 #[cfg(test)]
-#[path = "keys_tests.rs"]
+#[path = "../tests/unit/keys.rs"]
 mod tests;

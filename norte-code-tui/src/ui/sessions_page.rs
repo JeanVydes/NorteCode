@@ -1077,5 +1077,5 @@ impl SessionsPage {
 }
 
 #[cfg(test)]
-#[path = "sessions_page_tests.rs"]
+#[path = "../../tests/unit/ui/sessions_page.rs"]
 mod tests;

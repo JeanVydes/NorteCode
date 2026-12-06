@@ -290,7 +290,7 @@ fn format_child_turn_result(
 }
 
 #[cfg(test)]
-#[path = "state_tests.rs"]
+#[path = "../../../tests/unit/service/subagents/state.rs"]
 mod tests;
 
 fn history_error(child: &SessionKey, error: &impl std::fmt::Display) -> SubagentOutcome {

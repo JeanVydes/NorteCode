@@ -83,5 +83,5 @@ fn content_text(content: &serde_json::Value) -> String {
 }
 
 #[cfg(test)]
-#[path = "delegation_tests.rs"]
+#[path = "../tests/unit/delegation.rs"]
 mod tests;

@@ -221,5 +221,5 @@ fn format_duration(duration: std::time::Duration) -> String {
 }
 
 #[cfg(test)]
-#[path = "debug_overlay_tests.rs"]
+#[path = "../../tests/unit/ui/debug_overlay.rs"]
 mod tests;

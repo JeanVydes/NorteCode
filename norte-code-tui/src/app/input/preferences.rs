@@ -163,5 +163,5 @@ pub(super) fn values(label: &str, preferences: &Preferences) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "preferences_tests.rs"]
+#[path = "../../../tests/unit/app/input/preferences.rs"]
 mod tests;

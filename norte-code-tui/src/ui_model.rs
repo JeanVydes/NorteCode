@@ -687,5 +687,5 @@ impl UiModel {
 }
 
 #[cfg(test)]
-#[path = "ui_model_tests.rs"]
+#[path = "../tests/unit/ui_model.rs"]
 mod tests;

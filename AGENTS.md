@@ -91,11 +91,15 @@ Rules that follow from this:
 ## 5. Tests
 
 - Never put test modules in the same file as production code. No inline `#[cfg(test)] mod tests { ... }` blocks.
-- Unit tests live in separate files next to the code they cover (for example a sibling `foo_tests.rs` wired with `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`) or in the crate-level `tests/` directory for integration tests. A module tree uses `#[cfg(test)] mod tests;` pointing at `tests.rs` in the same directory, never an inline block.
+- Every test lives under the crate's `tests/` directory, never beside the code it covers. Tests that only need the public API are ordinary integration tests. Tests that reach private items stay physically in `tests/` too, wired from their module with a short `#[cfg(test)] #[path = "../tests/unit/foo.rs"] mod tests;`.
+- Layout inside `tests/`: `flows/` for behaviour exercised through an interface (one file per flow, backed by a directory of the same name when a flow grows), `unit/` for tests that pin one invariant of one module (mirroring the `src/` tree), and `support/` for shared fixtures and builders. A crate's `support` module is shared inside that crate only.
+- `#[path]` targets are relative to the file that declares them, so a test moved deeper in `tests/unit/` keeps working only if the declaration is updated with it. `include_str!` and `include_bytes!` inside a test resolve against the test file: use `concat!(env!("CARGO_MANIFEST_DIR"), ...)` for anything outside it.
 - Tests use the same typed structs and enums as production code. No hand-written JSON strings or stringly-typed fixtures when a struct exists.
 - Share fixtures and builders through a dedicated test support module instead of duplicating setup in each test.
 - Test names describe behavior: `rejects_expired_token`, not `test1`.
 - Every bug fix comes with a test that fails before the fix.
+- A test earns its place by the regression it would catch. Delete a test when another one covers the same failure with an assertion at least as strong, or when it only checks a getter, a derive or an internal decision with no observable effect. Never target a test count.
+- Moving tests is a separate commit from pruning them, and every move compares the cases Cargo discovers before and after, so a test that stops running is never mistaken for one deleted on purpose.
 
 ## 6. Comments
 

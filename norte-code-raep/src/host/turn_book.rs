@@ -249,5 +249,5 @@ impl TurnBook {
 }
 
 #[cfg(test)]
-#[path = "turn_book_tests.rs"]
+#[path = "../../tests/unit/host/turn_book.rs"]
 mod tests;

@@ -234,5 +234,5 @@ impl TurnInterceptor for SteeringInterceptor {
 }
 
 #[cfg(test)]
-#[path = "steering_tests.rs"]
+#[path = "../../tests/unit/service/steering.rs"]
 mod tests;

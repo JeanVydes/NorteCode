@@ -42,5 +42,5 @@ pub enum AgentCommand {
 }
 
 #[cfg(test)]
-#[path = "agent_commands_tests.rs"]
+#[path = "../tests/unit/agent_commands.rs"]
 mod tests;

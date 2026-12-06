@@ -275,5 +275,5 @@ fn edit_agent(
 }
 
 #[cfg(test)]
-#[path = "agent_edit_tests.rs"]
+#[path = "../../tests/unit/config/agent_edit.rs"]
 mod tests;

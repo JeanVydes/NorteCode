@@ -574,5 +574,5 @@ fn principal(host: &NorteCodeRaepHost, headers: &HeaderMap) -> Result<String, Re
 }
 
 #[cfg(test)]
-#[path = "http_tests.rs"]
+#[path = "../tests/unit/http.rs"]
 mod tests;

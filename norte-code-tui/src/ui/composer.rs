@@ -730,5 +730,5 @@ fn is_composer_shortcut(key: crossterm::event::KeyEvent) -> bool {
 }
 
 #[cfg(test)]
-#[path = "composer_tests.rs"]
+#[path = "../../tests/unit/ui/composer.rs"]
 mod tests;

@@ -171,5 +171,5 @@ impl View for TodoOverlay {
 }
 
 #[cfg(test)]
-#[path = "todo_overlay_tests.rs"]
+#[path = "../../tests/unit/ui/todo_overlay.rs"]
 mod tests;

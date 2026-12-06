@@ -150,5 +150,5 @@ impl View for ChatLayout {
 }
 
 #[cfg(test)]
-#[path = "chat_layout_tests.rs"]
+#[path = "../../tests/unit/ui/chat_layout.rs"]
 mod tests;

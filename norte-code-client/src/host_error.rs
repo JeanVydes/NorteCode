@@ -61,5 +61,5 @@ struct ErrorEnvelope {
 }
 
 #[cfg(test)]
-#[path = "host_error_tests.rs"]
+#[path = "../tests/unit/host_error.rs"]
 mod tests;

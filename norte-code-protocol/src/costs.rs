@@ -170,5 +170,5 @@ pub fn by_day(records: &[CostRecord]) -> BTreeMap<String, CostSummary> {
 }
 
 #[cfg(test)]
-#[path = "costs_tests.rs"]
+#[path = "../tests/unit/costs.rs"]
 mod tests;

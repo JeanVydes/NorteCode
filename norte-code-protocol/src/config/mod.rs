@@ -85,11 +85,13 @@ const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 pub type Config = Agent;
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
+#[path = "../../tests/unit/config/config.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/config/ui.rs"]
 mod ui_tests;
 
 #[cfg(test)]
+#[path = "../../tests/unit/config/subagent.rs"]
 mod subagent_tests;

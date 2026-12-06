@@ -625,5 +625,5 @@ pub(super) fn is_compaction_message(message: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "compaction_tests.rs"]
+#[path = "../../tests/unit/service/compaction.rs"]
 mod tests;

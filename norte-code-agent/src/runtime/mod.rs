@@ -653,5 +653,5 @@ pub fn usage_of(message: &Message) -> Usage {
 pub use norte::blob::InMemoryBlobStore;
 
 #[cfg(test)]
-#[path = "runtime_tests.rs"]
+#[path = "../../tests/unit/runtime/runtime.rs"]
 mod tests;

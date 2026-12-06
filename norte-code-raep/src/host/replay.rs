@@ -235,5 +235,5 @@ impl ReplayLog {
 }
 
 #[cfg(test)]
-#[path = "replay_tests.rs"]
+#[path = "../../tests/unit/host/replay.rs"]
 mod tests;

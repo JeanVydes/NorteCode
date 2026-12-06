@@ -108,5 +108,5 @@ pub(super) fn unsupported_attachment(
 }
 
 #[cfg(test)]
-#[path = "turn_media_tests.rs"]
+#[path = "../../tests/unit/service/turn_media.rs"]
 mod tests;

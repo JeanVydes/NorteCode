@@ -32,5 +32,5 @@ pub(crate) fn system() -> Arc<dyn Clipboard> {
 pub(crate) use fake::FakeClipboard;
 
 #[cfg(test)]
-#[path = "clipboard_tests.rs"]
+#[path = "../../tests/unit/clipboard/clipboard.rs"]
 mod tests;

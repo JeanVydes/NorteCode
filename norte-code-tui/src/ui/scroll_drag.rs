@@ -4,7 +4,7 @@
 //! and what offset a drag means, so every rail behaves the same way.
 
 #[cfg(test)]
-#[path = "scroll_drag_tests.rs"]
+#[path = "../../tests/unit/ui/scroll_drag.rs"]
 mod tests;
 
 /// Where a one-cell vertical rail and its thumb landed in the last frame.

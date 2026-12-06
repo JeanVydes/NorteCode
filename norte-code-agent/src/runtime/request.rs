@@ -588,5 +588,5 @@ impl Harness {
 }
 
 #[cfg(test)]
-#[path = "request_tests.rs"]
+#[path = "../../tests/unit/runtime/request.rs"]
 mod tests;

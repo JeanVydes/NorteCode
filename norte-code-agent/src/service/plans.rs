@@ -626,5 +626,5 @@ async fn plan_output(
 }
 
 #[cfg(test)]
-#[path = "plans_tests.rs"]
+#[path = "../../tests/unit/service/plans.rs"]
 mod tests;

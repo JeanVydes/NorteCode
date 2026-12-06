@@ -72,5 +72,5 @@ impl SessionWorkspace {
 }
 
 #[cfg(test)]
-#[path = "session_workspace_tests.rs"]
+#[path = "../tests/unit/session_workspace.rs"]
 mod tests;

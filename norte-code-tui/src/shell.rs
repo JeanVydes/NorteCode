@@ -26,5 +26,5 @@ impl ShellArgs {
 }
 
 #[cfg(test)]
-#[path = "shell_tests.rs"]
+#[path = "../tests/unit/shell.rs"]
 mod tests;

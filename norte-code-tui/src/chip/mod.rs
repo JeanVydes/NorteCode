@@ -11,5 +11,5 @@ pub(crate) use label::ChipLabel;
 pub(crate) use unit::{ChipId, ChipKind};
 
 #[cfg(test)]
-#[path = "chip_tests.rs"]
+#[path = "../../tests/unit/chip/chip.rs"]
 mod tests;

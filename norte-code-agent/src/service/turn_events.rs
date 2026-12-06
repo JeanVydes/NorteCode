@@ -392,5 +392,5 @@ fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {
 }
 
 #[cfg(test)]
-#[path = "turn_events_tests.rs"]
+#[path = "../../tests/unit/service/turn_events.rs"]
 mod tests;

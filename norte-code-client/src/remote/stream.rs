@@ -420,5 +420,5 @@ async fn send_acks(
 }
 
 #[cfg(test)]
-#[path = "stream_tests.rs"]
+#[path = "../../tests/unit/remote/stream.rs"]
 mod tests;

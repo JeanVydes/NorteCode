@@ -275,7 +275,7 @@ pub struct SessionSummary {
 }
 
 #[cfg(test)]
-#[path = "resource_tests.rs"]
+#[path = "../tests/unit/resource.rs"]
 mod tests;
 
 /// The readiness connection bounds, as `/raep/v1/health/ready` reports them.

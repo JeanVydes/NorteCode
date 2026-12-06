@@ -151,5 +151,5 @@ pub(in crate::app) fn fold_compaction_finished(
 }
 
 #[cfg(test)]
-#[path = "jobs_tests.rs"]
+#[path = "../../../tests/unit/app/event_fold/jobs.rs"]
 mod tests;

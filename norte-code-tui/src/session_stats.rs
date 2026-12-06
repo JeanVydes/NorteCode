@@ -94,5 +94,5 @@ pub(crate) fn shared_by_buckets(buckets: &[norte_code_wire::Bucket]) -> SharedUs
 }
 
 #[cfg(test)]
-#[path = "session_stats_tests.rs"]
+#[path = "../tests/unit/session_stats.rs"]
 mod tests;

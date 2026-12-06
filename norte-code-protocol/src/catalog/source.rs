@@ -151,5 +151,5 @@ fn write_missing(path: &Path, body: &str) -> Result<bool, CatalogError> {
 }
 
 #[cfg(test)]
-#[path = "source_tests.rs"]
+#[path = "../../tests/unit/catalog/source.rs"]
 mod tests;

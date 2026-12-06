@@ -100,5 +100,5 @@ impl Conversation {
 }
 
 #[cfg(test)]
-#[path = "conversation_tests.rs"]
+#[path = "../../../tests/unit/runtime/domain/conversation.rs"]
 mod tests;

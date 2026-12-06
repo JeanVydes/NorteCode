@@ -298,5 +298,5 @@ pub fn sha256(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "bundle_tests.rs"]
+#[path = "../tests/unit/bundle.rs"]
 mod tests;

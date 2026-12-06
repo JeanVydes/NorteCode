@@ -67,5 +67,5 @@ impl TurnHandles {
 }
 
 #[cfg(test)]
-#[path = "turn_handles_tests.rs"]
+#[path = "../../tests/unit/host/turn_handles.rs"]
 mod tests;

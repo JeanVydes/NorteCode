@@ -15,5 +15,5 @@ pub(crate) use notice::{AttachmentNotice, NoticeTone};
 pub(crate) use prepared::{AttachmentSource, ComposerAction, PreparedAttachment};
 
 #[cfg(test)]
-#[path = "attachment_tests.rs"]
+#[path = "../../tests/unit/attachment/attachment.rs"]
 mod tests;

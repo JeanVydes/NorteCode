@@ -56,5 +56,5 @@ impl ChartInterval {
 }
 
 #[cfg(test)]
-#[path = "telemetry_tests.rs"]
+#[path = "../tests/unit/telemetry.rs"]
 mod tests;

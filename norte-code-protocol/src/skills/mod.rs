@@ -333,5 +333,5 @@ fn load_skill(
 /// Returns the first specification violation.
 
 #[cfg(test)]
-#[path = "skills_tests.rs"]
+#[path = "../../tests/unit/skills/skills.rs"]
 mod tests;

@@ -732,5 +732,5 @@ pub(super) fn describe(job: &JobSummary) -> String {
 }
 
 #[cfg(test)]
-#[path = "background_tests.rs"]
+#[path = "../../tests/unit/service/background.rs"]
 mod tests;

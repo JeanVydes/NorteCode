@@ -32,5 +32,5 @@ pub(crate) fn finished(
 }
 
 #[cfg(test)]
-#[path = "compact_notice_tests.rs"]
+#[path = "../tests/unit/compact_notice.rs"]
 mod tests;

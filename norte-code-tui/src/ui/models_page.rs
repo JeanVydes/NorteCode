@@ -928,5 +928,5 @@ impl View for ModelsPage {
 }
 
 #[cfg(test)]
-#[path = "models_page_tests.rs"]
+#[path = "../../tests/unit/ui/models_page.rs"]
 mod tests;

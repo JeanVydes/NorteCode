@@ -303,5 +303,5 @@ impl View for PlanOverlay {
 }
 
 #[cfg(test)]
-#[path = "plan_overlay_tests.rs"]
+#[path = "../../tests/unit/ui/plan_overlay.rs"]
 mod tests;

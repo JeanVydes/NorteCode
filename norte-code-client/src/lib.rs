@@ -44,4 +44,5 @@ pub use sse::take_sse_events;
 pub use upload::{input_part_kind, mime_of_path, modality_of, modality_word, upload_part};
 
 #[cfg(test)]
+#[path = "../tests/unit/lib.rs"]
 mod tests;

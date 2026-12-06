@@ -421,5 +421,5 @@ fn reasoning_suggestions(input: &str, reasoning: Option<&ReasoningInfo>) -> Vec<
 }
 
 #[cfg(test)]
-#[path = "slash_suggestions_tests.rs"]
+#[path = "../../../tests/unit/app/input/slash_suggestions.rs"]
 mod tests;

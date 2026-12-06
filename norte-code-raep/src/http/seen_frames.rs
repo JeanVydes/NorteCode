@@ -47,5 +47,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "seen_frames_tests.rs"]
+#[path = "../../tests/unit/http/seen_frames.rs"]
 mod tests;

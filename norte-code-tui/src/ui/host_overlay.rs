@@ -215,5 +215,5 @@ fn wrap_fields(fields: &[Field], value_width: usize) -> Vec<(&str, String)> {
 }
 
 #[cfg(test)]
-#[path = "host_overlay_tests.rs"]
+#[path = "../../tests/unit/ui/host_overlay.rs"]
 mod tests;

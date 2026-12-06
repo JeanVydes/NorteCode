@@ -121,5 +121,5 @@ fn recorded_entry(marker: &str, name: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "skill_install_tests.rs"]
+#[path = "../tests/unit/skill_install.rs"]
 mod tests;

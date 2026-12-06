@@ -616,5 +616,5 @@ fn spans_text(spans: &[Span<'static>]) -> String {
 }
 
 #[cfg(test)]
-#[path = "markdown_tests.rs"]
+#[path = "../../tests/unit/ui/markdown.rs"]
 mod tests;

@@ -434,5 +434,5 @@ fn cli_token() -> String {
 }
 
 #[cfg(test)]
-#[path = "mcps_tests.rs"]
+#[path = "../tests/unit/mcps.rs"]
 mod tests;

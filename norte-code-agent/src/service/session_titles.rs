@@ -217,5 +217,5 @@ impl Service {
 }
 
 #[cfg(test)]
-#[path = "session_titles_tests.rs"]
+#[path = "../../tests/unit/service/session_titles.rs"]
 mod tests;

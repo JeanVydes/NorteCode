@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::Path;
 
 #[cfg(test)]
-#[path = "client_error_tests.rs"]
+#[path = "../tests/unit/client_error.rs"]
 mod tests;
 
 /// A failure from one specific host operation.

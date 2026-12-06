@@ -108,9 +108,9 @@ impl SessionRegistry {
 }
 
 #[cfg(test)]
-#[path = "session_registry_tests.rs"]
+#[path = "../tests/unit/session_registry.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "session_registry_multitab_tests.rs"]
+#[path = "../tests/unit/session_registry_multitab.rs"]
 mod multitab_tests;

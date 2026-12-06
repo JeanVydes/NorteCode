@@ -149,5 +149,5 @@ impl std::fmt::Debug for ObserverSet {
 }
 
 #[cfg(test)]
-#[path = "observer_tests.rs"]
+#[path = "../../tests/unit/runtime/observer.rs"]
 mod tests;

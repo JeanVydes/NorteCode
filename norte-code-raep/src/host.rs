@@ -608,5 +608,5 @@ pub(super) fn job_status(job: &norte_code_wire::JobInfo) -> JobStatus {
 }
 
 #[cfg(test)]
-#[path = "host_tests.rs"]
+#[path = "../tests/unit/host.rs"]
 mod tests;

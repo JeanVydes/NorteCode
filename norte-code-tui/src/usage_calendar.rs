@@ -162,5 +162,5 @@ fn month_name(month: Month) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "usage_calendar_tests.rs"]
+#[path = "../tests/unit/usage_calendar.rs"]
 mod tests;

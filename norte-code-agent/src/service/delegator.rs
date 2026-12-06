@@ -461,5 +461,5 @@ impl ChildRegistry {
 pub(super) type SharedChildren = Arc<ChildRegistry>;
 
 #[cfg(test)]
-#[path = "delegator_tests.rs"]
+#[path = "../../tests/unit/service/delegator.rs"]
 mod tests;

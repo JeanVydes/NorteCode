@@ -5,7 +5,7 @@ mod artifacts_overlay;
 #[path = "chart_renderer.rs"]
 mod chart_renderer;
 #[cfg(test)]
-#[path = "chart_renderer_tests.rs"]
+#[path = "../../tests/unit/ui/chart_renderer.rs"]
 mod chart_renderer_tests;
 mod chat_layout;
 pub(crate) mod chip_preview;
@@ -13,7 +13,7 @@ mod clear_data_overlay;
 mod command_dock;
 mod command_palette;
 #[cfg(test)]
-#[path = "command_palette_tests.rs"]
+#[path = "../../tests/unit/ui/command_palette.rs"]
 mod command_palette_tests;
 mod command_suggestions;
 mod composer;
@@ -22,14 +22,14 @@ mod copy;
 mod debug_overlay;
 mod detail_panel;
 #[cfg(test)]
-#[path = "detail_panel_tests.rs"]
+#[path = "../../tests/unit/ui/detail_panel.rs"]
 mod detail_panel_tests;
 #[cfg(test)]
-#[path = "focus_tests.rs"]
+#[path = "../../tests/unit/ui/focus.rs"]
 mod focus_tests;
 mod header;
 #[cfg(test)]
-#[path = "header_tests.rs"]
+#[path = "../../tests/unit/ui/header.rs"]
 mod header_tests;
 mod host_agent_format;
 mod host_agent_info;
@@ -38,11 +38,11 @@ mod host_overlay;
 mod key_prompt;
 mod key_prompt_action;
 #[cfg(test)]
-#[path = "key_prompt_tests.rs"]
+#[path = "../../tests/unit/ui/key_prompt.rs"]
 mod key_prompt_tests;
 mod key_status;
 #[cfg(test)]
-#[path = "layout_tests.rs"]
+#[path = "../../tests/unit/ui/layout.rs"]
 mod layout_tests;
 mod leaderboard_section;
 mod markdown;
@@ -58,7 +58,7 @@ mod plugin_rail_view;
 mod plugins_page;
 mod rail;
 #[cfg(test)]
-#[path = "rail_tests.rs"]
+#[path = "../../tests/unit/ui/rail.rs"]
 mod rail_tests;
 mod scroll_drag;
 mod session_detail;
@@ -67,15 +67,15 @@ mod sessions_page;
 mod settings_layout;
 mod settings_page;
 #[cfg(test)]
-#[path = "status_footer_tests.rs"]
+#[path = "../../tests/unit/ui/status_footer.rs"]
 mod status_footer_tests;
 mod telemetry_page;
 #[cfg(test)]
-#[path = "telemetry_page_tests.rs"]
+#[path = "../../tests/unit/ui/telemetry_page.rs"]
 mod telemetry_page_tests;
 mod toast_host;
 #[cfg(test)]
-#[path = "toast_host_tests.rs"]
+#[path = "../../tests/unit/ui/toast_host.rs"]
 mod toast_host_tests;
 mod todo_overlay;
 mod transcript;

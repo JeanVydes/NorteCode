@@ -210,9 +210,9 @@ impl View for SessionTabs {
 }
 
 #[cfg(test)]
-#[path = "session_tabs_tests.rs"]
+#[path = "../../tests/unit/ui/session_tabs.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "session_tabs_strip_tests.rs"]
+#[path = "../../tests/unit/ui/session_tabs_strip.rs"]
 mod strip_tests;

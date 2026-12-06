@@ -225,5 +225,5 @@ pub(crate) fn chart_window(
 }
 
 #[cfg(test)]
-#[path = "telemetry_series_tests.rs"]
+#[path = "../tests/unit/telemetry_series.rs"]
 mod tests;

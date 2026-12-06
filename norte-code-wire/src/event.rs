@@ -218,5 +218,5 @@ impl CanonicalEvent {
 }
 
 #[cfg(test)]
-#[path = "event_tests.rs"]
+#[path = "../tests/unit/event.rs"]
 mod tests;

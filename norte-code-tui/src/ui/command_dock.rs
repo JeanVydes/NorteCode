@@ -130,5 +130,5 @@ impl View for CommandDock {
 }
 
 #[cfg(test)]
-#[path = "command_dock_tests.rs"]
+#[path = "../../tests/unit/ui/command_dock.rs"]
 mod tests;

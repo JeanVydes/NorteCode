@@ -78,5 +78,5 @@ impl RemoteClient {
 }
 
 #[cfg(test)]
-#[path = "jobs_tests.rs"]
+#[path = "../../tests/unit/remote/jobs.rs"]
 mod tests;

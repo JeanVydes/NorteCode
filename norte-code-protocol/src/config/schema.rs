@@ -41,5 +41,5 @@ pub fn schema_json() -> serde_json::Result<String> {
 }
 
 #[cfg(test)]
-#[path = "schema_tests.rs"]
+#[path = "../../tests/unit/config/schema.rs"]
 mod tests;
