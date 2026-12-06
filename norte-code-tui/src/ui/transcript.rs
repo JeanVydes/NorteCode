@@ -287,6 +287,9 @@ pub(crate) struct Transcript {
     /// Time spent in the current thinking phase; `None` when idle.
     #[serde(skip)]
     thinking: Option<Duration>,
+    /// What the turn is doing now, for the footer's word.
+    #[serde(skip)]
+    turn: Option<crate::ui_model::TurnState>,
     #[serde(skip)]
     streaming: Option<Duration>,
     /// The y of the item area, set during render; used for click hit tests.
@@ -471,6 +474,7 @@ impl Transcript {
             heights_width: 0,
             dirty: true,
             thinking: None,
+            turn: None,
             streaming: None,
             origin_y: 0,
             area: Rect::new(0, 0, 0, 0),
@@ -869,6 +873,11 @@ impl Transcript {
             return;
         }
         self.push(Item::Retry { text, tone });
+    }
+
+    /// Say what the turn is doing, so the footer names it.
+    pub(crate) fn set_turn(&mut self, turn: crate::ui_model::TurnState) {
+        self.turn = Some(turn);
     }
 
     /// Begin the thinking row.
@@ -2522,12 +2531,16 @@ impl View for Transcript {
         self.docs = docs;
         self.welcome.paint(area, buf, theme);
 
+        // The footer says what the turn is doing now, not just that it thinks:
+        // a tool running or an answer streaming is the same row with another
+        // word. The grouped activity draws its own status, so it is skipped
+        // there, and a running tool is already visible as its own block.
         if !self.tool_preferences.grouped_activity
             && !has_tool_state(&self.items, ToolState::Running)
             && self.first_visible >= self.max_offset()
             && let Some(thinking) = self.thinking
         {
-            paint_thinking(buf, content, thinking, theme);
+            paint_activity_footer(buf, content, self.turn, thinking, theme);
         }
 
         if self.content_height > area.height {
@@ -3187,10 +3200,23 @@ fn paint_reasoning(
     paint_doc(buf, body, doc, clip);
 }
 
-fn paint_thinking(buf: &mut Buffer, area: Rect, elapsed: Duration, theme: &Theme) {
+/// The row under the stream: what the turn is doing, and for how long.
+fn paint_activity_footer(
+    buf: &mut Buffer,
+    area: Rect,
+    turn: Option<crate::ui_model::TurnState>,
+    elapsed: Duration,
+    theme: &Theme,
+) {
     let y = area.y + area.height.saturating_sub(1);
     let secs = elapsed.as_secs();
-    let label = format!("thinking {secs}s");
+    // A row started without a turn state (a test, or a push before the first
+    // event) is still the thinking row, not "ready".
+    let word = match turn {
+        Some(state) if state.is_active() => state.label(),
+        _ => "thinking",
+    };
+    let label = format!("{word} {secs}s");
     let frame = SPINNER_FRAMES
         [usize::try_from(elapsed.as_millis() / 80).unwrap_or(0) % SPINNER_FRAMES.len()];
     buf.set_stringn(area.x, y, frame, 1, Style::default().fg(theme.accent));

@@ -27,7 +27,9 @@ impl TabStatus {
             TurnState::Connecting
             | TurnState::Thinking
             | TurnState::Streaming
-            | TurnState::RunningTool => Self::Working,
+            | TurnState::RunningTool
+            | TurnState::Compacting
+            | TurnState::Retrying => Self::Working,
             TurnState::AwaitingApproval => Self::Waiting,
             TurnState::Idle => Self::Idle,
         }

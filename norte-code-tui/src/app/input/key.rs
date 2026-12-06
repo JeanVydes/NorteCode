@@ -141,7 +141,7 @@ fn pass_to_tree(
         {
             return false;
         }
-        (KeyModifiers::CONTROL, KeyCode::Char('g')) if model.session().turn != TurnState::Idle => {
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) if model.session().turn.is_active() => {
             detach_active_call(tree, commands, model);
             return false;
         }
@@ -154,7 +154,7 @@ fn pass_to_tree(
             }
             // Ctrl-C means stop what is running: the turn if there is one,
             // and otherwise the interface itself.
-            if model.session().turn == TurnState::Idle {
+            if !model.session().turn.is_active() {
                 return true;
             }
             let _ = cancel_active_turn(tree, commands, model);
@@ -282,7 +282,7 @@ pub(in crate::app) fn handle_key(
     }
     // The transcript asks for an older page once the reader nears its top.
     drain_older_history(tree, commands, model);
-    if cancel_on_escape && outcome.is_ignored() && model.session().turn != TurnState::Idle {
+    if cancel_on_escape && outcome.is_ignored() && model.session().turn.is_active() {
         let _ = cancel_active_turn(tree, commands, model);
     }
     settle_input(tree, commands, model);

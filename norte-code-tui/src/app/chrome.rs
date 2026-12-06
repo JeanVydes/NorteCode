@@ -23,6 +23,7 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
     }
     if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
         transcript.set_sessionless(model.session().key.is_none());
+        transcript.set_turn(model.session().turn);
     }
     let jobs = model
         .session()

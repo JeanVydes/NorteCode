@@ -41,9 +41,9 @@ pub(in crate::app) fn fold_turn_event(
         model.session_mut().turn = match phase_event.phase {
             norte_code_wire::TurnPhaseName::Queued => TurnState::Connecting,
             norte_code_wire::TurnPhaseName::Started
-            | norte_code_wire::TurnPhaseName::CallingProvider
-            | norte_code_wire::TurnPhaseName::Compacting
-            | norte_code_wire::TurnPhaseName::Retrying => TurnState::Thinking,
+            | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Thinking,
+            norte_code_wire::TurnPhaseName::Compacting => TurnState::Compacting,
+            norte_code_wire::TurnPhaseName::Retrying => TurnState::Retrying,
             norte_code_wire::TurnPhaseName::Reasoning
             | norte_code_wire::TurnPhaseName::Responding
             | norte_code_wire::TurnPhaseName::PreparingTool => TurnState::Streaming,
@@ -324,9 +324,9 @@ fn resume_turn(
     }
     model.session_mut().turn = match turn.phase {
         norte_code_wire::ActiveTurnPhase::Accepted => TurnState::Connecting,
-        norte_code_wire::ActiveTurnPhase::CallingProvider
-        | norte_code_wire::ActiveTurnPhase::Compacting
-        | norte_code_wire::ActiveTurnPhase::Retrying => TurnState::Thinking,
+        norte_code_wire::ActiveTurnPhase::CallingProvider => TurnState::Thinking,
+        norte_code_wire::ActiveTurnPhase::Compacting => TurnState::Compacting,
+        norte_code_wire::ActiveTurnPhase::Retrying => TurnState::Retrying,
         norte_code_wire::ActiveTurnPhase::Reasoning
         | norte_code_wire::ActiveTurnPhase::Responding
         | norte_code_wire::ActiveTurnPhase::PreparingTool => TurnState::Streaming,

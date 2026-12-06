@@ -11,10 +11,11 @@ use norte_code_wire::SessionSummary;
 use norte_code_wire::plugin_widgets::PluginSelection;
 
 /// Where the active turn is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TurnState {
     /// Nothing is being produced.
+    #[default]
     Idle,
     /// A turn is being dispatched to the server.
     Connecting,
@@ -26,6 +27,31 @@ pub(crate) enum TurnState {
     RunningTool,
     /// The host is waiting for an approval.
     AwaitingApproval,
+    /// The context is being compacted.
+    Compacting,
+    /// A transient failure is being retried.
+    Retrying,
+}
+
+impl TurnState {
+    /// The word the header, the tab and the stream's footer show.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "ready",
+            Self::Connecting => "connecting",
+            Self::Thinking => "thinking",
+            Self::Streaming => "responding",
+            Self::RunningTool => "running a tool",
+            Self::AwaitingApproval => "waiting for approval",
+            Self::Compacting => "compacting",
+            Self::Retrying => "retrying",
+        }
+    }
+
+    /// Whether the turn is doing something, so a stop or a detach applies.
+    pub(crate) const fn is_active(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
 }
 
 /// Where the connection to the raep server stands.

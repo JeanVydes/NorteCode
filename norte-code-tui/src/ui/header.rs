@@ -12,7 +12,6 @@ use terminalui::components::spinner::Spinner;
 use terminalui::components::tabs::{Tab as TabView, Tabs};
 use terminalui::{Context, InputEvent, Outcome, Theme, View, node};
 
-use crate::ui::copy::{CONNECTING, READY_TEXT, THEME_KEY, THINKING, WAITING, WORKING};
 use crate::ui_model::{Tab, TurnState};
 
 /// Cells reserved between the tabs and the turn state for job activity.
@@ -91,28 +90,20 @@ impl Header {
         self.requested_tab.take()
     }
 
+    /// What the turn is doing, in the same words the rest of the interface uses.
+    ///
+    /// `ready` only when nothing runs: a session waiting on the host is not
+    /// ready, and saying so was the one label that could be false.
     fn turn_label(&self) -> &'static str {
-        match self.turn {
-            TurnState::Idle => READY_TEXT,
-            TurnState::Connecting => CONNECTING,
-            TurnState::Thinking => THINKING,
-            TurnState::Streaming => WORKING,
-            TurnState::RunningTool => crate::ui::copy::RUNNING_TOOL,
-            TurnState::AwaitingApproval => WAITING,
-        }
+        self.turn.label()
     }
 
-    fn state_text(&self, available: u16) -> String {
-        let full = format!("{} · {} · {THEME_KEY}", self.turn_label(), self.theme_name);
-        if u16::try_from(full.chars().count()).unwrap_or(u16::MAX) <= available {
-            full
-        } else {
-            self.turn_label().to_owned()
-        }
+    fn state_text(&self) -> String {
+        self.turn_label().to_owned()
     }
 
     fn state_width(&self, area_width: u16) -> u16 {
-        let text = self.state_text(area_width.saturating_sub(3));
+        let text = self.state_text();
         (3 + u16::try_from(text.chars().count()).unwrap_or(u16::MAX)).min(area_width)
     }
 
@@ -182,12 +173,15 @@ impl Header {
         let (dot, color) = match self.turn {
             TurnState::Idle => ("●", theme.success),
             TurnState::Connecting | TurnState::AwaitingApproval => ("●", theme.warning),
-            TurnState::Thinking | TurnState::Streaming | TurnState::RunningTool => {
-                ("●", theme.accent)
-            }
+            TurnState::Thinking
+            | TurnState::Streaming
+            | TurnState::RunningTool
+            | TurnState::Compacting
+            | TurnState::Retrying => ("●", theme.accent),
         };
         let available_text = area.width.saturating_sub(3);
-        let state = self.state_text(available_text);
+        let _ = available_text;
+        let state = self.state_text();
         let state_width = u16::try_from(state.chars().count()).unwrap_or(u16::MAX);
         let width = (3 + state_width).min(area.width);
         let x = area.x + area.width.saturating_sub(width);

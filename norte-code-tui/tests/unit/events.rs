@@ -102,6 +102,8 @@ fn a_refused_prompt_clears_the_loading_row() {
     tree.find_mut::<ui::Transcript>("stream")
         .expect("stream")
         .start_thinking();
+    // The footer names the turn's state, and the activity header says thinking:
+    // both are the loading row.
     assert!(painted_text(&mut tree, &model).matches("thinking").count() > 1);
 
     let (send, receive) = mpsc::channel(4);

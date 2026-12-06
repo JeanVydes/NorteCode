@@ -11,19 +11,12 @@ use terminalui::components::kbd::Kbd;
 use terminalui::{Context, InputEvent, Node, Outcome, Text, TextStyle, Theme, View, node};
 
 pub(crate) const READY: &str = "● ready";
-pub(crate) const READY_TEXT: &str = "ready";
-pub(crate) const CONNECTING: &str = "connecting";
-pub(crate) const THINKING: &str = "thinking";
-pub(crate) const WORKING: &str = "working";
-pub(crate) const RUNNING_TOOL: &str = "running a tool";
-pub(crate) const WAITING: &str = "waiting";
 
 pub(crate) const TAB_HINT: &str = "tabs";
 pub(crate) const SEND: &str = "send";
 pub(crate) const NEWLINE: &str = "newline";
 pub(crate) const COPY: &str = "copy";
 pub(crate) const QUIT: &str = "quit";
-pub(crate) const THEME_KEY: &str = "⌃T";
 
 pub(crate) const CONTEXT: &str = "CONTEXT";
 pub(crate) const PLANS: &str = "PLANS";
