@@ -183,9 +183,9 @@ fn job_list() -> String {
             "type": "JOB_LIST_RESULT",
             "payload": {
                 "jobs": [{
-                    "job_id": "job-1",
-                    "command": "cargo build",
-                    "status": "RUNNING",
+                    "id": "job-1",
+                    "label": "cargo build",
+                    "state": "RUNNING",
                 }],
             },
         }],

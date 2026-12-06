@@ -90,7 +90,7 @@ impl RestClient {
     pub async fn list_jobs(
         &self,
         session: &str,
-    ) -> Result<Vec<norte_code_wire::JobSummary>, ApiError> {
+    ) -> Result<Vec<norte_code_wire::JobInfo>, ApiError> {
         let response = self
             .post_frame(
                 session,

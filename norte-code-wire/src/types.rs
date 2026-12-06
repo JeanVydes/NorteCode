@@ -580,26 +580,28 @@ pub enum JobTurnPolicy {
 #[serde(deny_unknown_fields)]
 pub struct JobInfo {
     /// The id the model was given.
+    #[serde(default)]
     pub id: String,
     /// The label, clipped to one line: a shell's script, a subagent's title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
-    /// The script, clipped to one line. Kept on the wire for one release so
-    /// a client that still reads it stops getting a parse error.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub script: String,
     /// Where it stands.
+    #[serde(default = "job_state_running")]
     pub state: JobState,
     /// The exit code, once it ended on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     /// Whether its time bound killed it.
+    #[serde(default)]
     pub timed_out: bool,
     /// Milliseconds since it started.
+    #[serde(default)]
     pub elapsed_ms: u64,
     /// The most recent output.
+    #[serde(default)]
     pub output: String,
     /// Whether older output was dropped to stay within the buffer.
+    #[serde(default)]
     pub dropped: bool,
     /// Total output bytes written, including bytes no longer retained.
     #[serde(default, skip_serializing_if = "is_zero_u64")]

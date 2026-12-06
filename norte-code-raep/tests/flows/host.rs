@@ -384,7 +384,6 @@ fn test_job_info(
     norte_code_wire::JobInfo {
         id: "job-test".to_owned(),
         label: "test".to_owned(),
-        script: "test".to_owned(),
         state,
         exit_code,
         timed_out,
@@ -1944,7 +1943,6 @@ fn detached_job_events_use_standard_frames_and_job_envelope_ids() {
         job: norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
-            script: "make".to_owned(),
             state: norte_code_wire::JobState::Completed,
             exit_code: Some(0),
             timed_out: false,

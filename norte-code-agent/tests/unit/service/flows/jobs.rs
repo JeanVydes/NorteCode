@@ -126,7 +126,6 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "build".to_owned(),
-            script: "build".to_owned(),
             state: JobState::Completed,
             exit_code: Some(0),
             timed_out: false,
@@ -206,7 +205,6 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
     let job = norte_code_wire::JobInfo {
         id: "job-auto".to_owned(),
         label: "build".to_owned(),
-        script: "build".to_owned(),
         state: JobState::Completed,
         exit_code: Some(0),
         timed_out: false,
@@ -253,7 +251,6 @@ fn job_turn_policy_selects_terminal_results() {
     let completed = norte_code_wire::JobInfo {
         id: "job-1".to_owned(),
         label: "build".to_owned(),
-        script: "build".to_owned(),
         state: JobState::Completed,
         exit_code: Some(0),
         timed_out: false,

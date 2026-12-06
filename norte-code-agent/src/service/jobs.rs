@@ -456,10 +456,6 @@ pub(super) fn job_info(job: &JobSummary) -> JobInfo {
     JobInfo {
         id: job.id.clone(),
         label: job.label.clone(),
-        // The wire carries the label under its old name too until clients
-        // stop reading one: an old payload reader has `deny_unknown_fields`
-        // and an extra field is a parse error, not a silent miss.
-        script: job.label.clone(),
         state: job.state.clone(),
         exit_code: job.exit_code,
         timed_out: job.timed_out,

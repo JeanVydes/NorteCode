@@ -109,7 +109,6 @@ fn job_info(finished: &norte_code_wire::JobFinished) -> norte_code_wire::JobInfo
     norte_code_wire::JobInfo {
         id: finished.job_id.clone().unwrap_or_default(),
         label: finished.summary.clone(),
-        script: String::new(),
         state: finished.status.clone(),
         exit_code: finished.exit_code,
         timed_out: finished.status == norte_code_wire::JobState::TimedOut,
@@ -429,22 +428,7 @@ pub(crate) fn standard_event_from_frame(
                 }
                 FrameKind::JobListResult => {
                     let decoded: norte_code_wire::JobList = from_payload(payload)?;
-                    let jobs = decoded
-                        .jobs
-                        .into_iter()
-                        .map(|job| norte_code_wire::JobInfo {
-                            id: job.job_id,
-                            label: job.command,
-                            script: String::new(),
-                            state: job.status.clone(),
-                            exit_code: job.exit_code,
-                            timed_out: job.status == norte_code_wire::JobState::TimedOut,
-                            elapsed_ms: 0,
-                            output: String::new(),
-                            dropped: false,
-                            output_bytes_total: 0,
-                        })
-                        .collect();
+                    let jobs = decoded.jobs;
                     event(norte_code_wire::ServerEventKind::JobList(
                         norte_code_wire::JobListEvent { jobs },
                     ))

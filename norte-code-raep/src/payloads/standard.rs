@@ -129,26 +129,9 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                 },
             }))
         }
-        ServerEventKind::JobList(listed) => {
-            let jobs = listed
-                .jobs
-                .iter()
-                .map(|job| {
-                    let command = if job.script.is_empty() {
-                        job.label.clone()
-                    } else {
-                        job.script.clone()
-                    };
-                    norte_code_wire::JobEntry {
-                        job_id: job.id.clone(),
-                        command,
-                        status: job.state.clone(),
-                        exit_code: job.exit_code,
-                    }
-                })
-                .collect::<Vec<_>>();
-            Some(payload(norte_code_wire::JobList { jobs }))
-        }
+        ServerEventKind::JobList(listed) => Some(payload(norte_code_wire::JobList {
+            jobs: listed.jobs.clone(),
+        })),
         ServerEventKind::MessageReplayed(replayed) => {
             let kind = match replayed.kind {
                 norte_code_wire::ReplayedKind::Text => replayed.role.history_label(),

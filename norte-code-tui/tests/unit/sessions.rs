@@ -384,8 +384,8 @@ fn a_started_job_appears_in_the_rail_model() {
     fold(&event, &mut tree, &mut model, &mut commands);
 
     assert_eq!(model.session().jobs.len(), 1);
-    assert_eq!(model.session().jobs[0].job_id, "job_1");
-    assert_eq!(model.session().jobs[0].command, "echo hello");
+    assert_eq!(model.session().jobs[0].id, "job_1");
+    assert_eq!(model.session().jobs[0].label, "echo hello");
 }
 #[test]
 
@@ -507,15 +507,16 @@ fn closing_rename_returns_focus_to_the_sessions_page() {
 
 fn background_jobs_are_not_shown_in_the_rail() {
     let mut model = UiModel::detached();
-    model.session_mut().jobs = vec![norte_code_wire::JobSummary {
-        job_id: "job_1".to_owned(),
-        command: "echo hello".to_owned(),
-        status: norte_code_wire::JobState::Running,
+    model.session_mut().jobs = vec![norte_code_wire::JobInfo {
+        id: "job_1".to_owned(),
+        label: "echo hello".to_owned(),
+        state: norte_code_wire::JobState::Running,
         exit_code: None,
-        output_snapshot: None,
+        timed_out: false,
+        output: String::new(),
         output_bytes_total: 0,
-        output_truncated: false,
-        duration_ms: None,
+        dropped: false,
+        elapsed_ms: 0,
     }];
     let mut tree = ui::build_tree(&model);
     sync_chrome(&mut tree, &model);

@@ -36,7 +36,7 @@ pub(crate) struct SessionScopedState {
     /// The session's task list.
     pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
     /// The session's background jobs.
-    pub(crate) jobs: Vec<norte_code_wire::JobSummary>,
+    pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
     /// Rail sections tied to the effective selection at request time.
     pub(crate) plugin_rail: Option<(crate::plugin_widgets::Scope, Vec<WidgetUpdate>)>,
     /// The model the host reports, when known.

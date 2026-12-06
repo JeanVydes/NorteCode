@@ -145,7 +145,6 @@ fn history_page_payload_matches_the_raep_schema() {
         jobs: vec![norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "sleep 1".to_owned(),
-            script: String::new(),
             state: norte_code_wire::JobState::Running,
             exit_code: None,
             timed_out: false,
@@ -159,7 +158,15 @@ fn history_page_payload_matches_the_raep_schema() {
     assert_eq!(
         jobs,
         json!({
-            "jobs": [{"job_id": "job-1", "command": "sleep 1", "status": "RUNNING"}]
+            "jobs": [{
+                "id": "job-1",
+                "label": "sleep 1",
+                "state": "RUNNING",
+                "elapsed_ms": 10,
+                "output": "",
+                "dropped": false,
+                "timed_out": false,
+            }]
         })
     );
 }
@@ -239,7 +246,6 @@ fn job_list_payload_matches_the_raep_schema() {
         jobs: vec![norte_code_wire::JobInfo {
             id: "job-1".to_owned(),
             label: "sleep 1".to_owned(),
-            script: String::new(),
             state: norte_code_wire::JobState::Running,
             exit_code: None,
             timed_out: false,
@@ -253,7 +259,15 @@ fn job_list_payload_matches_the_raep_schema() {
     assert_eq!(
         jobs,
         json!({
-            "jobs": [{"job_id": "job-1", "command": "sleep 1", "status": "RUNNING"}]
+            "jobs": [{
+                "id": "job-1",
+                "label": "sleep 1",
+                "state": "RUNNING",
+                "elapsed_ms": 10,
+                "output": "",
+                "dropped": false,
+                "timed_out": false,
+            }]
         })
     );
 }
@@ -381,7 +395,6 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
         job: JobInfo {
             id: "job-1".to_owned(),
             label: "make".to_owned(),
-            script: "make".to_owned(),
             state: norte_code_wire::JobState::Completed,
             exit_code: Some(0),
             timed_out: false,

@@ -1,6 +1,4 @@
-use super::{
-    ChildSessionSummary, JobState, JobSummary, PlanSummary, SessionStatus, SessionSummary,
-};
+use super::{ChildSessionSummary, JobState, PlanSummary, SessionStatus, SessionSummary};
 use crate::JobStateExt;
 /// The spellings are what the host writes and every client decodes: a
 /// change here is a protocol change, not a refactor.
@@ -42,16 +40,16 @@ fn a_host_session_summary_decodes_without_its_optional_fields() {
 }
 
 #[test]
-fn a_job_summary_decodes_the_fields_the_host_lists() {
-    let job: JobSummary = serde_json::from_str(
-        r#"{"job_id":"j1","command":"cargo test","status":"COMPLETED",
-            "exit_code":0,"output_bytes_total":12,"output_truncated":false,
-            "duration_ms":900}"#,
+fn a_job_list_decodes_the_fields_the_host_lists() {
+    let list: crate::JobList = serde_json::from_str(
+        r#"{"jobs":[{"id":"j1","label":"cargo test","state":"COMPLETED",
+            "exit_code":0,"output_bytes_total":12}]}"#,
     )
     .unwrap();
-    assert_eq!(job.status.label(), "completed");
+    let job = &list.jobs[0];
+    assert_eq!(job.state.label(), "completed");
     assert_eq!(job.exit_code, Some(0));
-    assert!(!job.status.is_running());
+    assert!(!job.state.is_running());
 }
 
 #[test]

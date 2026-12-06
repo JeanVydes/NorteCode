@@ -17,15 +17,16 @@ pub(in crate::app) fn fold_job_started(
 ) {
     upsert_job(
         model,
-        norte_code_wire::JobSummary {
-            job_id: job_id.to_owned(),
-            command: command.to_owned(),
-            status: norte_code_wire::JobState::Running,
+        norte_code_wire::JobInfo {
+            id: job_id.to_owned(),
+            label: command.to_owned(),
+            state: norte_code_wire::JobState::Running,
             exit_code: None,
-            output_snapshot: None,
+            timed_out: false,
+            elapsed_ms: 0,
+            output: String::new(),
+            dropped: false,
             output_bytes_total: 0,
-            output_truncated: false,
-            duration_ms: None,
         },
     );
     notice(
@@ -47,29 +48,17 @@ pub(in crate::app) fn fold_job_finished(
     notice(tree, text, tone);
 }
 
-fn upsert_job(model: &mut UiModel, job: norte_code_wire::JobSummary) {
+fn upsert_job(model: &mut UiModel, job: norte_code_wire::JobInfo) {
     model
         .session_mut()
         .jobs
-        .retain(|existing| existing.job_id != job.job_id);
+        .retain(|existing| existing.id != job.id);
     model.session_mut().jobs.insert(0, job);
 }
 
-pub(in crate::app) fn job_summary(info: &norte_code_wire::JobInfo) -> norte_code_wire::JobSummary {
-    norte_code_wire::JobSummary {
-        job_id: info.id.clone(),
-        command: if info.label.is_empty() {
-            info.script.clone()
-        } else {
-            info.label.clone()
-        },
-        status: info.state.clone(),
-        exit_code: info.exit_code,
-        output_snapshot: (!info.output.is_empty()).then(|| info.output.clone()),
-        output_bytes_total: info.output_bytes_total,
-        output_truncated: info.dropped,
-        duration_ms: Some(info.elapsed_ms),
-    }
+/// The one job shape the interface keeps: the wire's own.
+pub(in crate::app) fn job_summary(info: &norte_code_wire::JobInfo) -> norte_code_wire::JobInfo {
+    info.clone()
 }
 
 fn set_compact_loading(tree: &mut terminalui::Tree, loading: bool) {

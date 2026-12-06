@@ -9,7 +9,6 @@ fn job(state: JobState, exit_code: Option<i32>) -> JobInfo {
     JobInfo {
         id: "job-3".to_string(),
         label: "sleep 5".to_string(),
-        script: String::new(),
         state,
         exit_code,
         timed_out: false,

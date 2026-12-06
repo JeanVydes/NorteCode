@@ -272,7 +272,7 @@ pub(crate) struct CostNotReportedResponse {
 #[derive(Deserialize)]
 pub(crate) struct JobListResponse {
     #[serde(default)]
-    pub(crate) jobs: Vec<norte_code_wire::JobSummary>,
+    pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
 }
 
 /// A `CONTEXT_PIN` body.

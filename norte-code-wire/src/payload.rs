@@ -537,29 +537,12 @@ pub struct JobFinished {
     pub injected_into_turn_id: Option<String>,
 }
 
-/// One job in a `JOB_LIST` payload.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub struct JobEntry {
-    /// The job's id.
-    pub job_id: String,
-    /// Its command or label.
-    #[serde(default)]
-    pub command: String,
-    /// Where it stands.
-    #[serde(default = "crate::job_state_running")]
-    pub status: crate::JobState,
-
-    /// Its exit code, when its runner reported one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-}
-
 /// A `JOB_LIST` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct JobList {
     /// The session's jobs, in the host's order.
     #[serde(default)]
-    pub jobs: Vec<JobEntry>,
+    pub jobs: Vec<crate::JobInfo>,
 }
 
 /// What kind of agent change a canonical payload describes.

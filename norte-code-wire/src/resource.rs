@@ -16,39 +16,6 @@ pub use agent::*;
 
 pub use crate::{JobState, PlanStatus};
 
-/// One background job as the host lists it for a session.
-///
-/// The host's `JOB_LIST_RESULT` flattens agent-specific fields; this keeps the
-/// fields the clients actually read and ignores the rest, so a new field never
-/// breaks deserialization.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct JobSummary {
-    /// The id the model was given, and the one a client addresses it by.
-    #[serde(default)]
-    pub job_id: String,
-    /// The script or title, as one line.
-    #[serde(default)]
-    pub command: String,
-    /// Where the job stands.
-    #[serde(default = "crate::job_state_running")]
-    pub status: JobState,
-    /// The exit code, once it ended on its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-    /// The most recent output, when the host sends any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_snapshot: Option<String>,
-    /// How many bytes the job has written in total.
-    #[serde(default)]
-    pub output_bytes_total: u64,
-    /// Whether the output was cut at the host's bound.
-    #[serde(default)]
-    pub output_truncated: bool,
-    /// How long it ran, in milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
-}
-
 /// One plan as the host lists it.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PlanSummary {

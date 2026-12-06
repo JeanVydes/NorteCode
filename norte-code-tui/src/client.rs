@@ -80,7 +80,7 @@ pub(crate) enum ClientEvent {
     /// The plan list of the attached session.
     Plans(Vec<norte_code_wire::PlanSummary>),
     /// The job list of the attached session.
-    Jobs(Vec<norte_code_wire::JobSummary>),
+    Jobs(Vec<norte_code_wire::JobInfo>),
     /// Telemetry for the whole fleet.
     Telemetry(SharedTelemetry),
     /// The fleet-wide cost total.
