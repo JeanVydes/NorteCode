@@ -25,8 +25,7 @@ mod types;
 pub use client::RestClient;
 pub use conversation_commands::CLIENT_NAME;
 pub use endpoint::{
-    AgentModelRef, AgentOverride, CreateSessionRequest, Endpoint, RenameSessionRequest,
-    SessionEventsRequest, TelemetryQuery,
+    CreateSessionRequest, Endpoint, RenameSessionRequest, SessionEventsRequest, TelemetryQuery,
 };
 pub use import::{ImportPreview, ImportedSession};
 pub use types::*;

@@ -1363,7 +1363,10 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
         .session_summary(&session_id, "alice")
         .await
         .expect("session summary");
-    assert_eq!(summary["agent"]["id"], "norte-code-subagent");
+    assert_eq!(
+        summary.agent.as_ref().map(|agent| agent.id.as_str()),
+        Some("norte-code-subagent")
+    );
     let mut frame = Envelope::new(
         standard(StandardFrameType::SessionAttach),
         json!({"agent_id": "norte-code-subagent", "create_if_missing": false}),
@@ -1467,12 +1470,18 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
         .session_summary(key.as_str(), "alice")
         .await
         .expect("summary");
-    assert_eq!(summary["model"]["id"], "selected");
-    assert_eq!(summary["provider"], "test");
+    assert_eq!(
+        summary.model.as_ref().map(|model| model.id.as_str()),
+        Some("selected")
+    );
+    assert_eq!(summary.provider.as_deref(), Some("test"));
     let listed = host.session_summaries("alice").await;
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0]["model"]["id"], "selected");
-    assert_eq!(listed[0]["provider"], "test");
+    assert_eq!(
+        listed[0].model.as_ref().map(|model| model.id.as_str()),
+        Some("selected")
+    );
+    assert_eq!(listed[0].provider.as_deref(), Some("test"));
 }
 
 #[tokio::test]

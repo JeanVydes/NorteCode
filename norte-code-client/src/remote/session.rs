@@ -318,38 +318,10 @@ struct ImportRequest {
 use crate::frame::ForkPayload;
 
 /// A session list body from the RAEP management resource.
-#[derive(Debug, serde::Deserialize)]
-struct SessionListBody {
-    #[serde(default)]
-    sessions: Vec<SessionSummary>,
-}
-
-/// A create-session request body.
-#[derive(Debug, serde::Serialize)]
-struct CreateSessionBody {
-    agent_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agent_override: Option<CreateAgentOverride>,
-}
-
-#[derive(Debug, serde::Serialize)]
-struct CreateAgentOverride {
-    model: CreateAgentModel,
-    provider: String,
-}
-
-#[derive(Debug, serde::Serialize)]
-struct CreateAgentModel {
-    id: String,
-}
+type SessionListBody = norte_code_wire::SessionListPayload;
 
 /// A rename-session request body.
-#[derive(Debug, serde::Serialize)]
-struct RenameSessionBody {
-    title: String,
-}
+type RenameSessionBody = norte_code_wire::RenameSessionRequest;
 
 impl RemoteClient {
     /// Creates a fresh key for retrying a single session creation.
@@ -395,14 +367,18 @@ impl RemoteClient {
             .http
             .post(format!("{}/raep/v1/sessions", self.base_url))
             .headers(headers)
-            .json(&CreateSessionBody {
+            .json(&norte_code_wire::CreateSessionRequest {
                 agent_id: self.agent_id.clone(),
                 title: title.map(str::to_owned),
-                agent_override: model.map(|(provider, model)| CreateAgentOverride {
-                    model: CreateAgentModel {
-                        id: model.to_owned(),
-                    },
-                    provider: provider.to_owned(),
+                agent_override: model.map(|(provider, model)| {
+                    norte_code_wire::overrides::AgentOverride {
+                        model: Some(norte_code_wire::overrides::ModelOverride {
+                            id: model.to_owned(),
+                            provider: None,
+                        }),
+                        provider: Some(provider.to_owned()),
+                        ..norte_code_wire::overrides::AgentOverride::default()
+                    }
                 }),
             })
             .send()

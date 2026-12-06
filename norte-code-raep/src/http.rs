@@ -81,15 +81,9 @@ struct AgentListPayload {
     next_cursor: Value,
 }
 
-/// A session list payload.
-#[derive(Debug, serde::Serialize)]
-struct SessionListPayload {
-    sessions: Vec<Value>,
-    next_cursor: Value,
-}
-
 // The child list is the shared shape, not a second struct with the same fields.
 use norte_code_wire::ChildSessionSummary as ChildSessionPayload;
+use norte_code_wire::SessionListPayload;
 
 #[derive(Debug, serde::Serialize)]
 struct ChildSessionListPayload {

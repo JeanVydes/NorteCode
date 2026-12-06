@@ -9,40 +9,10 @@ use serde_json::Value;
 use super::ApiError;
 
 /// A `SESSION_CREATE` body.
-#[derive(Clone, Debug, Serialize)]
-pub struct CreateSessionRequest<'a> {
-    /// The agent the session runs.
-    pub agent_id: &'a str,
-    /// Its label.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<&'a str>,
-    /// The model it starts on, applied before the first turn.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_override: Option<AgentOverride<'a>>,
-}
-
-/// The model a session starts on.
-#[derive(Clone, Debug, Serialize)]
-pub struct AgentOverride<'a> {
-    /// The model reference.
-    pub model: AgentModelRef<'a>,
-    /// The provider that serves it.
-    pub provider: &'a str,
-}
-
-/// The model half of an override.
-#[derive(Clone, Debug, Serialize)]
-pub struct AgentModelRef<'a> {
-    /// The model id.
-    pub id: &'a str,
-}
+pub type CreateSessionRequest<'a> = norte_code_wire::CreateSessionRequest;
 
 /// A `PATCH /sessions/{id}` body.
-#[derive(Clone, Debug, Serialize)]
-pub struct RenameSessionRequest<'a> {
-    /// The new label.
-    pub title: &'a str,
-}
+pub type RenameSessionRequest<'a> = norte_code_wire::RenameSessionRequest;
 
 /// The query of a telemetry read.
 #[derive(Clone, Copy, Debug, Default)]

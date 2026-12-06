@@ -23,8 +23,8 @@ fn builds_session_paths_with_the_id_encoded() {
 #[test]
 fn an_endpoint_with_a_request_carries_it_as_the_body() {
     let endpoint = Endpoint::CreateSession(CreateSessionRequest {
-        agent_id: "norte-code",
-        title: Some("hi"),
+        agent_id: "norte-code".to_owned(),
+        title: Some("hi".to_owned()),
         agent_override: None,
     });
     let body = endpoint.body().expect("body").expect("some body");

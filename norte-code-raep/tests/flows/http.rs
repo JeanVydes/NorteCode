@@ -316,8 +316,9 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
     assert_eq!(
         host.session_summary(imported_id, "alice")
             .await
-            .expect("suspended import summary")["status"],
-        "SUSPENDED"
+            .expect("suspended import summary")
+            .status,
+        norte_code_wire::SessionStatus::Suspended
     );
 
     let mut attach = Envelope::new(

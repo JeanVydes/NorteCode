@@ -167,6 +167,44 @@ impl SessionStatus {
 
 /// One child session, as a parent's child list and the event stream describe it.
 ///
+/// A create-session request.
+///
+/// The agent the session runs, its label and the model it starts on. The
+/// override is applied before the first turn, and is absent for a session that
+/// opens with no model chosen yet.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CreateSessionRequest {
+    /// The agent the session runs.
+    pub agent_id: String,
+    /// Its label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The model it starts on, applied before the first turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_override: Option<crate::overrides::AgentOverride>,
+}
+
+/// A rename-session request.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RenameSessionRequest {
+    /// The new label.
+    pub title: String,
+}
+
+/// The answer to a session list request.
+///
+/// It carries its own cursor rather than reusing [`SessionList`], which is the
+/// event form of the same data: the resource pages, the event does not.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SessionListPayload {
+    /// One entry per session.
+    #[serde(default)]
+    pub sessions: Vec<SessionSummary>,
+    /// Where the next page starts, when there is one.
+    #[serde(default)]
+    pub next_cursor: serde_json::Value,
+}
+
 /// The list endpoint sends the id, the title and the state; the stream also
 /// learns the agent and the task it was given, so those are optional. A client
 /// that only has the list still decodes.

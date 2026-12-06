@@ -165,7 +165,7 @@ impl NorteCodeRaepHost {
     /// The RAEP `session_summary` for every session `principal` may see,
     /// newest first: what was last worked on is what was last updated, so
     /// the list reads in the order you worked.
-    pub async fn session_summaries(&self, principal: &str) -> Vec<Value> {
+    pub async fn session_summaries(&self, principal: &str) -> Vec<norte_code_wire::SessionSummary> {
         let owners = {
             let state = self.state.lock().await;
             state.session_owners.clone()
@@ -196,7 +196,11 @@ impl NorteCodeRaepHost {
     ///
     /// `None` means the session does not exist or belongs to another principal,
     /// which the HTTP resource answers as `404` rather than leaking existence.
-    pub async fn session_summary(&self, session_id: &str, principal: &str) -> Option<Value> {
+    pub async fn session_summary(
+        &self,
+        session_id: &str,
+        principal: &str,
+    ) -> Option<norte_code_wire::SessionSummary> {
         let owner = self
             .state
             .lock()
@@ -228,7 +232,7 @@ impl NorteCodeRaepHost {
         &self,
         info: &norte_code_wire::SessionInfo,
         now: i64,
-    ) -> Value {
+    ) -> norte_code_wire::SessionSummary {
         let created_at = info
             .created_at
             .as_deref()
@@ -244,7 +248,7 @@ impl NorteCodeRaepHost {
             .map_or(created_at, |value| value.timestamp_millis());
         let turn_count = info.turn_count.unwrap_or(0);
         let agent_id = self.session_owner(&info.session.to_string());
-        payload(norte_code_wire::SessionSummary {
+        norte_code_wire::SessionSummary {
             session_id: info.session.as_str().to_owned(),
             title: info.title.clone(),
             title_source: info.title_source,
@@ -280,7 +284,7 @@ impl NorteCodeRaepHost {
                 .map_or(Some(updated_at), |value| Some(value.timestamp_millis())),
             turn_count: Some(turn_count),
             has_pending: Some(false),
-        })
+        }
     }
     /// Creates a session through the management API and records its owner.
     ///

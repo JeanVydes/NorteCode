@@ -41,13 +41,18 @@ impl RestClient {
         title: Option<&str>,
         model: Option<(&str, &str)>,
     ) -> Result<norte_code_wire::SessionSummary, ApiError> {
-        let agent_override = model.map(|(provider, id)| super::AgentOverride {
-            model: super::AgentModelRef { id },
-            provider,
-        });
+        let agent_override =
+            model.map(|(provider, id)| norte_code_wire::overrides::AgentOverride {
+                model: Some(norte_code_wire::overrides::ModelOverride {
+                    id: id.to_owned(),
+                    provider: None,
+                }),
+                provider: Some(provider.to_owned()),
+                ..norte_code_wire::overrides::AgentOverride::default()
+            });
         self.execute(Endpoint::CreateSession(CreateSessionRequest {
-            agent_id,
-            title,
+            agent_id: agent_id.to_owned(),
+            title: title.map(str::to_owned),
             agent_override,
         }))
         .await
@@ -61,7 +66,9 @@ impl RestClient {
     pub async fn rename_session(&self, session: &str, title: &str) -> Result<(), ApiError> {
         self.execute_empty(Endpoint::RenameSession {
             id: session,
-            request: RenameSessionRequest { title },
+            request: RenameSessionRequest {
+                title: title.to_owned(),
+            },
         })
         .await
     }
