@@ -750,6 +750,41 @@ impl HistoryItemPayload {
     }
 }
 
+/// History was rewound to a turn, as the host reports it.
+///
+/// The rewrite removed turns from the active context, and `side_effects`
+/// names the tool calls that ran in them: the reader is told what happened
+/// outside the conversation so they can undo it themselves.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HistoryRewoundPayload {
+    /// The turn rewound to, in the wire's spelling.
+    #[serde(default)]
+    pub to_turn_id: Option<String>,
+    /// Whether the turn itself was removed too.
+    #[serde(default)]
+    pub inclusive: bool,
+    /// The turns that were removed.
+    #[serde(default)]
+    pub rewound_turn_ids: Vec<String>,
+    /// The tool calls that ran in those turns.
+    #[serde(default)]
+    pub side_effects: Vec<HistorySideEffectPayload>,
+    /// Whether the workspace was restored from a snapshot.
+    #[serde(default)]
+    pub workspace_restored: bool,
+}
+
+/// One tool call that ran in a rewound turn.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistorySideEffectPayload {
+    /// The call's id.
+    pub tool_call_id: String,
+    /// The tool the model called.
+    pub tool_name: String,
+    /// What it may have changed, as RAEP classifies it.
+    pub side_effects: raep_types::ToolSideEffects,
+}
+
 /// One edit to an agent's settings.
 ///
 /// Each variant names the field it owns, so an edit is a subset of the agent

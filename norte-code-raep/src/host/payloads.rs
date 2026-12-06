@@ -81,22 +81,6 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::Hist
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct HistoryRewoundPayload {
-    pub(crate) to_turn_id: String,
-    pub(crate) inclusive: bool,
-    pub(crate) rewound_turn_ids: Vec<String>,
-    pub(crate) side_effects: Vec<HistorySideEffect>,
-    pub(crate) workspace_restored: bool,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct HistorySideEffect {
-    pub(crate) tool_call_id: String,
-    pub(crate) tool_name: String,
-    pub(crate) side_effects: raep_types::ToolSideEffects,
-}
-
-#[derive(Debug, serde::Serialize)]
 pub(crate) struct JobStatePayload<'a> {
     pub(crate) job_id: &'a str,
     pub(crate) status: JobStatus,

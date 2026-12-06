@@ -297,8 +297,8 @@ impl NorteCodeRaepHost {
                     self.emit(
                         &frame.session_id,
                         StandardFrameType::HistoryRewound,
-                        payload(HistoryRewoundPayload {
-                            to_turn_id: replaces_turn_id.clone(),
+                        payload(norte_code_wire::HistoryRewoundPayload {
+                            to_turn_id: Some(replaces_turn_id.clone()),
                             inclusive: true,
                             rewound_turn_ids,
                             side_effects: Vec::new(),

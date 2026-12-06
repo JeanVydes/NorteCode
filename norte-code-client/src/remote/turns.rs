@@ -90,7 +90,7 @@ fn rewound_turn_ids(events: &[Envelope<Value>]) -> Vec<String> {
         .iter()
         .filter(|event| event.kind == FrameType::Standard(StandardFrameType::HistoryRewound))
         .filter_map(|event| {
-            serde_json::from_value::<crate::frame::HistoryRewoundPayload>(event.payload.clone())
+            serde_json::from_value::<norte_code_wire::HistoryRewoundPayload>(event.payload.clone())
                 .ok()
         })
         .flat_map(|payload| payload.rewound_turn_ids)

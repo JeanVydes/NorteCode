@@ -25,7 +25,7 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 futures-core = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
-raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "ddc595d2f95909e904d2f335b7a2e77532ffb0d4", package = "raep-types" }
+raep-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

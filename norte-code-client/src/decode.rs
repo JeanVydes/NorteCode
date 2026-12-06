@@ -365,7 +365,7 @@ pub(crate) fn standard_event_from_frame(
                     ))
                 }
                 FrameKind::HistoryRewound => {
-                    let decoded: HistoryRewoundPayload = from_payload(payload)?;
+                    let decoded: norte_code_wire::HistoryRewoundPayload = from_payload(payload)?;
                     event(norte_code_wire::ServerEventKind::HistoryRewound(
                         norte_code_wire::HistoryRewoundEvent {
                             to_turn_id: decoded.to_turn_id.unwrap_or_default(),
@@ -374,7 +374,12 @@ pub(crate) fn standard_event_from_frame(
                             side_effects: decoded
                                 .side_effects
                                 .into_iter()
-                                .map(HistorySideEffectPayload::into_wire)
+                                .map(|effect| norte_code_wire::SideEffect {
+                                    tool_call_id: effect.tool_call_id,
+                                    tool_name: effect.tool_name,
+                                    side_effects: serde_json::to_string(&effect.side_effects)
+                                        .unwrap_or_default(),
+                                })
                                 .collect(),
                             workspace_restored: decoded.workspace_restored,
                         },

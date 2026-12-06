@@ -133,7 +133,7 @@ impl NorteCodeRaepHost {
                 &rewound_turn_ids,
             )
             .into_iter()
-            .map(|effect| HistorySideEffect {
+            .map(|effect| norte_code_wire::HistorySideEffectPayload {
                 tool_call_id: effect.tool_call_id,
                 tool_name: effect.tool_name,
                 // No tool declares its effects yet, and the honest reading of
@@ -147,8 +147,8 @@ impl NorteCodeRaepHost {
             self.emit(
                 &frame.session_id,
                 StandardFrameType::HistoryRewound,
-                payload(HistoryRewoundPayload {
-                    to_turn_id: request.to_turn_id,
+                payload(norte_code_wire::HistoryRewoundPayload {
+                    to_turn_id: Some(request.to_turn_id),
                     inclusive: request.inclusive,
                     rewound_turn_ids,
                     side_effects,

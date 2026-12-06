@@ -40,47 +40,6 @@ pub(crate) struct RejectError {
     pub(crate) message: String,
 }
 
-/// A `HISTORY_REWOUND` payload as the host sends it.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct HistoryRewoundPayload {
-    #[serde(default)]
-    pub(crate) to_turn_id: Option<String>,
-    #[serde(default)]
-    pub(crate) inclusive: bool,
-    #[serde(default)]
-    pub(crate) rewound_turn_ids: Vec<String>,
-    #[serde(default)]
-    pub(crate) side_effects: Vec<HistorySideEffectPayload>,
-    #[serde(default)]
-    pub(crate) workspace_restored: bool,
-}
-
-/// What one tool did in a rewound turn.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct HistorySideEffectPayload {
-    #[serde(default)]
-    pub(crate) tool_call_id: String,
-    #[serde(default)]
-    pub(crate) tool_name: String,
-    #[serde(default)]
-    pub(crate) side_effects: Value,
-}
-
-impl HistorySideEffectPayload {
-    pub(crate) fn into_wire(self) -> norte_code_wire::SideEffect {
-        let side_effects = match self.side_effects {
-            Value::String(text) => text,
-            Value::Null => String::new(),
-            other => other.to_string(),
-        };
-        norte_code_wire::SideEffect {
-            tool_call_id: self.tool_call_id,
-            tool_name: self.tool_name,
-            side_effects,
-        }
-    }
-}
-
 /// The frame kinds this client maps onto protocol events. The wire spells
 /// them in screaming snake case; the enum is the closed set, so a new frame
 /// type is a compile error here, not a silent fall-through.
