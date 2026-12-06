@@ -119,6 +119,7 @@ fn history_page_payload_matches_the_raep_schema() {
         standard_event_payload(&ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
             child_session_id: "child-1".to_owned(),
             state: norte_code_wire::ChildState::Idle,
+            phase: None,
             reason: "turn_finished".to_owned(),
             result: Some(json!({
                 "status": "completed",
@@ -221,6 +222,7 @@ fn child_and_error_payloads_match_the_raep_schemas() {
         standard_event_payload(&ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
             child_session_id: "child-1".to_owned(),
             state: norte_code_wire::ChildState::Idle,
+            phase: None,
             reason: "turn_finished".to_owned(),
             result: Some(json!({
                 "status": "completed",

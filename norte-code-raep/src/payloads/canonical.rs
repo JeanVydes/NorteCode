@@ -364,6 +364,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::ChildSessionUpdated(updated) => CanonicalEvent::ChildSessionUpdated {
             child_session_id: &updated.child_session_id,
             state: &updated.state,
+            phase: updated.phase,
             reason: &updated.reason,
             result: updated.result.as_ref(),
             output_schema_valid: updated.output_schema_valid.unwrap_or(false),

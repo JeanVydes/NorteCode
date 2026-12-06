@@ -209,6 +209,10 @@ pub struct ChildSessionUpdated {
     /// Where it stands.
     #[serde(default)]
     pub state: ChildState,
+    /// The session phase at the change, so a reader can tell a child that is
+    /// idle from one whose turn is still streaming.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::Phase>,
     /// Why it changed.
     #[serde(default)]
     pub reason: String,

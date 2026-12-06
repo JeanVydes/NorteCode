@@ -1037,6 +1037,7 @@ pub(crate) fn server_event_from_frame(
                     norte_code_wire::ChildSessionUpdated {
                         child_session_id: decoded.child_session_id,
                         state: decoded.state,
+                        phase: decoded.phase,
                         reason: decoded.reason,
                         result: decoded.result,
                         output_schema_valid: decoded.output_schema_valid,

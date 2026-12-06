@@ -251,13 +251,47 @@ impl Service {
     }
 
     /// Records the phase the session is in.
+    ///
+    /// A child's phase change is also announced to whoever watches the
+    /// delegation tree: the rail lists the children, and a phase it only learns
+    /// when it polls is a child shown idle while it works.
     pub(super) async fn set_phase(&self, key: &SessionKey, phase: ProtocolPhase) {
-        if let Some(record) = self.lock_sessions().get_mut(key) {
-            record.phase = phase;
-        }
+        let changed = {
+            let mut sessions = self.lock_sessions();
+            sessions.get_mut(key).and_then(|record| {
+                (record.phase != phase).then(|| {
+                    record.phase = phase;
+                    record.parent_client.clone()
+                })
+            })
+        };
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
+        if let Some(Some(parent)) = changed {
+            self.emit_child_phase(&parent, key, phase);
+        }
+    }
+
+    /// Reports one child's phase to the delegation stream.
+    fn emit_child_phase(&self, parent: &SessionKey, child: &SessionKey, phase: ProtocolPhase) {
+        let registered = self.children.get(parent, child);
+        let state = registered.as_ref().map_or_else(
+            || super::subagents::child_state_label(phase),
+            |child| super::subagents::registered_child_state(child, Some(phase)),
+        );
+        self.emit_delegation(ServerEvent::new(
+            0,
+            Some(parent.clone()),
+            ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
+                child_session_id: child.as_str().to_owned(),
+                state,
+                phase: Some(phase),
+                reason: "phase_changed".to_owned(),
+                result: None,
+                output_schema_valid: None,
+            }),
+        ));
     }
 
     /// Sets the reasoning override of the session or of its next turn.

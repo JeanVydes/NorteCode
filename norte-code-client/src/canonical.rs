@@ -463,6 +463,8 @@ pub(crate) struct CanonicalChildSessionUpdated {
     pub(crate) child_session_id: String,
     pub(crate) state: norte_code_wire::ChildState,
     #[serde(default)]
+    pub(crate) phase: Option<norte_code_wire::Phase>,
+    #[serde(default)]
     pub(crate) reason: String,
     #[serde(default)]
     pub(crate) result: Option<serde_json::Value>,

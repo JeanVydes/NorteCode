@@ -349,6 +349,7 @@ fn emit_child_update(
             ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
                 child_session_id: child.as_str().to_owned(),
                 state,
+                phase: phase_of(&service, child),
                 reason: reason.to_owned(),
                 result: Some(child_result(outcome)),
                 output_schema_valid: outcome.output_schema_valid,
@@ -398,6 +399,7 @@ fn emit_child_state(
             ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
                 child_session_id: child.as_str().to_owned(),
                 state,
+                phase: phase_of(&service, child),
                 reason: reason.to_owned(),
                 result: None,
                 output_schema_valid: None,

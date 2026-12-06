@@ -264,6 +264,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         ServerEventKind::ChildSessionUpdated(updated) => Some(payload(ChildSessionUpdated {
             child_session_id: updated.child_session_id.clone(),
             state: updated.state,
+            phase: updated.phase,
             reason: updated.reason.clone(),
             result: updated.result.clone(),
             output_schema_valid: updated.output_schema_valid,

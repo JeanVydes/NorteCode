@@ -323,6 +323,7 @@ fn subagent(index: usize, state: norte_code_wire::ChildState) -> crate::session_
         session: format!("child-{index:04}-abcdef"),
         title: Some(format!("task {index}")),
         state,
+        phase: None,
     }
 }
 
@@ -367,6 +368,7 @@ fn a_long_subagent_title_stays_inside_the_rail_box() {
         session: "child-0001-abcdef".to_owned(),
         title: Some("x".repeat(200)),
         state: norte_code_wire::ChildState::Running,
+        phase: None,
     }]);
     let theme = terminalui::Theme::default();
     let area = Rect::new(0, 0, 26, 20);

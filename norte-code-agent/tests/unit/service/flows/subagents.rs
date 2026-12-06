@@ -579,3 +579,44 @@ async fn wait_agent_stops_when_the_childs_turn_is_cancelled() {
     assert_eq!(waited["interrupted"], true, "{waited}");
     assert_eq!(waited["timed_out"], false, "{waited}");
 }
+
+#[tokio::test]
+async fn a_child_phase_change_is_announced_with_the_phase() {
+    let (service, parent, child) = service_with_child_session().await;
+    let mut events = {
+        let events = service.delegation_events();
+        events
+            .as_ref()
+            .expect("a delegation receiver is installed")
+            .resubscribe()
+    };
+
+    service
+        .set_phase(&child, norte_code_wire::Phase::Streaming)
+        .await;
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+        .await
+        .expect("the change is announced")
+        .expect("an event");
+    match event.kind {
+        ServerEventKind::ChildSessionUpdated(updated) => {
+            assert_eq!(updated.child_session_id, child.as_str());
+            assert_eq!(updated.phase, Some(norte_code_wire::Phase::Streaming));
+            assert_eq!(updated.state, norte_code_wire::ChildState::Running);
+            assert_eq!(updated.reason, "phase_changed");
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    assert_eq!(event.session.as_ref(), Some(&parent));
+
+    // The same phase again is not a change, so it is not announced twice.
+    service
+        .set_phase(&child, norte_code_wire::Phase::Streaming)
+        .await;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), events.recv())
+            .await
+            .is_err(),
+        "an unchanged phase emits nothing"
+    );
+}

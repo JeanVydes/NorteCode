@@ -18,6 +18,8 @@ pub(crate) struct SubagentRow {
     pub(crate) title: Option<String>,
     /// Where it stands, as the wire names it.
     pub(crate) state: norte_code_wire::ChildState,
+    /// The session phase, when the host reported one.
+    pub(crate) phase: Option<norte_code_wire::Phase>,
 }
 
 /// The state of one conversation.

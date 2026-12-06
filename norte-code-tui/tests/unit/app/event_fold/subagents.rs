@@ -31,6 +31,7 @@ fn updated(id: &str, state: ChildState, summary: Option<&str>) -> ServerEventKin
     ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
         child_session_id: id.to_owned(),
         state,
+        phase: None,
         reason: "turn_finished".to_owned(),
         result: summary
             .map(|summary| serde_json::json!({ "status": "completed", "summary": summary })),
@@ -52,6 +53,7 @@ fn a_started_child_appears_once_even_when_announced_twice() {
             session: "child-12345678".to_owned(),
             title: Some("read the parser".to_owned()),
             state: ChildState::Running,
+            phase: None,
         }]
     );
 }
@@ -80,6 +82,7 @@ fn an_update_for_an_unseen_child_adds_it() {
             session: "child-c".to_owned(),
             title: Some("done".to_owned()),
             state: ChildState::Idle,
+            phase: None,
         }]
     );
 }
@@ -111,5 +114,33 @@ fn a_terminal_child_leaves_one_line_in_the_transcript() {
     assert_eq!(
         notices,
         vec![("subagent child-12 failed · missing file", ui::Tone::Error)]
+    );
+}
+
+#[test]
+fn a_phase_update_reaches_its_row_and_an_older_one_does_not_erase_it() {
+    let (mut model, mut tree) = folded(&started("child-p", "work"));
+    let with_phase = ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
+        child_session_id: "child-p".to_owned(),
+        state: ChildState::Running,
+        phase: Some(norte_code_wire::Phase::Streaming),
+        reason: "phase_changed".to_owned(),
+        result: None,
+        output_schema_valid: None,
+    });
+    fold_runtime_event(&with_phase, &mut tree, &mut model);
+    assert_eq!(
+        model.session().subagents[0].phase,
+        Some(norte_code_wire::Phase::Streaming)
+    );
+    // An event without a phase (a result, an older host) keeps what is known.
+    fold_runtime_event(
+        &updated("child-p", ChildState::Running, None),
+        &mut tree,
+        &mut model,
+    );
+    assert_eq!(
+        model.session().subagents[0].phase,
+        Some(norte_code_wire::Phase::Streaming)
     );
 }

@@ -450,6 +450,8 @@ enum CanonicalEvent<'a> {
     ChildSessionUpdated {
         child_session_id: &'a String,
         state: &'a norte_code_wire::ChildState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        phase: Option<norte_code_wire::Phase>,
         reason: &'a String,
         #[serde(skip_serializing_if = "Option::is_none")]
         result: Option<&'a Value>,

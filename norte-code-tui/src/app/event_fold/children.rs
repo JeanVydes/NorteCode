@@ -22,6 +22,7 @@ pub(in crate::app) fn fold_child_event(
                     session: started.child_session_id.clone(),
                     title: (!started.task_summary.is_empty()).then(|| started.task_summary.clone()),
                     state: norte_code_wire::ChildState::Running,
+                    phase: None,
                 });
             }
         }
@@ -55,6 +56,9 @@ fn fold_child_updated(
     {
         Some(row) => {
             row.state = updated.state;
+            if updated.phase.is_some() {
+                row.phase = updated.phase;
+            }
             if let Some(result) = result.filter(|result| !result.is_empty()) {
                 row.title = Some(result.lines().next().unwrap_or_default().to_owned());
             }
@@ -63,6 +67,7 @@ fn fold_child_updated(
             session: updated.child_session_id.clone(),
             title: result.map(str::to_owned),
             state: updated.state,
+            phase: updated.phase,
         }),
     }
     if !updated.state.is_terminal() || previous == Some(updated.state) {

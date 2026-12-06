@@ -381,12 +381,16 @@ impl Rail {
                 }
             };
             let short = subagent.session.get(..8).unwrap_or(&subagent.session);
+            // The phase is the live detail: a child that reads idle while its
+            // turn still streams says so here.
+            let label = match (subagent.phase, &subagent.title) {
+                (Some(phase), Some(title)) if !title.is_empty() => format!("{phase} · {title}"),
+                (Some(phase), _) => phase.to_string(),
+                (None, title) => title.clone().unwrap_or_default(),
+            };
             let text = format!(
                 "{marker} {short} {}",
-                clipped(
-                    subagent.title.as_deref().unwrap_or_default(),
-                    width.saturating_sub(11)
-                )
+                clipped(&label, width.saturating_sub(11))
             );
             buf.set_stringn(inner.x + 1, row, &text, width, style);
             row += 1;
