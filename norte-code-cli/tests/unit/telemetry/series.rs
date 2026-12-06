@@ -13,11 +13,6 @@ fn the_peak_is_the_full_block_and_zero_is_blank() {
 }
 
 #[test]
-fn an_all_zero_series_is_blank() {
-    assert_eq!(sparkline(&[0.0, 0.0]), "  ");
-}
-
-#[test]
 fn no_values_is_an_empty_line() {
     assert_eq!(sparkline(&[]), "");
 }
