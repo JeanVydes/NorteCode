@@ -146,8 +146,7 @@ impl Service {
         let node = self.store.node(head).await?;
         let calls = node.message.tool_calls();
         if !calls.iter().any(|call| {
-            call.name.as_str() == "ask_user"
-                || (call.name.as_str() == "plan" && super::plans::is_review_action(&call.arguments))
+            call.name.as_str() == "plan" && super::plans::is_review_action(&call.arguments)
         }) {
             return Ok(false);
         }
@@ -156,7 +155,7 @@ impl Service {
         let results = calls.into_iter().map(|call| {
             norte::domain::part::ToolResultPart::error(
                 call.call_id,
-                "Tool batch interrupted because interactive user questions have been removed. Continue from the next user message.".to_owned(),
+                "Tool batch interrupted because an interactive review was pending. Continue from the next user message.".to_owned(),
             )
         }).collect();
         let node = crate::runtime::Node::message(norte::Message::tool(results), Some(head));

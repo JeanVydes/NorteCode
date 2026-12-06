@@ -109,13 +109,10 @@ async fn a_write_that_started_before_a_crash_is_not_repeated() {
 #[allow(clippy::too_many_lines)]
 
 async fn restored_interactive_calls_settle_before_accepting_a_new_message() {
-    for (tool, arguments) in [
-        ("ask_user", serde_json::json!({"question": "Continue?"})),
-        (
-            "plan",
-            serde_json::json!({"action": "propose", "content": "A saved plan"}),
-        ),
-    ] {
+    for (tool, arguments) in [(
+        "plan",
+        serde_json::json!({"action": "propose", "content": "A saved plan"}),
+    )] {
         let directory =
             std::env::temp_dir().join(format!("norte-retired-tool-{}", uuid::Uuid::new_v4()));
         let path = directory.join("sessions.db");

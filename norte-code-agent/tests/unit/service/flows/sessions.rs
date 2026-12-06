@@ -2781,10 +2781,6 @@ async fn a_child_session_never_sees_the_subagent_tool() {
         "the child keeps spawn_agent, which enforces the depth: {child_names:?}"
     );
     assert!(
-        !child_names.contains(&"ask_user"),
-        "the child never has ask_user: {child_names:?}"
-    );
-    assert!(
         child_names.contains(&"read"),
         "allow keeps read: {child_names:?}"
     );
