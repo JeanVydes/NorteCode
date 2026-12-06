@@ -1,4 +1,3 @@
-use super::*;
 
 #[test]
 fn creating_a_session_with_a_model_serializes_the_provider_override() {

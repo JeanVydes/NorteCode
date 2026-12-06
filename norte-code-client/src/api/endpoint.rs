@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 
 use reqwest::Method;
-use serde::Serialize;
 use serde_json::Value;
 
 use super::ApiError;
