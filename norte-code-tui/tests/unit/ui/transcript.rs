@@ -1763,3 +1763,96 @@ fn a_wheel_outside_the_stream_leaves_it_where_it_is() {
     assert_eq!(transcript.handle_mouse(inside), Outcome::Consumed);
     assert_eq!(transcript.first_visible, 1);
 }
+
+#[test]
+fn a_detached_call_keeps_the_spinner_until_its_job_ends() {
+    use std::time::Duration;
+
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    transcript.push(Item::Tool {
+        call_id: "shell-1".to_owned(),
+        name: "shell".to_owned(),
+        target: None,
+        state: super::ToolState::Detached,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: None,
+    });
+    let area = Rect::new(0, 0, 60, 8);
+    let mut tree = Tree::new(node("stream", transcript));
+    let theme = Theme::default();
+    let mut before = Buffer::empty(area);
+    tree.render(area, &mut before, &theme);
+    tree.tick(Duration::from_millis(200));
+    let mut after = Buffer::empty(area);
+    tree.render(area, &mut after, &theme);
+    assert_ne!(before[(2, 0)].symbol(), after[(2, 0)].symbol());
+}
+
+#[test]
+fn a_job_end_moves_its_detached_call_to_the_jobs_state() {
+    let mut transcript = Transcript::new();
+    transcript.push(Item::Tool {
+        call_id: "shell-1".to_owned(),
+        name: "shell".to_owned(),
+        target: None,
+        state: super::ToolState::Detached,
+        expanded: true,
+        meta: None,
+        diff: None,
+        output: None,
+        error: None,
+        console: None,
+    });
+
+    assert!(transcript.set_job_tool_state("", super::ToolState::Done));
+    assert!(!transcript.set_job_tool_state("", super::ToolState::Running));
+
+    let states: Vec<_> = transcript
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool { state, .. } => Some(*state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [super::ToolState::Done]);
+}
+
+#[test]
+fn time_spent_off_screen_still_counts_for_a_parked_session() {
+    use std::time::Duration;
+
+    use terminalui::{Theme, Tree, node};
+
+    let mut transcript = Transcript::new();
+    transcript.start_thinking();
+    let mut tree = Tree::new(node("stream", transcript));
+    let area = Rect::new(0, 0, 60, 8);
+    let mut buf = Buffer::empty(area);
+    tree.render(area, &mut buf, &Theme::default());
+    // Prime the tick clock, then let wall time pass while the session is
+    // parked and only one tiny frame delta is ever reported.
+    tree.tick(Duration::from_millis(1));
+    let first = tree
+        .find::<Transcript>("stream")
+        .unwrap()
+        .thinking
+        .expect("thinking");
+    std::thread::sleep(Duration::from_millis(30));
+    tree.tick(Duration::from_millis(1));
+    let after = tree
+        .find::<Transcript>("stream")
+        .unwrap()
+        .thinking
+        .expect("thinking");
+    assert!(
+        after >= first + Duration::from_millis(25),
+        "{after:?} should have grown by the time spent parked, not just the frame delta"
+    );
+}

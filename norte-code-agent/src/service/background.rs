@@ -57,12 +57,16 @@ fn started(id: &str, script: &str) -> ToolOutput {
         .chars()
         .take(120)
         .collect();
-    ToolOutput::text(format!(
+    let mut output = ToolOutput::text(format!(
         "Job `{id}` is running in the background: {head}\n\n\
          Its output will arrive as a message when it ends. Use `manage_jobs` with \
          `action: check` and this id to read what it has written so far, or `action: stop` \
          to end it."
-    ))
+    ));
+    // The TUI keeps this call on its running row until the job reports its end:
+    // the structured value is how it knows the call was let go of, not answered.
+    output.structured = Some(serde_json::json!({"code": "detached", "detached": true}));
+    output
 }
 
 /// The shell's executor, with a job for every call that is let go of.

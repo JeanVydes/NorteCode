@@ -1475,3 +1475,24 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
         "a finished job is not cancellable"
     );
 }
+
+#[tokio::test]
+async fn a_job_names_the_call_it_runs_for() {
+    let (service, _model) = scripted_service(spec("scripted"), &["ok"]);
+    let key = service.create_session(None).await.expect("session");
+    let session_id = service.require_record(&key).expect("session").0;
+    let call_id = norte::CallId::new();
+    let job_id = service.jobs.start(
+        session_id,
+        call_id,
+        "sleep 1",
+        Arc::new(norte::Cancellation::new()),
+    );
+    let info = service
+        .jobs
+        .get(&job_id)
+        .map(|job| job_info(&job))
+        .expect("job");
+
+    assert_eq!(info.tool_call_id, call_id.to_string());
+}

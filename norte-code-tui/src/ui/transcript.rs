@@ -43,6 +43,9 @@ struct ItemPaint<'a> {
     focused: bool,
     streaming: Option<Duration>,
     thinking: Option<Duration>,
+    /// Time the view has run for, so a row that keeps a spinner without a turn
+    /// behind it still animates.
+    clock: Option<Duration>,
     doc: Option<&'a super::markdown::Markdown>,
     theme: &'a Theme,
 }
@@ -60,7 +63,8 @@ pub(crate) enum ToolState {
     Failed,
     /// The turn ended before the tool answered.
     Interrupted,
-    /// The call stopped being waited for; it keeps running as a job.
+    /// The call stopped being waited for; it keeps running as a job, so it
+    /// draws the running spinner until the job itself reports its end.
     Detached,
 }
 
@@ -287,6 +291,15 @@ pub(crate) struct Transcript {
     /// Time spent in the current thinking phase; `None` when idle.
     #[serde(skip)]
     thinking: Option<Duration>,
+    /// When this view was last ticked, so the time it spent parked off screen
+    /// is counted too: a session resumed hours later kept showing the few
+    /// seconds it had been on screen, because only the frame delta added up.
+    #[serde(skip)]
+    last_tick: Option<std::time::Instant>,
+    /// Time this view has been ticked for, used to animate rows that keep a
+    /// spinner after the turn moved on, like a call running as a job.
+    #[serde(skip)]
+    clock: Duration,
     /// What the turn is doing now, for the footer's word.
     #[serde(skip)]
     turn: Option<crate::ui_model::TurnState>,
@@ -477,6 +490,8 @@ impl Transcript {
             heights_width: 0,
             dirty: true,
             thinking: None,
+            last_tick: None,
+            clock: Duration::ZERO,
             turn: None,
             phase: None,
             streaming: None,
@@ -927,6 +942,33 @@ impl Transcript {
             }
         });
         self.dirty = true;
+    }
+
+    /// Moves the tool row a job belongs to to the state the job is in now.
+    ///
+    /// A detached call is drawn as running until the job itself ends: the
+    /// call's own answer only says it stopped being waited for. The job names
+    /// the call when it has one; without it, every detached row follows the
+    /// job, since the session usually has only one.
+    pub(crate) fn set_job_tool_state(&mut self, call_id: &str, state: ToolState) -> bool {
+        let mut changed = false;
+        for_each_tool_mut(&mut self.items, &mut |item| {
+            if let Item::Tool {
+                call_id: id,
+                state: current,
+                ..
+            } = item
+                && *current == ToolState::Detached
+                && (call_id.is_empty() || id == call_id)
+            {
+                *current = state;
+                changed = true;
+            }
+        });
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
 
     /// Append streaming output to the console with the given call id.
@@ -1406,9 +1448,13 @@ impl Transcript {
             // The host publishes a detach token for a call in flight; once the
             // call answered there is nothing to let go of.
             backgroundable: *state == ToolState::Running,
-            frame: paint.thinking.or(paint.streaming).map_or(0, |elapsed| {
-                usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
-            }),
+            frame: paint
+                .thinking
+                .or(paint.streaming)
+                .or(paint.clock)
+                .map_or(0, |elapsed| {
+                    usize::try_from(elapsed.as_millis() / 80).unwrap_or(0)
+                }),
         };
         let layout = ToolLayout::new(
             rect.width,
@@ -2163,6 +2209,7 @@ impl Transcript {
                 focused: self.focused_item == Some(index),
                 streaming: (index + 1 == item_count).then_some(streaming).flatten(),
                 thinking: self.thinking,
+                clock: Some(self.clock),
                 doc: docs.get(index).and_then(Option::as_ref),
                 theme,
             };
@@ -2511,12 +2558,22 @@ impl View for Transcript {
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        self.welcome.tick(delta);
+        // The view is not ticked while its session is parked in the workspace,
+        // so a frame delta alone would lose all the time spent elsewhere. The
+        // wall clock since the last tick counts that time; `delta` stays the
+        // floor, so a synthetic tick in a test still advances as it asked.
+        let now = std::time::Instant::now();
+        let elapsed = self
+            .last_tick
+            .map_or(delta, |last| now.saturating_duration_since(last).max(delta));
+        self.last_tick = Some(now);
+        self.clock = self.clock.saturating_add(elapsed);
+        self.welcome.tick(elapsed);
         if let Some(thinking) = self.thinking {
-            self.thinking = Some(thinking.saturating_add(delta));
+            self.thinking = Some(thinking.saturating_add(elapsed));
         }
         if let Some(streaming) = self.streaming {
-            self.streaming = Some(streaming.saturating_add(delta));
+            self.streaming = Some(streaming.saturating_add(elapsed));
         }
         for_each_tool_mut(&mut self.items, &mut |item| {
             if let Item::Tool {
@@ -2524,7 +2581,7 @@ impl View for Transcript {
                 ..
             } = item
             {
-                console.tick(delta, cx);
+                console.tick(elapsed, cx);
             }
         });
     }

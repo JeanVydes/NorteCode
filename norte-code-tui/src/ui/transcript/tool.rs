@@ -202,13 +202,12 @@ pub(super) fn paint_tool(
     } = *paint;
     let (mark, mark_color) = match header.state {
         ToolState::Done => ("✓", theme.success),
-        ToolState::Running => (
+        ToolState::Running | ToolState::Detached => (
             SPINNER_FRAMES[header.frame % SPINNER_FRAMES.len()],
             theme.accent,
         ),
         ToolState::Failed => ("!", theme.destructive),
         ToolState::Interrupted => ("-", theme.muted),
-        ToolState::Detached => ("…", theme.accent),
     };
     paint_header(buf, area, (mark, mark_color), header, layout, clip, theme);
     let mut y = area.y.saturating_add(1);

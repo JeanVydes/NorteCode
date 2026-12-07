@@ -45,6 +45,23 @@ pub(in crate::app) fn fold_job_finished(
     model: &mut UiModel,
 ) {
     upsert_job(model, job_summary(job));
+    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        let state = match job.state {
+            norte_code_wire::JobState::Running => None,
+            norte_code_wire::JobState::Completed
+                if job.exit_code.is_some_and(|code| code != 0) || job.timed_out =>
+            {
+                Some(ui::ToolState::Failed)
+            }
+            norte_code_wire::JobState::Completed => Some(ui::ToolState::Done),
+            norte_code_wire::JobState::Failed
+            | norte_code_wire::JobState::Killed
+            | norte_code_wire::JobState::TimedOut => Some(ui::ToolState::Failed),
+        };
+        if let Some(state) = state {
+            stream.set_job_tool_state(&job.tool_call_id, state);
+        }
+    }
     let text = crate::job_notice::finished(job);
     let tone = crate::job_notice::tone(job);
     toast(tree, &text, tone);
