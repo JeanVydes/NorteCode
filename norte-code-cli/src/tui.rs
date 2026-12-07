@@ -1,8 +1,18 @@
-//! The terminal interface, in this process, with the same screen and the
-//! same keyboard loop the standalone binary owns.
+//! The terminal interface, in this process, with the same screen and keyboard loop as the standalone binary.
 
-use norte_code_tui::{TuiError, run_tui};
+use std::io;
 
-pub fn run() -> Result<(), TuiError> {
-    run_tui()
+use crate::service;
+
+pub fn run(force: bool) -> io::Result<()> {
+    norte_code_tui::lifecycle::run_with_lifecycle(
+        |active| service::prepare_for_tui(active, force).map_err(io::Error::other),
+        || {
+            if force {
+                service::stop_after_tui().map_err(io::Error::other)
+            } else {
+                Ok(())
+            }
+        },
+    )
 }

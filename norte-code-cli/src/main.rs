@@ -68,6 +68,12 @@ struct Cli {
     /// With `--prompt`, the model to switch the session to.
     #[arg(long, value_name = "MODEL", requires = "prompt")]
     model: Option<String>,
+    /// Take the running local service down before starting this one.
+    ///
+    /// Without it the service already running is reused, wherever it was
+    /// started; with it, it is stopped and a new one starts in this directory.
+    #[arg(long)]
+    force: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -219,15 +225,21 @@ fn main() -> ExitCode {
     match cli.command {
         None => {
             if let Err(error) = norte_code_tui::lifecycle::run_with_lifecycle(
-                |active| service::prepare_for_tui(active).map_err(std::io::Error::other),
-                || service::stop_after_tui().map_err(std::io::Error::other),
+                |active| service::prepare_for_tui(active, cli.force).map_err(std::io::Error::other),
+                || {
+                    if cli.force {
+                        service::stop_after_tui().map_err(std::io::Error::other)
+                    } else {
+                        Ok(())
+                    }
+                },
             ) {
                 eprintln!("{} {}", output::red("✗"), error);
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
         }
-        Some(Command::Tui) => match tui::run() {
+        Some(Command::Tui) => match tui::run(cli.force) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{} {}", output::red("✗"), error);
