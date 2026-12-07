@@ -443,6 +443,8 @@ enum BackgroundOp {
         /// The session to delete.
         session: norte_code_wire::SessionKey,
     },
+    /// A manual session compaction, which may wait on a model call.
+    Compact(SessionKey),
 }
 
 /// Spawn a host operation without blocking the command loop.
@@ -468,6 +470,7 @@ fn spawn_host_op(kind: BackgroundOp, api: Arc<RestClient>, events: Sender<Client
                 rename_session(&api, &session, &title, &events).await;
             }
             BackgroundOp::Delete { session } => delete_session(&api, &session, &events).await,
+            BackgroundOp::Compact(session) => compact_session(&api, &session, &events).await,
         }
     });
 }
@@ -1552,7 +1555,11 @@ async fn apply_command(
             }
         }
         UiCommand::Compact { session } => {
-            compact_session(api, &session, events).await;
+            spawn_host_op(
+                BackgroundOp::Compact(session),
+                Arc::clone(api),
+                events.clone(),
+            );
         }
         UiCommand::ConfigureAgent { agent, change } => {
             configure_agent(api, events, &agent, change).await;

@@ -5,7 +5,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 use serde::Serialize;
-use std::{any::Any, time::Duration};
+use std::{any::Any, collections::HashMap, time::Duration};
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
 const LIFETIME: Duration = Duration::from_secs(5);
@@ -17,9 +17,21 @@ pub(crate) struct CommandDock {
     progress: bool,
     visible: bool,
     chat_visible: bool,
+    active_session: Option<String>,
+    scoped: HashMap<String, DockEntry>,
     #[serde(skip)]
     elapsed: Duration,
 }
+
+#[derive(Default, Serialize)]
+struct DockEntry {
+    message: String,
+    progress: bool,
+    visible: bool,
+    #[serde(skip)]
+    elapsed: Duration,
+}
+
 impl CommandDock {
     pub(crate) fn show(&mut self, message: impl Into<String>, progress: bool) {
         self.message = message.into();
@@ -27,16 +39,53 @@ impl CommandDock {
         self.visible = true;
         self.elapsed = Duration::ZERO;
     }
-    pub(crate) fn finish_progress(&mut self, message: impl Into<String>) {
-        if self.visible && self.progress {
-            self.show(message, false);
+    pub(crate) fn show_for_session(
+        &mut self,
+        session: &str,
+        message: impl Into<String>,
+        progress: bool,
+    ) {
+        let entry = self.scoped.entry(session.to_owned()).or_default();
+        entry.message = message.into();
+        entry.progress = progress;
+        entry.visible = true;
+        entry.elapsed = Duration::ZERO;
+    }
+    pub(crate) fn finish_progress_for_session(
+        &mut self,
+        session: &str,
+        message: impl Into<String>,
+    ) {
+        if let Some(entry) = self.scoped.get_mut(session)
+            && entry.visible
+            && entry.progress
+        {
+            entry.message = message.into();
+            entry.progress = false;
+            entry.elapsed = Duration::ZERO;
         }
     }
     pub(crate) fn is_active(&self) -> bool {
-        self.visible
+        self.active_entry().is_some()
     }
     pub(crate) fn set_chat_visible(&mut self, visible: bool) {
         self.chat_visible = visible;
+    }
+    pub(crate) fn set_active_session(&mut self, session: Option<&str>) {
+        self.active_session = session.map(str::to_owned);
+    }
+
+    fn active_entry(&self) -> Option<(&str, bool, Duration)> {
+        if let Some(entry) = self
+            .active_session
+            .as_ref()
+            .and_then(|session| self.scoped.get(session))
+            .filter(|entry| entry.visible)
+        {
+            return Some((&entry.message, entry.progress, entry.elapsed));
+        }
+        self.visible
+            .then_some((self.message.as_str(), self.progress, self.elapsed))
     }
 }
 impl View for CommandDock {
@@ -53,19 +102,30 @@ impl View for CommandDock {
                 self.visible = false;
             }
         }
+        for entry in self.scoped.values_mut() {
+            if !entry.visible {
+                continue;
+            }
+            entry.elapsed = entry.elapsed.saturating_add(delta);
+            if !entry.progress && entry.elapsed >= LIFETIME + SLIDE {
+                entry.visible = false;
+            }
+        }
+        self.scoped
+            .retain(|_, entry| entry.visible || entry.progress);
     }
     fn render(&mut self, area: Rect, buf: &mut Buffer, _: &mut Context, theme: &Theme) {
-        if !self.visible || !self.chat_visible || area.width < 8 || area.height < 10 {
+        let Some((message, progress, elapsed)) = self.active_entry() else {
+            return;
+        };
+        if !self.chat_visible || area.width < 8 || area.height < 10 {
             return;
         }
         // Reveal upwards from the composer, then retract back underneath it.
-        let fraction = if self.elapsed < SLIDE {
-            self.elapsed.as_secs_f64() / SLIDE.as_secs_f64()
-        } else if !self.progress && self.elapsed > LIFETIME {
-            (LIFETIME + SLIDE)
-                .saturating_sub(self.elapsed)
-                .as_secs_f64()
-                / SLIDE.as_secs_f64()
+        let fraction = if elapsed < SLIDE {
+            elapsed.as_secs_f64() / SLIDE.as_secs_f64()
+        } else if !progress && elapsed > LIFETIME {
+            (LIFETIME + SLIDE).saturating_sub(elapsed).as_secs_f64() / SLIDE.as_secs_f64()
         } else {
             1.0
         };
@@ -104,8 +164,8 @@ impl View for CommandDock {
             );
         }
         let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-        let icon = if self.progress {
-            spinner[(self.elapsed.as_millis() / 100 % 10) as usize]
+        let icon = if progress {
+            spinner[(elapsed.as_millis() / 100 % 10) as usize]
         } else {
             "✓"
         };
@@ -119,7 +179,7 @@ impl View for CommandDock {
         buf.set_stringn(
             x + 3,
             bottom - 1,
-            &self.message,
+            message,
             usize::from(width.saturating_sub(4)),
             style,
         );

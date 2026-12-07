@@ -51,9 +51,10 @@ fn fold_scoped_event(
         }
         ClientEvent::SendFailed { reason } => {
             if matches!(reason, crate::client_error::ClientError::Compact(_))
+                && let Some(session) = model.session().key.as_ref()
                 && let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock")
             {
-                dock.finish_progress("Compaction failed");
+                dock.finish_progress_for_session(session.as_str(), "Compaction failed");
             }
             fold_send_failure(tree, model, &reason);
             true
@@ -78,6 +79,26 @@ fn fold_parked_event(
     };
     let previous_turn = state.turn;
     let previous_attachment = state.attachment.clone();
+    let compaction_dock_message = match &event {
+        ClientEvent::SendFailed { reason }
+            if matches!(reason, crate::client_error::ClientError::Compact(_)) =>
+        {
+            Some("Compaction failed")
+        }
+        ClientEvent::Server(event) => match &event.kind {
+            norte_code_wire::ServerEventKind::CompactionFinished(finished) => {
+                Some(if finished.error.is_some() {
+                    "Compaction failed"
+                } else if finished.compacted {
+                    "Context compacted"
+                } else {
+                    "Nothing to compact"
+                })
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     let detached_job_turn = match &event {
         ClientEvent::Server(event) => {
             let state = model.registry.state_mut(target);
@@ -109,6 +130,11 @@ fn fold_parked_event(
     fold_scoped_event(event, parked.transcript_tree(), model, commands);
     let changed =
         previous_turn != model.session().turn || previous_attachment != model.session().attachment;
+    if let Some(message) = compaction_dock_message
+        && let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock")
+    {
+        dock.finish_progress_for_session(target.as_str(), message);
+    }
     model.registry.replace_focus(visible);
     model.workspace.put(target, parked);
     if finished && !detached_job_turn {
@@ -529,9 +555,10 @@ pub(in crate::app) fn drain_server_events(
             }
             Ok(ClientEvent::SendFailed { reason }) => {
                 if matches!(reason, crate::client_error::ClientError::Compact(_))
+                    && let Some(session) = model.session().key.as_ref()
                     && let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock")
                 {
-                    dock.finish_progress("Compaction failed");
+                    dock.finish_progress_for_session(session.as_str(), "Compaction failed");
                 }
                 fold_send_failure(tree, model, &reason);
                 changed = true;

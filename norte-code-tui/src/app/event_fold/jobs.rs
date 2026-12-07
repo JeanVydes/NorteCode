@@ -133,17 +133,22 @@ pub(in crate::app) fn fold_compaction_finished(
     compacted: bool,
     summary: Option<&str>,
     error: Option<&str>,
+    session: Option<&str>,
     tree: &mut terminalui::Tree,
 ) {
     let (text, tone) = compact_notice::finished(compacted, summary, error);
-    if let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock") {
-        dock.finish_progress(if error.is_some() {
-            "Compaction failed"
-        } else if compacted {
-            "Context compacted"
-        } else {
-            "Nothing to compact"
-        });
+    if let (Some(session), Some(dock)) = (session, tree.find_mut::<ui::CommandDock>("command_dock"))
+    {
+        dock.finish_progress_for_session(
+            session,
+            if error.is_some() {
+                "Compaction failed"
+            } else if compacted {
+                "Context compacted"
+            } else {
+                "Nothing to compact"
+            },
+        );
     }
     toast(tree, &text, tone);
     notice(tree, text, tone);

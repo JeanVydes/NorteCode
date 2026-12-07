@@ -151,6 +151,7 @@ pub(super) fn execute_slash_command(
     };
     let plugin_operation = matches!(&command, SlashCommand::ManagePlugin(_));
     let compact_operation = matches!(&command, SlashCommand::Compact);
+    let mut compact_session = None;
     let reasoning_update = match &command {
         SlashCommand::SetReasoning(reasoning) => Some(reasoning.clone()),
         _ => None,
@@ -163,6 +164,7 @@ pub(super) fn execute_slash_command(
             let Some(session) = active_command_session(tree, model) else {
                 return;
             };
+            compact_session = Some(session.clone());
             commands.try_send(UiCommand::Compact { session })
         }
         SlashCommand::SetCompaction(setting) => configure(commands, String::new(), {
@@ -225,7 +227,12 @@ pub(super) fn execute_slash_command(
     }
     clear_command_draft(tree, input);
     if compact_operation {
-        dock(tree, "Compacting context…", true);
+        if let (Some(dock), Some(session)) = (
+            tree.find_mut::<ui::CommandDock>("command_dock"),
+            compact_session,
+        ) {
+            dock.show_for_session(session.as_str(), "Compacting context…", true);
+        }
     } else if plugin_operation {
         notice(
             tree,
