@@ -42,8 +42,9 @@ use crate::ui;
 use crate::ui_model::{Tab, UiModel};
 
 use super::drain::{
-    drain_composer_actions, drain_config_actions, drain_mcp_actions, drain_message_actions,
-    drain_models_actions, drain_plugins_actions, drain_sessions_actions, drain_toasts,
+    drain_composer_actions, drain_config_actions, drain_control_action, drain_mcp_actions,
+    drain_message_actions, drain_models_actions, drain_plugins_actions, drain_sessions_actions,
+    drain_toasts,
 };
 use super::{InputKind, PollOutcome};
 
@@ -104,6 +105,7 @@ pub(in crate::app) fn poll_event(
             drain_mcp_actions(tree, commands);
             drain_message_actions(tree, commands, model);
             drain_composer_actions(tree, commands, model);
+            drain_control_action(tree, commands.as_ref(), model);
             drain_toasts(tree);
             drain_plan_requests(tree, model);
             if drain_config_actions(tree, model) {
@@ -199,6 +201,7 @@ pub(in crate::app) fn settle_input(
     drain_plugins_actions(tree, commands);
     drain_message_actions(tree, commands, model);
     drain_composer_actions(tree, commands, model);
+    drain_control_action(tree, commands.as_ref(), model);
     drain_toasts(tree);
     drain_plan_requests(tree, model);
     if drain_config_actions(tree, model) {

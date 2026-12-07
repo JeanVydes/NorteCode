@@ -223,6 +223,20 @@ impl TurnBook {
         self.turn_output.remove(&(session.to_owned(), turn));
     }
 
+    /// Marks the service's `turn` as active without renaming it.
+    ///
+    /// A client's id for the turn is already aliased when the client started
+    /// it; only a turn this host never named falls back to its number.
+    pub(super) fn reconcile_active(&mut self, session: &str, turn: u64, capacity: usize) {
+        let known = self.alias(session, turn);
+        if let Ok(turn_id) = TurnId::new(turn.to_string()) {
+            if known.is_none() {
+                self.set_alias(session, turn, turn_id.clone(), capacity);
+            }
+            self.activate(session, known.unwrap_or(turn_id));
+        }
+    }
+
     /// The client id the service's numeric turn was given.
     pub(super) fn alias(&self, session: &str, turn: u64) -> Option<TurnId> {
         self.aliases.get(&(session.to_owned(), turn)).cloned()

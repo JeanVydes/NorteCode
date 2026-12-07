@@ -93,16 +93,27 @@ impl Service {
         }
         let result = self.compact_core(key).await;
         match result {
-            Ok(compaction) => events.push(ServerEvent::new(
-                request_id,
-                Some(key.clone()),
-                ServerEventKind::CompactionFinished(norte_code_wire::CompactionFinishedEvent {
-                    compacted: true,
-                    norte_session: Some(compaction.fresh.to_string()),
-                    summary: Some(compaction.summary),
-                    error: None,
-                }),
-            )),
+            Ok(compaction) => {
+                events.push(ServerEvent::new(
+                    request_id,
+                    Some(key.clone()),
+                    ServerEventKind::CompactionFinished(norte_code_wire::CompactionFinishedEvent {
+                        compacted: true,
+                        norte_session: Some(compaction.fresh.to_string()),
+                        summary: Some(compaction.summary),
+                        error: None,
+                    }),
+                ));
+                // Compaction changes the active history immediately. Publish
+                // its stats now so attached clients do not keep the old
+                // context gauge until the next model request.
+                let (_, spec, _) = self.require_record(key)?;
+                if let Some(spec) = spec
+                    && let Some(stats) = self.resume_stats(request_id, key, &spec)
+                {
+                    events.push(stats);
+                }
+            }
             Err(error) => {
                 events.push(ServerEvent::new(
                     request_id,
@@ -369,7 +380,9 @@ impl Service {
         seed.extend(pinned_messages);
         seed.extend(recent);
         engine.append_history(fresh.id, seed).await?;
-        let seeded = engine.history(fresh.id).await?.len();
+        let seeded_history = engine.history(fresh.id).await?;
+        let seeded = seeded_history.len();
+        let context_used = estimate_context(&seeded_history);
         // Seeding may have awaited storage after the summary was accepted. Do
         // not switch sessions if cancellation landed there; once switched, the
         // persistence below must finish rather than be cancelled halfway.
@@ -387,6 +400,7 @@ impl Service {
             record.compacted_from = Some(old);
             record.billed = seeded;
             record.compaction_baseline = seeded;
+            record.context_used = context_used;
             record.phase = norte_code_wire::Phase::Idle;
             self.approval_rules
                 .load_session(fresh.id, &record.denied_tools, &record.allowed_tools);
@@ -500,6 +514,11 @@ pub(super) fn used_context(history: &[Message]) -> u64 {
     {
         return used;
     }
+    estimate_context(history)
+}
+
+/// Estimates a history that has not yet been sent to the active model.
+fn estimate_context(history: &[Message]) -> u64 {
     serde_json::to_vec(history).map_or(0, |bytes| bytes.len() as u64 / 4)
 }
 

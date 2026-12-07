@@ -34,6 +34,7 @@ pub struct RemoteClient {
     base_url: String,
     pub(crate) bearer_token: Option<HeaderValue>,
     agent_id: String,
+    client_id: String,
     default_session: Option<String>,
     attached_sessions: Arc<Mutex<HashSet<String>>>,
     session_agents: Mutex<SessionCache<String>>,
@@ -136,6 +137,7 @@ impl RemoteClient {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             bearer_token,
             agent_id: "norte-code".to_owned(),
+            client_id: raep_types::FrameId::generate().to_string(),
             default_session,
             attached_sessions: Arc::new(Mutex::new(HashSet::new())),
             session_agents: Mutex::new(SessionCache::new()),
@@ -154,6 +156,20 @@ impl RemoteClient {
     pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
         self.agent_id = agent_id.into();
         self
+    }
+
+    /// Shares a caller identity with its command client so controller changes
+    /// can be enforced across the event and command transports.
+    #[must_use]
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = client_id.into();
+        self
+    }
+
+    pub(crate) fn add_client_id_header(&self, headers: &mut HeaderMap) {
+        if let Ok(value) = HeaderValue::from_str(&self.client_id) {
+            headers.insert("x-norte-client-id", value);
+        }
     }
 
     /// Associates an existing session with its owning agent before attaching.
@@ -398,6 +414,7 @@ impl RemoteClient {
         if let Some(token) = &self.bearer_token {
             headers.insert(AUTHORIZATION, token.clone());
         }
+        self.add_client_id_header(&mut headers);
         let mut frame = Envelope::new(kind.clone(), payload, timestamp_millis());
         frame.session_id = session.to_owned();
         frame.turn_id = turn.cloned();
@@ -555,6 +572,7 @@ impl RemoteClient {
         if let Some(token) = &self.bearer_token {
             headers.insert(AUTHORIZATION, token.clone());
         }
+        self.add_client_id_header(&mut headers);
         let response = self
             .http
             .post(self.command_url(session_id))

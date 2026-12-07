@@ -346,7 +346,7 @@ impl Rail {
     }
 
     /// Paints a titled list of plain lines, clipped to the rail width.
-    /// The subagents this session spawned: state, short id and title.
+    /// The subagents this session spawned: state, agent name and task.
     fn paint_subagents(&mut self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
         if self.subagents.is_empty() || y + 1 >= inner.y + inner.height {
             return y;
@@ -380,7 +380,11 @@ impl Rail {
                     ("●", Style::default().fg(theme.success).bg(theme.background))
                 }
             };
-            let short = subagent.session.get(..8).unwrap_or(&subagent.session);
+            let agent = subagent
+                .agent
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or("subagent");
             // The phase is the live detail: a child that reads idle while its
             // turn still streams says so here.
             let label = match (subagent.phase, &subagent.title) {
@@ -388,10 +392,15 @@ impl Rail {
                 (Some(phase), _) => phase.to_string(),
                 (None, title) => title.clone().unwrap_or_default(),
             };
-            let text = format!(
-                "{marker} {short} {}",
-                clipped(&label, width.saturating_sub(11))
-            );
+            let agent_width = width.saturating_sub(2);
+            let agent = clipped(agent, agent_width);
+            let label_width = width.saturating_sub(agent.chars().count() + 4);
+            let label = clipped(&label, label_width);
+            let text = if label.is_empty() {
+                format!("{marker} {agent}")
+            } else {
+                format!("{marker} {agent} · {label}")
+            };
             buf.set_stringn(inner.x + 1, row, &text, width, style);
             row += 1;
         }

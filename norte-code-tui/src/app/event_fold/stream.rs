@@ -10,12 +10,51 @@ use crate::ui_model::{TurnState, UiModel};
 
 use super::notice;
 
+#[allow(clippy::too_many_lines)]
 pub(in crate::app) fn fold_turn_event(
     kind: &ServerEventKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
+    if let ServerEventKind::AttachmentState(snapshot) = kind {
+        let session = model.session_mut();
+        if snapshot.revoked {
+            if session.client_id == snapshot.client_id {
+                session.control_mode = snapshot.mode.clone();
+            }
+            return;
+        }
+        if snapshot.client_id.is_some() {
+            session.client_id.clone_from(&snapshot.client_id);
+        }
+        session.control_mode = snapshot.mode.clone();
+        if let Some(turn) = snapshot.active_turn.clone() {
+            resume_turn(tree, model, turn);
+        } else if model.session().active_turn.is_some() || model.session().turn.is_active() {
+            finish_turn(tree, model, commands, None);
+        }
+        return;
+    }
+    match kind {
+        ServerEventKind::TurnFinished(finished) => {
+            model
+                .session_mut()
+                .detached_job_turns
+                .remove(&finished.turn);
+        }
+        ServerEventKind::TurnStopped(_) => {
+            if let Some(turn) = model
+                .session()
+                .active_turn
+                .as_ref()
+                .and_then(|active| crate::ui::parse_turn(Some(&active.id)))
+            {
+                model.session_mut().detached_job_turns.remove(&turn);
+            }
+        }
+        _ => {}
+    }
     if let ServerEventKind::TurnStarted { .. } = kind {
         model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;

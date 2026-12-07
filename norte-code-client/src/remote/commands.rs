@@ -79,6 +79,7 @@ impl RemoteClient {
         if let Some(token) = &self.bearer_token {
             headers.insert(AUTHORIZATION, token.clone());
         }
+        self.add_client_id_header(&mut headers);
         let response = self
             .http
             .post(self.command_url(&self.session_for(&request)))

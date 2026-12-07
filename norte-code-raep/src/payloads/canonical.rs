@@ -103,6 +103,12 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 reason: None,
             },
         },
+        ServerEventKind::AttachmentState(snapshot) => CanonicalEvent::AttachmentState {
+            client_id: &snapshot.client_id,
+            revoked: snapshot.revoked,
+            mode: &snapshot.mode,
+            active_turn: &snapshot.active_turn,
+        },
         ServerEventKind::SessionPhaseChanged(changed) => CanonicalEvent::SessionPhaseChanged {
             turn: changed.turn,
             phase: changed.phase,

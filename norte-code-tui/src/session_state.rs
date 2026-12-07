@@ -8,12 +8,15 @@
 use crate::context::ContextUsage;
 use crate::ui_model::{ActiveTurn, DebugOverlayMode, SessionAttachmentState, TurnState};
 use norte_code_wire::plugin_widgets::WidgetUpdate;
+use std::collections::HashSet;
 
 /// One subagent of this session, as the rail lists it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SubagentRow {
     /// The child session id.
     pub(crate) session: String,
+    /// The agent profile running the child.
+    pub(crate) agent: Option<String>,
     /// Its title, when the host named it.
     pub(crate) title: Option<String>,
     /// Where it stands, as the wire names it.
@@ -26,12 +29,19 @@ pub(crate) struct SubagentRow {
 pub(crate) struct SessionScopedState {
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
+    /// Whether this client can send commands to the attached session.
+    pub(crate) control_mode: raep_types::AttachMode,
+    /// Identity used by this TUI process for controller notifications.
+    pub(crate) client_id: Option<String>,
     /// Where the running turn is.
     pub(crate) turn: TurnState,
     /// The session's own phase, as the host last reported it.
     pub(crate) session_phase: Option<norte_code_wire::Phase>,
     /// The turn the host is running, when known; cleared on turn end.
     pub(crate) active_turn: Option<ActiveTurn>,
+    /// Auto-turns started to deliver a detached job result; ending these is
+    /// normal job delivery and should not produce a separate turn-finished toast.
+    pub(crate) detached_job_turns: HashSet<u64>,
     /// The session's key, when the host assigned one.
     pub(crate) key: Option<norte_code_wire::SessionKey>,
     /// Whether the session has a parent session.
@@ -68,9 +78,12 @@ impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
             attachment: SessionAttachmentState::Disconnected,
+            control_mode: raep_types::AttachMode::Controller,
+            client_id: None,
             turn: TurnState::Idle,
             session_phase: None,
             active_turn: None,
+            detached_job_turns: HashSet::new(),
             key: None,
             is_subagent: false,
             title: None,

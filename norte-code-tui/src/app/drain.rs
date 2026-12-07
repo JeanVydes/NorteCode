@@ -59,6 +59,22 @@ pub(in crate::app) fn drain_toasts(tree: &mut terminalui::Tree) {
     }
 }
 
+pub(in crate::app) fn drain_control_action(
+    tree: &mut terminalui::Tree,
+    commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &UiModel,
+) {
+    let pressed = tree
+        .find_mut::<terminalui::components::button::Button>("take_control")
+        .is_some_and(terminalui::components::button::Button::take_pressed);
+    if !pressed {
+        return;
+    }
+    if let (Some(commands), Some(session)) = (commands, model.session().key.clone()) {
+        let _ = commands.try_send(UiCommand::TakeControl(session));
+    }
+}
+
 pub(in crate::app) fn drain_composer_actions(
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,

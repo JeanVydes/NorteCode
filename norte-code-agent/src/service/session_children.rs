@@ -413,6 +413,7 @@ impl Service {
             .filter(|(_, record)| record.parent_client.as_ref() == Some(parent))
             .map(|(key, record)| super::ChildSessionSummary {
                 session: key.clone(),
+                agent: record.agent_profile.clone(),
                 title: record.title.clone(),
                 state: match record.child_terminal {
                     Some(ChildTerminalState::Failed) => super::ChildSessionState::Failed,

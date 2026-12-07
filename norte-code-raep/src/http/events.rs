@@ -33,6 +33,7 @@ pub(super) struct EventsQuery {
     mode: Option<AttachMode>,
     create_if_missing: Option<bool>,
     takeover: Option<bool>,
+    client_id: Option<String>,
     attach: Option<String>,
 }
 
@@ -119,7 +120,7 @@ pub(super) async fn events(
             options: None,
         }
     };
-    let attach = Envelope {
+    let mut attach = Envelope {
         kind: FrameType::Standard(StandardFrameType::SessionAttach),
         payload: payload(attach_payload),
         session_id: if session_id == "new" {
@@ -133,6 +134,13 @@ pub(super) async fn events(
             0,
         )
     };
+    if let Some(client_id) = query
+        .client_id
+        .as_deref()
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+    {
+        crate::host::set_frame_client_id(&mut attach, client_id);
+    }
     let request_id = attach.id.clone();
     let request_session_id = attach.session_id.clone();
     let mut initial = vec![host.hello()];

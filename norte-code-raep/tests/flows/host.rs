@@ -679,7 +679,7 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
         .lock()
         .await
         .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        .reserve(&session_id, TurnId::new("active_turn").expect("turn id"));
     let mut queued = Envelope::new(
         standard(StandardFrameType::UserInput),
         json!({"prompt": "queued input", "queue_policy": "queue"}),
@@ -972,11 +972,10 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         },
     )
     .await;
-    host.state
-        .lock()
-        .await
-        .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+    host.state.lock().await.turns.reserve(
+        &session_id,
+        TurnId::new("steer_turn_anchor").expect("turn id"),
+    );
     let queued = user_input(
         &session_id,
         "queue_turn",
@@ -996,11 +995,10 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         Err(HostError::SessionBusy)
     ));
     for (timestamp, turn_id) in [(4, "steer_one"), (5, "steer_two")] {
-        host.state
-            .lock()
-            .await
-            .turns
-            .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        host.state.lock().await.turns.reserve(
+            &session_id,
+            TurnId::new("steer_turn_anchor").expect("turn id"),
+        );
         let steer = user_input(
             &session_id,
             turn_id,

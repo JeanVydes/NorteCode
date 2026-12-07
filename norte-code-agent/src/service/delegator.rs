@@ -469,9 +469,22 @@ impl ChildRegistry {
 
     /// Forgets `child` under `parent`. Used when a child session is deleted.
     pub(super) fn remove(&self, parent: &SessionKey, id: &SessionKey) {
-        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(list) = children.get_mut(parent) {
+        let changed = {
+            let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(list) = children.get_mut(parent) else {
+                return;
+            };
+            let changed = list
+                .iter()
+                .find(|child| child.child == *id)
+                .map(|child| Arc::clone(&child.changed));
             list.retain(|child| child.child != *id);
+            changed
+        };
+        // A `wait_agent` parked on this child would otherwise wait for a
+        // record that no longer exists, since its state can never change again.
+        if let Some(changed) = changed {
+            changed.notify_waiters();
         }
     }
 }

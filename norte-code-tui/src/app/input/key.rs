@@ -89,7 +89,11 @@ fn keep_chat_focus(
             (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
         )
     {
-        tree.focus("composer");
+        if model.session().control_mode == raep_types::AttachMode::Observer {
+            tree.focus("take_control");
+        } else {
+            tree.focus("composer");
+        }
         true
     } else {
         false
@@ -136,6 +140,17 @@ fn pass_to_tree(
         return false;
     }
     match (key.modifiers, key.code) {
+        (KeyModifiers::ALT, KeyCode::Char('c'))
+            if model.session().control_mode == raep_types::AttachMode::Observer =>
+        {
+            if let (Some(commands), Some(session)) =
+                (commands.as_ref(), model.session().key.clone())
+            {
+                let _ = commands.try_send(UiCommand::TakeControl(session));
+                toast(tree, "requesting session control", ui::Tone::Neutral);
+            }
+            return false;
+        }
         (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
             if keep_chat_focus(tree, model, key) =>
         {
@@ -387,6 +402,7 @@ pub(in crate::app) fn open_key_prompt(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn send_current_prompt(
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
@@ -421,6 +437,14 @@ fn send_current_prompt(
         notice(
             tree,
             "raep not attached; message not sent (Ctrl+R retries)".into(),
+            ui::Tone::Warn,
+        );
+        return;
+    }
+    if model.session().control_mode == raep_types::AttachMode::Observer {
+        notice(
+            tree,
+            "this session is read-only; use Alt+C to take control".into(),
             ui::Tone::Warn,
         );
         return;

@@ -51,6 +51,7 @@ fn a_started_child_appears_once_even_when_announced_twice() {
         model.session().subagents,
         vec![SubagentRow {
             session: "child-12345678".to_owned(),
+            agent: Some("explorer".to_owned()),
             title: Some("read the parser".to_owned()),
             state: ChildState::Running,
             phase: None,
@@ -80,6 +81,7 @@ fn an_update_for_an_unseen_child_adds_it() {
         model.session().subagents,
         vec![SubagentRow {
             session: "child-c".to_owned(),
+            agent: None,
             title: Some("done".to_owned()),
             state: ChildState::Idle,
             phase: None,

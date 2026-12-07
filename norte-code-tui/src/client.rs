@@ -81,6 +81,8 @@ pub(crate) enum ClientEvent {
     Plans(Vec<norte_code_wire::PlanSummary>),
     /// The job list of the attached session.
     Jobs(Vec<norte_code_wire::JobInfo>),
+    /// The child sessions the attached session has spawned.
+    Children(Vec<norte_code_wire::ChildSessionSummary>),
     /// Telemetry for the whole fleet.
     Telemetry(SharedTelemetry),
     /// The fleet-wide cost total.
@@ -254,7 +256,7 @@ pub(crate) enum UiCommand {
     RefreshMcp,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
-    /// Refetch only the plans and jobs shown in the rail.
+    /// Refetch the plans, jobs and subagents shown in the rail.
     RefreshRail(SessionKey),
     /// Fetch the page of history before a turn, for a reader who scrolled up.
     FetchOlderHistory {
@@ -266,6 +268,8 @@ pub(crate) enum UiCommand {
     /// Release the stream owned by a closed tab.
     CloseSessionTab(SessionKey),
     RetrySessionStream(SessionKey),
+    /// Reconnect the session stream and take controller ownership.
+    TakeControl(SessionKey),
     WatchPluginWidgets(crate::plugin_widgets::WatchSet),
     /// Attach to an existing session, leaving the current stream behind.
     OpenSession {
@@ -694,9 +698,13 @@ async fn fetch_global_views(api: &Arc<RestClient>, events: &Sender<ClientEvent>)
     }
 }
 
-/// Refetch the session's plans and jobs after the agent changes them.
+/// Refetch the session's plans, jobs and children.
 async fn refresh_rail(api: &RestClient, session: &SessionKey, events: &Sender<ClientEvent>) {
-    let (plans, jobs) = tokio::join!(api.plans(session.as_str()), api.list_jobs(session.as_str()));
+    let (plans, jobs, children) = tokio::join!(
+        api.plans(session.as_str()),
+        api.list_jobs(session.as_str()),
+        api.child_sessions(session.as_str())
+    );
     if let Ok(plans) = plans {
         let _ = events
             .send(ClientEvent::Plans(plans).for_session(session))
@@ -705,6 +713,11 @@ async fn refresh_rail(api: &RestClient, session: &SessionKey, events: &Sender<Cl
     if let Ok(jobs) = jobs {
         let _ = events
             .send(ClientEvent::Jobs(jobs).for_session(session))
+            .await;
+    }
+    if let Ok(children) = children {
+        let _ = events
+            .send(ClientEvent::Children(children).for_session(session))
             .await;
     }
 }
@@ -736,12 +749,17 @@ async fn connection(
     events: Sender<ClientEvent>,
 ) {
     let reconnect = config.reconnect;
+    let client_id = raep_types::FrameId::generate().to_string();
     let client = match RemoteClient::new(
         config.service.url.clone(),
         config.service.token.as_deref(),
         None,
     ) {
-        Ok(client) => Arc::new(client.with_agent_id(config.agent_id.clone())),
+        Ok(client) => Arc::new(
+            client
+                .with_agent_id(config.agent_id.clone())
+                .with_client_id(client_id.clone()),
+        ),
         Err(error) => {
             let _ = events
                 .send(ClientEvent::Detached {
@@ -755,7 +773,7 @@ async fn connection(
         &config.service.url,
         config.service.token.as_deref().unwrap_or_default(),
     ) {
-        Ok(api) => Arc::new(api),
+        Ok(api) => Arc::new(api.with_client_id(client_id)),
         Err(error) => {
             let _ = events
                 .send(ClientEvent::Detached {
@@ -821,6 +839,10 @@ async fn connection(
                 hub.retry(&session);
                 continue;
             }
+            StreamOutcome::TakeControl(session) => {
+                hub.take_control(&session);
+                continue;
+            }
             StreamOutcome::CloseTab(session) => {
                 hub.unmount(&session).await;
                 // The cursor is kept: reopening the tab resumes the stream from
@@ -842,7 +864,7 @@ async fn connection(
         let client = Arc::clone(&client);
         let mounted = hub.mount(&session, events.clone(), {
             let api = Arc::clone(&api);
-            move |target, stream_events, retry| {
+            move |target, stream_events, retry, take_control| {
                 Box::pin(run_session_stream(
                     target,
                     client,
@@ -851,6 +873,7 @@ async fn connection(
                     reconnect,
                     pending,
                     retry,
+                    take_control,
                 ))
             }
         });
@@ -1172,6 +1195,7 @@ fn retry_delay(reconnect: &ReconnectConfig, attempt: u32) -> Duration {
 enum StreamOutcome {
     CloseTab(SessionKey),
     RetrySession(SessionKey),
+    TakeControl(SessionKey),
     /// The user asked another session.
     Switch(Box<norte_code_wire::SessionSummary>),
     /// Create a session and send its first message once its stream is open.
@@ -1233,39 +1257,64 @@ async fn send_pending_message(
     .await;
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_session_stream(
     session: SessionKey,
     client: Arc<RemoteClient>,
     api: Arc<RestClient>,
     events: Sender<ClientEvent>,
     reconnect: ReconnectConfig,
-    mut pending: Option<PendingMessage>,
+    pending: Option<PendingMessage>,
     retry: Arc<tokio::sync::Notify>,
+    take_control: Arc<std::sync::atomic::AtomicBool>,
 ) {
+    let mut pending = pending;
     let healthy_stream = Duration::from_secs(reconnect.healthy_stream_s);
     let mut attempt = 0u32;
     let mut announced = false;
     let mut primed = false;
     let mut recovery = StreamRecovery::default();
     while !events.is_closed() {
-        let reason = match client.open_events(session.as_str()).await {
+        let force_control = take_control.swap(false, std::sync::atomic::Ordering::AcqRel);
+        let attachment = match client
+            .open_events_with_mode(
+                session.as_str(),
+                Some(raep_types::AttachMode::Controller),
+                Some(force_control),
+            )
+            .await
+        {
+            Ok(stream) => Ok(stream),
+            Err(error) if !force_control && error.to_string().contains("SESSION_BUSY") => {
+                client
+                    .open_events_with_mode(
+                        session.as_str(),
+                        Some(raep_types::AttachMode::Observer),
+                        Some(false),
+                    )
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        let reason = match attachment {
             Ok(mut stream) => {
                 if !primed && pending.is_none() {
                     fetch_history(&api, session.as_str(), &events).await;
                 }
+                tokio::spawn({
+                    let api = Arc::clone(&api);
+                    let events = events.clone();
+                    let session = session.clone();
+                    async move { refresh_rail(&api, &session, &events).await }
+                });
                 if !primed {
-                    tokio::spawn({
-                        let api = Arc::clone(&api);
-                        let events = events.clone();
-                        let session = session.clone();
-                        async move { refresh_rail(&api, &session, &events).await }
-                    });
                     primed = true;
                 }
                 let opened_at = std::time::Instant::now();
-                let pump = drive_stream(&mut stream, &events, &session, &api, &mut recovery);
+                let pump =
+                    drive_stream(&mut stream, &events, &session, &api, &mut recovery, &retry);
                 tokio::pin!(pump);
-                if let Some(message) = pending.take() {
+                let requested_takeover = if let Some(message) = pending.take() {
                     let submission = tokio::spawn({
                         let api = Arc::clone(&api);
                         let events = events.clone();
@@ -1275,10 +1324,12 @@ async fn run_session_stream(
                     // Read during uploads and submission, and announce readiness only
                     // while this connection still owns the stream.
                     tokio::select! {
-                        () = &mut pump => {}
+                        takeover = &mut pump => takeover,
                         _ = submission => {
                             if events.send(ClientEvent::Reconnected.for_session(&session)).await.is_ok() {
-                                pump.await;
+                                pump.await
+                            } else {
+                                false
                             }
                         }
                     }
@@ -1287,7 +1338,14 @@ async fn run_session_stream(
                     .await
                     .is_ok()
                 {
-                    pump.await;
+                    pump.await
+                } else {
+                    false
+                };
+                if requested_takeover {
+                    attempt = 0;
+                    announced = false;
+                    continue;
                 }
                 if events.is_closed() {
                     return;
@@ -1623,6 +1681,9 @@ async fn apply_command(
         UiCommand::RetrySessionStream(session) => {
             return Some(StreamOutcome::RetrySession(session));
         }
+        UiCommand::TakeControl(session) => {
+            return Some(StreamOutcome::TakeControl(session));
+        }
         UiCommand::SetModel {
             session,
             provider,
@@ -1671,13 +1732,15 @@ async fn drive_stream(
     target: &SessionKey,
     api: &Arc<RestClient>,
     recovery: &mut StreamRecovery,
-) {
+    retry: &tokio::sync::Notify,
+) -> bool {
     loop {
         let event = tokio::select! {
-            () = events.closed() => return,
+            () = events.closed() => return false,
+            () = retry.notified() => return true,
             event = stream.next() => event,
         };
-        let Some(event) = event else { return };
+        let Some(event) = event else { return false };
         match &event.kind {
             norte_code_wire::ServerEventKind::TurnStarted { .. }
             | norte_code_wire::ServerEventKind::InputAccepted { .. }
@@ -1697,7 +1760,7 @@ async fn drive_stream(
             .await
             .is_err()
         {
-            return;
+            return false;
         }
         if recovery.history_needed && !recovery.turn_running {
             fetch_history(api, target.as_str(), events).await;

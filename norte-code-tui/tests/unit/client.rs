@@ -67,18 +67,21 @@ async fn a_stalled_session_does_not_block_events_from_another_session() {
                 norte_code_wire::ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
             )]))
         };
-        assert!(hub.mount(key, events_tx.clone(), move |target, events, _| {
-            Box::pin(async move {
-                drive_stream(
-                    &mut stream,
-                    &events,
-                    &target,
-                    &api,
-                    &mut StreamRecovery::default(),
-                )
-                .await;
+        assert!(
+            hub.mount(key, events_tx.clone(), move |target, events, retry, _| {
+                Box::pin(async move {
+                    drive_stream(
+                        &mut stream,
+                        &events,
+                        &target,
+                        &api,
+                        &mut StreamRecovery::default(),
+                        &retry,
+                    )
+                    .await;
+                })
             })
-        }));
+        );
     }
 
     let received = tokio::time::timeout(Duration::from_secs(1), events_rx.recv())
@@ -93,7 +96,10 @@ async fn mounting_a_session_that_already_streams_keeps_the_open_stream() {
     let (events_tx, _events_rx) = mpsc::channel(8);
     let mut hub = crate::connection_hub::ConnectionHub::default();
     let key = SessionKey::new("open");
-    let open = |_: SessionKey, _: mpsc::Sender<ClientEvent>, _: Arc<tokio::sync::Notify>| {
+    let open = |_: SessionKey,
+                _: mpsc::Sender<ClientEvent>,
+                _: Arc<tokio::sync::Notify>,
+                _: Arc<std::sync::atomic::AtomicBool>| {
         Box::pin(async {}) as crate::connection_hub::BoxFuture
     };
 

@@ -118,6 +118,7 @@ use crate::ui_model::{Tab, UiModel};
 
 use terminalui::{Text, TextStyle, Tree, node};
 
+use terminalui::components::button::{Button, ButtonVariant};
 use terminalui::components::statusbar::StatusBar;
 
 use self::copy::{READY, ShortcutHint};
@@ -157,17 +158,32 @@ fn composer_styles(_theme: &terminalui::Theme) -> terminalui::Styles {
     ])
 }
 
-fn status_bar(_model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
-    let mut bar = node(
-        "status",
-        StatusBar::new().right(vec![
-            node("hint", ShortcutHint::chat(theme)),
-            node(
-                "state",
-                Text::new(READY).with_style(TextStyle::default().fg(theme.success).bold()),
-            ),
-        ]),
-    );
+fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
+    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
+    let state = if observer {
+        "observer · Alt+C take control"
+    } else {
+        READY
+    };
+    let state_color = if observer {
+        theme.warning
+    } else {
+        theme.success
+    };
+    let mut right = vec![
+        node("hint", ShortcutHint::chat(theme)),
+        node(
+            "state",
+            Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
+        ),
+    ];
+    if observer {
+        right.push(node(
+            "take_control",
+            Button::new(ButtonVariant::Primary, "Take control"),
+        ));
+    }
+    let mut bar = node("status", StatusBar::new().right(right));
     for style in status_bar_style(theme).0 {
         bar.push_style(style);
     }
@@ -295,12 +311,50 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     if let Some(composer) = tree.find_mut::<Composer>("composer") {
         composer.set_visible(chat);
+        composer.set_enabled(model.session().control_mode != raep_types::AttachMode::Observer);
     }
     if let Some(pane) = tree.find_mut::<Pane>("status_pane") {
         pane.set_visible(usize::from(!chat));
     }
     if let Some(header) = tree.find_mut::<Header>("header") {
         header.tab = model.tab;
+    }
+    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
+    let status_text = if observer {
+        "observer · Alt+C take control"
+    } else {
+        READY
+    };
+    let status_color = if observer {
+        model
+            .preferences
+            .catalog
+            .theme(&model.preferences.theme)
+            .warning
+    } else {
+        model
+            .preferences
+            .catalog
+            .theme(&model.preferences.theme)
+            .success
+    };
+    if let Some(state) = tree.find_mut::<Text>("state") {
+        state.set_text(status_text);
+        state.set_style(TextStyle::default().fg(status_color).bold());
+    }
+    let button_present = tree.find::<Button>("take_control").is_some();
+    if observer != button_present {
+        let theme = model.preferences.catalog.theme(&model.preferences.theme);
+        tree.visit_mut(|node| {
+            if node.id == "status" {
+                *node = status_bar(model, &theme);
+            }
+        });
+    }
+    if observer && tree.focused_id() == Some("composer") {
+        tree.focus("take_control");
+    } else if !observer && tree.focused_id() == Some("take_control") {
+        tree.focus("composer");
     }
     let tabs = model.open_session_tabs();
     if let Some(strip) = tree.find_mut::<SessionTabs>("session_tabs") {
@@ -493,8 +547,21 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
         }
         "state" => {
             if let Some(text) = node.view.as_any().downcast_mut::<Text>() {
-                text.set_style(TextStyle::default().fg(theme.success).bold());
-                text.set_text(READY);
+                let observer = model.session().control_mode == raep_types::AttachMode::Observer;
+                text.set_style(
+                    TextStyle::default()
+                        .fg(if observer {
+                            theme.warning
+                        } else {
+                            theme.success
+                        })
+                        .bold(),
+                );
+                text.set_text(if observer {
+                    "observer · Alt+C take control"
+                } else {
+                    READY
+                });
             }
         }
         _ => {}

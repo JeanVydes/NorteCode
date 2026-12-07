@@ -131,8 +131,16 @@ struct ReplayStatus {
 #[derive(serde::Deserialize)]
 struct AttachmentInfo {
     replay: ReplayStatus,
+    #[serde(default = "controller_mode")]
+    mode: raep_types::AttachMode,
+    #[serde(default)]
+    client_id: Option<String>,
     #[serde(default)]
     active_turn: Option<norte_code_wire::ActiveTurnInfo>,
+}
+
+fn controller_mode() -> raep_types::AttachMode {
+    raep_types::AttachMode::Controller
 }
 
 pub(crate) struct SseFrame {
@@ -143,6 +151,7 @@ pub(crate) struct SseFrame {
     pub(crate) attached: bool,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
     let mut events = Vec::new();
     let mut consumed = 0;
@@ -222,24 +231,32 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
             #[cfg(feature = "native")]
             attached,
         });
-        if let Some(active) = attached_payload.and_then(|attached| attached.active_turn) {
+        if let Some(attached) = attached_payload {
             events.push(SseFrame {
                 event: Some(DecodedEvent {
                     event: ServerEvent {
                         request_id: 0,
                         session: (!frame.session_id.is_empty())
                             .then(|| SessionKey::new(frame.session_id.clone())),
-                        kind: norte_code_wire::ServerEventKind::TurnActive(
-                            norte_code_wire::TurnActive { turn: active },
+                        kind: norte_code_wire::ServerEventKind::AttachmentState(
+                            norte_code_wire::AttachmentStateEvent {
+                                client_id: attached.client_id,
+                                revoked: false,
+                                mode: attached.mode,
+                                active_turn: attached.active_turn,
+                            },
                         ),
                     },
-                    seq,
+                    // This is a client-side normalized snapshot of the frame
+                    // above, not a second wire frame. It must not advance or
+                    // duplicate the event cursor.
+                    seq: None,
                     turn_id: None,
                     job_id: None,
                     timestamp: frame.timestamp,
                 }),
                 #[cfg(feature = "native")]
-                seq,
+                seq: None,
                 #[cfg(feature = "native")]
                 attached: false,
             });

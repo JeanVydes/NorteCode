@@ -16,6 +16,13 @@ impl NorteCodeRaepHost {
         let requested_turn = frame.turn_id.as_ref().ok_or_else(|| {
             HostError::InvalidFrame("CANCEL_TURN requires envelope.turn_id".to_owned())
         })?;
+        let service = self.service_for_session(&frame.session_id)?;
+        self.reconcile_turn_book(
+            &frame.session_id,
+            &service,
+            &SessionKey::new(frame.session_id.clone()),
+        )
+        .await;
         let (active_turn, cancelled_queued_turn) = {
             let mut state = self.state.lock().await;
             let active_turn = state.turns.active(&frame.session_id);
@@ -65,8 +72,7 @@ impl NorteCodeRaepHost {
                 session: SessionKey::new(frame.session_id.clone()),
             },
         };
-        let events = self
-            .service_for_session(&frame.session_id)?
+        let events = service
             .submit(request)
             .await
             .map_err(|error| HostError::Service(error.to_string()))?;

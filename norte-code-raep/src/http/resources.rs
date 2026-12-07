@@ -90,6 +90,7 @@ pub(super) async fn list_child_sessions(
                     session_id: child.session.to_string(),
                     title: child.title,
                     state: child.state,
+                    agent: child.agent,
                     ..ChildSessionPayload::default()
                 })
                 .collect(),

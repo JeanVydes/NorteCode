@@ -347,3 +347,25 @@ fn a_detach_reaches_every_running_call_and_a_release_only_its_own() {
     assert!(second.is_cancelled());
     assert!(!registry.detach(session), "and nothing is left to reach");
 }
+
+#[tokio::test]
+async fn removing_a_child_wakes_a_wait_that_can_never_settle() {
+    let registry = ChildRegistry::new();
+    let parent = SessionKey::new("parent".to_owned());
+    let child = SessionKey::new("child".to_owned());
+    let registered = registry.register(
+        parent.clone(),
+        Child::new(child.clone(), "call-1".to_owned()),
+    );
+    let changed = Arc::clone(&registered.changed);
+    let notified = changed.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+
+    registry.remove(&parent, &child);
+
+    assert!(registry.get(&parent, &child).is_none());
+    tokio::time::timeout(std::time::Duration::from_secs(1), notified)
+        .await
+        .expect("a waiter on a deleted child is woken");
+}

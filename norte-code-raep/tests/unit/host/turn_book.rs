@@ -120,6 +120,27 @@ fn aliases_are_bounded_and_find_each_other() {
 }
 
 #[test]
+fn reconciling_keeps_the_client_id_of_a_known_turn() {
+    let mut book = TurnBook::default();
+    book.set_alias("s", 1, id("client-1"), 10);
+
+    book.reconcile_active("s", 1, 10);
+
+    assert_eq!(book.active("s"), Some(id("client-1")));
+    assert_eq!(book.alias("s", 1), Some(id("client-1")));
+}
+
+#[test]
+fn reconciling_names_a_turn_the_host_never_saw() {
+    let mut book = TurnBook::default();
+
+    book.reconcile_active("s", 4, 10);
+
+    assert_eq!(book.active("s"), Some(id("4")));
+    assert_eq!(book.alias("s", 4), Some(id("4")));
+}
+
+#[test]
 fn turn_output_is_scoped_to_one_turn() {
     let mut book = TurnBook::default();
     book.set_turn_output("s", 1, vec![Modality::Image]);

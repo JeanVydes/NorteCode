@@ -248,6 +248,14 @@ enum CanonicalEvent<'a> {
     },
     /// A turn began.
     TurnStarted { turn: u64 },
+    /// Attachment authority and the current turn snapshot.
+    AttachmentState {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client_id: &'a Option<String>,
+        revoked: bool,
+        mode: &'a raep_types::AttachMode,
+        active_turn: &'a Option<norte_code_wire::ActiveTurnInfo>,
+    },
     /// The session's own phase changed.
     SessionPhaseChanged {
         #[serde(skip_serializing_if = "Option::is_none")]

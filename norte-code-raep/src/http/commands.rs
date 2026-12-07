@@ -36,6 +36,13 @@ pub(super) async fn commands(
         )
             .into_response();
     }
+    if let Some(client_id) = headers
+        .get("x-norte-client-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+    {
+        crate::host::set_frame_client_id(&mut frame, client_id);
+    }
     // The HTTP reply reports admission. The turn output belongs on the event stream.
     let starts_a_turn = match &frame.kind {
         FrameType::Standard(StandardFrameType::UserInput) => true,

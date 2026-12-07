@@ -38,6 +38,7 @@ unicode-width = "0.2"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "signal", "io-util"] }
 norte-code-client = { path = "../norte-code-client" }
 norte-code-wire = { path = "../norte-code-wire" }
+raep-types = { workspace = true }
 norte-code-protocol = { path = "../norte-code-protocol" }
 
 [lints]

@@ -124,6 +124,8 @@ pub(crate) struct ReplayMeta {
 pub(crate) struct SessionAttachedPayload {
     created: bool,
     mode: AttachMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
     last_seq: u64,
     replay: ReplayMeta,
     negotiated_capabilities: Vec<Capability>,
@@ -134,6 +136,37 @@ pub(crate) struct SessionAttachedPayload {
     /// mid-turn restores it instead of showing an idle session.
     #[serde(skip_serializing_if = "Option::is_none")]
     active_turn: Option<norte_code_wire::ActiveTurnInfo>,
+}
+
+pub(crate) fn client_id_from_frame(frame: &Envelope<Value>) -> Option<String> {
+    frame
+        .ext
+        .as_ref()?
+        .get("norte_code")?
+        .get("client_id")?
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+        .map(str::to_owned)
+}
+
+pub(crate) fn set_frame_client_id(frame: &mut Envelope<Value>, client_id: &str) {
+    let ext = frame
+        .ext
+        .get_or_insert_with(|| Value::Object(serde_json::Map::default()));
+    if !ext.is_object() {
+        *ext = Value::Object(serde_json::Map::default());
+    }
+    let root = ext.as_object_mut().expect("created object");
+    let namespace = root
+        .entry("norte_code")
+        .or_insert_with(|| Value::Object(serde_json::Map::default()));
+    if !namespace.is_object() {
+        *namespace = Value::Object(serde_json::Map::default());
+    }
+    namespace
+        .as_object_mut()
+        .expect("created object")
+        .insert("client_id".to_owned(), Value::String(client_id.to_owned()));
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -573,8 +606,15 @@ impl NorteCodeRaepHost {
                         if session_id.is_empty() {
                             continue;
                         }
+                        let turn_ended = host.track_detached_turn_event(&session_id, &event).await;
                         if let Err(error) = host.emit_event(&session_id, event).await {
                             tracing::warn!(%error, session = %session_id, "delegation event could not be emitted");
+                        }
+                        if turn_ended
+                            && let Some(next) = host.reserve_next_queued_turn(&session_id).await
+                            && let Err(error) = host.start_queued_turn(&session_id, next).await
+                        {
+                            tracing::warn!(%error, session = %session_id, "queued turn could not start after detached turn");
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

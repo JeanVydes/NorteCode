@@ -41,6 +41,11 @@ pub(in crate::app) fn fold_runtime_event(
         return;
     }
     if let ServerEventKind::JobFinished(finished) = kind {
+        if finished.triggered_new_turn
+            && let Some(turn) = finished.new_turn_id
+        {
+            model.session_mut().detached_job_turns.insert(turn);
+        }
         fold_job_finished(&finished.job, tree, model);
         return;
     }

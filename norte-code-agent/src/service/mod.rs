@@ -218,6 +218,8 @@ pub struct Service {
 pub struct ChildSessionSummary {
     /// The child session's RAEP identifier.
     pub session: SessionKey,
+    /// The agent profile assigned to the child, when it is known.
+    pub agent: Option<String>,
     /// The title assigned to the child, if any.
     pub title: Option<String>,
     /// The child's current runner state.

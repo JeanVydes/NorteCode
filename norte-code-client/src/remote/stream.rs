@@ -35,6 +35,7 @@ struct EventReader {
     session_seq: Arc<Mutex<SessionCache<u64>>>,
     recovery_seq: Arc<Mutex<SessionCache<u64>>>,
     attached_sessions: Arc<Mutex<HashSet<String>>>,
+    client_id: String,
 }
 
 impl RemoteClient {
@@ -100,7 +101,21 @@ impl RemoteClient {
         &self,
         session_id: &str,
     ) -> Result<EventStream, ClientError> {
-        let response = self.event_bytes(session_id).await?;
+        self.open_events_with_mode(session_id, None, None).await
+    }
+
+    /// Opens the session stream with an explicit controller/observer request.
+    /// `takeover=true` transfers control from any existing controller.
+    ///
+    /// # Errors
+    /// Returns the error the stream request reported.
+    pub async fn open_events_with_mode(
+        &self,
+        session_id: &str,
+        mode: Option<raep_types::AttachMode>,
+        takeover: Option<bool>,
+    ) -> Result<EventStream, ClientError> {
+        let response = self.event_bytes(session_id, mode, takeover).await?;
         Ok(Box::pin(EventReader::read(
             self.reader(session_id),
             session_id.to_owned(),
@@ -114,12 +129,13 @@ impl RemoteClient {
         session_id: &str,
         command_body: Envelope<Value>,
     ) -> Result<EventStream, ClientError> {
-        let response = self.event_bytes(session_id).await?;
+        let response = self.event_bytes(session_id, None, None).await?;
         let command_url = self.command_url(session_id);
         let mut command_headers = HeaderMap::new();
         if let Some(token) = &self.bearer_token {
             command_headers.insert(AUTHORIZATION, token.clone());
         }
+        self.add_client_id_header(&mut command_headers);
         let (command_result_task, command_result) = oneshot::channel();
         let http_for_command = self.http.clone();
         let headers_for_command = command_headers.clone();
@@ -166,16 +182,23 @@ impl RemoteClient {
             session_seq: Arc::clone(&self.session_seq),
             recovery_seq: Arc::clone(&self.recovery_seq),
             attached_sessions: Arc::clone(&self.attached_sessions),
+            client_id: self.client_id.clone(),
         }
     }
 
-    async fn event_bytes(&self, session_id: &str) -> Result<reqwest::Response, ClientError> {
+    async fn event_bytes(
+        &self,
+        session_id: &str,
+        mode: Option<raep_types::AttachMode>,
+        takeover: Option<bool>,
+    ) -> Result<reqwest::Response, ClientError> {
         let mut headers = HeaderMap::new();
         // The host answers 406 to a stream request that does not ask for one.
         headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
         if let Some(token) = &self.bearer_token {
             headers.insert(AUTHORIZATION, token.clone());
         }
+        self.add_client_id_header(&mut headers);
         if let Some(seq) = self.last_seq(session_id) {
             headers.insert(
                 HeaderName::from_static("last-event-id"),
@@ -185,7 +208,7 @@ impl RemoteClient {
         }
         let response = self
             .http
-            .get(self.events_url(session_id))
+            .get(self.events_url_with_mode(session_id, mode, takeover))
             .headers(headers)
             .send()
             .await
@@ -220,6 +243,28 @@ impl RemoteClient {
             .insert(session_id.to_owned());
         Ok(response)
     }
+
+    fn events_url_with_mode(
+        &self,
+        session_id: &str,
+        mode: Option<raep_types::AttachMode>,
+        takeover: Option<bool>,
+    ) -> String {
+        use std::fmt::Write as _;
+        let mut url = self.events_url(session_id);
+        if let Some(mode) = mode {
+            let value = match mode {
+                raep_types::AttachMode::Controller => "controller",
+                raep_types::AttachMode::Observer => "observer",
+            };
+            let _ = write!(url, "&mode={value}");
+        }
+        if let Some(takeover) = takeover {
+            let _ = write!(url, "&takeover={takeover}");
+        }
+        let _ = write!(url, "&client_id={}", percent_encode(&self.client_id));
+        url
+    }
 }
 
 impl EventReader {
@@ -234,6 +279,7 @@ impl EventReader {
             self.http,
             self.ack_url,
             self.ack_token,
+            self.client_id,
             acknowledgements,
         ));
         stream::unfold(
@@ -402,11 +448,15 @@ async fn send_acks(
     http: reqwest::Client,
     url: String,
     token: Option<HeaderValue>,
+    client_id: String,
     mut cursor: watch::Receiver<Option<u64>>,
 ) {
     let mut headers = HeaderMap::new();
     if let Some(token) = token {
         headers.insert(AUTHORIZATION, token);
+    }
+    if let Ok(value) = HeaderValue::from_str(&client_id) {
+        headers.insert("x-norte-client-id", value);
     }
     while cursor.changed().await.is_ok() {
         tokio::time::sleep(ACK_INTERVAL).await;

@@ -20,6 +20,7 @@ pub struct RestClient {
     pub(crate) http: reqwest::Client,
     base_url: String,
     bearer_token: Option<String>,
+    client_id: String,
 }
 
 impl RestClient {
@@ -51,7 +52,15 @@ impl RestClient {
                 .map_err(|error| ApiError::Request(error.to_string()))?,
             base_url: trimmed.trim_end_matches('/').to_owned(),
             bearer_token: (!bearer_token.trim().is_empty()).then(|| bearer_token.trim().to_owned()),
+            client_id: raep_types::FrameId::generate().to_string(),
         })
+    }
+
+    /// Shares the process identity used by the event-stream client.
+    #[must_use]
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = client_id.into();
+        self
     }
 
     /// The bearer token, for a caller that opens its own stream.
@@ -331,10 +340,11 @@ impl RestClient {
     }
 
     fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match &self.bearer_token {
+        let request = match &self.bearer_token {
             Some(token) => request.bearer_auth(token),
             None => request,
-        }
+        };
+        request.header("x-norte-client-id", &self.client_id)
     }
 }
 

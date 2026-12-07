@@ -361,16 +361,24 @@ impl WaitAgent {
             detach,
         } = scope;
         loop {
-            let complete = self
-                .children
-                .state(parent_key, child)
-                .is_some_and(|state| until.reached_state(state));
-            if complete {
-                return WaitEnd {
-                    timed_out: false,
-                    detached: false,
-                    interrupted: false,
-                };
+            match self.children.state(parent_key, child) {
+                // The child was deleted while this waited: nothing will change
+                // its state again, so the wait ends instead of hanging.
+                None => {
+                    return WaitEnd {
+                        timed_out: false,
+                        detached: false,
+                        interrupted: false,
+                    };
+                }
+                Some(state) if until.reached_state(state) => {
+                    return WaitEnd {
+                        timed_out: false,
+                        detached: false,
+                        interrupted: false,
+                    };
+                }
+                Some(_) => {}
             }
             let notified = changed.notified();
             tokio::pin!(notified);

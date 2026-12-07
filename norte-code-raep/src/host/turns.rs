@@ -28,7 +28,7 @@ use super::*;
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
 use super::NorteCodeRaepHost;
-use super::attachments::{AttachmentLifetime, Attachments};
+use super::attachments::AttachmentLifetime;
 use super::turn_admission::TurnAdmission;
 
 impl NorteCodeRaepHost {
@@ -119,22 +119,32 @@ impl NorteCodeRaepHost {
         {
             self.claim_session(&frame.session_id, principal).await?;
         }
-        if !matches!(
+        let requires_controller = !matches!(
             &frame.kind,
             FrameType::Standard(
                 StandardFrameType::SessionAttach | StandardFrameType::SessionDetach,
             )
-        ) && self
-            .state
-            .lock()
-            .await
-            .attachments
-            .get(&frame.session_id)
-            .and_then(Attachments::current)
-            .is_some_and(|attachment| attachment.mode == AttachMode::Observer)
-            && !observer_read_only_frame(&frame.kind)
-            && !read_only
-        {
+        ) && !observer_read_only_frame(&frame.kind)
+            && !read_only;
+        let client_id = super::client_id_from_frame(&frame);
+        let lacks_control = if requires_controller {
+            let state = self.state.lock().await;
+            // A session with no attachment is not this check's business: the
+            // paths that need one say so themselves (`require_attached`).
+            state
+                .attachments
+                .get(&frame.session_id)
+                .is_some_and(|attachments| {
+                    let attachment = client_id
+                        .as_deref()
+                        .and_then(|client_id| attachments.for_client(client_id))
+                        .or_else(|| attachments.current());
+                    attachment.is_none_or(|attachment| attachment.mode == AttachMode::Observer)
+                })
+        } else {
+            false
+        };
+        if lacks_control {
             return Err(HostError::InvalidFrame(
                 "FORBIDDEN: observer attachments are read-only".to_owned(),
             ));

@@ -1336,9 +1336,7 @@ async fn closing_a_superseded_stream_keeps_the_new_attachment() {
 }
 
 #[tokio::test]
-async fn older_stream_can_send_after_the_new_stream_closes() {
-    use futures_util::StreamExt;
-
+async fn a_controller_keeps_sending_while_an_observer_stream_is_open() {
     let app = router(test_host(None));
     let session = create_session(&app).await;
     let open = |mode: &str| {
@@ -1348,44 +1346,38 @@ async fn older_stream_can_send_after_the_new_stream_closes() {
             .body(Body::empty())
             .expect("stream request")
     };
-    let first = app
+    let controller = app
         .clone()
         .oneshot(open("controller"))
         .await
         .expect("controller stream");
-    let second = app
+    let observer = app
         .clone()
         .oneshot(open("observer"))
         .await
         .expect("observer stream");
-    assert_eq!(first.status(), StatusCode::OK);
-    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(controller.status(), StatusCode::OK);
+    assert_eq!(observer.status(), StatusCode::OK);
+    // An observer is read-only for itself; it does not displace the
+    // controller that is already attached.
     let input = http_user_input(&session);
-    let rejected = post_session_frame(&app, &input).await;
-    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    drop(second);
+    let accepted = post_session_frame(&app, &input).await;
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    drop(controller);
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
             let response = post_session_frame(&app, &input).await;
-            if response.status() == StatusCode::ACCEPTED {
-                break;
-            }
-            let error = read_command_error(response).await;
-            assert!(error.message.contains("observer attachments"), "{error:?}");
-            tokio::task::yield_now().await;
-        }
-        let mut body = first.into_body().into_data_stream();
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.expect("stream chunk");
-            if String::from_utf8_lossy(&chunk).contains("event: USER_INPUT_ACCEPTED") {
+            if response.status() == StatusCode::UNPROCESSABLE_ENTITY {
+                let error = read_command_error(response).await;
+                assert!(error.message.contains("observer"), "{error:?}");
                 return;
             }
+            tokio::task::yield_now().await;
         }
-        panic!("the older stream ended without the input acceptance");
     })
     .await
-    .expect("the older stream should resume control after takeover");
+    .expect("the observer alone must not keep control after the controller closes");
 }
 
 #[tokio::test]

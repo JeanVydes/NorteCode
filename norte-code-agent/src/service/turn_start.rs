@@ -138,10 +138,7 @@ impl Service {
             let replay = if replay {
                 let ancestors = compaction_ancestors(self.directory.as_ref(), nid).await;
                 let mut events = Vec::new();
-                if let Some(stats) = self
-                    .resume_stats(request_id, &key, &engine, nid, &spec)
-                    .await
-                {
+                if let Some(stats) = self.resume_stats(request_id, &key, &spec) {
                     events.push(stats);
                 }
                 events.extend(replay_events(request_id, &key, &engine, nid, &ancestors).await);

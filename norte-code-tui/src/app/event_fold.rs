@@ -58,6 +58,7 @@ pub(in crate::app) fn fold(
     }
     match &event.kind {
         kind @ (ServerEventKind::TurnStarted { .. }
+        | ServerEventKind::AttachmentState { .. }
         | ServerEventKind::InputAccepted { .. }
         | ServerEventKind::TurnActive { .. }
         | ServerEventKind::SteerApplied { .. }

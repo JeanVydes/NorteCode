@@ -321,6 +321,7 @@ fn hiding_the_rail_removes_its_ink_and_compact_focus_slot() {
 fn subagent(index: usize, state: norte_code_wire::ChildState) -> crate::session_state::SubagentRow {
     crate::session_state::SubagentRow {
         session: format!("child-{index:04}-abcdef"),
+        agent: Some("explorer".to_owned()),
         title: Some(format!("task {index}")),
         state,
         phase: None,
@@ -328,7 +329,7 @@ fn subagent(index: usize, state: norte_code_wire::ChildState) -> crate::session_
 }
 
 #[test]
-fn the_subagent_section_lists_state_short_id_and_title() {
+fn the_subagent_section_lists_agent_name_and_title() {
     let mut rail = Rail::detached();
     rail.set_subagents(vec![subagent(0, norte_code_wire::ChildState::Running)]);
     let theme = terminalui::Theme::default();
@@ -343,7 +344,7 @@ fn the_subagent_section_lists_state_short_id_and_title() {
         }
     }
     assert!(painted.contains("SUBAGENTS"), "{painted}");
-    assert!(painted.contains("◐ child-00 task 0"), "{painted}");
+    assert!(painted.contains("◐ explorer · task 0"), "{painted}");
 }
 
 #[test]
@@ -366,6 +367,7 @@ fn a_long_subagent_title_stays_inside_the_rail_box() {
     let mut rail = Rail::detached();
     rail.set_subagents(vec![crate::session_state::SubagentRow {
         session: "child-0001-abcdef".to_owned(),
+        agent: Some("explorer".to_owned()),
         title: Some("x".repeat(200)),
         state: norte_code_wire::ChildState::Running,
         phase: None,

@@ -20,6 +20,7 @@ pub(in crate::app) fn fold_child_event(
             {
                 state.subagents.push(SubagentRow {
                     session: started.child_session_id.clone(),
+                    agent: (!started.agent_id.is_empty()).then(|| started.agent_id.clone()),
                     title: (!started.task_summary.is_empty()).then(|| started.task_summary.clone()),
                     state: norte_code_wire::ChildState::Running,
                     phase: None,
@@ -65,6 +66,7 @@ fn fold_child_updated(
         }
         None => state.subagents.push(SubagentRow {
             session: updated.child_session_id.clone(),
+            agent: None,
             title: result.map(str::to_owned),
             state: updated.state,
             phase: updated.phase,

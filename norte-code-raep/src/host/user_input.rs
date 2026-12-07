@@ -66,6 +66,8 @@ impl NorteCodeRaepHost {
         };
         let session = SessionKey::new(frame.session_id.clone());
         let service = self.service_for_session(&frame.session_id)?;
+        self.reconcile_turn_book(&frame.session_id, &service, &session)
+            .await;
         let owner = if let Some(principal) = principal {
             Some(principal.to_owned())
         } else {

@@ -10,33 +10,38 @@ use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind, S
 use crate::provider::ModelSpec;
 use crate::runtime::Harness;
 
-use super::compaction::used_context;
 use super::plugin_message_provenance;
 use super::turn_helpers::{replay_text, role_name};
 use super::{Service, ServiceError};
 /// The session's accumulated usage, as the event a resuming client reads.
 ///
-/// The counters live in the session record and survive a compaction; the context
-/// figure is recomputed from the history the model will actually see, so a
-/// compaction lowers it while the sums keep growing.
+/// The counters and current context live in the session record. Compaction
+/// replaces the active history and writes its new estimated context there, so
+/// replaying stats from retained message origins would resurrect pre-compaction
+/// usage.
 impl Service {
     /// Reconstructs persisted session statistics for a client that has just reattached.
-    pub async fn resume_session_stats(&self, key: &SessionKey) -> Option<ServerEvent> {
-        let (nid, spec, _) = self.require_record(key).ok()?;
+    pub fn resume_session_stats(&self, key: &SessionKey) -> Option<ServerEvent> {
+        let (_, spec, _) = self.require_record(key).ok()?;
         let spec = spec?;
-        let engine = self.engine(&spec, Some(key)).ok()?;
-        self.resume_stats(0, key, &engine, nid, &spec).await
+        self.resume_stats(0, key, &spec)
     }
 
-    pub(super) async fn resume_stats(
+    pub(super) fn resume_stats(
         &self,
         request_id: u64,
         key: &SessionKey,
-        engine: &Harness,
-        nid: SessionId,
         spec: &ModelSpec,
     ) -> Option<ServerEvent> {
-        let (input_tokens, output_tokens, cost_usd, requests, cache_read, cache_write) = {
+        let (
+            input_tokens,
+            output_tokens,
+            cost_usd,
+            requests,
+            cache_read,
+            cache_write,
+            context_used,
+        ) = {
             let sessions = self.lock_sessions();
             let record = sessions.get(key)?;
             (
@@ -46,12 +51,9 @@ impl Service {
                 record.requests,
                 record.cache_read_tokens,
                 record.cache_write_tokens,
+                record.context_used,
             )
         };
-        let context_used = engine
-            .history(nid)
-            .await
-            .map_or(0, |history| used_context(&history));
         Some(ServerEvent::new(
             request_id,
             Some(key.clone()),

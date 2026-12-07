@@ -73,6 +73,23 @@ pub struct TurnActive {
     pub turn: ActiveTurnInfo,
 }
 
+/// The connection snapshot carried by `SESSION_ATTACHED`, normalized by the
+/// client alongside streaming events so UIs can reconcile stale local state.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentStateEvent {
+    /// Client identity this snapshot is addressed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// This is a targeted notification that this client lost control.
+    #[serde(default)]
+    pub revoked: bool,
+    /// Whether the connection can control the session.
+    pub mode: raep_types::AttachMode,
+    /// The turn active when the connection attached, if any.
+    pub active_turn: Option<ActiveTurnInfo>,
+}
+
 /// The turn moved to a new live phase.
 ///
 /// The host reports the phases between a turn's start and its terminal

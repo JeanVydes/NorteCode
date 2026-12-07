@@ -504,10 +504,12 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
         lifetime: super::attachments::AttachmentLifetime,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
+        let client_id = super::client_id_from_frame(&frame);
         let attach: SessionAttach = serde_json::from_value(frame.payload)?;
         let client_capabilities = attach.capabilities.clone().unwrap_or_default();
         let job_turn_policy = parse_job_turn_policy(attach.options.as_ref())?;
         let mode = attach.mode.unwrap_or(AttachMode::Controller);
+        let is_controller = mode == AttachMode::Controller;
         if mode == AttachMode::Observer && job_turn_policy.is_some() {
             return Err(HostError::InvalidFrame(
                 "FORBIDDEN: observer attachments cannot configure job_turn_policy".to_owned(),
@@ -553,16 +555,20 @@ impl NorteCodeRaepHost {
         if !exists {
             return Err(HostError::InvalidFrame("session not found".to_owned()));
         }
-        if attach.takeover == Some(false)
+        if is_controller
+            && attach.takeover == Some(false)
             && self
                 .state
                 .lock()
                 .await
                 .attachments
-                .contains_key(&session_id)
+                .get(&session_id)
+                .is_some_and(|attachments| {
+                    attachments.has_controller_other_than(client_id.as_deref())
+                })
         {
             return Err(HostError::InvalidFrame(
-                "SESSION_BUSY: another client is already attached to this session".to_owned(),
+                "SESSION_BUSY: another client currently controls this session".to_owned(),
             ));
         }
         // `agent_mismatch` (RFC 6): for an existing session, the requested
@@ -631,6 +637,18 @@ impl NorteCodeRaepHost {
         };
         let last_seq = self.current_seq(&session_id).await;
         let session_key = SessionKey::new(session_id.clone());
+        if let Some(turn) = service.session_active_turn_id(&session_key)
+            && let Ok(turn_id) = raep_types::TurnId::new(turn.to_string())
+        {
+            let mut state = self.state.lock().await;
+            state.turns.set_alias(
+                &session_id,
+                turn,
+                turn_id.clone(),
+                self.config.idempotency_capacity,
+            );
+            state.turns.activate(&session_id, turn_id);
+        }
         let active_turn = {
             let book = &self.state.lock().await.turns;
             let running = book.active(&session_id);
@@ -657,6 +675,7 @@ impl NorteCodeRaepHost {
                 payload(SessionAttachedPayload {
                     created,
                     mode: mode.clone(),
+                    client_id: client_id.clone(),
                     last_seq,
                     replay: replay_meta,
                     negotiated_capabilities: negotiated_capabilities(
@@ -732,22 +751,26 @@ impl NorteCodeRaepHost {
         output.push(attached);
         output.push(state);
         output.extend(override_frames);
-        if let Some(stats) = service.resume_session_stats(&session_key).await {
+        if let Some(stats) = service.resume_session_stats(&session_key) {
             output.push(self.emit_event(&session_id, stats).await?);
         }
-        {
+        let revoked_client_ids = {
             let mut state = self.state.lock().await;
             let attachment = super::attachments::Attachment {
                 id: frame.id.clone(),
+                client_id: client_id.clone(),
                 mode,
                 capabilities: client_capabilities,
                 lifetime,
             };
             match state.attachments.get_mut(&session_id) {
-                Some(_) if attach.takeover == Some(false) => {
+                Some(attachments)
+                    if is_controller
+                        && attach.takeover == Some(false)
+                        && attachments.has_controller_other_than(client_id.as_deref()) =>
+                {
                     return Err(HostError::InvalidFrame(
-                        "SESSION_BUSY: another client is already attached to this session"
-                            .to_owned(),
+                        "SESSION_BUSY: another client currently controls this session".to_owned(),
                     ));
                 }
                 Some(attachments) => attachments.open(attachment),
@@ -756,8 +779,27 @@ impl NorteCodeRaepHost {
                         session_id.clone(),
                         super::attachments::Attachments::new(attachment),
                     );
+                    Vec::new()
                 }
             }
+        };
+        for revoked_client_id in revoked_client_ids {
+            self.emit_event(
+                &session_id,
+                norte_code_wire::ServerEvent {
+                    request_id: 0,
+                    session: Some(session_key.clone()),
+                    kind: norte_code_wire::ServerEventKind::AttachmentState(
+                        norte_code_wire::AttachmentStateEvent {
+                            client_id: Some(revoked_client_id),
+                            revoked: true,
+                            mode: AttachMode::Observer,
+                            active_turn: None,
+                        },
+                    ),
+                },
+            )
+            .await?;
         }
         Ok(output)
     }

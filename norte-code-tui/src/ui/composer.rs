@@ -100,6 +100,8 @@ pub(crate) struct Composer {
     /// Hidden outside the chat tab; keeps its focus slot to stay consistent.
     #[serde(skip)]
     visible: bool,
+    /// Observer attachments may read the transcript but cannot edit/send.
+    enabled: bool,
     #[serde(skip)]
     clipboard: Arc<dyn Clipboard>,
 }
@@ -114,6 +116,7 @@ impl Composer {
             history: History::default(),
             actions: Vec::new(),
             visible: true,
+            enabled: true,
             clipboard,
         }
     }
@@ -121,6 +124,10 @@ impl Composer {
     /// Show the composer only on the chat tab.
     pub(crate) fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
+    }
+
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 
     /// The displayed text, including chip labels.
@@ -542,7 +549,7 @@ impl View for Composer {
 
     fn handle_event(&mut self, event: &InputEvent, cx: &mut Context) -> Outcome {
         use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
-        if !self.visible {
+        if !self.visible || !self.enabled {
             let _ = cx.is_focused();
             return Outcome::Ignored;
         }
@@ -606,7 +613,7 @@ impl View for Composer {
     }
 
     fn focusable(&self) -> bool {
-        self.input.focusable()
+        self.enabled && self.input.focusable()
     }
 }
 

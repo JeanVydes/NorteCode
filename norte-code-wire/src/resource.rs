@@ -130,9 +130,8 @@ pub struct SessionListPayload {
     pub next_cursor: serde_json::Value,
 }
 
-/// The list endpoint sends the id, the title and the state; the stream also
-/// learns the agent and the task it was given, so those are optional. A client
-/// that only has the list still decodes.
+/// The child list endpoint sends the id, title, state and assigned agent. The
+/// stream can also add the task and when it started, so those remain optional.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ChildSessionSummary {
     /// The child's session id.

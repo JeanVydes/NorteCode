@@ -15,6 +15,7 @@ use std::collections::hash_map::Entry;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use norte_code_wire::SessionKey;
 use tokio::sync::{Notify, mpsc::Sender};
@@ -34,6 +35,7 @@ pub(crate) struct ConnectionHub {
 struct SessionStream {
     task: JoinHandle<()>,
     retry: Arc<Notify>,
+    take_control: Arc<AtomicBool>,
 }
 
 impl ConnectionHub {
@@ -50,7 +52,7 @@ impl ConnectionHub {
         open: F,
     ) -> bool
     where
-        F: FnOnce(SessionKey, Sender<ClientEvent>, Arc<Notify>) -> BoxFuture,
+        F: FnOnce(SessionKey, Sender<ClientEvent>, Arc<Notify>, Arc<AtomicBool>) -> BoxFuture,
     {
         if self
             .streams
@@ -62,14 +64,32 @@ impl ConnectionHub {
         if let Entry::Vacant(entry) = self.streams.entry(session.clone()) {
             let target = entry.key().clone();
             let retry = Arc::new(Notify::new());
-            let task = tokio::spawn(open(target, events, Arc::clone(&retry)));
-            entry.insert(SessionStream { task, retry });
+            let take_control = Arc::new(AtomicBool::new(false));
+            let task = tokio::spawn(open(
+                target,
+                events,
+                Arc::clone(&retry),
+                Arc::clone(&take_control),
+            ));
+            entry.insert(SessionStream {
+                task,
+                retry,
+                take_control,
+            });
             return true;
         }
         false
     }
     pub(crate) fn retry(&self, session: &SessionKey) {
         if let Some(stream) = self.streams.get(session) {
+            stream.retry.notify_one();
+        }
+    }
+
+    /// Reopen the stream and explicitly take control from its current owner.
+    pub(crate) fn take_control(&self, session: &SessionKey) {
+        if let Some(stream) = self.streams.get(session) {
+            stream.take_control.store(true, Ordering::Release);
             stream.retry.notify_one();
         }
     }

@@ -27,6 +27,19 @@ fn fold_scoped_event(
         ClientEvent::History(items) => fold_history_event(tree, model, items),
         ClientEvent::OlderHistory(items) => fold_older_history(tree, items),
         ClientEvent::HistoryFailed { reason } => fold_history_failure(tree, model, &reason),
+        ClientEvent::Children(children) => {
+            model.session_mut().subagents = children
+                .iter()
+                .map(|child| crate::session_state::SubagentRow {
+                    session: child.session_id.clone(),
+                    agent: child.agent.clone(),
+                    title: child.title.clone(),
+                    state: child.state,
+                    phase: None,
+                })
+                .collect();
+            true
+        }
         ClientEvent::Detached { reason } => apply_detached(tree, model, &reason),
         ClientEvent::Reconnecting => {
             model.session_mut().attachment = SessionAttachmentState::Connecting;
@@ -65,6 +78,23 @@ fn fold_parked_event(
     };
     let previous_turn = state.turn;
     let previous_attachment = state.attachment.clone();
+    let detached_job_turn = match &event {
+        ClientEvent::Server(event) => {
+            let state = model.registry.state_mut(target);
+            match &event.kind {
+                norte_code_wire::ServerEventKind::TurnFinished(finished) => {
+                    state.detached_job_turns.remove(&finished.turn)
+                }
+                norte_code_wire::ServerEventKind::TurnStopped(_) => state
+                    .active_turn
+                    .as_ref()
+                    .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)))
+                    .is_some_and(|turn| state.detached_job_turns.remove(&turn)),
+                _ => false,
+            }
+        }
+        _ => false,
+    };
     let finished = previous_turn != TurnState::Idle
         && matches!(
             &event,
@@ -81,7 +111,7 @@ fn fold_parked_event(
         previous_turn != model.session().turn || previous_attachment != model.session().attachment;
     model.registry.replace_focus(visible);
     model.workspace.put(target, parked);
-    if finished {
+    if finished && !detached_job_turn {
         let title = model
             .registry
             .state(target)
@@ -382,6 +412,7 @@ pub(in crate::app) fn drain_server_events(
                 model.session_mut().plans.clear();
                 model.session_mut().todos.clear();
                 model.session_mut().jobs.clear();
+                model.session_mut().subagents.clear();
                 model.session_mut().context = crate::context::ContextUsage::default();
                 model.session_mut().title = None;
                 model.session_mut().attachment = SessionAttachmentState::Ready;
@@ -415,6 +446,7 @@ pub(in crate::app) fn drain_server_events(
                 model.session_mut().plans.clear();
                 model.session_mut().todos.clear();
                 model.session_mut().jobs.clear();
+                model.session_mut().subagents.clear();
                 model.telemetry = None;
                 model.telemetry_usage = crate::session_stats::SharedUsage::default();
                 model.cost = None;
@@ -471,6 +503,7 @@ pub(in crate::app) fn drain_server_events(
                 event @ (ClientEvent::Models(_)
                 | ClientEvent::Plans(_)
                 | ClientEvent::Jobs(_)
+                | ClientEvent::Children(_)
                 | ClientEvent::Telemetry(_)
                 | ClientEvent::CostGlobal(_)
                 | ClientEvent::Plugins(_)

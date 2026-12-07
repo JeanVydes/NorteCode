@@ -9,6 +9,64 @@ use norte_code_wire::{Delta, ServerEventKind};
 use raep_types::TurnId;
 
 impl NorteCodeRaepHost {
+    /// Reconciles the host's turn book with the authoritative service state.
+    /// This also repairs a missed terminal event after a lagged broadcast.
+    pub(super) async fn reconcile_turn_book(
+        &self,
+        session_id: &str,
+        service: &norte_code_agent::Service,
+        session: &norte_code_wire::SessionKey,
+    ) {
+        let active = service.session_active_turn_id(session);
+        let idle = service.session_phase(session) == norte_code_wire::Phase::Idle;
+        let mut state = self.state.lock().await;
+        if let Some(turn) = active {
+            state
+                .turns
+                .reconcile_active(session_id, turn, self.config.idempotency_capacity);
+        } else if idle && state.turns.active(session_id).is_some() {
+            // Do not clear a reserved turn: the service may still be entering
+            // it and has not assigned an active engine turn yet.
+            state.turns.clear_running(session_id);
+        }
+    }
+
+    /// Tracks agent turns that originate in a detached job completion task.
+    /// They bypass `collect_service_events`, but must still occupy and release
+    /// the host's turn book so input and cancellation target the live turn.
+    pub(super) async fn track_detached_turn_event(
+        &self,
+        session_id: &str,
+        event: &norte_code_wire::ServerEvent,
+    ) -> bool {
+        match &event.kind {
+            ServerEventKind::TurnStarted(started) => {
+                if let Ok(turn_id) = TurnId::new(started.turn.to_string()) {
+                    let mut state = self.state.lock().await;
+                    state.turns.set_alias(
+                        session_id,
+                        started.turn,
+                        turn_id.clone(),
+                        self.config.idempotency_capacity,
+                    );
+                    state.turns.activate(session_id, turn_id);
+                }
+                false
+            }
+            ServerEventKind::TurnFinished(finished) => {
+                let mut state = self.state.lock().await;
+                state.turns.remove_turn_output(session_id, finished.turn);
+                state.turns.clear_running(session_id);
+                true
+            }
+            ServerEventKind::TurnStopped(_) => {
+                self.state.lock().await.turns.clear_running(session_id);
+                true
+            }
+            _ => false,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn collect_service_events(
         &self,

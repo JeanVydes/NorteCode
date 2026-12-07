@@ -1229,6 +1229,8 @@ pub enum ServerEventKind {
     /// Sent right after the replay of an attach, so a client that reconnects
     /// mid-turn restores the running turn instead of showing an idle session.
     TurnActive(TurnActive),
+    /// The attachment's authoritative mode and active-turn snapshot.
+    AttachmentState(AttachmentStateEvent),
     /// The turn moved to a new live phase.
     ///
     /// The host reports the phases between a turn's start and its terminal
