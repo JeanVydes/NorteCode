@@ -237,7 +237,7 @@ fn not_attached() -> String {
 async fn stream_events(stream: &mut TcpStream) {
     let body = concat!(
         "event: turn_state_changed\n",
-        "data: {\"session_id\":\"session-1\",\"seq\":1,\"payload\":{\"event\":\"turn_state_changed\",\"state\":\"finished\",\"turn\":1,\"phase\":\"idle\",\"committed\":true}}\n",
+        "data: {\"session_id\":\"session-1\",\"seq\":1,\"payload\":{\"event\":\"turn_state_changed\",\"state\":{\"state\":\"finished\",\"phase\":\"idle\",\"committed\":true},\"turn\":1}}\n",
         "\n",
     );
     // One byte short on purpose: the frame is delivered, but the response

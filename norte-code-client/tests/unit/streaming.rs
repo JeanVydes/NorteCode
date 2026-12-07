@@ -61,17 +61,9 @@ fn records_sequence_from_raw_frames_only() {
 #[test]
 
 fn drains_sse_blocks_in_order_and_reaches_past_the_terminal() {
-    // Real envelopes: version, id, timestamp, kind and payload, as the
-    // server emits them through `Envelope::new`.
-    let frame = |kind: &str, seq: u64, payload: &str| -> String {
-        format!(
-            "{{\"version\":\"1.0\",\"id\":\"frame-{seq}\",\"seq\":{seq},\"session_id\":\"session-1\",\"timestamp\":0,\"type\":\"{kind}\",\"payload\":{payload}}}"
-        )
-    };
     let mut buffer = concat!(
         "event: turn_state_changed\n",
-        "data: ",
-        "{\"session_id\":\"session-1\",\"seq\":1,\"payload\":{\"event\":\"turn_state_changed\",\"state\":\"finished\",\"turn\":1,\"phase\":\"idle\",\"committed\":true}}\n",
+        "data: {\"version\":\"1.0\",\"id\":\"frame-1\",\"seq\":1,\"session_id\":\"session-1\",\"timestamp\":0,\"payload\":{\"event\":\"turn_state_changed\",\"state\":{\"state\":\"finished\",\"phase\":\"idle\",\"committed\":true},\"turn\":1}}\n",
         "\n",
         "event: SESSION_STATS\n",
         "data: {\"session_id\":\"session-1\",\"seq\":2,\"payload\":{\"event\":\"session_stats\",\"input_tokens\":10,\"output_tokens\":4,\"cache_read_tokens\":2,\"cache_write_tokens\":1,\"cost_usd\":0.25,\"requests\":2,\"context_used\":14,\"context_window\":100}}\n",
@@ -80,10 +72,6 @@ fn drains_sse_blocks_in_order_and_reaches_past_the_terminal() {
     )
     .to_owned()
     .into_bytes();
-    // The fixtures above are canonical-only frames (no envelope `kind`):
-    // they still decode through the canonical path, which is the path
-    // `drain_sse_buffer` exercises.
-    let _ = frame;
     let drained = drain_sse_buffer(&mut buffer);
     assert_eq!(drained.len(), 2);
     assert!(drained[0].1, "the terminal event is flagged");
@@ -116,7 +104,7 @@ fn an_oversized_sse_buffer_is_capped_without_losing_the_tail() {
 fn counts_unrecognized_raep_frames_before_checking_known_event_sequences() {
     let mut buffer = Vec::from(
         "data: {\"version\":\"1.0\",\"id\":\"frame-1\",\"seq\":1,\"session_id\":\"s\",\"timestamp\":0,\"type\":\"TOKEN_DELTA\",\"payload\":{\"channel\":\"text\",\"delta\":\"a\",\"index\":0}}\n\n\
-         data: {\"version\":\"1.0\",\"id\":\"frame-2\",\"seq\":2,\"session_id\":\"s\",\"timestamp\":0,\"type\":\"SESSION_ATTACHED\",\"payload\":{}}\n\n\
+         data: {\"version\":\"1.0\",\"id\":\"frame-2\",\"seq\":2,\"session_id\":\"s\",\"timestamp\":0,\"type\":\"SESSION_STATE\",\"payload\":{}}\n\n\
          data: {\"version\":\"1.0\",\"id\":\"frame-3\",\"seq\":3,\"session_id\":\"s\",\"timestamp\":0,\"type\":\"TOKEN_DELTA\",\"payload\":{\"channel\":\"text\",\"delta\":\"b\",\"index\":0}}\n\n"
             .as_bytes(),
     );
