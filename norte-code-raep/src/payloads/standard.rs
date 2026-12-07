@@ -165,7 +165,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         })),
         ServerEventKind::InputAccepted(accepted) => {
             Some(payload(norte_code_wire::UserInputAccepted {
-                turn_id: accepted.turn_id.to_string(),
+                turn_id: accepted.turn_id.clone(),
                 origin: norte_code_wire::Origin {
                     kind: norte_code_wire::OriginKind::User,
                     user_id: None,
@@ -177,9 +177,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             }))
         }
         ServerEventKind::SteerApplied(applied) => {
-            let Some(turn_id) = applied.ids.first() else {
-                return None;
-            };
+            let turn_id = applied.ids.first()?;
             let mut content = Vec::with_capacity(applied.messages.len());
             for text in &applied.messages {
                 content.push(norte_code_wire::AcceptedContentPart {
@@ -276,14 +274,14 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             child_session_id: started.child_session_id.clone(),
             agent_id: started.agent_id.clone(),
             tool_call_id: started.tool_call_id.clone(),
-            lifetime: started.lifetime.clone(),
+            lifetime: started.lifetime,
             task_summary: started.task_summary.clone(),
         })),
         ServerEventKind::ChildSessionUpdated(updated) => Some(payload(ChildSessionUpdated {
             child_session_id: updated.child_session_id.clone(),
             state: updated.state,
             phase: updated.phase,
-            reason: updated.reason.clone(),
+            reason: updated.reason,
             result: updated.result.clone(),
             output_schema_valid: updated.output_schema_valid,
         })),

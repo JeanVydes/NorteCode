@@ -73,7 +73,11 @@ pub(in crate::app) fn fold_runtime_event(
             finished.compacted,
             finished.summary.as_deref(),
             finished.error.as_deref(),
-            model.session().key.as_ref().map(|session| session.as_str()),
+            model
+                .session()
+                .key
+                .as_ref()
+                .map(norte_code_wire::SessionKey::as_str),
             tree,
         );
     }

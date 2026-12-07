@@ -363,84 +363,12 @@ impl NorteCodeRaepHost {
                     .await?
             }
             ClientRequestKind::InstallPlugin { url, package, all } => {
-                // The build runs on a blocking thread, and the page following
-                // it watches the session's stream: the steps go there while
-                // the work happens, so a long build is visible instead of
-                // looking hung.
-                let (steps, mut progress) = tokio::sync::mpsc::unbounded_channel();
-                let report = move |step: usize, total: usize, stage: &str| {
-                    let _ = steps.send((step, total, stage.to_owned()));
-                };
-                let work = tokio::task::spawn_blocking(move || {
-                    if all {
-                        crate::plugin_manager::install_all_plugins(&url, &report)
-                            .map(|names| names.join(", "))
-                    } else {
-                        crate::plugin_manager::install_plugin(&url, package.as_deref(), &report)
-                    }
-                });
-                while let Some((step, total, stage)) = progress.recv().await {
-                    self.emit_event(
-                        session_id,
-                        crate::host::plugin_progress_event(
-                            norte_code_wire::PluginProgressOperation::Install,
-                            step,
-                            total,
-                            &stage,
-                        ),
-                    )
-                    .await?;
-                }
-                let result = work
-                    .await
-                    .map_err(|error| HostError::Service(error.to_string()))?
-                    .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: norte_code_wire::PluginChangeOperation::Installed,
-                    name: result,
-                })
+                self.install_plugin(session_id, url, package, all).await?
             }
-            ClientRequestKind::UpdatePlugins { name } => {
-                let result = tokio::task::spawn_blocking(move || {
-                    crate::plugin_manager::update_plugins(name.as_deref())
-                })
-                .await
-                .map_err(|error| HostError::Service(error.to_string()))?
-                .map_err(HostError::Service)?;
-                let updated = summarize_plugin_updates(result).map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: norte_code_wire::PluginChangeOperation::Updated,
-                    name: updated,
-                })
-            }
-            ClientRequestKind::RemovePlugin { name } => {
-                tokio::task::spawn_blocking({
-                    let name = name.clone();
-                    move || crate::plugin_manager::remove_plugin(&name)
-                })
-                .await
-                .map_err(|error| HostError::Service(error.to_string()))?
-                .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: norte_code_wire::PluginChangeOperation::Removed,
-                    name,
-                })
-            }
+            ClientRequestKind::UpdatePlugins { name } => self.update_plugins(name).await?,
+            ClientRequestKind::RemovePlugin { name } => remove_plugin(name).await?,
             ClientRequestKind::SetPluginEnabled { name, enabled } => {
-                tokio::task::spawn_blocking({
-                    let name = name.clone();
-                    move || crate::plugin_manager::set_plugin_enabled(&name, enabled)
-                })
-                .await
-                .map_err(|error| HostError::Service(error.to_string()))?
-                .map_err(HostError::Service)?;
-                ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: match enabled {
-                        true => norte_code_wire::PluginChangeOperation::Enabled,
-                        false => norte_code_wire::PluginChangeOperation::Disabled,
-                    },
-                    name,
-                })
+                set_plugin_enabled(name, enabled).await?
             }
             other => {
                 return Err(HostError::InvalidFrame(format!(
@@ -458,6 +386,65 @@ impl NorteCodeRaepHost {
         )
         .await
         .map(|frame| vec![frame])
+    }
+
+    async fn install_plugin(
+        &self,
+        session_id: &str,
+        url: String,
+        package: Option<String>,
+        all: bool,
+    ) -> Result<ServerEventKind, HostError> {
+        let (steps, mut progress) = tokio::sync::mpsc::unbounded_channel();
+        let report = move |step: usize, total: usize, stage: &str| {
+            let _ = steps.send((step, total, stage.to_owned()));
+        };
+        let work = tokio::task::spawn_blocking(move || {
+            if all {
+                crate::plugin_manager::install_all_plugins(&url, &report)
+                    .map(|names| names.join(", "))
+            } else {
+                crate::plugin_manager::install_plugin(&url, package.as_deref(), &report)
+            }
+        });
+        while let Some((step, total, stage)) = progress.recv().await {
+            self.emit_event(
+                session_id,
+                crate::host::plugin_progress_event(
+                    norte_code_wire::PluginProgressOperation::Install,
+                    step,
+                    total,
+                    &stage,
+                ),
+            )
+            .await?;
+        }
+        let result = work
+            .await
+            .map_err(|error| HostError::Service(error.to_string()))?
+            .map_err(HostError::Service)?;
+        Ok(ServerEventKind::PluginChanged(
+            norte_code_wire::PluginChanged {
+                operation: norte_code_wire::PluginChangeOperation::Installed,
+                name: result,
+            },
+        ))
+    }
+
+    async fn update_plugins(&self, name: Option<String>) -> Result<ServerEventKind, HostError> {
+        let result = tokio::task::spawn_blocking(move || {
+            crate::plugin_manager::update_plugins(name.as_deref())
+        })
+        .await
+        .map_err(|error| HostError::Service(error.to_string()))?
+        .map_err(HostError::Service)?;
+        let updated = summarize_plugin_updates(result).map_err(HostError::Service)?;
+        Ok(ServerEventKind::PluginChanged(
+            norte_code_wire::PluginChanged {
+                operation: norte_code_wire::PluginChangeOperation::Updated,
+                name: updated,
+            },
+        ))
     }
 
     async fn run_plugin_command(
@@ -498,4 +485,38 @@ impl NorteCodeRaepHost {
             },
         ))
     }
+}
+
+async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
+    tokio::task::spawn_blocking({
+        let name = name.clone();
+        move || crate::plugin_manager::remove_plugin(&name)
+    })
+    .await
+    .map_err(|error| HostError::Service(error.to_string()))?
+    .map_err(HostError::Service)?;
+    Ok(ServerEventKind::PluginChanged(
+        norte_code_wire::PluginChanged {
+            operation: norte_code_wire::PluginChangeOperation::Removed,
+            name,
+        },
+    ))
+}
+
+async fn set_plugin_enabled(name: String, enabled: bool) -> Result<ServerEventKind, HostError> {
+    tokio::task::spawn_blocking({
+        let name = name.clone();
+        move || crate::plugin_manager::set_plugin_enabled(&name, enabled)
+    })
+    .await
+    .map_err(|error| HostError::Service(error.to_string()))?
+    .map_err(HostError::Service)?;
+    let operation = if enabled {
+        norte_code_wire::PluginChangeOperation::Enabled
+    } else {
+        norte_code_wire::PluginChangeOperation::Disabled
+    };
+    Ok(ServerEventKind::PluginChanged(
+        norte_code_wire::PluginChanged { operation, name },
+    ))
 }

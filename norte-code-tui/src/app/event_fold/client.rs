@@ -80,11 +80,9 @@ fn fold_parked_event(
     let previous_turn = state.turn;
     let previous_attachment = state.attachment.clone();
     let compaction_dock_message = match &event {
-        ClientEvent::SendFailed { reason }
-            if matches!(reason, crate::client_error::ClientError::Compact(_)) =>
-        {
-            Some("Compaction failed")
-        }
+        ClientEvent::SendFailed {
+            reason: crate::client_error::ClientError::Compact(_),
+        } => Some("Compaction failed"),
         ClientEvent::Server(event) => match &event.kind {
             norte_code_wire::ServerEventKind::CompactionFinished(finished) => {
                 Some(if finished.error.is_some() {

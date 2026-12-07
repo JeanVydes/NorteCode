@@ -212,17 +212,17 @@ pub fn set_agent_compaction(
             norte_code_wire::CompactionSetting::Threshold { threshold } => (
                 "threshold",
                 serde_json::to_value(threshold)
-                    .map_err(|error| invalid("compaction.threshold", &error.to_string()))?,
+                    .map_err(|error| invalid("compaction.threshold", error.to_string()))?,
             ),
             norte_code_wire::CompactionSetting::Trigger { trigger } => (
                 "trigger",
                 serde_json::to_value(trigger)
-                    .map_err(|error| invalid("compaction.trigger", &error.to_string()))?,
+                    .map_err(|error| invalid("compaction.trigger", error.to_string()))?,
             ),
             norte_code_wire::CompactionSetting::KeepRecent { keep_recent } => (
                 "keep_recent",
                 serde_json::to_value(keep_recent)
-                    .map_err(|error| invalid("compaction.keep_recent", &error.to_string()))?,
+                    .map_err(|error| invalid("compaction.keep_recent", error.to_string()))?,
             ),
         };
         compaction.insert(key.to_owned(), value);

@@ -413,7 +413,13 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     };
     if let Some(dock) = tree.find_mut::<CommandDock>("command_dock") {
         dock.set_chat_visible(chat && visible == 0);
-        dock.set_active_session(model.session().key.as_ref().map(|session| session.as_str()));
+        dock.set_active_session(
+            model
+                .session()
+                .key
+                .as_ref()
+                .map(norte_code_wire::SessionKey::as_str),
+        );
     }
     let overlay_changed = tree
         .find::<modal_pane::ModalPane>("root")

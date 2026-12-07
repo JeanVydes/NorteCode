@@ -353,14 +353,14 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::PluginChanged(changed) => event_payload(
             CanonicalEvent::PluginChanged,
             norte_code_wire::CanonicalPluginChanged {
-                operation: changed.operation.clone(),
+                operation: changed.operation,
                 name: changed.name.clone(),
             },
         ),
         ServerEventKind::PluginProgress(progress) => event_payload(
             CanonicalEvent::PluginProgress,
             norte_code_wire::CanonicalPluginProgress {
-                operation: progress.operation.clone(),
+                operation: progress.operation,
                 step: progress.step,
                 total: progress.total,
                 stage: progress.stage.clone(),
@@ -423,7 +423,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             CanonicalEvent::AgentChanged,
             norte_code_wire::CanonicalAgentChanged {
                 change: norte_code_wire::AgentChange::SecretSaved,
-                provider: Some(saved.provider.to_string()),
+                provider: Some(saved.provider.clone()),
                 model: None,
                 details: None,
             },
@@ -432,7 +432,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             CanonicalEvent::AgentChanged,
             norte_code_wire::CanonicalAgentChanged {
                 change: norte_code_wire::AgentChange::SecretDeleted,
-                provider: Some(deleted.provider.to_string()),
+                provider: Some(deleted.provider.clone()),
                 model: None,
                 details: None,
             },
@@ -580,7 +580,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 child_session_id: updated.child_session_id.clone(),
                 state: updated.state,
                 phase: updated.phase,
-                reason: updated.reason.clone(),
+                reason: updated.reason,
                 result: updated.result.clone(),
                 output_schema_valid: Some(updated.output_schema_valid.unwrap_or(false)),
             },

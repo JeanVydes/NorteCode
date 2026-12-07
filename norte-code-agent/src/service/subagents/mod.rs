@@ -316,51 +316,7 @@ fn emit_child_update(
         // The run that just ended decides the report, not the state a queued
         // message may already have moved to `Running`: a failure is reported
         // as failed even when its next turn has started.
-        let (state, reason) = match registered.as_ref().map(|child| child.last_end) {
-            Some(Some(super::delegator::RunEnd::Failed)) => (
-                ChildState::Failed,
-                norte_code_wire::ChildStateReason::TurnFailed,
-            ),
-            Some(Some(super::delegator::RunEnd::Stopped)) => (
-                ChildState::Stopped,
-                norte_code_wire::ChildStateReason::StateChange,
-            ),
-            Some(Some(super::delegator::RunEnd::Idle))
-                if registered
-                    .as_ref()
-                    .is_some_and(|c| c.turn_scoped && c.is_terminal()) =>
-            {
-                (
-                    ChildState::Stopped,
-                    norte_code_wire::ChildStateReason::TurnFinished,
-                )
-            }
-            // A child still running (a queued turn took over) is reported as
-            // running; the failure is already in its `reason` and registry.
-            Some(Some(super::delegator::RunEnd::Idle))
-                if registered.as_ref().is_some_and(|c| !c.is_finished()) =>
-            {
-                (
-                    ChildState::Running,
-                    norte_code_wire::ChildStateReason::TurnFinished,
-                )
-            }
-            Some(Some(super::delegator::RunEnd::Idle)) => (
-                ChildState::Idle,
-                norte_code_wire::ChildStateReason::TurnFinished,
-            ),
-            // No entry (a restart dropped the registry) or no recorded end: the
-            // outcome is the child's real answer either way, so it is reported
-            // as it is and never as a failure the child did not have.
-            _ if outcome.is_error => (
-                ChildState::Failed,
-                norte_code_wire::ChildStateReason::TurnFailed,
-            ),
-            _ => (
-                ChildState::Idle,
-                norte_code_wire::ChildStateReason::TurnFinished,
-            ),
-        };
+        let (state, reason) = child_end_state(registered.as_ref(), outcome);
         if let Some(child) = registered.filter(super::delegator::Child::is_terminal) {
             persist_child_terminal(&service, &child.child, child.is_failed());
         }
@@ -386,6 +342,30 @@ fn emit_child_update(
                 message,
             );
         }
+    }
+}
+
+fn child_end_state(
+    registered: Option<&super::delegator::Child>,
+    outcome: &SubagentOutcome,
+) -> (ChildState, norte_code_wire::ChildStateReason) {
+    use norte_code_wire::ChildStateReason as Reason;
+    match registered.and_then(|child| child.last_end) {
+        Some(super::delegator::RunEnd::Failed) => (ChildState::Failed, Reason::TurnFailed),
+        Some(super::delegator::RunEnd::Stopped) => (ChildState::Stopped, Reason::StateChange),
+        Some(super::delegator::RunEnd::Idle)
+            if registered.is_some_and(|child| child.turn_scoped && child.is_terminal()) =>
+        {
+            (ChildState::Stopped, Reason::TurnFinished)
+        }
+        Some(super::delegator::RunEnd::Idle)
+            if registered.is_some_and(|child| !child.is_finished()) =>
+        {
+            (ChildState::Running, Reason::TurnFinished)
+        }
+        // The registry may disappear on restart; preserve the real run outcome.
+        None if outcome.is_error => (ChildState::Failed, Reason::TurnFailed),
+        Some(super::delegator::RunEnd::Idle) | None => (ChildState::Idle, Reason::TurnFinished),
     }
 }
 

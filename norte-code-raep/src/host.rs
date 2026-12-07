@@ -119,17 +119,18 @@ pub(crate) fn set_frame_client_id(frame: &mut Envelope<Value>, client_id: &str) 
     if !ext.is_object() {
         *ext = Value::Object(serde_json::Map::default());
     }
-    let root = ext.as_object_mut().expect("created object");
+    let Value::Object(root) = ext else {
+        return;
+    };
     let namespace = root
         .entry("norte_code")
         .or_insert_with(|| Value::Object(serde_json::Map::default()));
     if !namespace.is_object() {
         *namespace = Value::Object(serde_json::Map::default());
     }
-    namespace
-        .as_object_mut()
-        .expect("created object")
-        .insert("client_id".to_owned(), Value::String(client_id.to_owned()));
+    if let Value::Object(namespace) = namespace {
+        namespace.insert("client_id".to_owned(), Value::String(client_id.to_owned()));
+    }
 }
 
 #[derive(Debug, serde::Serialize)]

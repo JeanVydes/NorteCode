@@ -151,19 +151,59 @@ pub(super) fn execute_slash_command(
     };
     let plugin_operation = matches!(&command, SlashCommand::ManagePlugin(_));
     let compact_operation = matches!(&command, SlashCommand::Compact);
-    let mut compact_session = None;
     let reasoning_update = match &command {
         SlashCommand::SetReasoning(reasoning) => Some(reasoning.clone()),
         _ => None,
     };
-    let queued = match command {
+    let Some(queued) = queue_service_command(tree, commands, model, command) else {
+        return;
+    };
+    if let Err(error) = queued.result {
+        notice(
+            tree,
+            format!("command could not be queued: {error}; draft kept"),
+            ui::Tone::Warn,
+        );
+        return;
+    }
+    if reasoning_update.is_some() {
+        model.session_mut().reasoning = reasoning_update;
+    }
+    clear_command_draft(tree, input);
+    if compact_operation {
+        if let (Some(dock), Some(session)) = (
+            tree.find_mut::<ui::CommandDock>("command_dock"),
+            queued.compact_session,
+        ) {
+            dock.show_for_session(session.as_str(), "Compacting context…", true);
+        }
+    } else if plugin_operation {
+        notice(
+            tree,
+            "plugin operation started".to_owned(),
+            ui::Tone::Neutral,
+        );
+    }
+}
+
+struct QueuedSlashCommand {
+    result: Result<(), tokio::sync::mpsc::error::TrySendError<UiCommand>>,
+    compact_session: Option<norte_code_wire::SessionKey>,
+}
+
+fn queue_service_command(
+    tree: &mut terminalui::Tree,
+    commands: &tokio::sync::mpsc::Sender<UiCommand>,
+    model: &mut UiModel,
+    command: SlashCommand,
+) -> Option<QueuedSlashCommand> {
+    let mut compact_session = None;
+    let result = match command {
         SlashCommand::ManagePlugin(op) => commands.try_send(UiCommand::Plugin(op)),
         SlashCommand::New(model) => commands.try_send(UiCommand::NewDraft { model }),
         SlashCommand::Open(session) => commands.try_send(UiCommand::OpenSession { session }),
         SlashCommand::Compact => {
-            let Some(session) = active_command_session(tree, model) else {
-                return;
-            };
+            let session = active_command_session(tree, model)?;
             compact_session = Some(session.clone());
             commands.try_send(UiCommand::Compact { session })
         }
@@ -183,9 +223,7 @@ pub(super) fn execute_slash_command(
             Ok(())
         }
         SlashCommand::SetReasoning(reasoning) => {
-            let Some(session) = active_command_session(tree, model) else {
-                return;
-            };
+            let session = active_command_session(tree, model)?;
             commands.try_send(UiCommand::SetReasoning { session, reasoning })
         }
         SlashCommand::Models(selection) => {
@@ -204,9 +242,7 @@ pub(super) fn execute_slash_command(
             unreachable!("local slash commands are handled before a service command is queued")
         }
         SlashCommand::Plugin { command, arguments } => {
-            let Some(session) = active_command_session(tree, model) else {
-                return;
-            };
+            let session = active_command_session(tree, model)?;
             commands.try_send(UiCommand::RunCommand {
                 session,
                 command,
@@ -214,32 +250,10 @@ pub(super) fn execute_slash_command(
             })
         }
     };
-    if let Err(error) = queued {
-        notice(
-            tree,
-            format!("command could not be queued: {error}; draft kept"),
-            ui::Tone::Warn,
-        );
-        return;
-    }
-    if reasoning_update.is_some() {
-        model.session_mut().reasoning = reasoning_update;
-    }
-    clear_command_draft(tree, input);
-    if compact_operation {
-        if let (Some(dock), Some(session)) = (
-            tree.find_mut::<ui::CommandDock>("command_dock"),
-            compact_session,
-        ) {
-            dock.show_for_session(session.as_str(), "Compacting context…", true);
-        }
-    } else if plugin_operation {
-        notice(
-            tree,
-            "plugin operation started".to_owned(),
-            ui::Tone::Neutral,
-        );
-    }
+    Some(QueuedSlashCommand {
+        result,
+        compact_session,
+    })
 }
 
 fn command_has_attachments(
