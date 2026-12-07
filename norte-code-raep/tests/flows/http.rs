@@ -1336,6 +1336,118 @@ async fn closing_a_superseded_stream_keeps_the_new_attachment() {
 }
 
 #[tokio::test]
+async fn older_stream_can_send_after_the_new_stream_closes() {
+    use futures_util::StreamExt;
+
+    let app = router(test_host(None));
+    let session = create_session(&app).await;
+    let open = |mode: &str| {
+        Request::builder()
+            .uri(format!("/raep/v1/sessions/{session}/events?mode={mode}"))
+            .header("accept", "text/event-stream")
+            .body(Body::empty())
+            .expect("stream request")
+    };
+    let first = app
+        .clone()
+        .oneshot(open("controller"))
+        .await
+        .expect("controller stream");
+    let second = app
+        .clone()
+        .oneshot(open("observer"))
+        .await
+        .expect("observer stream");
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    let input = http_user_input(&session);
+    let rejected = post_session_frame(&app, &input).await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    drop(second);
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let response = post_session_frame(&app, &input).await;
+            if response.status() == StatusCode::ACCEPTED {
+                break;
+            }
+            let error = read_command_error(response).await;
+            assert!(error.message.contains("observer attachments"), "{error:?}");
+            tokio::task::yield_now().await;
+        }
+        let mut body = first.into_body().into_data_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.expect("stream chunk");
+            if String::from_utf8_lossy(&chunk).contains("event: USER_INPUT_ACCEPTED") {
+                return;
+            }
+        }
+        panic!("the older stream ended without the input acceptance");
+    })
+    .await
+    .expect("the older stream should resume control after takeover");
+}
+
+#[tokio::test]
+async fn post_user_input_returns_correlated_rejection_when_detached() {
+    let app = router(test_host(None));
+    let session = create_session(&app).await;
+    let input = http_user_input(&session);
+    let response = post_session_frame(&app, &input).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .expect("error body");
+    let frame: Envelope<raep_types::ErrorPayload> =
+        serde_json::from_slice(&body).expect("RAEP error");
+    assert_eq!(frame.reference, Some(input.id));
+    assert_eq!(frame.session_id, session);
+    assert_eq!(frame.payload.code, "INVALID_FRAME");
+    assert!(frame.payload.message.contains("session is not attached"));
+}
+
+fn http_user_input(session: &str) -> Envelope<raep_types::UserInput> {
+    let mut frame = Envelope::new(
+        FrameType::Standard(StandardFrameType::UserInput),
+        raep_types::UserInput {
+            prompt: Some("continue".to_owned()),
+            queue_policy: Some(raep_types::QueuePolicy::Queue),
+            ..Default::default()
+        },
+        1,
+    );
+    frame.session_id = session.to_owned();
+    frame.turn_id = Some(raep_types::TurnId::generate());
+    frame
+}
+
+async fn post_session_frame(
+    app: &Router,
+    frame: &Envelope<raep_types::UserInput>,
+) -> axum::response::Response {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/raep/v1/sessions/{}/commands", frame.session_id))
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(frame).expect("frame")))
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+}
+
+async fn read_command_error(response: axum::response::Response) -> raep_types::ErrorPayload {
+    let body = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .expect("error body");
+    serde_json::from_slice::<Envelope<raep_types::ErrorPayload>>(&body)
+        .expect("RAEP error")
+        .payload
+}
+
+#[tokio::test]
 async fn concurrent_session_creation_reuses_the_idempotency_key() {
     let app = router(test_host(None));
     let request = || {

@@ -502,6 +502,7 @@ impl NorteCodeRaepHost {
     pub(crate) async fn attach(
         &self,
         frame: Envelope<Value>,
+        lifetime: super::attachments::AttachmentLifetime,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let attach: SessionAttach = serde_json::from_value(frame.payload)?;
         let client_capabilities = attach.capabilities.clone().unwrap_or_default();
@@ -552,28 +553,17 @@ impl NorteCodeRaepHost {
         if !exists {
             return Err(HostError::InvalidFrame("session not found".to_owned()));
         }
-        // One controller at a time. Attaching again on a session this host
-        // already considers attached is the reload case — the browser
-        // reopens the stream before the old connection's detach lands — so
-        // the new attachment takes over instead of leaving the client with a
-        // 409 and no way forward. A named `takeover: false` is still
-        // honoured as "do not displace anyone".
-        let already_attached = self
-            .state
-            .lock()
-            .await
-            .attachments
-            .contains_key(&session_id);
-        if already_attached && attach.takeover == Some(false) {
+        if attach.takeover == Some(false)
+            && self
+                .state
+                .lock()
+                .await
+                .attachments
+                .contains_key(&session_id)
+        {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: another client is already attached to this session".to_owned(),
             ));
-        }
-        if already_attached {
-            tracing::info!(
-                session = %session_id,
-                "taking over an existing attachment on re-attach"
-            );
         }
         // `agent_mismatch` (RFC 6): for an existing session, the requested
         // agent must equal the session's current agent.
@@ -608,16 +598,6 @@ impl NorteCodeRaepHost {
         let resumed = self.replay_last_seq(&session_id).await?.unwrap_or(0);
         {
             let mut state = self.state.lock().await;
-            state.attachments.insert(
-                session_id.clone(),
-                Attachment {
-                    id: frame.id.clone(),
-                    mode: mode.clone(),
-                },
-            );
-            state
-                .client_capabilities
-                .insert(session_id.clone(), client_capabilities.clone());
             if !state.sequences.contains_key(&session_id) {
                 state.sequences.insert(session_id.clone(), resumed);
             }
@@ -676,7 +656,7 @@ impl NorteCodeRaepHost {
                 StandardFrameType::SessionAttached,
                 payload(SessionAttachedPayload {
                     created,
-                    mode,
+                    mode: mode.clone(),
                     last_seq,
                     replay: replay_meta,
                     negotiated_capabilities: negotiated_capabilities(
@@ -754,6 +734,30 @@ impl NorteCodeRaepHost {
         output.extend(override_frames);
         if let Some(stats) = service.resume_session_stats(&session_key).await {
             output.push(self.emit_event(&session_id, stats).await?);
+        }
+        {
+            let mut state = self.state.lock().await;
+            let attachment = super::attachments::Attachment {
+                id: frame.id.clone(),
+                mode,
+                capabilities: client_capabilities,
+                lifetime,
+            };
+            match state.attachments.get_mut(&session_id) {
+                Some(_) if attach.takeover == Some(false) => {
+                    return Err(HostError::InvalidFrame(
+                        "SESSION_BUSY: another client is already attached to this session"
+                            .to_owned(),
+                    ));
+                }
+                Some(attachments) => attachments.open(attachment),
+                None => {
+                    state.attachments.insert(
+                        session_id.clone(),
+                        super::attachments::Attachments::new(attachment),
+                    );
+                }
+            }
         }
         Ok(output)
     }

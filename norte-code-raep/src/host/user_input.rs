@@ -18,6 +18,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
         principal: Option<&str>,
+        admission: &mut super::turn_admission::TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
         let turn_id = frame.turn_id.clone().ok_or_else(|| {
@@ -82,9 +83,10 @@ impl NorteCodeRaepHost {
             .state
             .lock()
             .await
-            .client_capabilities
+            .attachments
             .get(&frame.session_id)
-            .cloned()
+            .and_then(super::attachments::Attachments::current)
+            .map(|attachment| attachment.capabilities.clone())
             .unwrap_or_default();
         let requested_output = input
             .output
@@ -340,6 +342,7 @@ impl NorteCodeRaepHost {
                     return Err(error);
                 }
             };
+            admission.accept();
             if queued_position.is_some() {
                 let mut output = Vec::new();
                 if let Some(rewind_frame) = output_for_rewind {

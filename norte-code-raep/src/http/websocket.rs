@@ -80,7 +80,7 @@ async fn websocket_session(
                 );
                 let future = tokio::time::timeout(
                     host.command_timeout(),
-                    host.handle_as(frame, Some(&principal)),
+                    host.handle_stream(frame, &principal),
                 );
                 tokio::pin!(future);
                 let mut emitted = std::collections::HashSet::new();
@@ -94,7 +94,11 @@ async fn websocket_session(
                                             && frame.kind
                                                 == FrameType::Standard(StandardFrameType::SessionAttached)
                                         {
-                                            attached_sessions.insert(frame.session_id.clone(), request_id.clone());
+                                            if let Some(previous) = attached_sessions.insert(frame.session_id.clone(), request_id.clone())
+                                                && previous != request_id
+                                            {
+                                                host.detach_stream(&frame.session_id, &previous).await;
+                                            }
                                             session_hint.clone_from(&frame.session_id);
                                         }
                                         if emitted.insert(frame.id.clone())
@@ -226,145 +230,4 @@ async fn send_frame(socket: &mut WebSocket, frame: Envelope<Value>) -> Result<()
         .send(Message::Text(text.into()))
         .await
         .map_err(|_| ())
-}
-
-pub(super) async fn commands(
-    State(host): State<Arc<NorteCodeRaepHost>>,
-    headers: HeaderMap,
-    Path(session_id): Path<String>,
-    Json(mut frame): Json<Envelope<Value>>,
-) -> Response {
-    tracing::info!(session = %session_id, "raep command received");
-    let principal = match principal(&host, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
-    if frame.session_id.is_empty() {
-        frame.session_id = session_id;
-    } else if frame.session_id != session_id {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(payload(RejectedPayload {
-                status: "error",
-                accepted: Some(false),
-                error: ErrorBody {
-                    code: "INVALID_FRAME",
-                    message: "session_id does not match path".to_owned(),
-                },
-            })),
-        )
-            .into_response();
-    }
-    let request_id = frame.id.clone();
-    let request_session_id = frame.session_id.clone();
-    // Accept input immediately. The turn's output belongs on the event stream.
-    let starts_a_turn = match &frame.kind {
-        FrameType::Standard(StandardFrameType::UserInput) => true,
-        FrameType::Extension(name) if name == crate::NorteCodeExtension::Command.as_str() => {
-            serde_json::from_value::<norte_code_wire::ClientRequest>(frame.payload.clone())
-                .is_ok_and(|request| {
-                    matches!(
-                        request.kind,
-                        norte_code_wire::ClientRequestKind::SendMessage { .. }
-                    )
-                })
-        }
-        _ => false,
-    };
-    if starts_a_turn {
-        let host_for_turn = Arc::clone(&host);
-        let host_for_cleanup = Arc::clone(&host);
-        let principal_for_turn = principal.clone();
-        let key = TurnKey::new(request_session_id.clone(), request_id.clone());
-        let cleanup_key = key.clone();
-        let handle = tokio::spawn(async move {
-            let _ = host_for_turn
-                .handle_as(frame, Some(&principal_for_turn))
-                .await;
-            host_for_cleanup.finish_tracked_turn(&cleanup_key);
-        });
-        host.track_turn(key, handle);
-        return (
-            StatusCode::ACCEPTED,
-            Json(payload(CommandResponsePayload {
-                accepted: true,
-                events: Some(Vec::new()),
-                error: None,
-            })),
-        )
-            .into_response();
-    }
-    let result = tokio::time::timeout(
-        host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
-    )
-    .await;
-    command_reply(result, request_id, request_session_id)
-}
-
-/// Handles a command that is not scoped to a session.
-///
-/// Catalogue writes, plugin operations, skills and MCP listing belong to the
-/// agent, and a client used to reach them through a placeholder session id
-/// that existed nowhere. This route takes the frame as it is: a kind that does
-/// need a session answers with the service's own error.
-pub(super) async fn agent_commands(
-    State(host): State<Arc<NorteCodeRaepHost>>,
-    headers: HeaderMap,
-    Json(frame): Json<Envelope<Value>>,
-) -> Response {
-    let principal = match principal(&host, &headers) {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
-    let request_id = frame.id.clone();
-    let request_session_id = frame.session_id.clone();
-    let result = tokio::time::timeout(
-        host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
-    )
-    .await;
-    command_reply(result, request_id, request_session_id)
-}
-
-fn command_reply(
-    result: Result<Result<Vec<Envelope<Value>>, HostError>, tokio::time::error::Elapsed>,
-    request_id: raep_types::FrameId,
-    request_session_id: String,
-) -> Response {
-    match result {
-        Ok(Ok(events)) => (
-            StatusCode::ACCEPTED,
-            Json(payload(CommandResponsePayload {
-                accepted: true,
-                events: Some(events),
-                error: None,
-            })),
-        )
-            .into_response(),
-        Err(_) => {
-            let error = HostError::Service("command timed out".to_owned());
-            (
-                StatusCode::REQUEST_TIMEOUT,
-                Json(correlated_error_frame(
-                    &error,
-                    Some(request_id),
-                    request_session_id,
-                )),
-            )
-                .into_response()
-        }
-        Ok(Err(error)) => {
-            let status = error_status(&error);
-            (
-                status,
-                Json(correlated_error_frame(
-                    &error,
-                    Some(request_id),
-                    request_session_id,
-                )),
-            )
-                .into_response()
-        }
-    }
 }

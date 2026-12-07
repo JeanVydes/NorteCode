@@ -23,11 +23,11 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use crate::host::turn_handles::TurnKey;
 use crate::payloads::payload;
 use crate::{HostError, NorteCodeRaepHost};
 
 mod artifacts;
+mod commands;
 mod events;
 mod plugin_widgets;
 mod resources;
@@ -39,11 +39,12 @@ use artifacts::{
     download_session_output, import_bundle, list_session_artifacts, upload_artifact,
     upload_session_upload,
 };
+use commands::{agent_commands, commands};
 use resources::{
     agent_versions, clear_data, create_session, delete_session, list_agents, list_child_sessions,
     list_sessions, patch_session, read_agent, read_session,
 };
-use websocket::{agent_commands, commands, websocket};
+use websocket::websocket;
 
 /// A health/live payload.
 #[derive(Debug, serde::Serialize)]

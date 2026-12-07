@@ -136,7 +136,7 @@ pub(super) async fn events(
     let request_id = attach.id.clone();
     let request_session_id = attach.session_id.clone();
     let mut initial = vec![host.hello()];
-    match host.handle_as(attach, Some(&principal)).await {
+    match host.handle_stream(attach, &principal).await {
         Ok(frames) => initial.extend(frames),
         Err(error) => {
             return (

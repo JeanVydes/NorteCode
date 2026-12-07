@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use raep_types::{AttachMode, Envelope, FrameId, TurnId};
+use raep_types::{Envelope, FrameId, TurnId};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -73,10 +73,7 @@ impl ArtifactStore for BlobArtifactStore {
 
 #[derive(Default)]
 pub(super) struct HostState {
-    /// One entry per attached session: the stream's id and how it attached.
-    /// A session is attached exactly when it has an entry, so "attached with
-    /// no id" cannot exist.
-    pub(super) attachments: super::bounded_map::BoundedMap<String, Attachment>,
+    pub(super) attachments: super::bounded_map::BoundedMap<String, super::attachments::Attachments>,
     pub(super) sequences: super::bounded_map::BoundedMap<String, u64>,
     pub(super) idempotency: HashMap<(String, FrameId), CachedRequest>,
     pub(super) idempotency_order: VecDeque<(String, FrameId)>,
@@ -87,20 +84,11 @@ pub(super) struct HostState {
     pub(super) session_agents: super::bounded_map::BoundedMap<String, String>,
     pub(super) session_create_keys: HashMap<String, String>,
     pub(super) session_create_order: VecDeque<String>,
-    pub(super) client_capabilities:
-        super::bounded_map::BoundedMap<String, raep_types::ClientCapabilities>,
     /// Everything about the turns themselves: running, queued and named.
     pub(super) turns: super::turn_book::TurnBook,
     pub(super) turn_request_fingerprints: HashMap<(String, TurnId), String>,
     pub(super) turn_request_frames: HashMap<(String, TurnId), Envelope<Value>>,
     pub(super) turn_request_order: VecDeque<(String, TurnId)>,
-}
-
-/// One attached session's stream.
-#[derive(Clone, Debug)]
-pub(super) struct Attachment {
-    pub(super) id: FrameId,
-    pub(super) mode: AttachMode,
 }
 
 #[derive(Clone)]

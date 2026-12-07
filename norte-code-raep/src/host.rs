@@ -34,6 +34,7 @@ fn usize_limit(value: u64) -> usize {
 
 mod agents;
 mod artifacts;
+pub(crate) mod attachments;
 mod bounded_map;
 mod bundle_store;
 mod bundle_validation;
@@ -61,6 +62,7 @@ mod service_events;
 mod session_artifacts;
 mod sessions;
 pub(crate) mod stores;
+pub(crate) mod turn_admission;
 mod turn_book;
 mod turn_control;
 pub(crate) mod turn_handles;
@@ -532,8 +534,11 @@ impl NorteCodeRaepHost {
 
     pub(crate) async fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
         let mut state = self.state.lock().await;
-        if state.attachments.get(session).map(|held| &held.id) == Some(attachment) {
-            state.attachments.remove(session);
+        if let Some(attachments) = state.attachments.get_mut(session) {
+            attachments.close(attachment);
+            if attachments.current().is_none() {
+                state.attachments.remove(session);
+            }
         }
     }
 

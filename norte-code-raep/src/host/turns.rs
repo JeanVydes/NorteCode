@@ -28,6 +28,8 @@ use super::*;
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
 use super::NorteCodeRaepHost;
+use super::attachments::{AttachmentLifetime, Attachments};
+use super::turn_admission::TurnAdmission;
 
 impl NorteCodeRaepHost {
     /// Handles one decoded RAEP frame.
@@ -53,11 +55,41 @@ impl NorteCodeRaepHost {
     ///
     /// Returns an error when the frame is invalid or the principal does not
     /// own the requested session.
-    #[allow(clippy::too_many_lines)]
     pub async fn handle_as(
         &self,
         frame: Envelope<Value>,
         principal: Option<&str>,
+    ) -> Result<Vec<Envelope<Value>>, HostError> {
+        self.dispatch(
+            frame,
+            principal,
+            AttachmentLifetime::Standalone,
+            &mut TurnAdmission::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn handle_stream(
+        &self,
+        frame: Envelope<Value>,
+        principal: &str,
+    ) -> Result<Vec<Envelope<Value>>, HostError> {
+        self.dispatch(
+            frame,
+            Some(principal),
+            AttachmentLifetime::Stream,
+            &mut TurnAdmission::default(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) async fn dispatch(
+        &self,
+        frame: Envelope<Value>,
+        principal: Option<&str>,
+        lifetime: AttachmentLifetime,
+        admission: &mut TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         if frame.version != WIRE_VERSION {
             return Err(HostError::InvalidFrame(
@@ -98,6 +130,7 @@ impl NorteCodeRaepHost {
             .await
             .attachments
             .get(&frame.session_id)
+            .and_then(Attachments::current)
             .is_some_and(|attachment| attachment.mode == AttachMode::Observer)
             && !observer_read_only_frame(&frame.kind)
             && !read_only
@@ -132,9 +165,11 @@ impl NorteCodeRaepHost {
             FrameType::Standard(StandardFrameType::SessionAttach)
         );
         let result = match frame.kind {
-            FrameType::Standard(StandardFrameType::SessionAttach) => self.attach(frame).await,
+            FrameType::Standard(StandardFrameType::SessionAttach) => {
+                self.attach(frame, lifetime).await
+            }
             FrameType::Standard(StandardFrameType::UserInput) => {
-                self.user_input(frame, principal).await
+                self.user_input(frame, principal, admission).await
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
             FrameType::Standard(StandardFrameType::SessionDetach) => self.detach(frame).await,
@@ -174,7 +209,7 @@ impl NorteCodeRaepHost {
             FrameType::Standard(StandardFrameType::Handoff) => Self::handoff(&frame),
             FrameType::Standard(StandardFrameType::AuthRefresh) => Self::auth_refresh(&frame),
             FrameType::Extension(ref name) if name == NorteCodeExtension::Command.as_str() => {
-                self.extension_command(frame).await
+                self.extension_command(frame, admission).await
             }
             kind => Err(HostError::UnknownType(format!("{kind:?}"))),
         }?;
@@ -267,6 +302,7 @@ impl NorteCodeRaepHost {
     pub(crate) async fn extension_command(
         &self,
         frame: Envelope<Value>,
+        admission: &mut TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let request: ClientRequest = serde_json::from_value(frame.payload)?;
         if is_plugin_request(&request.kind) {
@@ -292,14 +328,12 @@ impl NorteCodeRaepHost {
         } else {
             self.service_for_session(&session_id)?
         };
-        self.collect_service_events(
-            &session_id,
-            service
-                .submit(request)
-                .await
-                .map_err(|error| HostError::Service(error.to_string()))?,
-        )
-        .await
+        let events = service
+            .submit(request)
+            .await
+            .map_err(|error| HostError::Service(error.to_string()))?;
+        admission.accept();
+        self.collect_service_events(&session_id, events).await
     }
     pub(crate) async fn plugin_command(
         &self,
