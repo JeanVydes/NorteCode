@@ -702,7 +702,10 @@ fn report(
         output_truncated: dropped || cut,
     };
     let encoded = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
-    norte_code_prompts::BACKGROUND_JOB_REPORT.replace("{data}", &encoded)
+    norte_code_prompts::fill(
+        norte_code_prompts::BACKGROUND_JOB_REPORT,
+        &[(norte_code_prompts::PromptVariable::Data, &encoded)],
+    )
 }
 
 /// What a job looks like to the model, as `manage_jobs` prints it.

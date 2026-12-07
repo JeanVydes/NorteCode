@@ -1,0 +1,1 @@
+Stop a child session you spawned when its work is no longer needed or should be replaced. `mode: graceful` (default) lets its current turn finish; `kill` cancels it immediately. Provide a short `reason` when useful. Stopping a child also ends the job that runs it. A child whose delegator is suspended cannot be stopped until the delegator is released.

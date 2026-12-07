@@ -1,0 +1,1 @@
+Read a file bundled with an installed skill, such as a reference, template, or script. Activate the skill first to learn which resources exist; pass a path relative to that skill's root.

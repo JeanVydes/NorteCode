@@ -219,26 +219,50 @@ impl SubagentRunner for SubagentRunnerImpl {
         if let Some(schema) = output_schema {
             let mut valid = subagents::validate_output_schema(&schema, &result.text);
             if !valid && !result.is_error {
-                let schema_text = serde_json::to_string(&schema).unwrap_or_default();
-                let correction_prompt = norte_code_prompts::OUTPUT_SCHEMA_CORRECTION
-                    .replace("{schema}", &schema_text)
-                    .replace("{response}", &result.text);
-                let correction = subagents::run_session_message(
-                    &service,
-                    &child_key,
-                    correction_prompt,
-                    Some(&cancel),
-                )
-                .await;
-                if correction.is_error {
-                    result.text = format!(
-                        "OUTPUT_SCHEMA_INVALID: correction turn failed: {}",
-                        correction.text
-                    );
-                    valid = false;
-                } else {
-                    result.text = correction.text;
-                    valid = subagents::validate_output_schema(&schema, &result.text);
+                let correction_prompt = serde_json::to_string(&schema).and_then(|schema_text| {
+                    serde_json::to_string(&result.text).map(|response_json| {
+                        norte_code_prompts::fill(
+                            norte_code_prompts::OUTPUT_SCHEMA_CORRECTION,
+                            &[
+                                (norte_code_prompts::PromptVariable::Schema, &schema_text),
+                                (
+                                    norte_code_prompts::PromptVariable::ValidationError,
+                                    "The output did not satisfy the requested JSON Schema.",
+                                ),
+                                (
+                                    norte_code_prompts::PromptVariable::ResponseJson,
+                                    &response_json,
+                                ),
+                            ],
+                        )
+                    })
+                });
+                match correction_prompt {
+                    Ok(correction_prompt) => {
+                        let correction = subagents::run_session_message(
+                            &service,
+                            &child_key,
+                            correction_prompt,
+                            Some(&cancel),
+                        )
+                        .await;
+                        if correction.is_error {
+                            result.text = format!(
+                                "OUTPUT_SCHEMA_INVALID: correction turn failed: {}",
+                                correction.text
+                            );
+                            valid = false;
+                        } else {
+                            result.text = correction.text;
+                            valid = subagents::validate_output_schema(&schema, &result.text);
+                        }
+                    }
+                    Err(error) => {
+                        result.text = format!(
+                            "OUTPUT_SCHEMA_INVALID: could not prepare correction prompt: {error}"
+                        );
+                        valid = false;
+                    }
                 }
             }
             result.output_schema_valid = Some(valid);

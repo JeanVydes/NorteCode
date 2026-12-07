@@ -97,11 +97,15 @@ pub(super) fn skills_block(skills: &[String]) -> String {
         return String::new();
     }
     let mut block = String::from(norte_code_prompts::SKILLS_PREAMBLE);
+    block.push('\n');
     let mut listed = 0;
     // The count line is written after the loop and its length varies, so
     // reserve enough room for the largest count it could report.
-    let overflow =
-        norte_code_prompts::SKILLS_OVERFLOW.replace("{count}", &skills.len().to_string());
+    let total_skills = skills.len().to_string();
+    let overflow = norte_code_prompts::fill(
+        norte_code_prompts::SKILLS_OVERFLOW,
+        &[(norte_code_prompts::PromptVariable::Count, &total_skills)],
+    );
     let budget = MAX_SKILLS_BLOCK_CHARS.saturating_sub(overflow.chars().count());
     let mut block_chars = block.chars().count();
     for name in skills {
@@ -115,9 +119,11 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     }
     let skipped = skills.len() - listed;
     if skipped > 0 {
-        block.push_str(
-            &norte_code_prompts::SKILLS_OVERFLOW.replace("{count}", &skipped.to_string()),
-        );
+        let skipped = skipped.to_string();
+        block.push_str(&norte_code_prompts::fill(
+            norte_code_prompts::SKILLS_OVERFLOW,
+            &[(norte_code_prompts::PromptVariable::Count, &skipped)],
+        ));
     }
     block.trim_end().to_owned()
 }
@@ -144,8 +150,12 @@ pub(super) fn compose_system_prompt(
     let Some(project) = project else {
         return prompt;
     };
-    let header = norte_code_prompts::PROJECT_INSTRUCTIONS_HEADER
-        .replace("{path}", &project.path.display().to_string());
+    let project_path = project.path.display().to_string();
+    let mut header = norte_code_prompts::fill(
+        norte_code_prompts::PROJECT_INSTRUCTIONS_HEADER,
+        &[(norte_code_prompts::PromptVariable::Path, &project_path)],
+    );
+    header.push('\n');
     if prompt.is_empty() {
         format!("{header}{}", project.text)
     } else {

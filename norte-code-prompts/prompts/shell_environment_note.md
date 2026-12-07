@@ -1,0 +1,1 @@
+Each command starts with a clean environment: `HOME` is {home}, `PATH` is inherited from the host, and nothing else is.

@@ -1,0 +1,1 @@
+Run an executable script bundled with an installed skill. Use it only when the activated skill's instructions call for it. Pass arguments as separate argv entries. The script runs in the workspace root without provider secrets in its environment; inspect its purpose and arguments before running it.

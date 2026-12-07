@@ -1,0 +1,1 @@
+Search files line by line with a regular expression. Honors .gitignore, skips binary files, and returns `path:line: text`. Use it to locate relevant text or symbols, then read enough surrounding context before drawing conclusions or editing.

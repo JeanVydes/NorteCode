@@ -54,7 +54,10 @@ impl ToolEnvironment {
         let home = self
             .home()
             .map_or_else(|| "not set".to_owned(), |home| format!("`{home}`"));
-        norte_code_prompts::SHELL_ENVIRONMENT_NOTE.replace("{home}", &home)
+        norte_code_prompts::fill(
+            norte_code_prompts::SHELL_ENVIRONMENT_NOTE,
+            &[(norte_code_prompts::PromptVariable::Home, &home)],
+        )
     }
 }
 

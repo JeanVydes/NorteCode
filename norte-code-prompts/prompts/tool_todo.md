@@ -1,0 +1,1 @@
+Replace this session's visible task checklist. Send the full concise list on every update, with a status for each item. Use it to track work with three or more concrete steps and update it as steps finish; do not create busywork for a simple request. `plan` records the approach and review state; `todo` tracks execution.
