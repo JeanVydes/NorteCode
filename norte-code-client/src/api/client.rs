@@ -151,7 +151,7 @@ impl RestClient {
             .await
     }
 
-    async fn post_frame_at(
+    pub(super) async fn post_frame_at(
         &self,
         endpoint: Endpoint<'_>,
         frame: &Envelope<Value>,

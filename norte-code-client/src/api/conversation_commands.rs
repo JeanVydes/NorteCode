@@ -4,7 +4,11 @@ pub const CLIENT_NAME: &str = "norte-code";
 use raep_types::{FrameType, StandardFrameType, TurnId};
 
 use super::shared::accepted;
-use super::{ApiError, RestClient};
+use super::{ApiError, Endpoint, RestClient};
+
+/// Manual compaction waits for the summary model call to finish before the
+/// host can answer. The normal REST timeout is too short for that operation.
+const COMPACTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl RestClient {
     /// Sends a user message on the session's open stream.
@@ -162,7 +166,13 @@ impl RestClient {
                 trigger: norte_code_wire::CompactTrigger::Manual,
             },
         )?;
-        self.post_command(session, &frame).await.map(|_| ())
+        self.post_frame_at(
+            Endpoint::SessionCommands { id: session },
+            &frame,
+            Some(COMPACTION_TIMEOUT),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Pins or unpins turns so compaction keeps them verbatim.
