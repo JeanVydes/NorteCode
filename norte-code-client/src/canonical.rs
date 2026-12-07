@@ -9,6 +9,7 @@ pub(crate) enum CanonicalKind {
     SessionForked,
     TurnStarted,
     SessionPhaseChanged,
+    AttachmentState,
     TokenDelta,
     Committed,
     HistoryMessage,
@@ -51,6 +52,7 @@ impl CanonicalKind {
             "session_forked" => Self::SessionForked,
             "turn_started" => Self::TurnStarted,
             "session_phase_changed" => Self::SessionPhaseChanged,
+            "attachment_state" => Self::AttachmentState,
             "token_delta" => Self::TokenDelta,
             "committed" => Self::Committed,
             "history_message" => Self::HistoryMessage,
@@ -182,6 +184,18 @@ pub(crate) struct CanonicalSessionForked {
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct CanonicalTurnStarted {
     pub(crate) turn: u64,
+}
+
+/// A canonical `attachment_state` payload.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct CanonicalAttachmentState {
+    #[serde(default)]
+    pub(crate) client_id: Option<String>,
+    #[serde(default)]
+    pub(crate) revoked: bool,
+    pub(crate) mode: raep_types::AttachMode,
+    #[serde(default)]
+    pub(crate) active_turn: Option<norte_code_wire::ActiveTurnInfo>,
 }
 
 /// A canonical `session_phase_changed` payload.

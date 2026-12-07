@@ -648,6 +648,17 @@ pub(crate) fn server_event_from_frame(
                     turn: decoded.turn,
                 })
             }
+            CanonicalKind::AttachmentState => {
+                let decoded: CanonicalAttachmentState = canonical.decode()?;
+                norte_code_wire::ServerEventKind::AttachmentState(
+                    norte_code_wire::AttachmentStateEvent {
+                        client_id: decoded.client_id,
+                        revoked: decoded.revoked,
+                        mode: decoded.mode,
+                        active_turn: decoded.active_turn,
+                    },
+                )
+            }
             CanonicalKind::SessionPhaseChanged => {
                 let decoded: CanonicalSessionPhaseChanged = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionPhaseChanged(

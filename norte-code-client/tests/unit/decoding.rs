@@ -286,6 +286,27 @@ fn decodes_canonical_session_stats_and_jobs() {
 }
 #[test]
 
+fn decodes_canonical_attachment_state() {
+    let frame = frame(
+        FrameType::Extension("norte_code".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "attachment_state",
+            "mode": "observer",
+            "revoked": true
+        }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("canonical attachment state")
+        .expect("canonical attachment state event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::AttachmentState(ref snapshot)
+            if snapshot.mode == raep_types::AttachMode::Observer && snapshot.revoked
+    ));
+}
+#[test]
+
 fn reads_a_standard_frame_by_its_wire_type() {
     // The envelope spells the frame kind `type`; a reader that looks for
     // `kind` treats every standard frame as an unknown canonical one and
