@@ -72,11 +72,9 @@ impl Service {
         reason: &str,
         sender: Option<&tokio::sync::mpsc::Sender<ServerEvent>>,
     ) -> Result<Vec<ServerEvent>, ServiceError> {
-        if !self.begin_compaction(key) {
-            return Err(ServiceError::Compaction(
-                "another compaction is already running".to_owned(),
-            ));
-        }
+        let _guard = CompactionGuard::begin(self, key).ok_or_else(|| {
+            ServiceError::Compaction("another compaction is already running".to_owned())
+        })?;
         let started = ServerEvent::new(
             request_id,
             Some(key.clone()),
@@ -94,7 +92,6 @@ impl Service {
             events.push(started);
         }
         let result = self.compact_core(key).await;
-        self.end_compaction(key);
         match result {
             Ok(compaction) => events.push(ServerEvent::new(
                 request_id,
@@ -138,6 +135,25 @@ impl Service {
         if let Some(record) = self.lock_sessions().get_mut(key) {
             record.compacting = false;
         }
+    }
+}
+
+pub(super) struct CompactionGuard<'a> {
+    service: &'a Service,
+    key: &'a SessionKey,
+}
+
+impl<'a> CompactionGuard<'a> {
+    pub(super) fn begin(service: &'a Service, key: &'a SessionKey) -> Option<Self> {
+        service
+            .begin_compaction(key)
+            .then_some(Self { service, key })
+    }
+}
+
+impl Drop for CompactionGuard<'_> {
+    fn drop(&mut self) {
+        self.service.end_compaction(self.key);
     }
 }
 

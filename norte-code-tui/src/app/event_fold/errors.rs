@@ -116,7 +116,9 @@ fn stop_with_notice(
     text: String,
     tone: ui::Tone,
 ) -> bool {
+    model.session_mut().session_phase = None;
     model.session_mut().turn = TurnState::Idle;
+    model.session_mut().active_turn = None;
     toast(tree, &text, tone);
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();

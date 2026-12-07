@@ -5,7 +5,7 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crate::client::{ClientEvent, UiCommand, start};
 use crate::config::ClientConfig;
 use crate::ui;
-use crate::ui_model::{SessionAttachmentState, Tab, UiModel};
+use crate::ui_model::{SessionAttachmentState, Tab, TurnState, UiModel};
 
 use super::super::event_fold::{notice, toast};
 use super::palette::handle_palette_key;
@@ -438,6 +438,36 @@ fn send_current_prompt(
     } else {
         prompt.clone()
     };
+    let Some(commands) = commands.as_ref() else {
+        notice(
+            tree,
+            "the client is not ready; draft kept".into(),
+            ui::Tone::Warn,
+        );
+        return;
+    };
+    let prompt_history = prompt.clone();
+    let queue_mode = model.preferences.send_mode.label();
+    if let Err(error) = commands.try_send(UiCommand::Send {
+        session: model.session().key.clone(),
+        text: prompt,
+        parts,
+        attachments,
+        queue_mode: queue_mode.to_string(),
+        new_session_model: model.session().pending_model.clone(),
+        new_session_reasoning: model.session().pending_reasoning.clone(),
+    }) {
+        let reason = match error {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "the client is busy; draft kept",
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "the client stopped; draft kept",
+        };
+        notice(tree, reason.into(), ui::Tone::Warn);
+        return;
+    }
+    if model.session().active_turn.is_none() {
+        model.session_mut().session_phase = None;
+        model.session_mut().turn = TurnState::Connecting;
+    }
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.push(ui::Item::User {
             text: display_prompt,
@@ -449,22 +479,10 @@ fn send_current_prompt(
         });
         stream.start_thinking();
     }
-    if !prompt.is_empty()
+    if !prompt_history.is_empty()
         && let Some(composer) = tree.find_mut::<ui::Composer>("composer")
     {
-        composer.push_history(&prompt);
-    }
-    if let Some(commands) = commands.as_ref() {
-        let queue_mode = model.preferences.send_mode.label();
-        let _ = commands.try_send(UiCommand::Send {
-            session: model.session().key.clone(),
-            text: prompt,
-            parts,
-            attachments,
-            queue_mode: queue_mode.to_string(),
-            new_session_model: model.session().pending_model.clone(),
-            new_session_reasoning: model.session().pending_reasoning.clone(),
-        });
+        composer.push_history(&prompt_history);
     }
     if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
         composer.clear();

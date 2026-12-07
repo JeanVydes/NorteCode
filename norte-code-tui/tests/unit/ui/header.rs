@@ -67,3 +67,22 @@ fn many_jobs_are_capped_for_narrow_header_space() {
         .collect::<String>();
     assert!(painted.contains("99+"));
 }
+
+#[test]
+fn an_active_turn_wins_over_a_stale_idle_session_phase() {
+    let model = UiModel::detached();
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
+    let mut tree = build_tree(&model);
+    let header = tree.find_mut::<Header>("header").expect("header");
+    header.turn = crate::ui_model::TurnState::Connecting;
+    header.session_phase = Some(norte_code_wire::Phase::Idle);
+    let area = Rect::new(0, 0, 160, 30);
+    let mut buf = Buffer::empty(area);
+    tree.render(area, &mut buf, &theme);
+
+    let row = (0..area.width)
+        .map(|x| buf[(x, 0)].symbol())
+        .collect::<String>();
+    assert!(row.contains("connecting"), "{row}");
+    assert!(!row.contains("ready"), "{row}");
+}

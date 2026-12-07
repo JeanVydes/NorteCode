@@ -5,7 +5,7 @@ use norte_code_wire::events::{ToolFinishedEvent, ToolStartedEvent};
 use serde_json::json;
 use terminalui::Tree;
 
-use super::fold_tool_event;
+use super::{fold_tool_event, fold_turn_event};
 use crate::ui;
 use crate::ui_model::UiModel;
 
@@ -234,4 +234,47 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
         item,
         ui::Item::Notice { text, .. } if text == "turn stopped · cancelled"
     )));
+}
+
+#[test]
+fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
+    use crate::ui_model::TurnState;
+    use norte_code_wire::TurnPhaseName;
+    use norte_code_wire::events::{TurnPhase, TurnStarted};
+
+    let mut model = UiModel::detached();
+    model.session_mut().session_phase = Some(norte_code_wire::Phase::Idle);
+    let mut tree = Tree::new(terminalui::node("stream", ui::Transcript::new()));
+    let mut commands = None;
+
+    fold_turn_event(
+        &ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    assert_eq!(model.session().session_phase, None);
+    assert_eq!(model.session().turn, TurnState::Connecting);
+
+    fold_turn_event(
+        &ServerEventKind::TurnPhase(TurnPhase {
+            turn: 1,
+            phase: TurnPhaseName::Started,
+        }),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    assert_eq!(model.session().turn, TurnState::Connecting);
+
+    fold_turn_event(
+        &ServerEventKind::TurnPhase(TurnPhase {
+            turn: 1,
+            phase: TurnPhaseName::CallingProvider,
+        }),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    assert_eq!(model.session().turn, TurnState::Thinking);
 }

@@ -107,6 +107,43 @@ fn double_slash_is_sent_as_an_ordinary_message() {
     };
     assert_eq!(text, "//comment");
 }
+
+#[test]
+fn a_closed_client_keeps_the_draft_without_showing_a_turn() {
+    let mut model = UiModel::detached();
+    model.tab = Tab::Chat;
+    model.session_mut().attachment = SessionAttachmentState::Ready;
+    let mut tree = ui::build_tree(&model);
+    let (sender, receiver) = mpsc::channel(1);
+    drop(receiver);
+    let mut commands = Some(sender);
+    let mut events = None;
+    type_text(&mut tree, "keep this draft", &mut model);
+
+    handle_key(
+        &mut tree,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &mut commands,
+        &mut events,
+        &mut model,
+        None,
+    );
+
+    assert_eq!(model.session().turn, TurnState::Idle);
+    assert_eq!(
+        tree.find::<Composer>("composer")
+            .expect("composer")
+            .expanded_text(),
+        "keep this draft"
+    );
+    assert!(
+        tree.find::<ui::Transcript>("stream")
+            .expect("stream")
+            .items()
+            .iter()
+            .all(|item| !matches!(item, ui::Item::User { .. }))
+    );
+}
 #[test]
 
 fn tab_completes_the_slash_command_in_place() {

@@ -47,7 +47,11 @@ pub(in crate::app) fn fold(
             .active_turn
             .as_ref()
             .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)));
-        if changed.turn.is_none() || active == changed.turn {
+        let is_current_phase = match changed.turn {
+            Some(turn) => active == Some(turn),
+            None => active.is_none(),
+        };
+        if is_current_phase {
             model.session_mut().session_phase = Some(changed.phase);
         }
         return;

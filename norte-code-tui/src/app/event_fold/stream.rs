@@ -17,6 +17,7 @@ pub(in crate::app) fn fold_turn_event(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
     if let ServerEventKind::TurnStarted { .. } = kind {
+        model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.start_thinking();
@@ -24,6 +25,7 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::InputAccepted(accepted) = kind {
+        model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
             id: accepted.turn_id.clone(),
@@ -34,17 +36,20 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::TurnActive(active) = kind {
+        model.session_mut().session_phase = None;
         resume_turn(tree, model, active.turn.clone());
         return;
     }
     if let ServerEventKind::TurnPhase(phase_event) = kind {
+        model.session_mut().session_phase = None;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.set_phase(Some(phase_event.phase));
         }
         model.session_mut().turn = match phase_event.phase {
-            norte_code_wire::TurnPhaseName::Queued => TurnState::Connecting,
-            norte_code_wire::TurnPhaseName::Started
-            | norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Thinking,
+            norte_code_wire::TurnPhaseName::Queued | norte_code_wire::TurnPhaseName::Started => {
+                TurnState::Connecting
+            }
+            norte_code_wire::TurnPhaseName::CallingProvider => TurnState::Thinking,
             norte_code_wire::TurnPhaseName::Compacting => TurnState::Compacting,
             norte_code_wire::TurnPhaseName::Retrying => TurnState::Retrying,
             norte_code_wire::TurnPhaseName::Reasoning
@@ -270,6 +275,7 @@ fn finish_turn(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     stopped: Option<&str>,
 ) {
+    model.session_mut().session_phase = None;
     model.session_mut().turn = TurnState::Idle;
     model.session_mut().active_turn = None;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {

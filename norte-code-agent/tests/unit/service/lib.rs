@@ -330,6 +330,19 @@ fn service() -> Arc<Service> {
     )
 }
 
+#[tokio::test]
+async fn dropping_compaction_guard_releases_session_for_retry() {
+    let service = service();
+    let key = service.create_session(None).await.expect("session");
+    let compaction = super::compaction::CompactionGuard::begin(&service, &key)
+        .expect("first compaction acquires the session");
+
+    assert!(super::compaction::CompactionGuard::begin(&service, &key).is_none());
+    drop(compaction);
+
+    assert!(super::compaction::CompactionGuard::begin(&service, &key).is_some());
+}
+
 fn scripted_service(spec: ModelSpec, turns: &[&str]) -> (Arc<Service>, Arc<ScriptedModel>) {
     scripted_service_with_config(config(), spec, turns)
 }

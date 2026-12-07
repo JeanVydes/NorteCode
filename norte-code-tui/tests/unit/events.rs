@@ -147,3 +147,26 @@ fn a_session_phase_frame_for_the_active_turn_is_kept() {
     fold(&phase(Some(3)), &mut tree, &mut model, &mut None);
     assert_eq!(model.session().session_phase, None);
 }
+
+#[test]
+fn an_unscoped_idle_phase_does_not_hide_an_active_turn() {
+    let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
+    let mut model = UiModel::detached();
+    model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
+        id: "turn_7".to_owned(),
+    });
+    model.session_mut().turn = TurnState::Connecting;
+    let event = ServerEvent {
+        request_id: 0,
+        session: Some(SessionKey::new("session_1")),
+        kind: ServerEventKind::SessionPhaseChanged(norte_code_wire::events::SessionPhaseChanged {
+            turn: None,
+            phase: norte_code_wire::Phase::Idle,
+        }),
+    };
+
+    fold(&event, &mut tree, &mut model, &mut None);
+
+    assert_eq!(model.session().session_phase, None);
+    assert_eq!(model.session().turn, TurnState::Connecting);
+}

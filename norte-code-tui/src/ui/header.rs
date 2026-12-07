@@ -98,10 +98,14 @@ impl Header {
     /// `ready` only when nothing runs: a session waiting on the host is not
     /// ready, and saying so was the one label that could be false.
     fn turn_label(&self) -> &'static str {
-        // The session's phase is the host's own word for what it is doing;
-        // the turn's state is this client's reading of the same stream.
-        self.session_phase
-            .map_or_else(|| self.turn.label(), session_phase_label)
+        // An active client turn takes priority over a session phase frame. A
+        // delayed idle frame can arrive while the server is accepting a turn.
+        if self.turn.is_active() {
+            self.turn.label()
+        } else {
+            self.session_phase
+                .map_or_else(|| self.turn.label(), session_phase_label)
+        }
     }
 
     fn state_text(&self) -> String {

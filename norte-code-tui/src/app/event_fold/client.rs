@@ -281,6 +281,7 @@ fn fold_send_failure(
     {
         // The host refused the message, so no turn will ever end
         // the loading row the send opened.
+        model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Idle;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
             stream.stop_thinking();

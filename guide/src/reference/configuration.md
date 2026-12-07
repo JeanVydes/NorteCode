@@ -242,8 +242,9 @@ approval routing and client-tool access are not implemented.
 When enabled, a detached shell or subagent starts a new turn as soon as its
 job finishes, so the model can read the result without waiting for another
 user message. The result is still queued through the normal steering path, and
-an active turn is never interrupted. It is disabled by default because each
-automatically started turn can spend model tokens.
+an active turn is never interrupted. It is enabled by default; set it to
+`false` when you prefer to wait for the next user message instead of spending
+tokens on an automatically started turn.
 
 RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 (the RAEP default), `on_failure`, or `never`. A controller can set it through
@@ -254,7 +255,7 @@ RAEP sessions use the RFC `job_turn_policy` session option instead: `always`
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `auto_turn_on_job_end` | `false` | Start a turn when a detached shell or subagent finishes. |
+| `auto_turn_on_job_end` | `true` | Start a turn when a detached shell or subagent finishes. |
 | `enabled` | `[]` | Tool allowlist by exact callable name; empty keeps otherwise available tools eligible. |
 | `disabled` | `[]` | Tool denylist; always overrides `enabled`. |
 | `plugin_messages.enabled` | `false` | Permit plugin user messages when `plugins.<id>.allow_user_messages` is also true. |
