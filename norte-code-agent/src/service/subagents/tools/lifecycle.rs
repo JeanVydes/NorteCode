@@ -183,7 +183,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
             &parent_key,
             &child,
             ChildState::Stopped,
-            args.reason.as_deref().unwrap_or("state_change"),
+            norte_code_wire::ChildStateReason::StateChange,
         );
         Ok(ToolOutput::text(answer(&ChildStateView {
             child_session_id: child.as_str(),

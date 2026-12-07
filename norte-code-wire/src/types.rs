@@ -754,7 +754,7 @@ impl fmt::Display for ChildState {
 }
 
 /// Why a child's state changed, on the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChildStateReason {
     /// Its turn finished.
@@ -762,7 +762,62 @@ pub enum ChildStateReason {
     /// A turn failed.
     TurnFailed,
     /// It was stopped on request.
+    #[default]
     StateChange,
+    /// Its live phase changed.
+    PhaseChanged,
+}
+
+/// A server capability it can negotiate for a client connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServerCapability {
+    /// WebSocket transport.
+    #[serde(rename = "transport.ws")]
+    TransportWs,
+    /// Server-sent events transport.
+    #[serde(rename = "transport.sse")]
+    TransportSse,
+    /// Session resume from a sequence cursor.
+    #[serde(rename = "resume")]
+    Resume,
+    /// History pages.
+    #[serde(rename = "history")]
+    History,
+    /// Session-scoped input uploads.
+    #[serde(rename = "uploads")]
+    Uploads,
+    /// Fetchable non-text model outputs.
+    #[serde(rename = "output.parts")]
+    OutputParts,
+    /// Structured JSON output.
+    #[serde(rename = "structured_output")]
+    StructuredOutput,
+    /// Text compaction and context pin support.
+    #[serde(rename = "X_NORTECODE_COMPACTION_BASIC")]
+    NorteCodeCompactionBasic,
+    /// Text history fork support.
+    #[serde(rename = "X_NORTECODE_FORK_TEXT")]
+    NorteCodeForkText,
+    /// Basic job query and control support.
+    #[serde(rename = "X_NORTECODE_JOBS_BASIC")]
+    NorteCodeJobsBasic,
+    /// Basic child session inspection support.
+    #[serde(rename = "X_NORTECODE_DELEGATION_BASIC")]
+    NorteCodeDelegationBasic,
+}
+
+/// How long a delegated child session remains available.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename_all = "snake_case")]
+pub enum ChildLifetime {
+    /// The child is deleted when its delegated turn finishes.
+    #[default]
+    Turn,
+    /// The child remains available until it is explicitly deleted or expires.
+    Session,
 }
 
 impl fmt::Display for ChildStateReason {
@@ -771,6 +826,7 @@ impl fmt::Display for ChildStateReason {
             Self::TurnFinished => "turn_finished",
             Self::TurnFailed => "turn_failed",
             Self::StateChange => "state_change",
+            Self::PhaseChanged => "phase_changed",
         })
     }
 }

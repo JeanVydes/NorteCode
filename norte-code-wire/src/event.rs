@@ -42,6 +42,56 @@ pub enum ServiceDataKind {
     McpList,
 }
 
+/// State carried inside a canonical `turn_state_changed` payload.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanonicalTurnState {
+    /// The turn is queued.
+    Queued,
+    /// The turn started.
+    Started,
+    /// The provider is thinking.
+    Reasoning,
+    /// The model is responding.
+    Responding,
+    /// The agent is preparing a tool call.
+    PreparingTool,
+    /// The context is being compacted.
+    Compacting,
+    /// A provider retry is scheduled or running.
+    Retrying,
+    /// The agent is waiting for the provider.
+    CallingProvider,
+    /// A tool is running.
+    ExecutingTool,
+    /// A tool is waiting for approval.
+    AwaitingApproval,
+    /// The turn finished.
+    Finished,
+    /// The turn stopped.
+    Stopped,
+}
+
+/// State carried inside a canonical `context_update` payload.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanonicalContextState {
+    /// Compaction began.
+    Started,
+    /// Compaction finished.
+    Finished,
+}
+
+/// State carried inside a canonical `provider_retry` payload.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanonicalRetryState {
+    /// A retry was scheduled.
+    Scheduled,
+    /// A retry began.
+    Started,
+}
+
 /// The name of a canonical Norte Code payload.
 ///
 /// The variants mirror the host's own tags one for one; the ones that carry a
@@ -72,6 +122,8 @@ pub enum CanonicalEvent {
     SessionCreated,
     /// The current session list.
     SessionList,
+    /// The current session plans, in the legacy standalone form.
+    PlanList,
     /// A session was deleted.
     SessionDeleted,
     /// A session was renamed.
@@ -80,6 +132,10 @@ pub enum CanonicalEvent {
     SessionForked,
     /// A turn began.
     TurnStarted,
+    /// The current client attachment changed mode or lost control.
+    AttachmentState,
+    /// The session's own phase changed.
+    SessionPhaseChanged,
     /// A model token delta.
     TokenDelta,
     /// A committed turn.
@@ -94,6 +150,10 @@ pub enum CanonicalEvent {
     JobProgressDelta,
     /// A tool call ended.
     ToolCallFinished,
+    /// A plugin asked the host to add a user-role message.
+    PluginMessageInjected,
+    /// The host refused a plugin's request for a user-role message.
+    PluginMessageRejected,
     /// The jobs the session knows about.
     JobList,
     /// Jobs were stopped.
@@ -110,6 +170,10 @@ pub enum CanonicalEvent {
     RequestCompleted,
     /// Generated media was collected for the output store.
     MediaPartCompleted,
+    /// A session export is ready to download.
+    SessionExportReady,
+    /// A portable import finished.
+    ImportResult,
     /// A context compaction lifecycle update.
     ContextUpdate,
     /// Session usage totals.
@@ -126,10 +190,6 @@ pub enum CanonicalEvent {
     ProviderRetry,
     /// A request failed.
     Error,
-    /// A session export is ready to download.
-    SessionExportReady,
-    /// A portable import finished.
-    ImportResult,
     /// A child session started.
     ChildSessionStarted,
     /// A child session changed state.

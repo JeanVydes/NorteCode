@@ -15,6 +15,20 @@ use super::{Service, ServiceError};
 use crate::provider::ModelSpec;
 
 impl Service {
+    /// Where a child stands, as the protocol spells it: its recorded end
+    /// first, then what its phase says.
+    fn child_state(record: &SessionRecord) -> norte_code_wire::ChildState {
+        match record.child_terminal {
+            Some(ChildTerminalState::Failed) => norte_code_wire::ChildState::Failed,
+            Some(ChildTerminalState::Stopped) => norte_code_wire::ChildState::Stopped,
+            None => match record.phase {
+                ProtocolPhase::Running => norte_code_wire::ChildState::Running,
+                ProtocolPhase::AwaitingTool => norte_code_wire::ChildState::AwaitingApproval,
+                _ => norte_code_wire::ChildState::Idle,
+            },
+        }
+    }
+
     pub(super) async fn create_session_child(
         &self,
         metadata: ChildSessionMetadata,
@@ -89,7 +103,7 @@ impl Service {
                 child_session_id: key.as_str().to_owned(),
                 agent_id: agent_profile,
                 tool_call_id,
-                lifetime: lifetime.as_wire_str().to_owned(),
+                lifetime,
                 task_summary: task_summary.chars().take(512).collect(),
             }),
         ));
@@ -406,27 +420,20 @@ impl Service {
     /// The children of `parent`: sessions whose `parent_client` is `parent`,
     /// oldest first. Used by `list_agents` and the delegator tools, which
     /// address a child by the id `spawn_agent` returned.
-    pub fn children_of(&self, parent: &SessionKey) -> Vec<super::ChildSessionSummary> {
+    pub fn children_of(&self, parent: &SessionKey) -> Vec<norte_code_wire::ChildSessionSummary> {
         let sessions = self.lock_sessions();
         let mut children: Vec<_> = sessions
             .iter()
             .filter(|(_, record)| record.parent_client.as_ref() == Some(parent))
-            .map(|(key, record)| super::ChildSessionSummary {
-                session: key.clone(),
+            .map(|(key, record)| norte_code_wire::ChildSessionSummary {
+                session_id: key.to_string(),
                 agent: record.agent_profile.clone(),
                 title: record.title.clone(),
-                state: match record.child_terminal {
-                    Some(ChildTerminalState::Failed) => super::ChildSessionState::Failed,
-                    Some(ChildTerminalState::Stopped) => super::ChildSessionState::Stopped,
-                    None => match record.phase {
-                        ProtocolPhase::Running => super::ChildSessionState::Running,
-                        ProtocolPhase::AwaitingTool => super::ChildSessionState::AwaitingApproval,
-                        ProtocolPhase::Idle | _ => super::ChildSessionState::Idle,
-                    },
-                },
+                state: Self::child_state(record),
+                ..norte_code_wire::ChildSessionSummary::default()
             })
             .collect();
-        children.sort_by_key(|child| child.session.as_str().to_owned());
+        children.sort_by_key(|child| child.session_id.clone());
         children
     }
 

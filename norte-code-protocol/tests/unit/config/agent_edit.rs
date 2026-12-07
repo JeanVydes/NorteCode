@@ -2,8 +2,8 @@
 
 use serde_json::json;
 
-use super::{CompactionEdit, McpEdit, edit_agent_mcp, set_agent_compaction};
-use crate::config::CompactionTrigger;
+use super::{McpEdit, edit_agent_mcp, set_agent_compaction};
+use norte_code_wire::{CompactionSetting, CompactionWhen};
 
 fn temp_file(name: &str, body: &serde_json::Value) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -86,11 +86,18 @@ fn compaction_settings_are_set_one_at_a_time() {
         &json!({"agents": [{"name": "one", "compaction": {"enabled": true, "threshold": 0.9, "keep_recent": 6}}]}),
     );
 
-    set_agent_compaction(&path, "one", CompactionEdit::Threshold(0.5)).expect("threshold");
     set_agent_compaction(
         &path,
         "one",
-        CompactionEdit::Trigger(CompactionTrigger::Eager),
+        CompactionSetting::Threshold { threshold: 0.5 },
+    )
+    .expect("threshold");
+    set_agent_compaction(
+        &path,
+        "one",
+        CompactionSetting::Trigger {
+            trigger: CompactionWhen::Eager,
+        },
     )
     .expect("trigger");
 
@@ -108,9 +115,30 @@ fn an_out_of_range_compaction_value_is_refused_before_the_file_is_read() {
     let path = temp_file("range", &json!({"agents": [{"name": "one"}]}));
     let before = std::fs::read_to_string(&path).expect("read");
 
-    assert!(set_agent_compaction(&path, "one", CompactionEdit::Threshold(0.0)).is_err());
-    assert!(set_agent_compaction(&path, "one", CompactionEdit::Threshold(1.5)).is_err());
-    assert!(set_agent_compaction(&path, "one", CompactionEdit::KeepRecent(0)).is_err());
+    assert!(
+        set_agent_compaction(
+            &path,
+            "one",
+            CompactionSetting::Threshold { threshold: 0.0 }
+        )
+        .is_err()
+    );
+    assert!(
+        set_agent_compaction(
+            &path,
+            "one",
+            CompactionSetting::Threshold { threshold: 1.5 }
+        )
+        .is_err()
+    );
+    assert!(
+        set_agent_compaction(
+            &path,
+            "one",
+            CompactionSetting::KeepRecent { keep_recent: 0 }
+        )
+        .is_err()
+    );
 
     assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
     let _ = std::fs::remove_file(path);
@@ -123,7 +151,8 @@ fn a_single_agent_file_is_edited_at_its_root() {
         &json!({"name": "solo", "compaction": {"enabled": true}}),
     );
 
-    set_agent_compaction(&path, "solo", CompactionEdit::Enabled(false)).expect("edit");
+    set_agent_compaction(&path, "solo", CompactionSetting::Enabled { enabled: false })
+        .expect("edit");
 
     assert_eq!(read(&path)["compaction"]["enabled"], false);
     assert_eq!(read(&path)["name"], "solo");

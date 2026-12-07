@@ -163,7 +163,7 @@ pub(crate) fn is_plugin_request(kind: &ClientRequestKind) -> bool {
 
 /// The event a plugin step reports on the session's stream.
 pub(crate) fn plugin_progress_event(
-    operation: &str,
+    operation: norte_code_wire::PluginProgressOperation,
     step: usize,
     total: usize,
     stage: &str,
@@ -172,7 +172,7 @@ pub(crate) fn plugin_progress_event(
         0,
         None,
         norte_code_wire::ServerEventKind::PluginProgress(norte_code_wire::PluginProgress {
-            operation: operation.to_owned(),
+            operation,
             step: u64::try_from(step).unwrap_or(0),
             total: u64::try_from(total).unwrap_or(0),
             stage: stage.to_owned(),

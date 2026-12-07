@@ -249,11 +249,19 @@ impl NorteCodeRaepHost {
         let records: Vec<norte_code_protocol::sqlite::RequestRecord> = frames
             .iter()
             .find_map(|frame| {
-                let event: CanonicalServiceData =
-                    serde_json::from_value(frame.payload.clone()).ok()?;
-                (event.kind == ServiceDataKind::Telemetry).then_some(event.data)
+                let event: norte_code_wire::CanonicalEventPayload<
+                    norte_code_wire::CanonicalServiceData<
+                        Vec<norte_code_protocol::sqlite::RequestRecord>,
+                    >,
+                > = serde_json::from_value(frame.payload.clone()).ok()?;
+                matches!(
+                    event.event,
+                    norte_code_wire::CanonicalEvent::ServiceData {
+                        kind: norte_code_wire::ServiceDataKind::Telemetry
+                    }
+                )
+                .then_some(event.payload.data)
             })
-            .and_then(|data| serde_json::from_value(data).ok())
             .unwrap_or_default();
         let mut input_tokens = 0_u64;
         let mut output_tokens = 0_u64;
@@ -331,10 +339,19 @@ impl NorteCodeRaepHost {
         Ok(frames
             .iter()
             .find_map(|frame| {
-                let event: CanonicalServiceData =
-                    serde_json::from_value(frame.payload.clone()).ok()?;
-                (event.kind == ServiceDataKind::TelemetryOverview).then_some(event.data)
+                let event: norte_code_wire::CanonicalEventPayload<
+                    norte_code_wire::CanonicalServiceData<Box<norte_code_wire::TelemetryOverview>>,
+                > = serde_json::from_value(frame.payload.clone()).ok()?;
+                matches!(
+                    event.event,
+                    norte_code_wire::CanonicalEvent::ServiceData {
+                        kind: norte_code_wire::ServiceDataKind::TelemetryOverview
+                    }
+                )
+                .then_some(event.payload.data)
             })
+            .map(|overview| serde_json::to_value(overview.as_ref()))
+            .transpose()?
             .unwrap_or(Value::Null))
     }
 }

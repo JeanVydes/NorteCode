@@ -920,11 +920,14 @@ pub enum McpTarget {
     },
 }
 
-/// When an automatic compaction may run, as an edit names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// When automatic compaction may run.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CompactionWhen {
     /// Only at an idle turn boundary.
+    #[default]
     Idle,
     /// At the first safe request boundary inside a turn.
     Eager,
@@ -941,7 +944,7 @@ pub enum RuleScope {
 }
 
 /// One compaction setting and its new value.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "setting", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CompactionSetting {
     /// Whether compaction may run.

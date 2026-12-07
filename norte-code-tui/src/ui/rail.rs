@@ -15,7 +15,7 @@ use terminalui::components::gauge::Gauge;
 use terminalui::components::stat::Stat;
 use terminalui::{Context, InputEvent, Node, Outcome, Theme, View, node};
 
-use crate::context::{ContextUsage, compaction_threshold, human_count};
+use crate::context::{ContextGauge, ContextUsage, compaction_threshold, human_count};
 use crate::ui::copy::{
     ATTACHED, COMPACT_AT, CONNECTING_DOT, CONNECTION, CONTEXT, DETACHED, FAILED, NO_SESSION, NONE,
     PLANS, SESSION, SUBAGENTS, TODO_COMPLETED, TODO_IN_PROGRESS, TODO_PENDING, TODOS,

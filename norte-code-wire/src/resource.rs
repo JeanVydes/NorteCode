@@ -407,7 +407,7 @@ impl ContextUsage {
     #[must_use]
     pub fn share(&self) -> Option<f64> {
         let window = self.window.filter(|window| *window > 0)?;
-        let thousandths = (u128::from(self.used) * 1_000) / u128::from(window);
+        let thousandths = ((u128::from(self.used) * 1_000) / u128::from(window)).min(1_000);
         let thousandths = u32::try_from(thousandths).unwrap_or(1_000);
         Some(f64::from(thousandths) / 1_000.0)
     }

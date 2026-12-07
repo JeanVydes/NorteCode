@@ -30,13 +30,12 @@ use norte::{
     ReasoningRequest, SessionId, ToolContext, ToolName, Usage, VendorExtensionKey,
 };
 use norte_code_protocol::InMemoryStore;
-use norte_code_protocol::config::CompactionTrigger;
 use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
 use norte_code_protocol::sqlite::RequestStatus;
 use norte_code_protocol::sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
 use norte_code_wire::{
-    ClientRequest, ClientRequestKind, CompactionReason, Delta, ErrorCode,
+    ClientRequest, ClientRequestKind, CompactionReason, CompactionWhen, Delta, ErrorCode,
     Reasoning as ProtocolReasoning, ReasoningScope,
 };
 use norte_testing::ScriptedModel;

@@ -87,7 +87,7 @@ fn fold_child_updated(
     let detail = result
         .map(|summary| summary.lines().next().unwrap_or_default().to_owned())
         .filter(|line| !line.is_empty())
-        .unwrap_or_else(|| updated.reason.clone());
+        .unwrap_or_else(|| updated.reason.to_string());
     let tone = match updated.state {
         norte_code_wire::ChildState::Failed => crate::ui::Tone::Error,
         _ => crate::ui::Tone::Neutral,

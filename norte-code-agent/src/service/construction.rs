@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_protocol::catalog::Catalog;
-use norte_code_protocol::config::{CompactionTrigger, Config};
+use norte_code_protocol::config::Config;
 use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
 use norte_code_protocol::tools::TodoState;
 use norte_code_wire::catalog::{Models, Providers};
-use norte_code_wire::{ServerEvent, SessionKey};
+use norte_code_wire::{CompactionWhen, ServerEvent, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::provider::{ModelFactory, ModelSpec};
@@ -502,7 +502,7 @@ impl Service {
     /// window. Without a window there is no threshold to compare against.
     pub(super) fn compaction_gate(&self, spec: &ModelSpec) -> Option<Arc<CompactionGate>> {
         if !self.config().compaction.enabled
-            || self.config().compaction.trigger != CompactionTrigger::Eager
+            || self.config().compaction.trigger != CompactionWhen::Eager
         {
             return None;
         }

@@ -31,7 +31,7 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
     );
     let mut config = config();
     config.compaction.threshold = 0.5;
-    config.compaction.trigger = CompactionTrigger::Eager;
+    config.compaction.trigger = CompactionWhen::Eager;
     config.compaction.keep_recent = 1;
     let (service, store) = persistent_service_with_config(config, model).await;
     let events = drain(
@@ -119,7 +119,7 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
     ]));
     let mut config = config();
     config.compaction.threshold = 0.5;
-    config.compaction.trigger = CompactionTrigger::Eager;
+    config.compaction.trigger = CompactionWhen::Eager;
     config.compaction.keep_recent = 1;
     let (service, store) = persistent_service_with_config(config, model).await;
     let events = drain(

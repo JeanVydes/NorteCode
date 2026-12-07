@@ -1,51 +1,9 @@
 //! Discovery: what this host offers and what it can take.
 
-use norte_code_wire::SessionKey;
+use norte_code_wire::{ServerCapability as Capability, SessionKey};
 
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-/// A server capability advertised in a handshake or attach payload.
-///
-/// The set is closed: the host advertises exactly these, and a client
-/// reads them as variants, not strings. Each serializes to the wire name
-/// the RAEP registry uses.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-pub(crate) enum Capability {
-    /// WebSocket transport.
-    #[serde(rename = "transport.ws")]
-    TransportWs,
-    /// Server-sent events transport.
-    #[serde(rename = "transport.sse")]
-    TransportSse,
-    /// Session resume from a sequence cursor.
-    #[serde(rename = "resume")]
-    Resume,
-    /// History pages (RFC 16).
-    #[serde(rename = "history")]
-    History,
-    /// Session-scoped, single-shot input uploads.
-    #[serde(rename = "uploads")]
-    Uploads,
-    /// Fetchable non-text model outputs.
-    #[serde(rename = "output.parts")]
-    OutputParts,
-    /// `USER_INPUT.response_format` with `json_schema` (RFC 12.6).
-    #[serde(rename = "structured_output")]
-    StructuredOutput,
-    /// `NorteCode`'s text-only compaction and context pin subset.
-    #[serde(rename = "X_NORTECODE_COMPACTION_BASIC")]
-    NorteCodeCompactionBasic,
-    /// `NorteCode`'s text-history fork subset.
-    #[serde(rename = "X_NORTECODE_FORK_TEXT")]
-    NorteCodeForkText,
-    /// `NorteCode`'s bounded job query/control subset, not the full RFC profile.
-    #[serde(rename = "X_NORTECODE_JOBS_BASIC")]
-    NorteCodeJobsBasic,
-    /// `NorteCode`'s basic child-session inspection subset.
-    #[serde(rename = "X_NORTECODE_DELEGATION_BASIC")]
-    NorteCodeDelegationBasic,
-}
 
 /// Every capability this host advertises, in wire order.
 pub(crate) fn advertised_capabilities(uploads: bool) -> Vec<Capability> {
@@ -239,14 +197,7 @@ pub(crate) fn agent_profile_summary(
         compaction: norte_code_wire::AgentCompactionSummary {
             enabled: config.compaction.enabled,
             threshold: config.compaction.threshold,
-            trigger: match config.compaction.trigger {
-                norte_code_protocol::config::CompactionTrigger::Idle => {
-                    norte_code_wire::AgentCompactionTrigger::Idle
-                }
-                norte_code_protocol::config::CompactionTrigger::Eager => {
-                    norte_code_wire::AgentCompactionTrigger::Eager
-                }
-            },
+            trigger: config.compaction.trigger,
             keep_recent: config.compaction.keep_recent,
         },
         retry: norte_code_wire::AgentRetrySummary {

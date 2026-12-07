@@ -1,6 +1,6 @@
 //! Context gauge arithmetic.
 
-use super::{ContextUsage, human_count};
+use super::{ContextGauge, ContextUsage, human_count};
 
 fn usage(used: u64, window: Option<u64>) -> ContextUsage {
     ContextUsage { used, window }

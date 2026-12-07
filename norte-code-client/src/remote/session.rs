@@ -166,10 +166,7 @@ impl AgentClient for RemoteClient {
             .post_standard(
                 session,
                 FrameType::Standard(StandardFrameType::SessionExport),
-                serde_json::to_value(ExportRequest {
-                    include: ExportInclude::default(),
-                })
-                .unwrap_or_default(),
+                serde_json::to_value(norte_code_wire::ExportRequest::default()).unwrap_or_default(),
             )
             .await?;
         let events = frames
@@ -299,16 +296,6 @@ use super::RemoteClient;
 use crate::agent::{AgentClient, EventStream, SessionSummary};
 use crate::decode::{percent_encode, server_event_from_frame};
 use crate::error::ClientError;
-
-/// The `SESSION_EXPORT` request: what to include in the bundle.
-#[derive(serde::Serialize)]
-struct ExportRequest {
-    include: ExportInclude,
-}
-
-/// Everything an export can carry; the default is the text-only bundle.
-#[derive(Default, serde::Serialize)]
-struct ExportInclude {}
 
 /// The `SESSION_IMPORT` request: the bundle to import.
 #[derive(serde::Serialize)]

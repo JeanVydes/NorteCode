@@ -175,23 +175,6 @@ pub(crate) struct AskDelegatorArgs {
     pub options: Option<Vec<String>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ChildLifetime {
-    #[default]
-    Turn,
-    Session,
-}
-
-impl ChildLifetime {
-    pub(crate) const fn as_wire_str(self) -> &'static str {
-        match self {
-            Self::Turn => "turn",
-            Self::Session => "session",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ContextMode {

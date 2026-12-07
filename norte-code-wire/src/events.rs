@@ -479,8 +479,8 @@ pub struct PluginCommandCompleted {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginProgress {
-    /// The operation under way: `install`, `update` or `remove`.
-    pub operation: String,
+    /// The operation under way.
+    pub operation: PluginProgressOperation,
     /// The step it reached.
     pub step: u64,
     /// How many steps the operation has.
@@ -493,10 +493,60 @@ pub struct PluginProgress {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginChanged {
-    /// Operation description.
-    pub operation: String,
+    /// The completed operation.
+    pub operation: PluginChangeOperation,
     /// Affected plugin name.
     pub name: String,
+}
+
+/// An operation that can report progress while managing plugins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginProgressOperation {
+    /// Install one or more plugins.
+    Install,
+    /// Update installed plugins.
+    Update,
+    /// Remove an installed plugin.
+    Remove,
+}
+
+/// A completed plugin lifecycle operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginChangeOperation {
+    /// One or more plugins were installed.
+    Installed,
+    /// One or more plugins were updated.
+    Updated,
+    /// A plugin was removed.
+    Removed,
+    /// A plugin was enabled.
+    Enabled,
+    /// A plugin was disabled.
+    Disabled,
+}
+
+impl std::fmt::Display for PluginProgressOperation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Install => "install",
+            Self::Update => "update",
+            Self::Remove => "remove",
+        })
+    }
+}
+
+impl std::fmt::Display for PluginChangeOperation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Installed => "installed",
+            Self::Updated => "updated",
+            Self::Removed => "removed",
+            Self::Enabled => "enabled",
+            Self::Disabled => "disabled",
+        })
+    }
 }
 
 /// The host ended the turn on purpose.
@@ -699,6 +749,7 @@ pub struct TurnFinished {
 #[serde(deny_unknown_fields)]
 pub struct RetryScheduled {
     /// The turn.
+    #[serde(rename = "turn_id")]
     pub turn: u64,
     /// The retry that will run, starting at 1.
     pub attempt: u32,
@@ -713,6 +764,7 @@ pub struct RetryScheduled {
 #[serde(deny_unknown_fields)]
 pub struct RetryStarted {
     /// The turn.
+    #[serde(rename = "turn_id")]
     pub turn: u64,
     /// The retry that is starting, counting from one.
     pub attempt: u32,

@@ -1,12 +1,8 @@
 //! The payloads this host serializes, one struct per frame.
 
 use norte_code_wire::SessionKey;
-use raep_types::TurnId;
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[allow(clippy::wildcard_imports)]
-use super::*;
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -262,15 +258,4 @@ pub(crate) struct OutputPartFinishedPayload<'a> {
     pub(crate) sha256: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) transcript: Option<&'a str>,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct UserInputAcceptedPayload {
-    pub(crate) turn_id: TurnId,
-    pub(crate) origin: UserInputOrigin,
-    pub(crate) content: Vec<AcceptedContentPart>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) position: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) replaces_turn_id: Option<String>,
 }

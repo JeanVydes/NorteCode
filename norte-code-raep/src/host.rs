@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use norte_code_agent::Service;
 use norte_code_protocol::config::RaepLimitsConfig;
 use norte_code_wire::{ClientRequestKind, SessionKey};
-use raep_types::{AttachMode, Envelope, StandardFrameType};
+use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -15,7 +15,6 @@ use tokio::sync::{Mutex, Semaphore, broadcast};
 
 use crate::payloads::payload;
 use crate::plugin_host::PluginHostAdapter;
-use norte_code_wire::ServiceDataKind;
 
 const DEFAULT_REPLAY_CAPACITY: usize = 2_000;
 const DEFAULT_MAX_CONNECTIONS: usize = 64;
@@ -102,42 +101,6 @@ use stores::*;
 #[allow(clippy::wildcard_imports)]
 use uploads::*;
 
-/// A canonical `service_data` payload, decoded to find the telemetry rows.
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CanonicalServiceData {
-    kind: ServiceDataKind,
-    data: Value,
-}
-
-/// A replay descriptor in an attach payload.
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct ReplayMeta {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from_seq: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    to_seq: Option<u64>,
-    truncated: bool,
-}
-
-/// The session-attached payload.
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct SessionAttachedPayload {
-    created: bool,
-    mode: AttachMode,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_id: Option<String>,
-    last_seq: u64,
-    replay: ReplayMeta,
-    negotiated_capabilities: Vec<Capability>,
-    /// The non-secret summary of the effective agent (RFC 7). This host
-    /// only runs one configured agent, so it is that agent.
-    agent: norte_code_wire::AgentSummary,
-    /// The turn still running for this session, so a client attaching
-    /// mid-turn restores it instead of showing an idle session.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    active_turn: Option<norte_code_wire::ActiveTurnInfo>,
-}
-
 pub(crate) fn client_id_from_frame(frame: &Envelope<Value>) -> Option<String> {
     frame
         .ext
@@ -170,19 +133,8 @@ pub(crate) fn set_frame_client_id(frame: &mut Envelope<Value>, client_id: &str) 
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct UserInputOrigin {
-    kind: UserInputOriginKind,
-}
-
-#[derive(Debug, serde::Serialize)]
 pub(crate) struct QueuedTurnStatePayload {
     state: raep_types::TurnState,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) enum UserInputOriginKind {
-    #[serde(rename = "user")]
-    User,
 }
 
 /// Host configuration independent of the HTTP listener.

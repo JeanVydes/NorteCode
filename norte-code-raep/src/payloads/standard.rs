@@ -143,9 +143,9 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
                 items: vec![HistoryItem {
                     id: replayed.index.to_string(),
                     kind: kind.to_owned(),
-                    content: payload(HistoryContent {
+                    content: payload(norte_code_wire::HistoryContentDetails {
                         role: replayed.role,
-                        content: &replayed.text,
+                        content: replayed.text.clone(),
                     }),
                     created_at: 0,
                 }],
@@ -163,29 +163,42 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             retryable: Some(false),
             details: None,
         })),
-        ServerEventKind::InputAccepted(accepted) => Some(payload(UserInputAcceptedPayload {
-            turn_id: &accepted.turn_id,
-            origin: OriginPayload {
-                kind: OriginKind::User,
-                user_id: None,
-                display_name: None,
-            },
-            content: Vec::new(),
-            position: accepted.queued.then_some(1),
-            replaces_turn_id: None,
-        })),
+        ServerEventKind::InputAccepted(accepted) => {
+            Some(payload(norte_code_wire::UserInputAccepted {
+                turn_id: accepted.turn_id.to_string(),
+                origin: norte_code_wire::Origin {
+                    kind: norte_code_wire::OriginKind::User,
+                    user_id: None,
+                    display_name: None,
+                },
+                content: Vec::new(),
+                position: accepted.queued.then_some(1),
+                replaces_turn_id: None,
+            }))
+        }
         ServerEventKind::SteerApplied(applied) => {
+            let Some(turn_id) = applied.ids.first() else {
+                return None;
+            };
             let mut content = Vec::with_capacity(applied.messages.len());
             for text in &applied.messages {
-                content.push(AcceptedPart {
-                    kind: AcceptedContentKind::Text,
-                    text,
+                content.push(norte_code_wire::AcceptedContentPart {
+                    kind: norte_code_wire::Modality::Text,
+                    text: Some(text.clone()),
+                    source: None,
+                    mime_type: None,
+                    alt: None,
+                    detail: None,
+                    name: None,
+                    pages: None,
+                    duration_ms: None,
+                    transcript: None,
                 });
             }
-            Some(payload(UserInputAcceptedPayload {
-                turn_id: applied.ids.first().map_or("", String::as_str),
-                origin: OriginPayload {
-                    kind: OriginKind::User,
+            Some(payload(norte_code_wire::UserInputAccepted {
+                turn_id: turn_id.clone(),
+                origin: norte_code_wire::Origin {
+                    kind: norte_code_wire::OriginKind::User,
                     user_id: None,
                     display_name: None,
                 },
@@ -198,20 +211,22 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         // service's own events. Output parts are emitted by the host after it
         // stores `MediaPartCompleted`; `ProviderRetry`, `QuotaWarning`,
         // `ServerDraining` and `Presence` have no service-side source yet.
-        ServerEventKind::RetryStarted(started) => Some(payload(RetryStartedPayload {
-            turn_id: started.turn,
+        ServerEventKind::RetryStarted(started) => Some(payload(norte_code_wire::RetryStarted {
+            turn: started.turn,
             attempt: started.attempt,
         })),
-        ServerEventKind::RetryScheduled(scheduled) => Some(payload(RetryScheduledPayload {
-            turn_id: scheduled.turn,
-            attempt: scheduled.attempt,
-            delay_ms: scheduled.delay_ms,
-            reason: &scheduled.reason,
-        })),
+        ServerEventKind::RetryScheduled(scheduled) => {
+            Some(payload(norte_code_wire::RetryScheduled {
+                turn: scheduled.turn,
+                attempt: scheduled.attempt,
+                delay_ms: scheduled.delay_ms,
+                reason: scheduled.reason.clone(),
+            }))
+        }
         ServerEventKind::CompactionFinished(finished) => {
             if finished.compacted {
                 Some(payload(CompactionFinished {
-                    trigger: norte_code_wire::CompactionTrigger::Auto,
+                    trigger: norte_code_wire::CompactionCause::Automatic,
                     summary: finished.summary.clone(),
                     error: finished.error.clone(),
                     compacted: Some(true),

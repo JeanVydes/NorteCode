@@ -88,10 +88,7 @@ async fn a_parent_delegates_one_turn_and_gets_the_child_answer() {
         .expect("parent session");
     let children = service.children_of(&parent);
     assert_eq!(children.len(), 1);
-    assert_eq!(
-        service.session_title(&children[0].session).as_deref(),
-        Some("Math answer")
-    );
+    assert_eq!(children[0].title.as_deref(), Some("Math answer"));
     assert_eq!(children[0].state, super::ChildSessionState::Stopped);
 }
 
@@ -663,7 +660,10 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
             assert_eq!(updated.child_session_id, child.as_str());
             assert_eq!(updated.phase, Some(norte_code_wire::Phase::Running));
             assert_eq!(updated.state, norte_code_wire::ChildState::Running);
-            assert_eq!(updated.reason, "phase_changed");
+            assert_eq!(
+                updated.reason,
+                norte_code_wire::ChildStateReason::PhaseChanged
+            );
         }
         other => panic!("unexpected event: {other:?}"),
     }

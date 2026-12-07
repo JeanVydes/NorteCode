@@ -175,22 +175,6 @@ pub fn set_agent_confinement(
     })
 }
 
-/// The compaction settings a client may edit, already validated.
-///
-/// The values are the ones `service.json` holds under `compaction`; the wire
-/// names them one at a time so an edit cannot drop the others.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CompactionEdit {
-    /// Whether compaction may run.
-    Enabled(bool),
-    /// The used-context fraction that triggers it, in `(0, 1]`.
-    Threshold(f64),
-    /// Whether it runs at an idle boundary or eagerly.
-    Trigger(super::CompactionTrigger),
-    /// How many recent messages stay verbatim, at least one.
-    KeepRecent(usize),
-}
-
 /// Applies one compaction setting to `agent`.
 ///
 /// # Errors
@@ -200,9 +184,9 @@ pub enum CompactionEdit {
 pub fn set_agent_compaction(
     path: &Path,
     agent: &str,
-    edit: CompactionEdit,
+    edit: norte_code_wire::CompactionSetting,
 ) -> Result<(), ConfigError> {
-    if let CompactionEdit::Threshold(threshold) = edit
+    if let norte_code_wire::CompactionSetting::Threshold { threshold } = edit
         && !(threshold > 0.0 && threshold <= 1.0)
     {
         return Err(invalid(
@@ -210,7 +194,7 @@ pub fn set_agent_compaction(
             "must be a fraction in (0, 1]",
         ));
     }
-    if let CompactionEdit::KeepRecent(keep) = edit
+    if let norte_code_wire::CompactionSetting::KeepRecent { keep_recent: keep } = edit
         && keep == 0
     {
         return Err(invalid("compaction.keep_recent", "must be at least 1"));
@@ -222,18 +206,23 @@ pub fn set_agent_compaction(
             .as_object_mut()
             .ok_or_else(|| invalid("compaction", "must be a JSON object"))?;
         let (key, value) = match edit {
-            CompactionEdit::Enabled(enabled) => ("enabled", Value::Bool(enabled)),
-            CompactionEdit::Threshold(threshold) => (
+            norte_code_wire::CompactionSetting::Enabled { enabled } => {
+                ("enabled", Value::Bool(enabled))
+            }
+            norte_code_wire::CompactionSetting::Threshold { threshold } => (
                 "threshold",
-                serde_json::to_value(threshold).unwrap_or(Value::Null),
+                serde_json::to_value(threshold)
+                    .map_err(|error| invalid("compaction.threshold", &error.to_string()))?,
             ),
-            CompactionEdit::Trigger(trigger) => (
+            norte_code_wire::CompactionSetting::Trigger { trigger } => (
                 "trigger",
-                serde_json::to_value(trigger).unwrap_or(Value::Null),
+                serde_json::to_value(trigger)
+                    .map_err(|error| invalid("compaction.trigger", &error.to_string()))?,
             ),
-            CompactionEdit::KeepRecent(keep) => (
+            norte_code_wire::CompactionSetting::KeepRecent { keep_recent } => (
                 "keep_recent",
-                serde_json::to_value(keep).unwrap_or(Value::Null),
+                serde_json::to_value(keep_recent)
+                    .map_err(|error| invalid("compaction.keep_recent", &error.to_string()))?,
             ),
         };
         compaction.insert(key.to_owned(), value);

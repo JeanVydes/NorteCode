@@ -17,7 +17,7 @@ pub(in crate::app) fn fold_runtime_event(
 ) {
     if let ServerEventKind::PluginProgress(progress) = kind {
         model.plugin_job = Some(crate::ui_model::PluginJob {
-            operation: progress.operation.clone(),
+            operation: progress.operation,
             step: progress.step,
             total: progress.total,
             stage: progress.stage.clone(),

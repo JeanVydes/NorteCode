@@ -87,7 +87,7 @@ pub(super) async fn list_child_sessions(
             children: children
                 .into_iter()
                 .map(|child| ChildSessionPayload {
-                    session_id: child.session.to_string(),
+                    session_id: child.session_id,
                     title: child.title,
                     state: child.state,
                     agent: child.agent,

@@ -311,7 +311,7 @@ impl Service {
                 child_session_id: child.as_str().to_owned(),
                 state,
                 phase: Some(phase),
-                reason: "phase_changed".to_owned(),
+                reason: norte_code_wire::ChildStateReason::PhaseChanged,
                 result: None,
                 output_schema_valid: None,
             }),

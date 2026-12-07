@@ -325,10 +325,12 @@ impl NorteCodeRaepHost {
                 .emit_with_turn_id(
                     &frame.session_id,
                     StandardFrameType::UserInputAccepted,
-                    payload(UserInputAcceptedPayload {
-                        turn_id: turn_id.clone(),
-                        origin: UserInputOrigin {
-                            kind: UserInputOriginKind::User,
+                    payload(norte_code_wire::UserInputAccepted {
+                        turn_id: turn_id.to_string(),
+                        origin: norte_code_wire::Origin {
+                            kind: norte_code_wire::OriginKind::User,
+                            user_id: None,
+                            display_name: None,
                         },
                         content: accepted_content,
                         position: queued_position,

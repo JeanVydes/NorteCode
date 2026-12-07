@@ -1,6 +1,6 @@
 #[cfg(feature = "native")]
 use norte_code_wire::ClientRequest;
-use norte_code_wire::{AgentChange, CatalogKind, ServerEvent, ServiceDataKind};
+use norte_code_wire::{AgentChange, CanonicalEvent, CatalogKind, ServerEvent, ServiceDataKind};
 use raep_types::Envelope;
 use serde_json::Value;
 
@@ -31,16 +31,6 @@ pub(crate) fn percent_encode(value: &str) -> String {
         })
         .collect()
 }
-#[allow(clippy::too_many_lines)]
-/// The counts a catalogue or skills update reports.
-#[derive(Debug, Default, serde::Deserialize)]
-pub(crate) struct CatalogCount {
-    #[serde(default)]
-    pub(crate) models: usize,
-    #[serde(default)]
-    pub(crate) skills: usize,
-}
-
 /// One frame decoded for a client.
 ///
 /// The event is the protocol-level fact; the rest is the envelope metadata a
@@ -362,7 +352,7 @@ pub(crate) fn standard_event_from_frame(
                                 messages: decoded
                                     .content
                                     .into_iter()
-                                    .map(|part| part.text)
+                                    .filter_map(|part| part.text)
                                     .collect(),
                             },
                         ))
@@ -619,20 +609,20 @@ pub(crate) fn server_event_from_frame(
     let decode_canonical = || -> Result<norte_code_wire::ServerEventKind, ClientError> {
         let canonical = CanonicalPayload::from_value(frame.payload.clone())?;
         let kind = match canonical.kind {
-            CanonicalKind::SessionCreated => {
+            CanonicalEvent::SessionCreated => {
                 let decoded: CanonicalSessionCreated = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionCreated(norte_code_wire::SessionCreated {
                     title: decoded.title,
                 })
             }
-            CanonicalKind::SessionList => {
+            CanonicalEvent::SessionList => {
                 let decoded: CanonicalSessionList = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionList(norte_code_wire::SessionList {
                     sessions: decoded.sessions,
                 })
             }
-            CanonicalKind::SessionDeleted => norte_code_wire::ServerEventKind::SessionDeleted,
-            CanonicalKind::SessionForked => {
+            CanonicalEvent::SessionDeleted => norte_code_wire::ServerEventKind::SessionDeleted,
+            CanonicalEvent::SessionForked => {
                 let decoded: CanonicalSessionForked = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionForked(
                     norte_code_wire::SessionForkedEvent {
@@ -642,13 +632,13 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::TurnStarted => {
+            CanonicalEvent::TurnStarted => {
                 let decoded: CanonicalTurnStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::TurnStarted(norte_code_wire::TurnStarted {
                     turn: decoded.turn,
                 })
             }
-            CanonicalKind::AttachmentState => {
+            CanonicalEvent::AttachmentState => {
                 let decoded: CanonicalAttachmentState = canonical.decode()?;
                 norte_code_wire::ServerEventKind::AttachmentState(
                     norte_code_wire::AttachmentStateEvent {
@@ -659,7 +649,7 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::SessionPhaseChanged => {
+            CanonicalEvent::SessionPhaseChanged => {
                 let decoded: CanonicalSessionPhaseChanged = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionPhaseChanged(
                     norte_code_wire::events::SessionPhaseChanged {
@@ -668,21 +658,21 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::TokenDelta => {
+            CanonicalEvent::TokenDelta => {
                 let decoded: CanonicalTokenDelta = canonical.decode()?;
                 norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
                     turn: decoded.turn,
                     delta: decoded.delta,
                 })
             }
-            CanonicalKind::Committed => {
+            CanonicalEvent::Committed => {
                 let decoded: CanonicalCommitted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::Committed(norte_code_wire::Committed {
                     turn: decoded.turn,
                     version: decoded.version,
                 })
             }
-            CanonicalKind::HistoryMessage => {
+            CanonicalEvent::HistoryMessage => {
                 let decoded: CanonicalHistoryMessage = canonical.decode()?;
                 norte_code_wire::ServerEventKind::MessageReplayed(
                     norte_code_wire::MessageReplayed {
@@ -694,19 +684,19 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::SessionTodos => {
+            CanonicalEvent::SessionTodos => {
                 let decoded: CanonicalSessionTodos = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
                     todos: decoded.todos,
                 })
             }
-            CanonicalKind::PlanList => {
+            CanonicalEvent::PlanList => {
                 let decoded: CanonicalPlanList = canonical.decode()?;
                 norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
                     plans: decoded.plans,
                 })
             }
-            CanonicalKind::ToolCallStarted => {
+            CanonicalEvent::ToolCallStarted => {
                 let decoded: CanonicalToolCallStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolStarted(norte_code_wire::ToolStartedEvent {
                     turn: decoded.turn,
@@ -717,7 +707,7 @@ pub(crate) fn server_event_from_frame(
                     origin: decoded.origin,
                 })
             }
-            CanonicalKind::JobProgressDelta => {
+            CanonicalEvent::JobProgressDelta => {
                 let decoded: CanonicalJobProgressDelta = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolOutput(norte_code_wire::ToolOutputEvent {
                     turn: decoded.turn,
@@ -728,7 +718,7 @@ pub(crate) fn server_event_from_frame(
                     last: decoded.last,
                 })
             }
-            CanonicalKind::ToolCallFinished => {
+            CanonicalEvent::ToolCallFinished => {
                 let decoded: CanonicalToolCallFinished = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolFinished(norte_code_wire::ToolFinishedEvent {
                     turn: decoded.turn,
@@ -742,7 +732,7 @@ pub(crate) fn server_event_from_frame(
                     duration_ms: decoded.duration_ms,
                 })
             }
-            CanonicalKind::OutputPartFinished => {
+            CanonicalEvent::OutputPartFinished => {
                 let decoded: CanonicalOutputPartFinished = canonical.decode()?;
                 norte_code_wire::ServerEventKind::OutputPartFinished(
                     norte_code_wire::OutputPartFinished {
@@ -757,7 +747,7 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::RequestCompleted => {
+            CanonicalEvent::RequestCompleted => {
                 let decoded: CanonicalRequestCompleted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::RequestReconstructed(
                     norte_code_wire::RequestReconstructed {
@@ -776,25 +766,27 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::UserInputAccepted => {
+            CanonicalEvent::UserInputAccepted => {
                 let decoded: CanonicalUserInputAccepted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SteerApplied(norte_code_wire::SteerApplied {
                     ids: decoded.ids,
                     messages: decoded.messages,
                 })
             }
-            CanonicalKind::ProviderRetry => {
+            CanonicalEvent::ProviderRetry => {
                 let decoded: CanonicalProviderRetry = canonical.decode()?;
                 match decoded.state {
-                    RetryState::Scheduled => norte_code_wire::ServerEventKind::RetryScheduled(
-                        norte_code_wire::RetryScheduled {
-                            turn: decoded.turn,
-                            attempt: decoded.attempt,
-                            delay_ms: decoded.delay_ms,
-                            reason: decoded.reason,
-                        },
-                    ),
-                    RetryState::Started => norte_code_wire::ServerEventKind::RetryStarted(
+                    CanonicalRetryState::Scheduled => {
+                        norte_code_wire::ServerEventKind::RetryScheduled(
+                            norte_code_wire::RetryScheduled {
+                                turn: decoded.turn,
+                                attempt: decoded.attempt,
+                                delay_ms: decoded.delay_ms.unwrap_or_default(),
+                                reason: decoded.reason.unwrap_or_default(),
+                            },
+                        )
+                    }
+                    CanonicalRetryState::Started => norte_code_wire::ServerEventKind::RetryStarted(
                         norte_code_wire::RetryStarted {
                             turn: decoded.turn,
                             attempt: decoded.attempt,
@@ -802,7 +794,7 @@ pub(crate) fn server_event_from_frame(
                     ),
                 }
             }
-            CanonicalKind::AgentChanged => {
+            CanonicalEvent::AgentChanged => {
                 let decoded: CanonicalAgentChanged = canonical.decode()?;
                 match decoded.change {
                     AgentChange::ModelChanged => norte_code_wire::ServerEventKind::ModelChanged(
@@ -818,38 +810,26 @@ pub(crate) fn server_event_from_frame(
                         },
                     ),
                     AgentChange::ReasoningDowngraded => {
-                        let details: norte_code_wire::ReasoningDowngradedEvent = decoded
-                            .details
-                            .map(serde_json::from_value)
-                            .transpose()
-                            .map_err(|error| {
-                                ClientError::new(format!("invalid reasoning downgrade: {error}"))
-                            })?
-                            .unwrap_or(norte_code_wire::ReasoningDowngradedEvent {
-                                from: String::new(),
-                                to: String::new(),
-                                reason: String::new(),
-                            });
-                        norte_code_wire::ServerEventKind::ReasoningDowngraded(
-                            norte_code_wire::ReasoningDowngradedEvent {
-                                from: details.from,
-                                to: details.to,
-                                reason: details.reason,
-                            },
-                        )
+                        let Some(norte_code_wire::AgentChangeDetails::ReasoningDowngraded(details)) =
+                            decoded.details
+                        else {
+                            return Err(ClientError::new(
+                                "reasoning_downgraded requires reasoning details",
+                            ));
+                        };
+                        norte_code_wire::ServerEventKind::ReasoningDowngraded(details)
                     }
                     AgentChange::CatalogUpdated => {
-                        let count: CatalogCount = decoded
-                            .details
-                            .map(serde_json::from_value)
-                            .transpose()
-                            .map_err(|error| {
-                                ClientError::new(format!("invalid catalogue update: {error}"))
-                            })?
-                            .unwrap_or_default();
+                        let Some(norte_code_wire::AgentChangeDetails::CatalogUpdated(details)) =
+                            decoded.details
+                        else {
+                            return Err(ClientError::new(
+                                "catalog_updated requires catalogue details",
+                            ));
+                        };
                         norte_code_wire::ServerEventKind::CatalogUpdated(
                             norte_code_wire::CatalogUpdated {
-                                models: count.models,
+                                models: details.models,
                             },
                         )
                     }
@@ -864,40 +844,34 @@ pub(crate) fn server_event_from_frame(
                         },
                     ),
                     AgentChange::SkillsUpdated => {
-                        let count: CatalogCount = decoded
-                            .details
-                            .map(serde_json::from_value)
-                            .transpose()
-                            .map_err(|error| {
-                                ClientError::new(format!("invalid skills update: {error}"))
-                            })?
-                            .unwrap_or_default();
+                        let Some(norte_code_wire::AgentChangeDetails::SkillsUpdated(details)) =
+                            decoded.details
+                        else {
+                            return Err(ClientError::new("skills_updated requires skills details"));
+                        };
                         norte_code_wire::ServerEventKind::SkillsUpdated(
                             norte_code_wire::SkillsUpdated {
-                                skills: count.skills,
+                                skills: details.skills,
                             },
                         )
                     }
                 }
             }
-            CanonicalKind::AgentCatalog => {
-                let decoded: CanonicalAgentCatalog = canonical.decode()?;
-                match decoded.kind {
+            CanonicalEvent::AgentCatalog { kind } => {
+                match kind {
                     CatalogKind::Models => {
+                        let decoded: CanonicalAgentCatalog<Vec<norte_code_wire::ModelInfo>> =
+                            canonical.decode()?;
                         norte_code_wire::ServerEventKind::ModelList(norte_code_wire::ModelList {
-                            models: serde_json::from_value(decoded.entries).map_err(|error| {
-                                ClientError::new(format!("invalid model list: {error}"))
-                            })?,
+                            models: decoded.entries,
                         })
                     }
                     CatalogKind::Skills => {
-                        let entries: SkillCatalogEntries = serde_json::from_value(decoded.entries)
-                            .map_err(|error| {
-                                ClientError::new(format!("invalid skill list: {error}"))
-                            })?;
+                        let decoded: CanonicalAgentCatalog<SkillCatalogEntries> =
+                            canonical.decode()?;
                         norte_code_wire::ServerEventKind::SkillList(norte_code_wire::SkillList {
-                            skills: entries.skills,
-                            warnings: entries.warnings,
+                            skills: decoded.entries.skills,
+                            warnings: decoded.entries.warnings,
                         })
                     }
                     CatalogKind::Plans => {
@@ -905,28 +879,31 @@ pub(crate) fn server_event_from_frame(
                         // `agent_catalog` envelope the other catalogues use;
                         // decoding them here is what makes the plans page
                         // show anything at all.
-                        let plans: Vec<norte_code_wire::PlanSummary> =
-                            serde_json::from_value(decoded.entries).map_err(|error| {
-                                ClientError::new(format!("invalid plan list: {error}"))
-                            })?;
+                        let decoded: CanonicalAgentCatalog<Vec<norte_code_wire::PlanSummary>> =
+                            canonical.decode()?;
                         norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
-                            plans,
+                            plans: decoded.entries,
                         })
                     }
                     CatalogKind::Providers => {
-                        return Err(ClientError::new(
-                            "agent_catalog carried a catalogue this client reads elsewhere",
-                        ));
+                        let decoded: CanonicalAgentCatalog<norte_code_wire::CatalogDetailPayload> =
+                            canonical.decode()?;
+                        norte_code_wire::ServerEventKind::CatalogDetail(
+                            norte_code_wire::CatalogDetail {
+                                providers: decoded.entries.providers,
+                                models: decoded.entries.models,
+                            },
+                        )
                     }
                 }
             }
-            CanonicalKind::SessionRenamed => {
+            CanonicalEvent::SessionRenamed => {
                 let decoded: CanonicalSessionRenamed = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionRenamed(norte_code_wire::SessionRenamed {
                     title: decoded.title,
                 })
             }
-            CanonicalKind::SessionStats => {
+            CanonicalEvent::SessionStats => {
                 let decoded: CanonicalSessionStats = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionStats(norte_code_wire::SessionStatsEvent {
                     input_tokens: decoded.input_tokens,
@@ -939,37 +916,43 @@ pub(crate) fn server_event_from_frame(
                     context_window: decoded.context_window,
                 })
             }
-            CanonicalKind::JobList => {
+            CanonicalEvent::JobList => {
                 let decoded: CanonicalJobList = canonical.decode()?;
                 norte_code_wire::ServerEventKind::JobList(norte_code_wire::JobListEvent {
                     jobs: decoded.jobs,
                 })
             }
-            CanonicalKind::TurnStateChanged => {
+            CanonicalEvent::TurnStateChanged => {
                 let decoded: CanonicalTurnStateChanged = canonical.decode()?;
-                let row = decoded.state;
-                match row.state() {
+                let state = decoded.state;
+                let turn = decoded.turn;
+                let require_turn = || {
+                    turn.ok_or_else(|| {
+                        ClientError::new("turn_state_changed omitted its active turn id")
+                    })
+                };
+                match state.state {
                     CanonicalTurnState::Queued => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: decoded.turn,
+                            turn: require_turn()?,
                             phase: norte_code_wire::TurnPhaseName::Queued,
                         })
                     }
                     CanonicalTurnState::CallingProvider => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: decoded.turn,
+                            turn: require_turn()?,
                             phase: norte_code_wire::TurnPhaseName::CallingProvider,
                         })
                     }
                     CanonicalTurnState::ExecutingTool => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: decoded.turn,
+                            turn: require_turn()?,
                             phase: norte_code_wire::TurnPhaseName::ExecutingTool,
                         })
                     }
                     CanonicalTurnState::AwaitingApproval => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: decoded.turn,
+                            turn: require_turn()?,
                             phase: norte_code_wire::TurnPhaseName::AwaitingApproval,
                         })
                     }
@@ -979,7 +962,7 @@ pub(crate) fn server_event_from_frame(
                     | CanonicalTurnState::PreparingTool
                     | CanonicalTurnState::Compacting
                     | CanonicalTurnState::Retrying => {
-                        let phase = match row.state() {
+                        let phase = match state.state {
                             CanonicalTurnState::Started => norte_code_wire::TurnPhaseName::Started,
                             CanonicalTurnState::Reasoning => {
                                 norte_code_wire::TurnPhaseName::Reasoning
@@ -993,29 +976,45 @@ pub(crate) fn server_event_from_frame(
                             CanonicalTurnState::Compacting => {
                                 norte_code_wire::TurnPhaseName::Compacting
                             }
-                            _ => norte_code_wire::TurnPhaseName::Retrying,
+                            CanonicalTurnState::Retrying => {
+                                norte_code_wire::TurnPhaseName::Retrying
+                            }
+                            CanonicalTurnState::Queued
+                            | CanonicalTurnState::CallingProvider
+                            | CanonicalTurnState::ExecutingTool
+                            | CanonicalTurnState::AwaitingApproval
+                            | CanonicalTurnState::Finished
+                            | CanonicalTurnState::Stopped => {
+                                return Err(ClientError::new(
+                                    "turn state cannot be converted to an active phase",
+                                ));
+                            }
                         };
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: decoded.turn,
+                            turn: require_turn()?,
                             phase,
                         })
                     }
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
-                            turn: decoded.turn,
-                            phase: row.phase().unwrap_or(norte_code_wire::Phase::Idle),
-                            committed: row.committed().unwrap_or(true),
+                            turn: require_turn()?,
+                            phase: state.phase.ok_or_else(|| {
+                                ClientError::new("finished turn omitted its phase")
+                            })?,
+                            committed: state.committed.ok_or_else(|| {
+                                ClientError::new("finished turn omitted its commit status")
+                            })?,
                             output_schema_valid: None,
                         },
                     ),
                     CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped(
                         norte_code_wire::TurnStopped {
-                            reason: row.reason().unwrap_or_default().to_owned(),
+                            reason: state.reason.unwrap_or_default(),
                         },
                     ),
                 }
             }
-            CanonicalKind::ContextUpdate => {
+            CanonicalEvent::ContextUpdate => {
                 let decoded: CanonicalContextUpdate = canonical.decode()?;
                 match decoded.state {
                     CanonicalContextState::Started => {
@@ -1037,14 +1036,14 @@ pub(crate) fn server_event_from_frame(
                     }
                 }
             }
-            CanonicalKind::CostUpdated => {
+            CanonicalEvent::CostUpdated => {
                 let decoded: CanonicalCostUpdated = canonical.decode()?;
                 norte_code_wire::ServerEventKind::CostUpdated(norte_code_wire::CostUpdated {
                     total_usd: decoded.total_usd,
                     requests: decoded.requests,
                 })
             }
-            CanonicalKind::CostNotReported => {
+            CanonicalEvent::CostNotReported => {
                 let decoded: CanonicalCostNotReported = canonical.decode()?;
                 norte_code_wire::ServerEventKind::CostNotReported(
                     norte_code_wire::CostNotReported {
@@ -1052,13 +1051,13 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::PluginList => {
+            CanonicalEvent::PluginList => {
                 let decoded: CanonicalPluginList = canonical.decode()?;
                 norte_code_wire::ServerEventKind::PluginList(norte_code_wire::PluginList {
                     plugins: decoded.plugins,
                 })
             }
-            CanonicalKind::PluginCommandCompleted => {
+            CanonicalEvent::PluginCommandCompleted => {
                 let decoded: CanonicalPluginCommandCompleted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::PluginCommandCompleted(
                     norte_code_wire::PluginCommandCompleted {
@@ -1067,14 +1066,14 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::PluginChanged => {
+            CanonicalEvent::PluginChanged => {
                 let decoded: CanonicalPluginChanged = canonical.decode()?;
                 norte_code_wire::ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
                     operation: decoded.operation,
                     name: decoded.name,
                 })
             }
-            CanonicalKind::PluginProgress => {
+            CanonicalEvent::PluginProgress => {
                 let decoded: CanonicalPluginProgress = canonical.decode()?;
                 norte_code_wire::ServerEventKind::PluginProgress(norte_code_wire::PluginProgress {
                     operation: decoded.operation,
@@ -1083,49 +1082,40 @@ pub(crate) fn server_event_from_frame(
                     stage: decoded.stage,
                 })
             }
-            CanonicalKind::ServiceData => {
-                let decoded: CanonicalServiceData = canonical.decode()?;
-                match decoded.kind {
-                    ServiceDataKind::Telemetry => {
-                        norte_code_wire::ServerEventKind::Telemetry(norte_code_wire::Telemetry {
-                            records: serde_json::from_value(decoded.data).map_err(|error| {
-                                ClientError::new(format!("invalid telemetry payload: {error}"))
-                            })?,
-                        })
-                    }
-                    ServiceDataKind::TelemetryOverview => {
-                        norte_code_wire::ServerEventKind::TelemetryOverview(
-                            norte_code_wire::TelemetryOverviewEvent {
-                                overview: serde_json::from_value(decoded.data).map_err(
-                                    |error| {
-                                        ClientError::new(format!(
-                                            "invalid telemetry overview payload: {error}"
-                                        ))
-                                    },
-                                )?,
-                            },
-                        )
-                    }
-                    ServiceDataKind::ToolList => {
-                        norte_code_wire::ServerEventKind::ToolList(norte_code_wire::ToolList {
-                            tools: serde_json::from_value(decoded.data).map_err(|error| {
-                                ClientError::new(format!("invalid tool list payload: {error}"))
-                            })?,
-                        })
-                    }
-                    ServiceDataKind::McpList => {
-                        let data: norte_code_wire::McpListData =
-                            serde_json::from_value(decoded.data).map_err(|error| {
-                                ClientError::new(format!("invalid MCP payload: {error}"))
-                            })?;
-                        norte_code_wire::ServerEventKind::McpList(norte_code_wire::McpList {
-                            servers: data.servers,
-                            failures: data.failures,
-                        })
-                    }
+            CanonicalEvent::ServiceData { kind } => match kind {
+                ServiceDataKind::Telemetry => {
+                    let decoded: CanonicalServiceData<Vec<norte_code_wire::TelemetryRecord>> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::Telemetry(norte_code_wire::Telemetry {
+                        records: decoded.data,
+                    })
                 }
-            }
-            CanonicalKind::ChildSessionStarted => {
+                ServiceDataKind::TelemetryOverview => {
+                    let decoded: CanonicalServiceData<Box<norte_code_wire::TelemetryOverview>> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::TelemetryOverview(
+                        norte_code_wire::TelemetryOverviewEvent {
+                            overview: decoded.data,
+                        },
+                    )
+                }
+                ServiceDataKind::ToolList => {
+                    let decoded: CanonicalServiceData<Vec<norte_code_wire::ToolInfo>> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::ToolList(norte_code_wire::ToolList {
+                        tools: decoded.data,
+                    })
+                }
+                ServiceDataKind::McpList => {
+                    let decoded: CanonicalServiceData<norte_code_wire::McpListData> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::McpList(norte_code_wire::McpList {
+                        servers: decoded.data.servers,
+                        failures: decoded.data.failures,
+                    })
+                }
+            },
+            CanonicalEvent::ChildSessionStarted => {
                 let decoded: CanonicalChildSessionStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ChildSessionStarted(
                     norte_code_wire::ChildSessionStarted {
@@ -1137,7 +1127,7 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::ChildSessionUpdated => {
+            CanonicalEvent::ChildSessionUpdated => {
                 let decoded: CanonicalChildSessionUpdated = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ChildSessionUpdated(
                     norte_code_wire::ChildSessionUpdated {
@@ -1150,7 +1140,7 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::DelegatorStateChanged => {
+            CanonicalEvent::DelegatorStateChanged => {
                 let decoded: CanonicalDelegatorStateChanged = canonical.decode()?;
                 norte_code_wire::ServerEventKind::DelegatorStateChanged(
                     norte_code_wire::DelegatorStateChanged {
@@ -1161,18 +1151,27 @@ pub(crate) fn server_event_from_frame(
                     },
                 )
             }
-            CanonicalKind::Error => {
+            CanonicalEvent::Error => {
                 let decoded: CanonicalError = canonical.decode()?;
-                let code = serde_json::from_value(decoded.code.clone())
-                    .unwrap_or(norte_code_wire::ErrorCode::Internal);
                 norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
-                    code,
+                    code: decoded.code,
                     message: decoded.message,
                 })
             }
-            CanonicalKind::Other => {
+            CanonicalEvent::PluginMessageInjected
+            | CanonicalEvent::PluginMessageRejected
+            | CanonicalEvent::JobsStopped
+            | CanonicalEvent::JobStarted
+            | CanonicalEvent::DetachedJobProgress
+            | CanonicalEvent::JobFinished
+            | CanonicalEvent::MediaPartCompleted
+            | CanonicalEvent::SessionExportReady
+            | CanonicalEvent::ImportResult
+            | CanonicalEvent::HistoryPage
+            | CanonicalEvent::HistoryRewound
+            | CanonicalEvent::OutputPartStarted => {
                 return Err(ClientError::new(
-                    "unsupported RAEP canonical event".to_owned(),
+                    "RAEP canonical event is not supported by this client decoder",
                 ));
             }
         };

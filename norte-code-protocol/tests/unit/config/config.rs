@@ -1,5 +1,6 @@
 use super::loading::read_limited;
 use super::*;
+use norte_code_wire::CompactionWhen;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -98,9 +99,9 @@ fn a_future_version_is_rejected() {
 #[test]
 fn compaction_trigger_defaults_to_idle_and_rejects_unknown_modes() {
     let loaded = Config::from_json("{}").expect("config");
-    assert_eq!(loaded.config.compaction.trigger, CompactionTrigger::Idle);
+    assert_eq!(loaded.config.compaction.trigger, CompactionWhen::Idle);
     let eager = Config::from_json(r#"{"compaction":{"trigger":"eager"}}"#).expect("config");
-    assert_eq!(eager.config.compaction.trigger, CompactionTrigger::Eager);
+    assert_eq!(eager.config.compaction.trigger, CompactionWhen::Eager);
     let error = Config::from_json(r#"{"compaction":{"trigger":"always"}}"#).expect_err("trigger");
     assert!(error.to_string().contains("always"));
 }

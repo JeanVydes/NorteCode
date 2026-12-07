@@ -35,15 +35,15 @@ mod tools;
 
 pub use agent::Agent;
 pub use agent_edit::{
-    CompactionEdit, ConfinementEdit, McpEdit, agent_config_path, edit_agent_mcp,
-    set_agent_compaction, set_agent_confinement,
+    ConfinementEdit, McpEdit, agent_config_path, edit_agent_mcp, set_agent_compaction,
+    set_agent_confinement,
 };
 pub use approvals::ApprovalsConfig;
 pub use delegation::{
     DEFAULT_CHILD_IDLE_TTL_S, DEFAULT_MAX_CONCURRENT_DELEGATES, DEFAULT_MAX_DELEGATION_DEPTH,
     DEFAULT_MAX_HELD_DELEGATOR_MESSAGES, DelegationConfig,
 };
-pub use engine::{CompactionConfig, CompactionTrigger, ReasoningConfig, RetryConfig};
+pub use engine::{CompactionConfig, ReasoningConfig, RetryConfig};
 pub use error::{ConfigError, Loaded};
 pub use interface::{ChartConfig, ChartDotSize, CliConfig, DiffStyle, LoadedCli, ServiceType};
 pub use key::ApiKey;

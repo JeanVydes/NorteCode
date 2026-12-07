@@ -382,7 +382,12 @@ impl NorteCodeRaepHost {
                 while let Some((step, total, stage)) = progress.recv().await {
                     self.emit_event(
                         session_id,
-                        crate::host::plugin_progress_event("install", step, total, &stage),
+                        crate::host::plugin_progress_event(
+                            norte_code_wire::PluginProgressOperation::Install,
+                            step,
+                            total,
+                            &stage,
+                        ),
                     )
                     .await?;
                 }
@@ -391,7 +396,7 @@ impl NorteCodeRaepHost {
                     .map_err(|error| HostError::Service(error.to_string()))?
                     .map_err(HostError::Service)?;
                 ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: "installed".to_owned(),
+                    operation: norte_code_wire::PluginChangeOperation::Installed,
                     name: result,
                 })
             }
@@ -404,7 +409,7 @@ impl NorteCodeRaepHost {
                 .map_err(HostError::Service)?;
                 let updated = summarize_plugin_updates(result).map_err(HostError::Service)?;
                 ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: "updated".to_owned(),
+                    operation: norte_code_wire::PluginChangeOperation::Updated,
                     name: updated,
                 })
             }
@@ -417,7 +422,7 @@ impl NorteCodeRaepHost {
                 .map_err(|error| HostError::Service(error.to_string()))?
                 .map_err(HostError::Service)?;
                 ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: "removed".to_owned(),
+                    operation: norte_code_wire::PluginChangeOperation::Removed,
                     name,
                 })
             }
@@ -430,7 +435,10 @@ impl NorteCodeRaepHost {
                 .map_err(|error| HostError::Service(error.to_string()))?
                 .map_err(HostError::Service)?;
                 ServerEventKind::PluginChanged(norte_code_wire::PluginChanged {
-                    operation: if enabled { "enabled" } else { "disabled" }.to_owned(),
+                    operation: match enabled {
+                        true => norte_code_wire::PluginChangeOperation::Enabled,
+                        false => norte_code_wire::PluginChangeOperation::Disabled,
+                    },
                     name,
                 })
             }

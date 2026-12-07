@@ -403,7 +403,7 @@ impl NorteCodeRaepHost {
                 service
                     .children_of(&parent)
                     .into_iter()
-                    .map(|child| child.session),
+                    .map(|child| SessionKey::new(child.session_id)),
             );
         }
         let events = service
@@ -619,7 +619,7 @@ impl NorteCodeRaepHost {
                     .unwrap_or(after);
                 (
                     window.frames,
-                    ReplayMeta {
+                    norte_code_wire::ReplayMeta {
                         from_seq: Some(after.saturating_add(1)),
                         to_seq: Some(to_seq),
                         truncated: window.truncated,
@@ -628,7 +628,7 @@ impl NorteCodeRaepHost {
             }
             None => (
                 Vec::new(),
-                ReplayMeta {
+                norte_code_wire::ReplayMeta {
                     from_seq: None,
                     to_seq: None,
                     truncated: false,
@@ -672,7 +672,7 @@ impl NorteCodeRaepHost {
             .emit(
                 &session_id,
                 StandardFrameType::SessionAttached,
-                payload(SessionAttachedPayload {
+                payload(norte_code_wire::SessionAttachedPayload {
                     created,
                     mode: mode.clone(),
                     client_id: client_id.clone(),

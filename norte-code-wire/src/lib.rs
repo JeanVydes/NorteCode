@@ -12,6 +12,7 @@
 
 pub mod artifact;
 pub mod builtin;
+pub mod canonical_payloads;
 pub mod catalog;
 pub mod event;
 pub mod events;
@@ -57,3 +58,4 @@ pub enum PlanStatus {
 
 /// Plugin widget transport types.
 pub mod plugin_widgets;
+pub use canonical_payloads::*;

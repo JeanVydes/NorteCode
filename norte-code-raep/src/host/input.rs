@@ -2,52 +2,9 @@
 
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-pub(crate) struct AcceptedContentPart {
-    #[serde(rename = "type")]
-    pub(super) kind: AcceptedPartKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) source: Option<AcceptedSource>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) mime_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) alt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) detail: Option<ImageDetail>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) pages: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) duration_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) transcript: Option<String>,
-}
-
-/// What a content part carries.
-///
-/// It is the engine's own modality, not a copy: `Document` is a file such as a
-/// PDF, and `Text` is the one part that carries no media.
-pub(crate) use norte::Modality as AcceptedPartKind;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ImageDetail {
-    Auto,
-    Low,
-    High,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "kind", deny_unknown_fields)]
-pub(crate) enum AcceptedSource {
-    #[serde(rename = "upload")]
-    Upload { upload_id: String },
-    #[serde(rename = "output")]
-    Output { output_id: String },
-}
+pub(crate) use norte_code_wire::{
+    AcceptedContentPart, AcceptedSource, ImageDetail, Modality as AcceptedPartKind,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AssetSourceKind {

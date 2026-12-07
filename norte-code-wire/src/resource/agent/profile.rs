@@ -85,21 +85,10 @@ pub struct AgentCompactionSummary {
     pub threshold: f64,
     /// The safe point where compaction may run.
     #[serde(default)]
-    pub trigger: AgentCompactionTrigger,
+    pub trigger: crate::CompactionWhen,
     /// Recent messages kept verbatim.
     #[serde(default)]
     pub keep_recent: usize,
-}
-
-/// When automatic compaction can run.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentCompactionTrigger {
-    /// At an idle turn boundary.
-    #[default]
-    Idle,
-    /// At the first safe request boundary inside a turn.
-    Eager,
 }
 
 /// Bounds for retries of transient failures.

@@ -1,21 +1,8 @@
 //! The engine's own settings: compaction, retries and reasoning.
 
+use norte_code_wire::CompactionWhen;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// When an automatic compaction may run.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum CompactionTrigger {
-    /// Only at an idle turn boundary (and before the next turn on resume or
-    /// switch to a smaller model).
-    #[default]
-    Idle,
-    /// At the first safe model-request boundary inside a turn.
-    Eager,
-}
 
 /// Compaction settings.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -28,7 +15,7 @@ pub struct CompactionConfig {
     /// When an automatic compaction may run: `idle` (the default) only at an
     /// idle turn boundary, or `eager` at the first safe model-request boundary
     /// inside a turn. Eager still never splits a tool call from its results.
-    pub trigger: CompactionTrigger,
+    pub trigger: CompactionWhen,
     /// How many recent messages to keep verbatim.
     pub keep_recent: usize,
 }
@@ -38,7 +25,7 @@ impl Default for CompactionConfig {
         Self {
             enabled: true,
             threshold: 0.90,
-            trigger: CompactionTrigger::default(),
+            trigger: CompactionWhen::default(),
             keep_recent: 6,
         }
     }

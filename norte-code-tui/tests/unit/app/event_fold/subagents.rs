@@ -22,7 +22,7 @@ fn started(id: &str, task: &str) -> ServerEventKind {
         child_session_id: id.to_owned(),
         agent_id: "explorer".to_owned(),
         tool_call_id: "call-1".to_owned(),
-        lifetime: "turn".to_owned(),
+        lifetime: norte_code_wire::ChildLifetime::Turn,
         task_summary: task.to_owned(),
     })
 }
@@ -32,7 +32,7 @@ fn updated(id: &str, state: ChildState, summary: Option<&str>) -> ServerEventKin
         child_session_id: id.to_owned(),
         state,
         phase: None,
-        reason: "turn_finished".to_owned(),
+        reason: norte_code_wire::ChildStateReason::TurnFinished,
         result: summary
             .map(|summary| serde_json::json!({ "status": "completed", "summary": summary })),
         output_schema_valid: None,
@@ -126,7 +126,7 @@ fn a_phase_update_reaches_its_row_and_an_older_one_does_not_erase_it() {
         child_session_id: "child-p".to_owned(),
         state: ChildState::Running,
         phase: Some(norte_code_wire::Phase::Running),
-        reason: "phase_changed".to_owned(),
+        reason: norte_code_wire::ChildStateReason::PhaseChanged,
         result: None,
         output_schema_valid: None,
     });

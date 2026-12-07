@@ -294,7 +294,7 @@ pub(crate) struct UiModel {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub(crate) struct PluginJob {
     /// The operation: `install`, `update` or `remove`.
-    pub(crate) operation: String,
+    pub(crate) operation: norte_code_wire::PluginProgressOperation,
     /// The step it reached.
     pub(crate) step: u64,
     /// How many steps the operation has.

@@ -1,4 +1,6 @@
-use super::{ChildSessionSummary, JobState, PlanSummary, SessionStatus, SessionSummary};
+use super::{
+    ChildSessionSummary, ContextUsage, JobState, PlanSummary, SessionStatus, SessionSummary,
+};
 use crate::JobStateExt;
 /// The spellings are what the host writes and every client decodes: a
 /// change here is a protocol change, not a refactor.
@@ -57,6 +59,15 @@ fn a_plan_summary_carries_the_shared_status() {
     let plan: PlanSummary =
         serde_json::from_str(r##"{"id":"p1","content":"# Plan","status":"pending"}"##).unwrap();
     assert_eq!(plan.status.label(), "awaiting approval");
+}
+
+#[test]
+fn context_usage_share_stays_within_its_documented_range() {
+    let usage = ContextUsage {
+        used: 200,
+        window: Some(100),
+    };
+    assert_eq!(usage.share(), Some(1.0));
 }
 
 #[test]

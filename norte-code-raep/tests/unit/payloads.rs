@@ -71,6 +71,21 @@ fn session_forked_uses_the_raep_turn_and_source_fields() {
 }
 
 #[test]
+fn canonical_session_phase_tag_is_shared_with_wire() {
+    let payload = canonical_event_payload(&ServerEventKind::SessionPhaseChanged(
+        norte_code_wire::events::SessionPhaseChanged {
+            turn: Some(4),
+            phase: norte_code_wire::Phase::Running,
+        },
+    ));
+
+    assert_eq!(
+        norte_code_wire::CanonicalEvent::decode(&payload),
+        Some(norte_code_wire::CanonicalEvent::SessionPhaseChanged)
+    );
+}
+
+#[test]
 fn standard_payloads_match_the_raep_schemas() {
     let tool_output = standard_event_payload(&ServerEventKind::ToolOutput(ToolOutputEvent {
         turn: 2,
@@ -120,7 +135,7 @@ fn history_page_payload_matches_the_raep_schema() {
             child_session_id: "child-1".to_owned(),
             state: norte_code_wire::ChildState::Idle,
             phase: None,
-            reason: "turn_finished".to_owned(),
+            reason: norte_code_wire::ChildStateReason::TurnFinished,
             result: Some(json!({
                 "status": "completed",
                 "summary": r#"{"answer":42}"#,
@@ -223,7 +238,7 @@ fn child_and_error_payloads_match_the_raep_schemas() {
             child_session_id: "child-1".to_owned(),
             state: norte_code_wire::ChildState::Idle,
             phase: None,
-            reason: "turn_finished".to_owned(),
+            reason: norte_code_wire::ChildStateReason::TurnFinished,
             result: Some(json!({
                 "status": "completed",
                 "summary": r#"{"answer":42}"#,

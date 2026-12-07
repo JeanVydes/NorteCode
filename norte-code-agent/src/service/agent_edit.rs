@@ -6,10 +6,9 @@
 //! also applied to the configuration in force, so the change is live.
 
 use norte_code_protocol::config::{
-    CompactionEdit, ConfinementEdit, McpEdit, edit_agent_mcp, set_agent_compaction,
-    set_agent_confinement,
+    ConfinementEdit, McpEdit, edit_agent_mcp, set_agent_compaction, set_agent_confinement,
 };
-use norte_code_wire::{AgentEdit, CompactionSetting, RuleScope};
+use norte_code_wire::{AgentEdit, RuleScope};
 
 use super::{Service, ServiceError};
 
@@ -120,26 +119,7 @@ impl Service {
                 self.reload_config()?;
             }
             AgentEdit::Compaction { setting } => {
-                let edit = match setting {
-                    CompactionSetting::Enabled { enabled } => CompactionEdit::Enabled(*enabled),
-                    CompactionSetting::Threshold { threshold } => {
-                        CompactionEdit::Threshold(*threshold)
-                    }
-                    CompactionSetting::Trigger { trigger } => {
-                        CompactionEdit::Trigger(match trigger {
-                            norte_code_wire::CompactionWhen::Idle => {
-                                norte_code_protocol::config::CompactionTrigger::Idle
-                            }
-                            norte_code_wire::CompactionWhen::Eager => {
-                                norte_code_protocol::config::CompactionTrigger::Eager
-                            }
-                        })
-                    }
-                    CompactionSetting::KeepRecent { keep_recent } => {
-                        CompactionEdit::KeepRecent(*keep_recent)
-                    }
-                };
-                set_agent_compaction(path, agent, edit)?;
+                set_agent_compaction(path, agent, *setting)?;
                 self.reload_config()?;
             }
         }

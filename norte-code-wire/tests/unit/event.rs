@@ -27,3 +27,19 @@ fn a_tag_this_build_does_not_know_is_none() {
     let payload = serde_json::json!({"event": "something_new"});
     assert_eq!(CanonicalEvent::decode(&payload), None);
 }
+
+#[test]
+fn raep_event_tags_include_session_attachment_and_phase_updates() {
+    for (payload, expected) in [
+        (
+            serde_json::json!({"event": "attachment_state", "mode": "observer"}),
+            CanonicalEvent::AttachmentState,
+        ),
+        (
+            serde_json::json!({"event": "session_phase_changed", "phase": "running"}),
+            CanonicalEvent::SessionPhaseChanged,
+        ),
+    ] {
+        assert_eq!(CanonicalEvent::decode(&payload), Some(expected));
+    }
+}

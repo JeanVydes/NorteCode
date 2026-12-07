@@ -2700,8 +2700,8 @@ async fn deleting_a_session_deletes_all_descendant_sessions() {
     service.delete_session_tree(&parent).await.unwrap();
 
     assert!(service.sessions().is_empty());
-    assert!(service.children_of(&parent).is_empty());
-    assert!(service.children_of(&child).is_empty());
+    assert_eq!(service.children_of(&parent), Vec::new());
+    assert_eq!(service.children_of(&child), Vec::new());
     assert!(service.require_record(&grandchild).is_err());
 }
 #[tokio::test]

@@ -114,9 +114,17 @@ fn rejects_an_unsupported_wire_version() {
 fn keeps_an_accepted_turn_and_a_steer_report_apart() {
     let payload = serde_json::to_value(norte_code_wire::UserInputAccepted {
         turn_id: "turn_1".to_owned(),
-        content: vec![norte_code_wire::AcceptedPart {
-            kind: norte_code_wire::AcceptedContentKind::Text,
-            text: "hello".to_owned(),
+        content: vec![norte_code_wire::AcceptedContentPart {
+            kind: norte_code_wire::Modality::Text,
+            text: Some("hello".to_owned()),
+            source: None,
+            mime_type: None,
+            alt: None,
+            detail: None,
+            name: None,
+            pages: None,
+            duration_ms: None,
+            transcript: None,
         }],
         ..Default::default()
     })
@@ -303,6 +311,27 @@ fn decodes_canonical_attachment_state() {
         event.kind,
         norte_code_wire::ServerEventKind::AttachmentState(ref snapshot)
             if snapshot.mode == raep_types::AttachMode::Observer && snapshot.revoked
+    ));
+}
+
+#[test]
+fn decodes_canonical_session_phase_changed() {
+    let frame = frame(
+        FrameType::Extension("norte_code".to_owned()),
+        "session-1",
+        serde_json::json!({
+            "event": "session_phase_changed",
+            "turn": 7,
+            "phase": "running"
+        }),
+    );
+    let event = server_event_from_frame(&frame)
+        .expect("canonical session phase")
+        .expect("canonical session phase event");
+    assert!(matches!(
+        event.kind,
+        norte_code_wire::ServerEventKind::SessionPhaseChanged(ref changed)
+            if changed.turn == Some(7) && changed.phase == norte_code_wire::Phase::Running
     ));
 }
 #[test]

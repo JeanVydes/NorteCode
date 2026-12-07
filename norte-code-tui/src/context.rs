@@ -13,35 +13,34 @@ pub(crate) fn compaction_threshold() -> f64 {
 }
 
 /// The context the session last reported holding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct ContextUsage {
-    /// Tokens the last request carried.
-    pub(crate) used: u64,
-    /// The model's declared window, when known and plausible.
-    pub(crate) window: Option<u64>,
+///
+/// It is the wire's own shape: the host sends it in its stats and the same
+/// type crosses the resource endpoints, so a local copy would only drift.
+pub(crate) use norte_code_wire::ContextUsage;
+
+/// The interface's own readings of a context usage.
+pub(crate) trait ContextGauge {
+    /// The fraction of the window in use, in `0.0..=1.0`.
+    fn fraction(&self) -> f64;
+    /// Tokens at which compaction is expected to trigger.
+    fn compaction_limit(&self) -> u64;
+    /// Whether the assumed compact point has been reached.
+    fn over_limit(&self) -> bool;
 }
 
-impl ContextUsage {
-    /// The fraction of the window in use, in `0.0..=1.0`.
-    pub(crate) fn fraction(self) -> f64 {
-        let Some(window) = self.window.filter(|window| *window > 0) else {
-            return 0.0;
-        };
-        #[allow(clippy::cast_precision_loss)]
-        let fraction = self.used as f64 / window as f64;
-        fraction.clamp(0.0, 1.0)
+impl ContextGauge for ContextUsage {
+    fn fraction(&self) -> f64 {
+        self.share().unwrap_or(0.0)
     }
 
-    /// Tokens at which compaction is expected to trigger.
-    pub(crate) fn compaction_limit(self) -> u64 {
+    fn compaction_limit(&self) -> u64 {
         let Some(window) = self.window.filter(|window| *window > 0) else {
             return 0;
         };
         u64::try_from(u128::from(window) * COMPACTION_ASSUMED_PERCENT / 100).unwrap_or(u64::MAX)
     }
 
-    /// Whether the assumed compact point has been reached.
-    pub(crate) fn over_limit(self) -> bool {
+    fn over_limit(&self) -> bool {
         self.window.is_some() && self.used >= self.compaction_limit()
     }
 }

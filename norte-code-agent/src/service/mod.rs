@@ -214,17 +214,10 @@ pub struct Service {
 }
 
 /// A child session spawned by a parent session.
-#[derive(Clone, Debug)]
-pub struct ChildSessionSummary {
-    /// The child session's RAEP identifier.
-    pub session: SessionKey,
-    /// The agent profile assigned to the child, when it is known.
-    pub agent: Option<String>,
-    /// The title assigned to the child, if any.
-    pub title: Option<String>,
-    /// The child's current runner state.
-    pub state: ChildSessionState,
-}
+///
+/// It is the wire's own shape, because the same list is what the host serves
+/// over HTTP: a second struct here would be a copy that drifts.
+pub use norte_code_wire::ChildSessionSummary;
 
 /// The current state of a child session runner.
 ///

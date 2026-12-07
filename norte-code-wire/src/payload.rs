@@ -156,13 +156,13 @@ pub struct ToolOutput {
     pub index: u64,
 }
 
-/// Why a compaction ran.
+/// How a completed compaction is reported in the RAEP compatibility payload.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CompactionTrigger {
+pub enum CompactionCause {
     /// The context grew past its bound.
     #[default]
-    Auto,
+    #[serde(rename = "auto")]
+    Automatic,
 }
 
 /// A finished compaction, as the canonical `context_update` payload spells it.
@@ -170,7 +170,7 @@ pub enum CompactionTrigger {
 pub struct CompactionFinished {
     /// Why it ran.
     #[serde(default)]
-    pub trigger: CompactionTrigger,
+    pub trigger: CompactionCause,
     /// What replaced the history, when it compacted.
     #[serde(default)]
     pub summary: Option<String>,
@@ -195,7 +195,7 @@ pub struct ChildSessionStarted {
     pub tool_call_id: String,
     /// How long it is meant to live.
     #[serde(default)]
-    pub lifetime: String,
+    pub lifetime: crate::ChildLifetime,
     /// What the parent asked it to do.
     #[serde(default)]
     pub task_summary: String,
@@ -215,7 +215,7 @@ pub struct ChildSessionUpdated {
     pub phase: Option<crate::Phase>,
     /// Why it changed.
     #[serde(default)]
-    pub reason: String,
+    pub reason: crate::ChildStateReason,
     /// Its result, when it ended.
     #[serde(default)]
     pub result: Option<Value>,
@@ -384,12 +384,12 @@ pub struct UserInputAccepted {
     pub origin: Origin,
     /// What it carried.
     #[serde(default)]
-    pub content: Vec<AcceptedPart>,
+    pub content: Vec<AcceptedContentPart>,
     /// Its queue position, when it waits behind a running turn.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
     /// The turn it re-runs, when it is a re-run.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces_turn_id: Option<String>,
 }
 
@@ -404,10 +404,10 @@ pub struct Origin {
     #[serde(default, rename = "kind")]
     pub kind: OriginKind,
     /// The sender's id, when the transport knows one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
     /// The sender's display name, when the transport knows one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
 }
 
@@ -424,32 +424,69 @@ pub enum OriginKind {
     System,
 }
 
-/// One part of an accepted input.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-pub struct AcceptedPart {
-    /// What kind of part it is.
-    #[serde(default, rename = "type")]
-    pub kind: AcceptedContentKind,
-    /// Its text.
-    #[serde(default)]
-    pub text: String,
+/// One multimodal part in an accepted input event or request.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AcceptedContentPart {
+    /// The media kind.
+    #[serde(rename = "type")]
+    pub kind: crate::Modality,
+    /// Text carried by a text part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The source of a media part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AcceptedSource>,
+    /// The media type declared by the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Alternative text for an image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+    /// Requested image detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<ImageDetail>,
+    /// The file name supplied for a document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Page metadata for a document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Value>,
+    /// Media duration in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// A caller-provided transcript for audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
 }
 
-/// What kind of part an accepted input carries.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+/// Where an uploaded media part is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum AcceptedSource {
+    /// A user input upload.
+    #[serde(rename = "upload")]
+    Upload {
+        /// Identifier returned when the client uploaded the input.
+        upload_id: String,
+    },
+    /// A generated output part.
+    #[serde(rename = "output")]
+    Output {
+        /// Identifier returned with the model output.
+        output_id: String,
+    },
+}
+
+/// Requested detail for an image part.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AcceptedContentKind {
-    /// Plain text.
-    #[default]
-    Text,
-    /// An image.
-    Image,
-    /// A document.
-    Document,
-    /// An audio recording.
-    Audio,
-    /// A video.
-    Video,
+pub enum ImageDetail {
+    /// Let the provider choose.
+    Auto,
+    /// Use low resolution.
+    Low,
+    /// Use high resolution.
+    High,
 }
 
 /// One agent, as a change payload names it.

@@ -317,28 +317,49 @@ fn emit_child_update(
         // message may already have moved to `Running`: a failure is reported
         // as failed even when its next turn has started.
         let (state, reason) = match registered.as_ref().map(|child| child.last_end) {
-            Some(Some(super::delegator::RunEnd::Failed)) => (ChildState::Failed, "turn_failed"),
-            Some(Some(super::delegator::RunEnd::Stopped)) => (ChildState::Stopped, "state_change"),
+            Some(Some(super::delegator::RunEnd::Failed)) => (
+                ChildState::Failed,
+                norte_code_wire::ChildStateReason::TurnFailed,
+            ),
+            Some(Some(super::delegator::RunEnd::Stopped)) => (
+                ChildState::Stopped,
+                norte_code_wire::ChildStateReason::StateChange,
+            ),
             Some(Some(super::delegator::RunEnd::Idle))
                 if registered
                     .as_ref()
                     .is_some_and(|c| c.turn_scoped && c.is_terminal()) =>
             {
-                (ChildState::Stopped, "turn_finished")
+                (
+                    ChildState::Stopped,
+                    norte_code_wire::ChildStateReason::TurnFinished,
+                )
             }
             // A child still running (a queued turn took over) is reported as
             // running; the failure is already in its `reason` and registry.
             Some(Some(super::delegator::RunEnd::Idle))
                 if registered.as_ref().is_some_and(|c| !c.is_finished()) =>
             {
-                (ChildState::Running, "turn_finished")
+                (
+                    ChildState::Running,
+                    norte_code_wire::ChildStateReason::TurnFinished,
+                )
             }
-            Some(Some(super::delegator::RunEnd::Idle)) => (ChildState::Idle, "turn_finished"),
+            Some(Some(super::delegator::RunEnd::Idle)) => (
+                ChildState::Idle,
+                norte_code_wire::ChildStateReason::TurnFinished,
+            ),
             // No entry (a restart dropped the registry) or no recorded end: the
             // outcome is the child's real answer either way, so it is reported
             // as it is and never as a failure the child did not have.
-            _ if outcome.is_error => (ChildState::Failed, "turn_failed"),
-            _ => (ChildState::Idle, "turn_finished"),
+            _ if outcome.is_error => (
+                ChildState::Failed,
+                norte_code_wire::ChildStateReason::TurnFailed,
+            ),
+            _ => (
+                ChildState::Idle,
+                norte_code_wire::ChildStateReason::TurnFinished,
+            ),
         };
         if let Some(child) = registered.filter(super::delegator::Child::is_terminal) {
             persist_child_terminal(&service, &child.child, child.is_failed());
@@ -350,7 +371,7 @@ fn emit_child_update(
                 child_session_id: child.as_str().to_owned(),
                 state,
                 phase: phase_of(&service, child),
-                reason: reason.to_owned(),
+                reason,
                 result: Some(child_result(outcome)),
                 output_schema_valid: outcome.output_schema_valid,
             }),
@@ -390,7 +411,7 @@ fn emit_child_state(
     parent_key: &SessionKey,
     child: &SessionKey,
     state: ChildState,
-    reason: &str,
+    reason: norte_code_wire::ChildStateReason,
 ) {
     if let Some(service) = service_of(service_slot) {
         service.emit_delegation(ServerEvent::new(
@@ -400,7 +421,7 @@ fn emit_child_state(
                 child_session_id: child.as_str().to_owned(),
                 state,
                 phase: phase_of(&service, child),
-                reason: reason.to_owned(),
+                reason,
                 result: None,
                 output_schema_valid: None,
             }),
@@ -615,6 +636,7 @@ mod validation;
 
 pub(super) use super::delegator::QueueMessageError;
 pub(super) use args::*;
+pub(super) use norte_code_wire::ChildLifetime;
 pub(super) use state::{
     ResolvedChild, child_key, child_not_found, child_state_reason, parent_key, phase_of,
     registered_child_state, resolve_child, run_session_message, service_of,
@@ -642,7 +664,7 @@ fn schedule_child_turn(
             &key,
             &child,
             ChildState::Running,
-            "state_change",
+            norte_code_wire::ChildStateReason::StateChange,
         );
     }
     tokio::spawn(async move {

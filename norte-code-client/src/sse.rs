@@ -122,27 +122,6 @@ pub fn take_sse_events(buffer: &mut Vec<u8>) -> Vec<DecodedEvent> {
         .collect()
 }
 
-#[derive(serde::Deserialize)]
-struct ReplayStatus {
-    #[serde(default)]
-    truncated: bool,
-}
-
-#[derive(serde::Deserialize)]
-struct AttachmentInfo {
-    replay: ReplayStatus,
-    #[serde(default = "controller_mode")]
-    mode: raep_types::AttachMode,
-    #[serde(default)]
-    client_id: Option<String>,
-    #[serde(default)]
-    active_turn: Option<norte_code_wire::ActiveTurnInfo>,
-}
-
-fn controller_mode() -> raep_types::AttachMode {
-    raep_types::AttachMode::Controller
-}
-
 pub(crate) struct SseFrame {
     pub(crate) event: Option<DecodedEvent>,
     #[cfg(feature = "native")]
@@ -181,7 +160,12 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         let attached = frame.kind
             == raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttached);
         let attached_payload = attached
-            .then(|| serde_json::from_value::<AttachmentInfo>(frame.payload.clone()).ok())
+            .then(|| {
+                serde_json::from_value::<norte_code_wire::SessionAttachedPayload>(
+                    frame.payload.clone(),
+                )
+                .ok()
+            })
             .flatten();
         let replay_truncated = attached_payload
             .as_ref()
