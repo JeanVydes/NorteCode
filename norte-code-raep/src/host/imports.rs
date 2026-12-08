@@ -70,18 +70,8 @@ impl NorteCodeRaepHost {
                 "BUNDLE_INVALID: session title exceeds 512 bytes".to_owned(),
             ));
         }
-        let agent_id = session
-            .agent
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                HostError::InvalidFrame("BUNDLE_INVALID: session agent id is missing".to_owned())
-            })?;
-        let version = session
-            .agent
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let agent_id = session.agent.id.as_str();
+        let version = session.agent.version.as_deref().unwrap_or_default();
         let available = self.services.contains_key(agent_id)
             && (version.is_empty() || version == self.config.server_version);
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);

@@ -20,6 +20,16 @@ pub struct BundleFile {
     pub bytes: u64,
 }
 
+/// The agent a bundle's session ran, as the bundle names it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AgentRef {
+    /// The agent id.
+    pub id: String,
+    /// The agent's version, when the bundle recorded one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
 /// A session entry in a portable bundle.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct BundleSession {
@@ -27,10 +37,10 @@ pub struct BundleSession {
     pub session_id: String,
     /// Original parent, or `None` for the root.
     pub parent_session_id: Option<String>,
-    /// Agent reference as defined by RAEP.
-    pub agent: serde_json::Value,
+    /// The agent that wrote the session, as the bundle names it.
+    pub agent: AgentRef,
     /// Original state name.
-    pub state: Option<String>,
+    pub state: Option<norte_code_wire::Phase>,
     /// Path to the session's JSONL history.
     pub history_file: String,
     /// Last event sequence included in the bundle.

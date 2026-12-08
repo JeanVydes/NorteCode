@@ -92,9 +92,10 @@ impl NorteCodeRaepHost {
         let history_bytes = serialize_plain_text_history(history, self.config.max_export_bytes)?;
         let session_path = format!("sessions/{session_id}/session.json");
         let history_path = format!("sessions/{session_id}/history.jsonl");
-        let agent = payload(BundleAgent {
-            id: &session_agent_id,
-        });
+        let agent = crate::bundle::AgentRef {
+            id: session_agent_id.clone(),
+            version: Some(self.config.server_version.clone()),
+        };
         let session_json = serde_json::to_vec(&PortableSessionFile {
             agent: BundleAgent {
                 id: &session_agent_id,
@@ -119,7 +120,7 @@ impl NorteCodeRaepHost {
                 session_id: session_id.to_owned(),
                 parent_session_id: None,
                 agent,
-                state: Some("IDLE".to_owned()),
+                state: Some(norte_code_wire::Phase::Idle),
                 history_file: history_path,
                 last_seq: Some(self.current_seq(session_id).await),
                 usage_total: service.session_usage_total(&key),

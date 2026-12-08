@@ -340,18 +340,8 @@ impl NorteCodeRaepHost {
             .unwrap_or(true)
             .then(|| imported.usage_total.clone())
             .flatten();
-        let agent_id = source
-            .agent
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                HostError::InvalidFrame("BUNDLE_INVALID: missing agent id".to_owned())
-            })?;
-        let version = source
-            .agent
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let agent_id = source.agent.id.as_str();
+        let version = source.agent.version.as_deref().unwrap_or_default();
         let mapped = request
             .agent_map
             .get(&format!("{agent_id}@{version}"))
