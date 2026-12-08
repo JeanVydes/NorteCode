@@ -512,40 +512,64 @@ fn build_plugin_inner(
     Ok((stem, package.name))
 }
 
+/// The `cargo metadata` fields this host reads.
+///
+/// Cargo's output is a vendor document, so only what is used is declared and
+/// every other field is ignored.
+#[derive(serde::Deserialize)]
+struct CargoMetadata {
+    packages: Vec<CargoPackage>,
+}
+
+#[derive(serde::Deserialize)]
+struct CargoPackage {
+    id: String,
+    name: String,
+    #[serde(default)]
+    targets: Vec<CargoTarget>,
+}
+
+#[derive(serde::Deserialize)]
+struct CargoTarget {
+    name: String,
+    #[serde(default)]
+    crate_types: Vec<String>,
+}
+
+/// One `compiler-artifact` line of `cargo build --message-format json`.
+#[derive(serde::Deserialize)]
+struct CargoArtifact {
+    reason: String,
+    #[serde(default)]
+    package_id: Option<String>,
+    #[serde(default)]
+    target: Option<CargoArtifactTarget>,
+    #[serde(default)]
+    filenames: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct CargoArtifactTarget {
+    #[serde(default)]
+    kind: Vec<String>,
+}
+
 /// Reads the workspace members that declare a `cdylib` target.
 fn plugin_packages(metadata: &serde_json::Value) -> Result<Vec<PluginPackage>, String> {
-    let packages = metadata
-        .get("packages")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "cargo metadata did not describe workspace packages".to_owned())?;
+    let metadata: CargoMetadata = serde_json::from_value(metadata.clone())
+        .map_err(|error| format!("cargo metadata did not describe workspace packages: {error}"))?;
     let mut plugins = Vec::new();
-    for package in packages {
-        let Some(id) = package.get("id").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        let Some(name) = package.get("name").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
+    for package in metadata.packages {
         let targets = package
-            .get("targets")
-            .and_then(serde_json::Value::as_array)
+            .targets
             .into_iter()
-            .flatten()
-            .filter(|target| {
-                target
-                    .get("crate_types")
-                    .and_then(serde_json::Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .any(|crate_type| crate_type.as_str() == Some("cdylib"))
-            })
-            .filter_map(|target| target.get("name").and_then(serde_json::Value::as_str))
-            .map(str::to_owned)
+            .filter(|target| target.crate_types.iter().any(|kind| kind == "cdylib"))
+            .map(|target| target.name)
             .collect::<Vec<_>>();
         if !targets.is_empty() {
             plugins.push(PluginPackage {
-                id: id.to_owned(),
-                name: name.to_owned(),
+                id: package.id,
+                name: package.name,
                 targets,
             });
         }
@@ -753,34 +777,18 @@ pub fn set_plugin_enabled(name: &str, enabled: bool) -> Result<(), String> {
 fn cdylib(messages: &[u8], package_id: &str) -> Option<PathBuf> {
     let text = String::from_utf8_lossy(messages);
     for line in text.lines() {
-        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+        let Ok(message) = serde_json::from_str::<CargoArtifact>(line) else {
             continue;
         };
-        if message.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        if message
-            .get("package_id")
-            .and_then(serde_json::Value::as_str)
-            != Some(package_id)
+        if message.reason != "compiler-artifact"
+            || message.package_id.as_deref() != Some(package_id)
+            || !message
+                .target
+                .is_some_and(|target| target.kind.iter().any(|kind| kind == "cdylib"))
         {
             continue;
         }
-        let is_cdylib = message
-            .get("target")
-            .and_then(|target| target.get("kind"))
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("cdylib")));
-        if !is_cdylib {
-            continue;
-        }
-        let Some(filenames) = message
-            .get("filenames")
-            .and_then(serde_json::Value::as_array)
-        else {
-            continue;
-        };
-        for filename in filenames.iter().filter_map(serde_json::Value::as_str) {
+        for filename in &message.filenames {
             let path = PathBuf::from(filename);
             if is_library(&path) {
                 return Some(path);
