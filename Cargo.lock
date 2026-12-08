@@ -2227,7 +2227,6 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "sha2 0.10.9",
- "thiserror",
  "tokio",
  "tracing-subscriber",
 ]
@@ -2270,7 +2269,6 @@ dependencies = [
  "norte-code-wire",
  "schemars",
  "serde",
- "serde_json",
  "thiserror",
  "tracing",
 ]
@@ -2290,10 +2288,8 @@ dependencies = [
  "norte",
  "norte-code-prompts",
  "norte-code-wire",
- "norte-testing",
  "raep-types",
  "regex",
- "reqwest",
  "schemars",
  "serde",
  "serde_ignored",
@@ -2301,7 +2297,7 @@ dependencies = [
  "serde_norway",
  "thiserror",
  "tokio",
- "tracing",
+ "url",
  "uuid",
 ]
 
@@ -2350,7 +2346,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
- "tracing",
  "uuid",
 ]
 
