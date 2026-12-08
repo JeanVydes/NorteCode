@@ -239,6 +239,10 @@ arithmetic_side_effects = "deny"
 - Commit messages use the imperative mood and describe the change (Conventional Commits if the repo uses them). History lives in commits, never in code comments.
 - The final report is short: what changed, what was verified, and anything the user must decide. No long recaps of the code.
 - If a request conflicts with these rules, state the conflict and ask instead of silently choosing.
+- **Never push to `main`.** Not directly, not by force, not as a fast-forward. `main` moves only through a merge the user performs by hand.
+- **Branch first.** Every change starts on a new branch off `dev` (for example `feat/<topic>` or `fix/<topic>`). Never commit on `dev` or `main`.
+- **Open the pull request against `dev`**, never against `main`. Say so with the branch name and a short summary of the change.
+- Pushing to a feature branch and opening that pull request is fine when the user asked for it; merging is the user's decision, so never merge, squash, or enable auto-merge on any branch.
 
 ---
 
@@ -264,4 +268,5 @@ Before finishing, verify:
 - [ ] Public API follows naming conventions, with private fields and `#[must_use]` where needed.
 - [ ] No secrets in code or logs, and external input is parsed into types at the boundary.
 - [ ] All CI gates were actually run, and the report states the real results.
+- [ ] Work happened on a new branch off `dev`, and the pull request targets `dev`, not `main`.
 - [ ] Net LOC is as small as it can reasonably be.

@@ -1,5 +1,7 @@
 name: Release
 
+# A tag publishes only what CI has already passed, and only when the tag
+# matches the workspace version.
 on:
   push:
     tags: ["v*"]
@@ -11,14 +13,46 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    name: Tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+
+      - name: Compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          if [[ "$tag" != "v$version" ]]; then
+            echo "tag $tag does not match workspace version v$version" >&2
+            exit 1
+          fi
+
   build:
     name: ${{ matrix.target }}
+    needs: [ci, version]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +69,8 @@ jobs:
             runner: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,16 +79,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-
-      - name: Install cross-compilation dependencies (Linux ARM64 cross)
-        if: matrix.target == 'aarch64-unknown-linux-gnu' && runner.os == 'Linux' && runner.arch == 'X64'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config
-
-      - name: Set up linker for aarch64 GNU (cross)
-        if: matrix.target == 'aarch64-unknown-linux-gnu' && runner.os == 'Linux' && runner.arch == 'X64'
-        run: echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
 
       - name: Build
         run: cargo build --release --target ${{ matrix.target }} --locked --bin norte-code
@@ -68,9 +94,10 @@ jobs:
           mkdir -p "$staging"
           cp LICENSE README.md "$staging/"
           bin="target/$target/release/norte-code"
-          if [[ ! -f "$bin" ]]; then bin="target/release/norte-code"; fi
-          echo "Using binary: $bin"
-          find target -name 'norte-code' -not -path '*/deps/*' | head -15
+          if [[ ! -f "$bin" ]]; then
+            echo "binary not found: $bin" >&2
+            exit 1
+          fi
           cp "$bin" "$staging/norte-code"
           tar -czf "norte-code-$target.tar.gz" -C dist "norte-code"
           rm -rf dist
@@ -102,6 +129,8 @@ jobs:
     name: Publish
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -113,6 +142,14 @@ jobs:
           cd dist
           sha256sum norte-code-*.tar.gz norte-code-*.zip > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/norte-code-*.tar.gz
+            dist/norte-code-*.zip
+            dist/SHA256SUMS
 
       - uses: softprops/action-gh-release@v2
         with:
