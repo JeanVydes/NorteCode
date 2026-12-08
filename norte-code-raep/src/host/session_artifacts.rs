@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use norte_code_wire::{ArtifactOrigin, SessionArtifact, SessionKey};
 
-use super::{HostError, NorteCodeRaepHost, ServiceFailure};
+use super::{ArtifactError, HostError, NorteCodeRaepHost, ServiceFailure};
 
 impl NorteCodeRaepHost {
     pub(crate) async fn session_artifacts(
@@ -78,7 +78,7 @@ impl NorteCodeRaepHost {
             let store = self
                 .artifact_store
                 .as_ref()
-                .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?;
+                .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?;
             return Ok(Some((store.get(&row.blob_id).await?, row.mime_type)));
         }
         self.service_for_session(session)?

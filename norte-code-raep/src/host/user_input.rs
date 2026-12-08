@@ -548,7 +548,7 @@ impl NorteCodeRaepHost {
                         )));
                     }
                     let blob = upload.blob_id.parse().map_err(|_| {
-                        HostError::Artifact("stored upload has an invalid blob id".to_owned())
+                        HostError::Artifact(ArtifactError::InvalidId { what: "blob" })
                     })?;
                     let name = part
                         .name

@@ -53,10 +53,10 @@ impl NorteCodeRaepHost {
         principal: Option<&str>,
     ) -> Result<ArtifactRef, HostError> {
         if bytes.len() > self.config.max_artifact_bytes {
-            return Err(HostError::Artifact(format!(
-                "artifact exceeds {} byte limit",
-                self.config.max_artifact_bytes
-            )));
+            return Err(HostError::Artifact(ArtifactError::TooLarge {
+                what: "artifact",
+                limit: self.config.max_artifact_bytes,
+            }));
         }
         if let Some(principal) = principal
             && let Some(index) = &self.upload_index
@@ -67,7 +67,7 @@ impl NorteCodeRaepHost {
         let reference = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .put(mime_type, bytes)
             .await?;
         if let Some(principal) = principal {
@@ -109,16 +109,18 @@ impl NorteCodeRaepHost {
             .await
             .is_none()
         {
-            return Err(HostError::Artifact("session not found".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::NotFound {
+                what: "session",
+            }));
         }
         if bytes.is_empty() {
-            return Err(HostError::Artifact("upload must not be empty".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::EmptyUpload));
         }
         if bytes.len() > self.config.max_artifact_bytes {
-            return Err(HostError::Artifact(format!(
-                "upload exceeds {} byte limit",
-                self.config.max_artifact_bytes
-            )));
+            return Err(HostError::Artifact(ArtifactError::TooLarge {
+                what: "upload",
+                limit: self.config.max_artifact_bytes,
+            }));
         }
         let kind = if mime_type.starts_with("image/") {
             AcceptedPartKind::Image
@@ -129,15 +131,17 @@ impl NorteCodeRaepHost {
         } else {
             AcceptedPartKind::Document
         };
-        validate_media_mime(kind, mime_type).map_err(HostError::Artifact)?;
-        let upload_index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("upload metadata storage is disabled".to_owned()))?;
+        validate_media_mime(kind, mime_type)
+            .map_err(|message| HostError::Artifact(ArtifactError::UnsupportedMedia(message)))?;
+        let upload_index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "upload metadata",
+            })
+        })?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?;
         let upload_id = format!("upl_{}", uuid::Uuid::new_v4());
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
         let stored = artifact_store.put(mime_type, bytes).await?;
@@ -175,10 +179,11 @@ impl NorteCodeRaepHost {
         owner: Option<&str>,
         output: bool,
     ) -> Result<UploadRecord, HostError> {
-        let index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("upload metadata storage is disabled".to_owned()))?;
+        let index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "upload metadata",
+            })
+        })?;
         let expected_prefix = if output { "out_" } else { "upl_" };
         let record = index
             .get(asset_id)
@@ -190,7 +195,7 @@ impl NorteCodeRaepHost {
                     && record.id.starts_with(expected_prefix)
                     && (!output || record.referenced)
             })
-            .ok_or_else(|| HostError::Artifact("upload not found".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::NotFound { what: "upload" }))?;
         Ok(record)
     }
     /// Fetches one generated output after checking its session and owner.
@@ -210,7 +215,9 @@ impl NorteCodeRaepHost {
             .await
             .is_none()
         {
-            return Err(HostError::Artifact("session not found".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::NotFound {
+                what: "session",
+            }));
         }
         let record = self
             .resolve_session_asset(session_id, output_id, owner, true)
@@ -218,7 +225,7 @@ impl NorteCodeRaepHost {
         let bytes = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .get(&record.blob_id)
             .await?;
         Ok((bytes, record.mime_type))
@@ -255,12 +262,14 @@ impl NorteCodeRaepHost {
                 None => false,
             };
             if !in_memory && !durable {
-                return Err(HostError::Artifact("artifact not found".to_owned()));
+                return Err(HostError::Artifact(ArtifactError::NotFound {
+                    what: "artifact",
+                }));
             }
         }
         self.artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .get(id)
             .await
     }
@@ -281,15 +290,15 @@ impl NorteCodeRaepHost {
             let export = state
                 .exports
                 .get(id)
-                .ok_or_else(|| HostError::Artifact("export not found or expired".to_owned()))?;
+                .ok_or_else(|| HostError::Artifact(ArtifactError::NotFound { what: "export" }))?;
             if export
                 .owner
                 .as_deref()
                 .is_some_and(|owner| owner != principal)
             {
-                return Err(HostError::Artifact(
-                    "export not found or expired".to_owned(),
-                ));
+                return Err(HostError::Artifact(ArtifactError::NotFound {
+                    what: "export",
+                }));
             }
             (export.path.clone(), export.expires_at)
         };
@@ -414,40 +423,40 @@ impl NorteCodeRaepHost {
             norte_code_wire::MediaKind::Audio => (OutputPartKind::Audio, norte::Modality::Audio),
             norte_code_wire::MediaKind::Video => (OutputPartKind::Video, norte::Modality::Video),
             _ => {
-                return Err(HostError::Artifact(format!(
-                    "unsupported media kind: {:?}",
-                    media.kind
+                return Err(HostError::Artifact(ArtifactError::UnsupportedKind(
+                    media.kind,
                 )));
             }
         };
         let mime_type = media.mime.as_str();
-        validate_media_mime(input_kind, mime_type).map_err(HostError::Artifact)?;
+        validate_media_mime(input_kind, mime_type)
+            .map_err(|message| HostError::Artifact(ArtifactError::UnsupportedMedia(message)))?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "output" }))?;
         let bytes = match &media.source {
             norte_code_wire::MediaSource::Inline(bytes) => bytes.clone(),
             norte_code_wire::MediaSource::Blob(id) => artifact_store.get(id).await?,
             norte_code_wire::MediaSource::ProviderFile(reference) => {
                 let blob = reference.blob.as_deref().ok_or_else(|| {
-                    HostError::Artifact(
+                    HostError::Artifact(ArtifactError::MissingBlob(
                         "generated provider file has no durable blob reference".to_owned(),
-                    )
+                    ))
                 })?;
                 artifact_store.get(blob).await?
             }
             norte_code_wire::MediaSource::Url(_) => {
-                return Err(HostError::Artifact(
+                return Err(HostError::Artifact(ArtifactError::MissingBlob(
                     "generated media URL was not materialized into the blob store".to_owned(),
-                ));
+                )));
             }
         };
         let output_limit = self.output_part_bytes_limit();
         if bytes.is_empty() || bytes.len() > output_limit {
-            return Err(HostError::Artifact(format!(
-                "generated media must be between 1 and {output_limit} bytes"
-            )));
+            return Err(HostError::Artifact(ArtifactError::EmptyMedia {
+                limit: output_limit,
+            }));
         }
         Ok((kind, mime_type.to_owned(), bytes))
     }
@@ -459,14 +468,15 @@ impl NorteCodeRaepHost {
         media: &norte_code_wire::MediaPart,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let (kind, mime_type, bytes) = self.load_generated_media(media).await?;
-        let upload_index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("output metadata storage is disabled".to_owned()))?;
+        let upload_index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "output metadata",
+            })
+        })?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "output" }))?;
         let output_id = format!("out_{}", uuid::Uuid::new_v4());
         let stored = artifact_store.put(&mime_type, &bytes).await?;
         let sha256 = crate::bundle::sha256(&bytes);

@@ -67,16 +67,22 @@ impl NorteCodeRaepHost {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {
-                        return Err(HostError::Artifact(format!(
-                            "could not clear {name}: {error}"
-                        )));
+                        return Err(HostError::Artifact(ArtifactError::Cleanup {
+                            task: "artifact",
+                            source: Box::new(error),
+                        }));
                     }
                 }
             }
             Ok(())
         })
         .await
-        .map_err(|error| HostError::Artifact(format!("artifact cleanup task: {error}")))?
+        .map_err(|error| {
+            HostError::Artifact(ArtifactError::Cleanup {
+                task: "artifact",
+                source: Box::new(error),
+            })
+        })?
     }
 
     async fn clear_legacy_pins(&self) -> Result<(), HostError> {
@@ -89,16 +95,22 @@ impl NorteCodeRaepHost {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {
-                        return Err(HostError::Artifact(format!(
-                            "could not clear legacy pins: {error}"
-                        )));
+                        return Err(HostError::Artifact(ArtifactError::Cleanup {
+                            task: "pins",
+                            source: Box::new(error),
+                        }));
                     }
                 }
             }
             Ok(())
         })
         .await
-        .map_err(|error| HostError::Artifact(format!("pins cleanup task: {error}")))?
+        .map_err(|error| {
+            HostError::Artifact(ArtifactError::Cleanup {
+                task: "pins",
+                source: Box::new(error),
+            })
+        })?
     }
 
     /// The service that serves `agent_id`, or the configured default when it

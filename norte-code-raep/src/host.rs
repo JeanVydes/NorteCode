@@ -15,6 +15,7 @@ use crate::payloads::payload;
 use crate::plugin_host::PluginHostAdapter;
 
 mod agents;
+mod artifact_error;
 mod artifacts;
 pub(crate) mod attachments;
 mod bounded_map;
@@ -32,6 +33,7 @@ mod host_config;
 mod host_error;
 mod imports;
 
+pub use artifact_error::ArtifactError;
 pub use host_config::HostConfig;
 #[cfg(test)]
 pub(crate) use host_config::env_limit;

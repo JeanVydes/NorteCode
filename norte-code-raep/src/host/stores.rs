@@ -42,7 +42,7 @@ impl ArtifactStore for BlobArtifactStore {
             .blobs
             .put(bytes)
             .await
-            .map_err(|error| HostError::Artifact(error.to_string()))?;
+            .map_err(|error| HostError::Artifact(ArtifactError::Storage(Box::new(error))))?;
         Ok(ArtifactRef {
             id: id.to_string(),
             mime_type: mime_type.to_owned(),
@@ -53,11 +53,11 @@ impl ArtifactStore for BlobArtifactStore {
     async fn get(&self, id: &str) -> Result<Vec<u8>, HostError> {
         let id = id
             .parse()
-            .map_err(|_| HostError::Artifact("invalid artifact id".to_owned()))?;
+            .map_err(|_| HostError::Artifact(ArtifactError::InvalidId { what: "artifact" }))?;
         self.blobs
             .get(id)
             .await
-            .map_err(|error| HostError::Artifact(error.to_string()))
+            .map_err(|error| HostError::Artifact(ArtifactError::Storage(Box::new(error))))
     }
 }
 

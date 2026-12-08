@@ -32,9 +32,9 @@ pub enum HostError {
     /// The durable replay journal could not be read or written.
     #[error("replay journal failed: {0}")]
     ReplayJournal(String),
-    /// An upload could not be stored or resolved.
-    #[error("artifact failed: {0}")]
-    Artifact(String),
+    /// An upload or artifact could not be stored or resolved.
+    #[error(transparent)]
+    Artifact(#[from] crate::host::ArtifactError),
     /// Upload metadata storage failed.
     #[error(transparent)]
     Upload(#[from] norte_code_protocol::uploads::UploadError),
