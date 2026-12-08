@@ -327,9 +327,9 @@ impl NorteCodeRaepHost {
             let import = state
                 .imports
                 .get(import_id)
-                .ok_or_else(|| HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()))?;
+                .ok_or_else(|| HostError::ImportNotFound)?;
             if import.owner != principal {
-                return Err(HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()));
+                return Err(HostError::ImportNotFound);
             }
             import.path.clone()
         };
@@ -366,7 +366,7 @@ impl NorteCodeRaepHost {
                 import.owner == principal && import.expires_at > now_millis()
             });
             if !can_consume {
-                return Err(HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()));
+                return Err(HostError::ImportNotFound);
             }
             state.imports.remove(import_id);
         }

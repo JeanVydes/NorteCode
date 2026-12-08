@@ -38,6 +38,27 @@ pub enum HostError {
     /// Upload metadata storage failed.
     #[error(transparent)]
     Upload(#[from] norte_code_protocol::uploads::UploadError),
+    /// The session named by the frame does not exist.
+    #[error("session not found")]
+    SessionNotFound,
+    /// The job named by the frame does not exist.
+    #[error("JOB_NOT_FOUND")]
+    JobNotFound,
+    /// The job exists but is not running, so it cannot be cancelled.
+    #[error("JOB_NOT_RUNNING")]
+    JobNotRunning,
+    /// The job's retained output is gone.
+    #[error("JOB_OUTPUT_EXPIRED")]
+    JobOutputExpired,
+    /// The imported bundle preview is gone or not this principal's.
+    #[error("IMPORT_NOT_FOUND")]
+    ImportNotFound,
+    /// The frame speaks a wire version this build does not.
+    #[error("unsupported RAEP wire version")]
+    UnsupportedVersion,
+    /// Another client controls the session, or it is busy with a turn.
+    #[error("SESSION_BUSY: {0}")]
+    Busy(String),
 }
 
 /// Why the service refused a request.

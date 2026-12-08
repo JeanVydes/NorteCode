@@ -482,19 +482,14 @@ fn error_code(error: &HostError) -> &'static str {
     match error {
         HostError::UnknownType(_) => "UNKNOWN_TYPE",
         HostError::IdempotencyConflict(_) => "IDEMPOTENCY_CONFLICT",
-        HostError::SessionBusy => "SESSION_BUSY",
+        HostError::SessionBusy | HostError::Busy(_) => "SESSION_BUSY",
         HostError::TurnNotActive => "TURN_NOT_ACTIVE",
-        HostError::InvalidFrame(message) if message.starts_with("SESSION_BUSY:") => "SESSION_BUSY",
-        HostError::InvalidFrame(message) if message.starts_with("TURN_NOT_ACTIVE:") => {
-            "TURN_NOT_ACTIVE"
-        }
-        HostError::InvalidFrame(message) if message == "JOB_NOT_FOUND" => "JOB_NOT_FOUND",
-        HostError::InvalidFrame(message) if message == "JOB_NOT_RUNNING" => "JOB_NOT_RUNNING",
-        HostError::InvalidFrame(message) if message == "JOB_OUTPUT_EXPIRED" => "JOB_OUTPUT_EXPIRED",
-        HostError::InvalidFrame(message) if message == "session not found" => "SESSION_NOT_FOUND",
-        HostError::InvalidFrame(message) if message.contains("wire version") => {
-            "UNSUPPORTED_VERSION"
-        }
+        HostError::JobNotFound => "JOB_NOT_FOUND",
+        HostError::JobNotRunning => "JOB_NOT_RUNNING",
+        HostError::JobOutputExpired => "JOB_OUTPUT_EXPIRED",
+        HostError::ImportNotFound => "IMPORT_NOT_FOUND",
+        HostError::SessionNotFound => "SESSION_NOT_FOUND",
+        HostError::UnsupportedVersion => "UNSUPPORTED_VERSION",
         HostError::InvalidFrame(_) => "INVALID_FRAME",
         HostError::Service(_) => "UNAVAILABLE",
         HostError::Replay(_) | HostError::ReplayJournal(_) => "REPLAY_TRUNCATED",
@@ -505,16 +500,12 @@ fn error_code(error: &HostError) -> &'static str {
 fn error_status(error: &HostError) -> StatusCode {
     match error {
         HostError::UnknownType(_) => StatusCode::BAD_REQUEST,
-        HostError::IdempotencyConflict(_) | HostError::SessionBusy | HostError::TurnNotActive => {
-            StatusCode::CONFLICT
-        }
-        HostError::InvalidFrame(message) if message.starts_with("SESSION_BUSY:") => {
-            StatusCode::CONFLICT
-        }
-        HostError::InvalidFrame(message) if message.contains("wire version") => {
-            StatusCode::UPGRADE_REQUIRED
-        }
-        HostError::InvalidFrame(message) if message == "session not found" => StatusCode::NOT_FOUND,
+        HostError::IdempotencyConflict(_)
+        | HostError::SessionBusy
+        | HostError::TurnNotActive
+        | HostError::Busy(_) => StatusCode::CONFLICT,
+        HostError::UnsupportedVersion => StatusCode::UPGRADE_REQUIRED,
+        HostError::SessionNotFound => StatusCode::NOT_FOUND,
         HostError::Service(_) => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     }

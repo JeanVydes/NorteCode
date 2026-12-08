@@ -87,9 +87,7 @@ impl NorteCodeRaepHost {
         admission: &mut TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         if frame.version != WIRE_VERSION {
-            return Err(HostError::InvalidFrame(
-                "unsupported RAEP wire version".to_owned(),
-            ));
+            return Err(HostError::UnsupportedVersion);
         }
         if frame.seq.is_some() {
             return Err(HostError::InvalidFrame(

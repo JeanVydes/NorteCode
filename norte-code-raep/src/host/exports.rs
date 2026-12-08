@@ -69,7 +69,7 @@ impl NorteCodeRaepHost {
             .sessions()
             .into_iter()
             .find(|session| session.session.as_str() == session_id)
-            .ok_or_else(|| HostError::InvalidFrame("session not found".to_owned()))?;
+            .ok_or_else(|| HostError::SessionNotFound)?;
         if session.phase != norte_code_wire::Phase::Idle || service.has_running_jobs(&key) {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: export requires an idle session with no running jobs".to_owned(),

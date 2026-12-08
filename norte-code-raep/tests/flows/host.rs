@@ -426,7 +426,7 @@ fn job_state_uses_registry_status_and_retained_output_cursor() {
     );
     assert!(matches!(
         job_output_from_index(&timed_out, 3),
-        Err(HostError::InvalidFrame(message)) if message == "JOB_OUTPUT_EXPIRED"
+        Err(HostError::JobOutputExpired)
     ));
 }
 

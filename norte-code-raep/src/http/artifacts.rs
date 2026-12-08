@@ -289,7 +289,7 @@ pub(super) async fn commit_import(
     };
     match host.commit_import_as(&import_id, request, &principal).await {
         Ok(result) => Json(result).into_response(),
-        Err(crate::host::HostError::InvalidFrame(message)) if message == "IMPORT_NOT_FOUND" => {
+        Err(crate::host::HostError::ImportNotFound) => {
             not_found_message("import not found or expired")
         }
         Err(error) => invalid(&error.to_string()),
