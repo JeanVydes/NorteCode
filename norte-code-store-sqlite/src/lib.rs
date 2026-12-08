@@ -74,7 +74,7 @@ impl SqliteStore {
     /// file instead of a second connection racing the first.
     #[must_use]
     pub fn uploads(&self) -> SqliteUploadIndex {
-        SqliteUploadIndex::open(self.db.clone())
+        SqliteUploadIndex::open(self.connection())
     }
 
     /// Opens (or creates) the database at `path`.
@@ -154,12 +154,8 @@ impl SqliteStore {
         }
     }
 
-    /// The database connection, for code that shares this store's file.
-    ///
-    /// The upload index writes the same database, so it goes through this
-    /// connection instead of opening a second one.
-    #[must_use]
-    pub fn connection(&self) -> sea_orm::DatabaseConnection {
+    /// The database connection, shared by every port this store serves.
+    fn connection(&self) -> sea_orm::DatabaseConnection {
         self.db.clone()
     }
 
