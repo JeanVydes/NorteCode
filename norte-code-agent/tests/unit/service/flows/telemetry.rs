@@ -190,7 +190,7 @@ fn a_rate_never_counts_the_prompt_or_the_wait_for_a_tool_as_generation() {
     // taking most of the request's ten seconds: the old formulas reported tens
     // of thousands of tokens per second, which no provider produces.
     // The fields that matter, on a row with the rest at their defaults.
-    let mut record: norte_code_protocol::sqlite::RequestRecord =
+    let mut record: norte_code_protocol::request_record::RequestRecord =
         serde_json::from_value(serde_json::json!({
             "id": "row",
             "session": "session",
@@ -215,7 +215,7 @@ fn a_rate_never_counts_the_prompt_or_the_wait_for_a_tool_as_generation() {
     record.cache_read_tokens = Some(999_000);
     // Enough answer tokens that the rate is a measurement, not noise.
     record.output_tokens = Some(400);
-    record.status = norte_code_protocol::sqlite::RequestStatus::Ok;
+    record.status = norte_code_protocol::request_record::RequestStatus::Ok;
     let overview = crate::service::telemetry_overview::compute(
         &[record],
         norte_code_wire::TelemetryWindow::All,
@@ -254,7 +254,7 @@ fn a_rate_never_counts_the_prompt_or_the_wait_for_a_tool_as_generation() {
 fn a_request_that_answered_nothing_is_not_a_zero_rate_sample() {
     // An `ok` row with no answer tokens (a reconstructed usage, a turn that
     // only called a tool) is a missing measurement, not a rate of zero.
-    let mut record: norte_code_protocol::sqlite::RequestRecord =
+    let mut record: norte_code_protocol::request_record::RequestRecord =
         serde_json::from_value(serde_json::json!({
             "id": "row",
             "session": "session",
@@ -294,7 +294,7 @@ fn a_request_that_answered_nothing_is_not_a_zero_rate_sample() {
 fn a_handful_of_tokens_is_not_a_rate_sample() {
     // Three tokens in a 900 ms window is 3.3 t/s, but it is noise: the same
     // arithmetic on a slightly different window says ten times as much.
-    let mut record: norte_code_protocol::sqlite::RequestRecord =
+    let mut record: norte_code_protocol::request_record::RequestRecord =
         serde_json::from_value(serde_json::json!({
             "id": "row",
             "session": "session",
@@ -334,7 +334,7 @@ fn a_handful_of_tokens_is_not_a_rate_sample() {
 fn a_short_last_token_window_is_not_a_rate_sample() {
     // Eight tokens in one millisecond is 8000 t/s: the same noise the minimum
     // window removes from the other rates.
-    let mut record: norte_code_protocol::sqlite::RequestRecord =
+    let mut record: norte_code_protocol::request_record::RequestRecord =
         serde_json::from_value(serde_json::json!({
             "id": "row",
             "session": "session",

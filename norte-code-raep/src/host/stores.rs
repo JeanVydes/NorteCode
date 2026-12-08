@@ -1,6 +1,7 @@
 //! The stores the host keeps: artifacts, uploads and replay.
 
 use async_trait::async_trait;
+use norte_code_protocol::uploads::ArtifactRef;
 
 use raep_types::{Envelope, FrameId, TurnId};
 use serde_json::Value;
@@ -10,17 +11,6 @@ use std::sync::Arc;
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
-
-/// A stored upload that can be referenced by a user input.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ArtifactRef {
-    /// Opaque upload identifier.
-    pub id: String,
-    /// MIME type supplied by the client.
-    pub mime_type: String,
-    /// Number of stored bytes.
-    pub bytes: u64,
-}
 
 /// Durable storage for client-uploaded artifacts.
 #[async_trait]

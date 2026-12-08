@@ -66,8 +66,6 @@ mod turn_book;
 mod turn_control;
 pub(crate) mod turn_handles;
 mod turns;
-pub(crate) mod uploads;
-mod uploads_entity;
 mod user_input;
 
 pub(crate) use bundle_validation::*;
@@ -88,6 +86,7 @@ pub(crate) use requests::*;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use capabilities::*;
+use norte_code_protocol::uploads::UploadIndex;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use payloads::*;
@@ -97,9 +96,6 @@ use replay::*;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use stores::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use uploads::*;
 
 pub(crate) fn client_id_from_frame(frame: &Envelope<Value>) -> Option<String> {
     frame
@@ -276,6 +272,9 @@ pub enum HostError {
     /// An upload could not be stored or resolved.
     #[error("artifact failed: {0}")]
     Artifact(String),
+    /// Upload metadata storage failed.
+    #[error(transparent)]
+    Upload(#[from] norte_code_protocol::uploads::UploadError),
 }
 
 /// A Norte Code service exposed through the RAEP wire.

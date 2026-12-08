@@ -497,7 +497,7 @@ fn error_code(error: &HostError) -> &'static str {
         HostError::InvalidFrame(_) => "INVALID_FRAME",
         HostError::Service(_) => "UNAVAILABLE",
         HostError::Replay(_) | HostError::ReplayJournal(_) => "REPLAY_TRUNCATED",
-        HostError::Serialization(_) | HostError::Artifact(_) => "INTERNAL",
+        HostError::Serialization(_) | HostError::Artifact(_) | HostError::Upload(_) => "INTERNAL",
     }
 }
 

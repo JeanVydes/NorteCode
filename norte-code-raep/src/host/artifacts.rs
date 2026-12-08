@@ -1,6 +1,8 @@
 //! One domain of the RAEP host, as `impl NorteCodeRaepHost` blocks.
 
 use crate::payloads::payload;
+use norte_code_protocol::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
+use norte_code_wire::UploadReceipt;
 use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -148,38 +150,35 @@ impl NorteCodeRaepHost {
             AcceptedPartKind::Document
         };
         validate_media_mime(kind, mime_type).map_err(HostError::Artifact)?;
-        let artifact_store = self
-            .artifact_store
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?;
         let upload_index = self
             .upload_index
             .as_ref()
             .ok_or_else(|| HostError::Artifact("upload metadata storage is disabled".to_owned()))?;
+        let artifact_store = self
+            .artifact_store
+            .as_ref()
+            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?;
         let upload_id = format!("upl_{}", uuid::Uuid::new_v4());
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
+        let stored = artifact_store.put(mime_type, bytes).await?;
         let sha256 = crate::bundle::sha256(bytes);
         upload_index
-            .store(
-                artifact_store.as_ref(),
-                UploadRecord {
-                    id: upload_id.clone(),
-                    session_id: session_id.to_owned(),
-                    owner: owner.map(str::to_owned),
-                    blob_id: sha256.clone(),
-                    mime_type: mime_type.to_owned(),
-                    bytes: bytes.len() as u64,
-                    sha256: sha256.clone(),
-                    expires_at,
-                    referenced: false,
-                    details: Some(ArtifactDetails {
-                        origin: norte_code_wire::ArtifactOrigin::UserUpload,
-                        name,
-                        created_at: now_millis(),
-                    }),
-                },
-                bytes,
-            )
+            .insert(UploadRecord {
+                id: upload_id.clone(),
+                session_id: session_id.to_owned(),
+                owner: owner.map(str::to_owned),
+                blob_id: stored.id,
+                mime_type: mime_type.to_owned(),
+                bytes: bytes.len() as u64,
+                sha256: sha256.clone(),
+                expires_at,
+                referenced: false,
+                details: Some(ArtifactDetails {
+                    origin: norte_code_wire::ArtifactOrigin::UserUpload,
+                    name,
+                    created_at: now_millis(),
+                }),
+            })
             .await?;
         Ok(UploadReceipt {
             upload_id,
@@ -585,15 +584,16 @@ impl NorteCodeRaepHost {
         media: &norte_code_wire::MediaPart,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let (kind, mime_type, bytes) = self.load_generated_media(media).await?;
-        let artifact_store = self
-            .artifact_store
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
         let upload_index = self
             .upload_index
             .as_ref()
             .ok_or_else(|| HostError::Artifact("output metadata storage is disabled".to_owned()))?;
+        let artifact_store = self
+            .artifact_store
+            .as_ref()
+            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
         let output_id = format!("out_{}", uuid::Uuid::new_v4());
+        let stored = artifact_store.put(&mime_type, &bytes).await?;
         let sha256 = crate::bundle::sha256(&bytes);
         let owner = self
             .state
@@ -603,34 +603,30 @@ impl NorteCodeRaepHost {
             .get(session_id)
             .cloned();
         upload_index
-            .store(
-                artifact_store.as_ref(),
-                UploadRecord {
-                    id: output_id.clone(),
-                    session_id: session_id.to_owned(),
-                    owner,
-                    blob_id: sha256.clone(),
-                    mime_type: mime_type.clone(),
-                    bytes: bytes.len() as u64,
-                    sha256: sha256.clone(),
-                    expires_at: i64::MAX,
-                    referenced: true,
-                    details: Some(ArtifactDetails {
-                        origin: norte_code_wire::ArtifactOrigin::AssistantOutput {
-                            turn: Some(turn),
-                            part_index: Some(index),
-                        },
-                        name: media
-                            .metadata
-                            .extension
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        created_at: now_millis(),
-                    }),
-                },
-                &bytes,
-            )
+            .insert(UploadRecord {
+                id: output_id.clone(),
+                session_id: session_id.to_owned(),
+                owner,
+                blob_id: stored.id,
+                mime_type: mime_type.clone(),
+                bytes: bytes.len() as u64,
+                sha256: sha256.clone(),
+                expires_at: i64::MAX,
+                referenced: true,
+                details: Some(ArtifactDetails {
+                    origin: norte_code_wire::ArtifactOrigin::AssistantOutput {
+                        turn: Some(turn),
+                        part_index: Some(index),
+                    },
+                    name: media
+                        .metadata
+                        .extension
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    created_at: now_millis(),
+                }),
+            })
             .await?;
         let name = media.metadata.extension.get("name").and_then(Value::as_str);
         let alt = media.metadata.extension.get("alt").and_then(Value::as_str);

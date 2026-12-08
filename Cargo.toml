@@ -11,6 +11,7 @@ members = [
     "norte-code-plugin-host",
     "norte-code-plugin-api",
     "norte-code-prompts",
+    "norte-code-store-sqlite",
     "tools/app-smoke",
 ]
 

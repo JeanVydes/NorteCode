@@ -31,6 +31,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
 norte-testing = { workspace = true }
 
 [lints]

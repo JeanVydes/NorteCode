@@ -16,11 +16,11 @@ chrono = { workspace = true }
 futures-util = { workspace = true }
 norte-code-agent = { path = "../norte-code-agent" }
 norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte = { workspace = true }
 raep-types = { workspace = true }
-sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

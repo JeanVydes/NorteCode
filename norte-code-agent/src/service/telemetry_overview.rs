@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use norte_code_protocol::sqlite::RequestRecord;
+use norte_code_protocol::request_record::RequestRecord;
 use norte_code_wire::{
     Bucket, Dist, RequestSummary, SeriesBucket, TelemetryOverview, TelemetryWindow, UsageCoverage,
 };
@@ -176,14 +176,16 @@ impl Acc {
             .retries
             .saturating_add(u64::from(record.retry_count.unwrap_or(0)));
         match record.status {
-            norte_code_protocol::sqlite::RequestStatus::Ok => self.ok = self.ok.saturating_add(1),
-            norte_code_protocol::sqlite::RequestStatus::Error => {
+            norte_code_protocol::request_record::RequestStatus::Ok => {
+                self.ok = self.ok.saturating_add(1);
+            }
+            norte_code_protocol::request_record::RequestStatus::Error => {
                 self.errors = self.errors.saturating_add(1);
             }
-            norte_code_protocol::sqlite::RequestStatus::Cancelled => {
+            norte_code_protocol::request_record::RequestStatus::Cancelled => {
                 self.cancelled = self.cancelled.saturating_add(1);
             }
-            norte_code_protocol::sqlite::RequestStatus::Reconstructed => {
+            norte_code_protocol::request_record::RequestStatus::Reconstructed => {
                 self.reconstructed = self.reconstructed.saturating_add(1);
             }
         }
@@ -239,7 +241,7 @@ impl Acc {
 
         // A failed or rebuilt row has no measured latency: its tokens count in
         // the totals above, its times do not become zero samples here.
-        if record.status != norte_code_protocol::sqlite::RequestStatus::Ok {
+        if record.status != norte_code_protocol::request_record::RequestStatus::Ok {
             return;
         }
         let mut sample = |name: &'static str, value: Option<f64>| {
@@ -486,7 +488,7 @@ impl TimeAcc {
             }
             None => self.unpriced = self.unpriced.saturating_add(1),
         }
-        if record.status == norte_code_protocol::sqlite::RequestStatus::Ok
+        if record.status == norte_code_protocol::request_record::RequestStatus::Ok
             && let Some(ttft) = record.first_token_ms
             && ttft <= record.duration_ms
         {

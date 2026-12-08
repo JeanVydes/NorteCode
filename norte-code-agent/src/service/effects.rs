@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use norte::{CallId, SessionId};
-use norte_code_protocol::sqlite::SessionDirectory;
+use norte_code_protocol::directory::SessionDirectory;
 
 use crate::ServiceError;
 

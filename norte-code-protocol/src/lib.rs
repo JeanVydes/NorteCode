@@ -17,17 +17,21 @@ pub mod agent_commands;
 pub mod catalog;
 pub mod config;
 pub mod costs;
-pub mod entity;
+pub mod directory;
 pub mod keys;
+pub mod memory_directory;
 pub mod plans;
 pub use norte_code_prompts as prompts;
 
 pub mod request_query;
+pub mod request_query_memory;
+pub mod request_record;
+pub mod request_record_wire;
 pub mod skills;
-pub mod sqlite;
 pub mod store;
 pub mod time;
 pub mod tools;
+pub mod uploads;
 
 pub use agent_commands::AgentCommand;
 pub use store::*;

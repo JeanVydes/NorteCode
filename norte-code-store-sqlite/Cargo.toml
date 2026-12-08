@@ -1,0 +1,30 @@
+[package]
+name = "norte-code-store-sqlite"
+description = "The SQLite adapter for Norte Code's persistence ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+norte = { workspace = true }
+norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-wire = { path = "../norte-code-wire" }
+
+async-trait = { workspace = true }
+chrono = { workspace = true }
+sea-orm = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+norte-testing = { workspace = true }
+
+[lints]
+workspace = true

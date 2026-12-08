@@ -1,5 +1,6 @@
 use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
+use norte_code_protocol::uploads::{MemoryUploadIndex, UploadRecord};
 use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
@@ -1400,7 +1401,7 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     .expect("models");
     let catalog = Arc::new(Catalog::new(providers, models).expect("catalog"));
     let store = Arc::new(InMemoryStore::new());
-    let directory = Arc::new(norte_code_protocol::sqlite::InMemoryDirectory::new());
+    let directory = Arc::new(norte_code_protocol::memory_directory::InMemoryDirectory::new());
     let build = |name: String| {
         let config = Config {
             id: name.clone(),

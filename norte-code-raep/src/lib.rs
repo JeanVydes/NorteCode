@@ -20,10 +20,7 @@ mod query;
 
 pub use commands::AgentCommand;
 pub use host::replay::ReplayLog;
-pub use host::stores::{ArtifactRef, ArtifactStore, BlobArtifactStore};
-pub use host::uploads::{
-    ArtifactDetails, MemoryUploadIndex, SqliteUploadIndex, UploadIndex, UploadReceipt, UploadRecord,
-};
+pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;
 
@@ -67,8 +64,10 @@ use norte_code_protocol::{
     config::{
         Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
     },
-    sqlite::{SessionDirectory, SqliteStore},
+    directory::SessionDirectory,
+    uploads::UploadIndex,
 };
+use norte_code_store_sqlite::SqliteStore;
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -378,11 +377,10 @@ async fn prepare_router_with(
     let catalog = Arc::new(catalog);
     let database = database_path(database, data_dir)?;
     let store = Arc::new(SqliteStore::open(&database).await?);
-    let store_db = store.connection();
     tracing::info!(database = %database.display(), "session database opened");
     let session_store: Arc<dyn norte_code_protocol::Store> = store.clone();
     let blobs: Arc<dyn norte::BlobStore> = store.clone();
-    let directory: Arc<dyn SessionDirectory> = store;
+    let directory: Arc<dyn SessionDirectory> = store.clone();
     let plugin_data = ServicePluginData {
         catalogue: &offered,
         tools: &plugin_tools,
@@ -422,7 +420,7 @@ async fn prepare_router_with(
     host_config.replay_dir = database.with_extension("replay");
     host_config.legacy_pins_dir = Some(database.with_file_name("pins"));
     let replay_log = ReplayLog::new(host_config.replay_dir.clone(), host_config.replay_bytes);
-    let upload_index = Arc::new(SqliteUploadIndex::open(store_db.clone()));
+    let upload_index = Arc::new(store.uploads());
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(

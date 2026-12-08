@@ -319,7 +319,7 @@ impl NorteCodeRaepHost {
                     .await
             {
                 self.remove_turn_request(&frame.session_id, &turn_id).await;
-                return Err(error);
+                return Err(error.into());
             }
             let accepted = match self
                 .emit_with_turn_id(
