@@ -61,6 +61,7 @@ pub(crate) mod turn_admission;
 mod turn_book;
 mod turn_control;
 pub(crate) mod turn_handles;
+mod turn_shaping;
 mod turns;
 mod user_input;
 
