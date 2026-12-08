@@ -1403,6 +1403,7 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     let directory = Arc::new(norte_code_protocol::sqlite::InMemoryDirectory::new());
     let build = |name: String| {
         let config = Config {
+            id: name.clone(),
             name,
             ..Config::default()
         };

@@ -27,7 +27,7 @@ impl Service {
         change: &AgentEdit,
     ) -> Result<super::EventStream, ServiceError> {
         let agent = if agent_id.is_empty() {
-            self.config().name
+            self.config().id
         } else {
             agent_id.to_owned()
         };

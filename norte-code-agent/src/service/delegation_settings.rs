@@ -70,7 +70,7 @@ impl Service {
             .lock_sessions()
             .get(parent)
             .and_then(|record| record.agent_profile.clone())
-            .unwrap_or_else(|| root_config.name.clone());
+            .unwrap_or_else(|| root_config.id.clone());
         let parent_config = profiles
             .get(&parent_profile)
             .cloned()
@@ -133,7 +133,7 @@ impl Service {
             .lock_sessions()
             .get(parent)
             .and_then(|record| record.agent_profile.clone())
-            .unwrap_or_else(|| root_config.name.clone());
+            .unwrap_or_else(|| root_config.id.clone());
         let parent_config = profiles
             .get(&parent_profile)
             .cloned()
@@ -145,11 +145,11 @@ impl Service {
                 profiles.get(name).map_or_else(
                     || {
                         // The profile is not in the registry (a test that only
-                        // declares the name, a list written by hand): it is
-                        // still listed, under its own name and with the
+                        // declares the id, a list written by hand): it is
+                        // still listed, under its own id and with the
                         // parent's settings, which is what it would run with.
                         let mut fallback = parent_config.clone();
-                        fallback.name.clone_from(name);
+                        fallback.id.clone_from(name);
                         fallback
                     },
                     Clone::clone,
@@ -184,7 +184,7 @@ impl Service {
             profile.tools.enabled.clone()
         };
         DelegateProfile {
-            name: profile.name.clone(),
+            name: profile.id.clone(),
             description: profile.description.clone(),
             author: profile.author.clone(),
             default_provider: profile.default_provider.clone(),

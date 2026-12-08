@@ -120,7 +120,7 @@ impl Service {
                 .await?
         };
         let key = SessionKey::new(uuid::Uuid::new_v4().to_string());
-        let owner = agent_profile.unwrap_or_else(|| self.config().name.clone());
+        let owner = agent_profile.unwrap_or_else(|| self.config().id.clone());
         let record = SessionRecord {
             id: session.id,
             title,

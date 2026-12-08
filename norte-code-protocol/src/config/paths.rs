@@ -141,7 +141,7 @@ pub fn update_user_default(path: &Path, provider: &str, model: &str) -> Result<(
     let agent = service
         .agents
         .iter_mut()
-        .find(|agent| agent.name == default_agent)
+        .find(|agent| agent.id == default_agent)
         .ok_or_else(|| invalid("default_agent", "the default agent does not exist"))?;
     agent.default_provider = Some(provider.to_owned());
     agent.default_model = Some(model.to_owned());

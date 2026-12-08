@@ -110,15 +110,15 @@ fn sane_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn default_agent_name(root: &serde_json::Value) -> Option<String> {
-    if let Some(name) = root.get("default_agent").and_then(|v| v.as_str()) {
-        return Some(name.to_owned());
+fn default_agent_id(root: &serde_json::Value) -> Option<String> {
+    if let Some(id) = root.get("default_agent").and_then(|v| v.as_str()) {
+        return Some(id.to_owned());
     }
     let agents = root.get("agents")?.as_array()?;
     if agents.len() == 1 {
         return agents
             .first()
-            .and_then(|a| a.get("name"))
+            .and_then(|a| a.get("id"))
             .and_then(|v| v.as_str())
             .map(str::to_owned);
     }
@@ -137,14 +137,14 @@ fn agent_at_mut<'a>(
 fn find_agent_index(root: &mut serde_json::Value, agent: Option<&str>) -> Result<usize, String> {
     let target = match agent {
         Some(name) => name.to_owned(),
-        None => default_agent_name(root).ok_or_else(|| {
+        None => default_agent_id(root).ok_or_else(|| {
             let names: Vec<String> = root
                 .get("agents")
                 .and_then(|v| v.as_array())
                 .map(|agents| {
                     agents
                         .iter()
-                        .filter_map(|a| a.get("name").and_then(|v| v.as_str()))
+                        .filter_map(|a| a.get("id").and_then(|v| v.as_str()))
                         .map(str::to_owned)
                         .collect()
                 })
@@ -161,11 +161,11 @@ fn find_agent_index(root: &mut serde_json::Value, agent: Option<&str>) -> Result
         .ok_or("service.json has no `agents` array".to_owned())?;
     let index = agents
         .iter()
-        .position(|a| a.get("name").and_then(|v| v.as_str()) == Some(target.as_str()));
+        .position(|a| a.get("id").and_then(|v| v.as_str()) == Some(target.as_str()));
     index.ok_or_else(|| {
         let names: Vec<String> = agents
             .iter()
-            .filter_map(|a| a.get("name").and_then(|v| v.as_str()))
+            .filter_map(|a| a.get("id").and_then(|v| v.as_str()))
             .map(str::to_owned)
             .collect();
         format!(
@@ -242,9 +242,9 @@ fn add(args: AddArgs) -> Result<(), String> {
     let (path, mut root) = load_service_json()?;
     let index = find_agent_index(&mut root, args.agent.as_deref())?;
     let agent = agent_at_mut(&mut root, index)?;
-    let agent_name = agent
-        .get("name")
-        .and_then(|name| name.as_str())
+    let agent_id = agent
+        .get("id")
+        .and_then(|id| id.as_str())
         .unwrap_or_default()
         .to_owned();
     let servers = agent
@@ -263,7 +263,7 @@ fn add(args: AddArgs) -> Result<(), String> {
         "  {} added MCP server {} to agent {}",
         crate::output::ok("✓"),
         crate::output::accent(&args.name),
-        crate::output::accent(&agent_name)
+        crate::output::accent(&agent_id)
     );
     println!(
         "  {} restart the service to load it: `norte service restart`",
@@ -276,18 +276,18 @@ fn remove(name: &str, agent: Option<&str>) -> Result<(), String> {
     let (path, mut root) = load_service_json()?;
     let index = find_agent_index(&mut root, agent)?;
     let agent = agent_at_mut(&mut root, index)?;
-    let agent_name = agent
-        .get("name")
-        .and_then(|name| name.as_str())
+    let agent_id = agent
+        .get("id")
+        .and_then(|id| id.as_str())
         .unwrap_or_default()
         .to_owned();
     let servers = agent.get_mut("mcpServers").and_then(|v| v.as_object_mut());
     let Some(servers) = servers else {
-        return Err(format!("agent `{agent_name}` has no MCP servers"));
+        return Err(format!("agent `{agent_id}` has no MCP servers"));
     };
     if servers.remove(name).is_none() {
         return Err(format!(
-            "MCP server `{name}` not found under agent `{agent_name}`"
+            "MCP server `{name}` not found under agent `{agent_id}`"
         ));
     }
     let body = serde_json::to_string_pretty(&root).map_err(|e| format!("{e}"))?;
@@ -296,7 +296,7 @@ fn remove(name: &str, agent: Option<&str>) -> Result<(), String> {
         "  {} removed MCP server {} from agent {}",
         crate::output::ok("✓"),
         crate::output::accent(name),
-        crate::output::accent(&agent_name)
+        crate::output::accent(&agent_id)
     );
     println!(
         "  {} restart the service: `norte service restart`",
@@ -313,13 +313,13 @@ fn list(agent: Option<&str>) -> Result<(), String> {
         .cloned()
         .unwrap_or_default();
     for agent_entry in &agents {
-        let agent_name = agent_entry
-            .get("name")
+        let agent_id = agent_entry
+            .get("id")
             .and_then(|v| v.as_str())
             .unwrap_or("(unnamed)")
             .to_owned();
         if let Some(filter) = agent
-            && filter != &agent_name
+            && filter != &agent_id
         {
             continue;
         }
@@ -330,7 +330,7 @@ fn list(agent: Option<&str>) -> Result<(), String> {
             .unwrap_or_default();
         println!(
             "  {}  {}",
-            crate::output::bold(&agent_name),
+            crate::output::bold(&agent_id),
             crate::output::muted(&format!("({} servers)", servers.len()))
         );
         if servers.is_empty() {

@@ -3,6 +3,7 @@
   "default_agent": "norte-code",
   "agents": [
     {
+      "id": "norte-code",
       "name": "norte-code",
       "description": "Norte Code",
       "origin_url": "https://github.com/JeanVydes/NorteCode/default/service.json",
@@ -92,6 +93,7 @@
       "default_subagent_delegation": "norte-code-subagent"
     },
     {
+      "id": "norte-code-subagent",
       "name": "norte-code-subagent",
       "description": "Default delegated agent used by norte-code",
       "origin_url": null,

@@ -24,8 +24,15 @@ use super::{
 pub struct Agent {
     /// Schema revision. Must be [`CONFIG_VERSION`].
     pub version: u32,
-    /// Stable identifier used by RAEP attachment.
+    /// Stable identifier of this agent, written by hand in `service.json`.
+    ///
+    /// It is the only key anything refers to an agent by: `default_agent`,
+    /// `delegates`, `default_subagent_delegation` and every session's stored
+    /// profile. The name is a label for people and carries no meaning.
     #[schemars(length(min = 1))]
+    pub id: String,
+    /// The label a person reads: the rail of the terminal interface is the
+    /// only place it is shown. Nothing refers to an agent by it.
     pub name: String,
     /// Human-readable description.
     pub description: Option<String>,
@@ -118,6 +125,7 @@ impl Default for Agent {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
+            id: "norte-code".to_owned(),
             name: "norte-code".to_owned(),
             description: None,
             origin_url: None,
@@ -274,8 +282,8 @@ impl Agent {
     }
 
     fn validate_identity(&self) -> Result<(), ConfigError> {
-        if self.name.trim().is_empty() {
-            return Err(invalid("name", "must not be empty"));
+        if self.id.trim().is_empty() {
+            return Err(invalid("id", "must not be empty"));
         }
         if self.version != CONFIG_VERSION {
             return Err(invalid(

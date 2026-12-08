@@ -216,7 +216,7 @@ impl Service {
         let activity = Arc::new(ToolActivity::default());
         let plans = Arc::new(PlanRepository::new(Arc::clone(&directory)));
         let approval_rules = Arc::new(ApprovalRules::new(&config.approvals));
-        let agent_profiles = BTreeMap::from([(config.name.clone(), config.clone())]);
+        let agent_profiles = BTreeMap::from([(config.id.clone(), config.clone())]);
         let (delegation_sender, delegation_receiver) =
             tokio::sync::broadcast::channel::<ServerEvent>(256);
         let subagent_gate = Arc::new(super::subagents::Gate::new(

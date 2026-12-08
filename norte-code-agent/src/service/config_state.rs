@@ -103,14 +103,14 @@ impl Service {
             .ancestors()
             .map(|dir| dir.join(".norte-code").join("service.json"))
             .find(|candidate| candidate.exists());
-        let current_agent = self.lock_config().name.clone();
+        let current_agent = self.lock_config().id.clone();
         let service =
             norte_code_protocol::config::ServiceConfig::load(path.as_deref(), project.as_deref())?;
         let mut agent_profiles: BTreeMap<String, Config> = service
             .agents
             .iter()
             .cloned()
-            .map(|agent| (agent.name.clone(), agent))
+            .map(|agent| (agent.id.clone(), agent))
             .collect();
         // Every profile a subagent opens must carry the same key source the
         // host installed, or a key in secrets.json stops working after /refresh.
@@ -122,7 +122,7 @@ impl Service {
         let config = service
             .agents
             .iter()
-            .find(|agent| agent.name == current_agent)
+            .find(|agent| agent.id == current_agent)
             .cloned()
             .or_else(|| service.default_agent().ok())
             .ok_or_else(|| {

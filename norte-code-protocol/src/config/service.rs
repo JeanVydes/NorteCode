@@ -43,7 +43,7 @@ impl ServiceConfig {
     pub fn default_agent(&self) -> Result<Agent, ConfigError> {
         self.agents
             .iter()
-            .find(|agent| agent.name == self.default_agent)
+            .find(|agent| agent.id == self.default_agent)
             .cloned()
             .ok_or_else(|| {
                 invalid(
@@ -92,7 +92,7 @@ impl ServiceConfig {
                 })?;
             Self {
                 version: agent.version,
-                default_agent: agent.name.clone(),
+                default_agent: agent.id.clone(),
                 agents: vec![agent],
                 raep_limits,
             }
@@ -125,37 +125,37 @@ impl ServiceConfig {
             return Err(invalid("agents", "must contain at least one agent"));
         }
         self.raep_limits.validate()?;
-        let mut names = std::collections::BTreeSet::new();
+        let mut ids = std::collections::BTreeSet::new();
         for agent in &self.agents {
             agent.validate()?;
-            if !names.insert(agent.name.clone()) {
+            if !ids.insert(agent.id.clone()) {
                 return Err(invalid(
-                    "agents.name",
-                    format!("duplicate agent name `{}`", agent.name),
+                    "agents.id",
+                    format!("duplicate agent id `{}`", agent.id),
                 ));
             }
         }
         for agent in &self.agents {
             let mut delegates = std::collections::BTreeSet::new();
             for delegate in &agent.delegates {
-                if !names.contains(delegate) {
+                if !ids.contains(delegate) {
                     return Err(invalid(
-                        format!("agents.{}.delegates", agent.name),
+                        format!("agents.{}.delegates", agent.id),
                         format!("does not name a configured agent: {delegate}"),
                     ));
                 }
                 if !delegates.insert(delegate) {
                     return Err(invalid(
-                        format!("agents.{}.delegates", agent.name),
+                        format!("agents.{}.delegates", agent.id),
                         format!("duplicate delegate `{delegate}`"),
                     ));
                 }
             }
             if let Some(subagent) = &agent.default_subagent_delegation
-                && !names.contains(subagent)
+                && !ids.contains(subagent)
             {
                 return Err(invalid(
-                    format!("agents.{}.default_subagent_delegation", agent.name),
+                    format!("agents.{}.default_subagent_delegation", agent.id),
                     format!("does not name a configured agent: {subagent}"),
                 ));
             }
@@ -163,7 +163,7 @@ impl ServiceConfig {
                 && !delegates.contains(subagent)
             {
                 return Err(invalid(
-                    format!("agents.{}.default_subagent_delegation", agent.name),
+                    format!("agents.{}.default_subagent_delegation", agent.id),
                     format!("default subagent `{subagent}` must also appear in delegates"),
                 ));
             }

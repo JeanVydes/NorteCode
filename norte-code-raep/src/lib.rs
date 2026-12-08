@@ -167,7 +167,7 @@ async fn build_services(
     let profiles: BTreeMap<String, Agent> = agents
         .iter()
         .cloned()
-        .map(|agent| (agent.name.clone(), agent))
+        .map(|agent| (agent.id.clone(), agent))
         .collect();
     for agent in agents {
         let default_spec = match (
@@ -182,7 +182,7 @@ async fn build_services(
                     Err(error) => {
                         eprintln!(
                             "norte-code: default provider/model not in catalogue for agent `{}`: {error}",
-                            agent.name
+                            agent.id
                         );
                         None
                     }
@@ -192,7 +192,7 @@ async fn build_services(
             _ => {
                 return Err(format!(
                     "agent `{}` must set both default_provider and default_model",
-                    agent.name
+                    agent.id
                 )
                 .into());
             }
@@ -225,7 +225,7 @@ async fn build_services(
         if max_queued_inputs > 0 {
             service.configure_input_limit(max_queued_inputs);
         }
-        services.insert(agent.name, service);
+        services.insert(agent.id, service);
     }
     Ok(services)
 }
@@ -347,7 +347,7 @@ async fn prepare_router_with(
     ensure_user_service_config()?;
     let service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
     let agent = service_config.default_agent()?;
-    let agent_id = agent.name.clone();
+    let agent_id = agent.id.clone();
     let raep_limits = service_config.raep_limits;
     tracing::info!(
         default_agent = %agent_id,

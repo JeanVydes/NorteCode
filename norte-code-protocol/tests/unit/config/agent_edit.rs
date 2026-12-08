@@ -24,8 +24,8 @@ fn an_mcp_toggle_changes_one_server_and_keeps_the_rest() {
     let path = temp_file(
         "mcp",
         &json!({"agents": [
-            {"name": "one", "mcpServers": {"browser": {"command": "x", "enabled": true}}},
-            {"name": "two", "mcpServers": {"browser": {"command": "y", "enabled": true}}}
+            {"id": "one", "mcpServers": {"browser": {"command": "x", "enabled": true}}},
+            {"id": "two", "mcpServers": {"browser": {"command": "y", "enabled": true}}}
         ]}),
     );
 
@@ -50,7 +50,7 @@ fn an_mcp_toggle_changes_one_server_and_keeps_the_rest() {
 fn an_unknown_server_or_agent_is_named_and_nothing_is_written() {
     let path = temp_file(
         "unknown",
-        &json!({"agents": [{"name": "one", "mcpServers": {}}]}),
+        &json!({"agents": [{"id": "one", "mcpServers": {}}]}),
     );
     let before = std::fs::read_to_string(&path).expect("read");
 
@@ -83,7 +83,7 @@ fn an_unknown_server_or_agent_is_named_and_nothing_is_written() {
 fn compaction_settings_are_set_one_at_a_time() {
     let path = temp_file(
         "compaction",
-        &json!({"agents": [{"name": "one", "compaction": {"enabled": true, "threshold": 0.9, "keep_recent": 6}}]}),
+        &json!({"agents": [{"id": "one", "compaction": {"enabled": true, "threshold": 0.9, "keep_recent": 6}}]}),
     );
 
     set_agent_compaction(
@@ -112,7 +112,7 @@ fn compaction_settings_are_set_one_at_a_time() {
 
 #[test]
 fn an_out_of_range_compaction_value_is_refused_before_the_file_is_read() {
-    let path = temp_file("range", &json!({"agents": [{"name": "one"}]}));
+    let path = temp_file("range", &json!({"agents": [{"id": "one"}]}));
     let before = std::fs::read_to_string(&path).expect("read");
 
     assert!(
@@ -148,13 +148,13 @@ fn an_out_of_range_compaction_value_is_refused_before_the_file_is_read() {
 fn a_single_agent_file_is_edited_at_its_root() {
     let path = temp_file(
         "root",
-        &json!({"name": "solo", "compaction": {"enabled": true}}),
+        &json!({"id": "solo", "compaction": {"enabled": true}}),
     );
 
     set_agent_compaction(&path, "solo", CompactionSetting::Enabled { enabled: false })
         .expect("edit");
 
     assert_eq!(read(&path)["compaction"]["enabled"], false);
-    assert_eq!(read(&path)["name"], "solo");
+    assert_eq!(read(&path)["id"], "solo");
     let _ = std::fs::remove_file(path);
 }

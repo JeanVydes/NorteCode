@@ -253,15 +253,15 @@ fn edit_agent(
             let entry = agents
                 .iter_mut()
                 .filter_map(Value::as_object_mut)
-                .find(|candidate| candidate.get("name").and_then(Value::as_str) == Some(agent))
-                .ok_or_else(|| invalid("agents", format!("no agent named `{agent}`")))?;
+                .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some(agent))
+                .ok_or_else(|| invalid("agents", format!("no agent with id `{agent}`")))?;
             edit(entry)?;
         } else {
             // One agent at the root: only the one it names can be edited.
-            let named = root.get("name").and_then(Value::as_str).unwrap_or_default();
+            let named = root.get("id").and_then(Value::as_str).unwrap_or_default();
             if !agent.is_empty() && named != agent {
                 return Err(invalid(
-                    "name",
+                    "id",
                     format!("the file describes `{named}`, not `{agent}`"),
                 ));
             }

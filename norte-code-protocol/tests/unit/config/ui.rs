@@ -27,33 +27,34 @@ mod service_config_tests {
     use super::*;
 
     #[test]
-    fn service_json_selects_a_named_agent() {
+    fn service_json_selects_the_default_agent_by_id() {
         let service: ServiceConfig = serde_json::from_str(
             r#"{
                 "version": 1,
                 "default_agent": "reviewer",
                 "agents": [
-                    {"name": "builder", "description": null},
-                    {"name": "reviewer", "author": "team"}
+                    {"id": "builder", "name": "Builder", "description": null},
+                    {"id": "reviewer", "name": "Reviewer", "author": "team"}
                 ]
             }"#,
         )
         .expect("service");
         service.validate().expect("valid service");
         let agent = service.default_agent().expect("default");
-        assert_eq!(agent.name, "reviewer");
+        assert_eq!(agent.id, "reviewer");
+        assert_eq!(agent.name, "Reviewer");
         assert_eq!(agent.author.as_deref(), Some("team"));
     }
 
     #[test]
-    fn service_json_rejects_duplicate_agent_names() {
+    fn service_json_rejects_duplicate_agent_ids() {
         let error = serde_json::from_str::<ServiceConfig>(
-            r#"{"default_agent":"same","agents":[{"name":"same"},{"name":"same"}]}"#,
+            r#"{"default_agent":"same","agents":[{"id":"same"},{"id":"same"}]}"#,
         )
         .expect("parse")
         .validate()
-        .expect_err("duplicate names must fail");
-        assert!(error.to_string().contains("duplicate agent name"));
+        .expect_err("duplicate ids must fail");
+        assert!(error.to_string().contains("duplicate agent id"));
     }
 }
 

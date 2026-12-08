@@ -292,7 +292,7 @@ impl Service {
             &self.system_prompt,
             spec,
             self.configured_tool_selection(),
-            Some(self.config().name),
+            Some(self.config().id),
         )
         .await
     }

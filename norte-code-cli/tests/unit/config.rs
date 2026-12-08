@@ -10,7 +10,7 @@ fn steps(path: &str) -> Vec<Step> {
 
 #[test]
 fn a_numeric_step_indexes_and_a_named_one_keys() {
-    let document = json!({"agents": [{"name": "a", "tools": {"disabled": ["shell"]}}]});
+    let document = json!({"agents": [{"id": "a", "tools": {"disabled": ["shell"]}}]});
 
     assert_eq!(
         resolve(&document, &steps("agents.0.tools.disabled")).expect("value"),
@@ -20,7 +20,7 @@ fn a_numeric_step_indexes_and_a_named_one_keys() {
 
 #[test]
 fn assigning_replaces_the_value_in_place() {
-    let mut document = json!({"agents": [{"name": "a", "tools": {"disabled": []}}]});
+    let mut document = json!({"agents": [{"id": "a", "tools": {"disabled": []}}]});
 
     assign(
         &mut document,
@@ -34,7 +34,7 @@ fn assigning_replaces_the_value_in_place() {
 
 #[test]
 fn an_index_past_the_end_names_the_path() {
-    let mut document = json!({"agents": [{"name": "a"}]});
+    let mut document = json!({"agents": [{"id": "a"}]});
     let error = assign(&mut document, &steps("agents.1.name"), json!("b")).expect_err("error");
 
     assert!(error.contains("agents.1"), "{error}");
@@ -42,7 +42,7 @@ fn an_index_past_the_end_names_the_path() {
 
 #[test]
 fn a_key_inside_an_array_is_refused() {
-    let mut document = json!({"agents": [{"name": "a"}]});
+    let mut document = json!({"agents": [{"id": "a"}]});
     let error = assign(&mut document, &steps("agents.name"), json!("b")).expect_err("error");
 
     assert!(error.contains("names a key inside an array"), "{error}");
@@ -75,7 +75,7 @@ fn the_diff_keeps_only_the_changed_lines() {
 
 #[test]
 fn a_missing_key_is_created_so_a_new_entry_needs_no_manual_edit() {
-    let mut document = json!({"agents": [{"name": "a"}]});
+    let mut document = json!({"agents": [{"id": "a"}]});
 
     assign(
         &mut document,
