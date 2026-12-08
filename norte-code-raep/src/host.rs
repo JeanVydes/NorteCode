@@ -27,6 +27,7 @@ mod configuration;
 mod emit;
 mod event_mapping;
 mod exports;
+mod frame_extension;
 mod frames;
 mod history;
 mod host_config;
@@ -34,6 +35,7 @@ mod host_error;
 mod imports;
 
 pub use artifact_error::ArtifactError;
+pub use frame_extension::FrameExtension;
 pub use host_config::HostConfig;
 #[cfg(test)]
 pub(crate) use host_config::env_limit;
@@ -95,35 +97,13 @@ use replay::*;
 use stores::*;
 
 pub(crate) fn client_id_from_frame(frame: &Envelope<Value>) -> Option<String> {
-    frame
-        .ext
-        .as_ref()?
-        .get("norte_code")?
-        .get("client_id")?
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 128)
+    FrameExtension::of(frame.ext.as_ref())
+        .client_id()
         .map(str::to_owned)
 }
 
 pub(crate) fn set_frame_client_id(frame: &mut Envelope<Value>, client_id: &str) {
-    let ext = frame
-        .ext
-        .get_or_insert_with(|| Value::Object(serde_json::Map::default()));
-    if !ext.is_object() {
-        *ext = Value::Object(serde_json::Map::default());
-    }
-    let Value::Object(root) = ext else {
-        return;
-    };
-    let namespace = root
-        .entry("norte_code")
-        .or_insert_with(|| Value::Object(serde_json::Map::default()));
-    if !namespace.is_object() {
-        *namespace = Value::Object(serde_json::Map::default());
-    }
-    if let Value::Object(namespace) = namespace {
-        namespace.insert("client_id".to_owned(), Value::String(client_id.to_owned()));
-    }
+    FrameExtension::set_client_id(&mut frame.ext, client_id);
 }
 
 #[derive(Debug, serde::Serialize)]
