@@ -71,7 +71,7 @@ impl ReplayJournal for MemoryReplayJournal {
         let Some(frames) = sessions.get(session) else {
             return Ok(ReplayWindow {
                 frames: Vec::new(),
-                meta: norte_code_protocol::replay::window_meta(after, after, after > 0),
+                meta: norte_code_wire::ReplayMeta::after(after, after, after > 0),
             });
         };
         let first = frames.iter().find_map(ReplayFrame::seq);
@@ -84,7 +84,7 @@ impl ReplayJournal for MemoryReplayJournal {
         let to_seq = kept.last().and_then(ReplayFrame::seq).unwrap_or(after);
         Ok(ReplayWindow {
             frames: kept,
-            meta: norte_code_protocol::replay::window_meta(after, to_seq, truncated),
+            meta: norte_code_wire::ReplayMeta::after(after, to_seq, truncated),
         })
     }
 

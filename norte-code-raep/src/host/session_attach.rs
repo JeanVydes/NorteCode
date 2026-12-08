@@ -146,14 +146,7 @@ impl NorteCodeRaepHost {
                     window.meta,
                 )
             }
-            None => (
-                Vec::new(),
-                norte_code_wire::ReplayMeta {
-                    from_seq: None,
-                    to_seq: None,
-                    truncated: false,
-                },
-            ),
+            None => (Vec::new(), norte_code_wire::ReplayMeta::default()),
         };
         let last_seq = self.current_seq(&session_id).await;
         let session_key = SessionKey::new(session_id.clone());
