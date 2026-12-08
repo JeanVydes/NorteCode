@@ -30,6 +30,7 @@ mod exports;
 mod frames;
 mod history;
 mod host_config;
+mod imports;
 
 pub use host_config::HostConfig;
 #[cfg(test)]
