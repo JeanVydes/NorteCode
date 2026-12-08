@@ -1,19 +1,30 @@
-//! Async access to the filesystem-backed replay journal.
+//! Access to the replay journal.
 
-use std::sync::Arc;
-
+use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayWindow};
 use raep_types::Envelope;
 use serde_json::Value;
 
-use super::{HostError, NorteCodeRaepHost, ReplayWindow};
+use super::{HostError, NorteCodeRaepHost};
+
+/// Maps a journal failure onto the host's error.
+fn failure(error: &ReplayError) -> HostError {
+    HostError::Replay(error.to_string())
+}
+
+/// The port's view of one envelope.
+fn frame_of(envelope: &Envelope<Value>) -> ReplayFrame {
+    ReplayFrame {
+        session: envelope.session_id.clone(),
+        envelope: envelope.clone(),
+    }
+}
 
 impl NorteCodeRaepHost {
     pub(crate) async fn replay_last_seq(&self, session_id: &str) -> Result<Option<u64>, HostError> {
-        let replay = Arc::clone(&self.replay);
-        let session_id = session_id.to_owned();
-        tokio::task::spawn_blocking(move || replay.last_seq(&session_id))
+        self.replay
+            .last_seq(session_id)
             .await
-            .map_err(|error| HostError::Replay(format!("replay sequence lookup: {error}")))
+            .map_err(|error| failure(&error))
     }
 
     pub(crate) async fn replay_after(
@@ -21,34 +32,27 @@ impl NorteCodeRaepHost {
         session_id: &str,
         sequence: u64,
     ) -> Result<ReplayWindow, HostError> {
-        let replay = Arc::clone(&self.replay);
-        let session_id = session_id.to_owned();
-        tokio::task::spawn_blocking(move || replay.after(&session_id, sequence))
+        self.replay
+            .after(session_id, sequence)
             .await
-            .map_err(|error| HostError::Replay(format!("replay window read: {error}")))
+            .map_err(|error| failure(&error))
     }
 
     pub(crate) async fn replay_total(&self) -> Result<(u64, u64), HostError> {
-        let replay = Arc::clone(&self.replay);
-        tokio::task::spawn_blocking(move || replay.total())
-            .await
-            .map_err(|error| HostError::Replay(format!("replay totals read: {error}")))
+        self.replay.total().await.map_err(|error| failure(&error))
     }
 
     pub(crate) async fn remove_replay(&self, session_id: &str) -> Result<(), HostError> {
-        let replay = Arc::clone(&self.replay);
-        let session_id = session_id.to_owned();
-        tokio::task::spawn_blocking(move || replay.remove(&session_id))
+        self.replay
+            .remove(session_id)
             .await
-            .map_err(|error| HostError::Replay(format!("replay removal: {error}")))?;
-        Ok(())
+            .map_err(|error| failure(&error))
     }
 
-    pub(crate) async fn append_replay(&self, frame: Envelope<Value>) -> Result<(), HostError> {
-        let replay = Arc::clone(&self.replay);
-        tokio::task::spawn_blocking(move || replay.append(&frame))
+    pub(crate) async fn append_replay(&self, frame: &Envelope<Value>) -> Result<(), HostError> {
+        self.replay
+            .append(&frame_of(frame))
             .await
-            .map_err(|error| HostError::Replay(format!("replay append task: {error}")))??;
-        Ok(())
+            .map_err(|error| failure(&error))
     }
 }

@@ -12,6 +12,7 @@ authors.workspace = true
 norte = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-prompts = { path = "../norte-code-prompts" }
+raep-types = { workspace = true }
 
 async-trait = { workspace = true }
 chrono = { workspace = true }

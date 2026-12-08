@@ -49,10 +49,10 @@ impl NorteCodeRaepHost {
             index.clear().await?;
         }
         self.clear_bundle_artifacts().await?;
-        let replay = Arc::clone(&self.replay);
-        tokio::task::spawn_blocking(move || replay.clear())
+        self.replay
+            .clear()
             .await
-            .map_err(|error| HostError::Replay(format!("replay cleanup task: {error}")))??;
+            .map_err(|error| HostError::Replay(format!("replay cleanup task: {error}")))?;
         *self.state.lock().await = HostState::default();
         Ok(count)
     }

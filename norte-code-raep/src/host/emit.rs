@@ -124,7 +124,7 @@ impl NorteCodeRaepHost {
                 self.replay_last_seq(session_id).await?.unwrap_or(0)
             };
         frame.seq = Some(current.saturating_add(1));
-        self.append_replay(frame.clone()).await?;
+        self.append_replay(&frame).await?;
         {
             let mut state = self.state.lock().await;
             state

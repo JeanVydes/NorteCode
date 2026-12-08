@@ -1,5 +1,6 @@
 use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
+use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
 use norte_code_protocol::uploads::{MemoryUploadIndex, UploadRecord};
 use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
@@ -451,10 +452,10 @@ fn replay_dir() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("norte-code-replay-{}", FrameId::generate()))
 }
 
-#[test]
-fn replay_log_round_trips_frames_after_a_sequence() {
+#[tokio::test]
+async fn replay_log_round_trips_frames_after_a_sequence() {
     let dir = replay_dir();
-    let log = ReplayLog::new(&dir, 64 * 1024);
+    let log = FileReplayJournal::new(&dir, 64 * 1024);
     for seq in 1..=3 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -463,28 +464,33 @@ fn replay_log_round_trips_frames_after_a_sequence() {
         );
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(seq);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let window = log.after("session-a", 1);
-    assert!(!window.truncated);
+    let window = log.after("session-a", 1).await.expect("window");
+    assert!(!window.meta.truncated);
     assert_eq!(
         window
             .frames
             .iter()
-            .filter_map(|frame| frame.seq)
+            .filter_map(ReplayFrame::seq)
             .collect::<Vec<_>>(),
         [2, 3]
     );
-    assert_eq!(log.last_seq("session-a"), Some(3));
-    let other = log.after("session-b", 0);
+    assert_eq!(log.last_seq("session-a").await.expect("last seq"), Some(3));
+    let other = log.after("session-b", 0).await.expect("other window");
     assert_eq!(other.frames, Vec::new());
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 
-#[test]
-fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
+#[tokio::test]
+async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     let dir = replay_dir();
-    let log = ReplayLog::new(&dir, 700);
+    let log = FileReplayJournal::new(&dir, 700);
     for seq in 1..=20 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -493,14 +499,19 @@ fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
         );
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(seq);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let window = log.after("session-a", 0);
+    let window = log.after("session-a", 0).await.expect("window");
     assert!(
-        window.truncated,
+        window.meta.truncated,
         "asking from the start of a trimmed log is truncated"
     );
-    let last = window.frames.last().and_then(|frame| frame.seq);
+    let last = window.frames.last().and_then(ReplayFrame::seq);
     assert_eq!(last, Some(20), "the newest frames survive");
     assert!(
         window.frames.len() < 20,
@@ -509,18 +520,26 @@ fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 
-#[test]
-fn replay_log_survives_a_reopen_with_its_sequence() {
+#[tokio::test]
+async fn replay_log_survives_a_reopen_with_its_sequence() {
     let dir = replay_dir();
     {
-        let log = ReplayLog::new(&dir, 64 * 1024);
+        let log = FileReplayJournal::new(&dir, 64 * 1024);
         let mut frame = Envelope::new(standard(StandardFrameType::TokenDelta), json!({}), 1);
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(9);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let reopened = ReplayLog::new(&dir, 64 * 1024);
-    assert_eq!(reopened.last_seq("session-a"), Some(9));
+    let reopened = FileReplayJournal::new(&dir, 64 * 1024);
+    assert_eq!(
+        reopened.last_seq("session-a").await.expect("last seq"),
+        Some(9)
+    );
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 

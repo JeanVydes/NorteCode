@@ -137,19 +137,13 @@ impl NorteCodeRaepHost {
         let (replayed, replay_meta) = match attach.resume_from_seq {
             Some(after) => {
                 let window = self.replay_after(&session_id, after).await?;
-                let to_seq = window
-                    .frames
-                    .iter()
-                    .filter_map(|frame| frame.seq)
-                    .max()
-                    .unwrap_or(after);
                 (
-                    window.frames,
-                    norte_code_wire::ReplayMeta {
-                        from_seq: Some(after.saturating_add(1)),
-                        to_seq: Some(to_seq),
-                        truncated: window.truncated,
-                    },
+                    window
+                        .frames
+                        .into_iter()
+                        .map(|frame| frame.envelope)
+                        .collect(),
+                    window.meta,
                 )
             }
             None => (

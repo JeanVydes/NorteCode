@@ -139,7 +139,7 @@ pub struct NorteCodeRaepHost {
     state: Mutex<HostState>,
     pub(crate) create_session_lock: Mutex<()>,
     events: broadcast::Sender<Envelope<Value>>,
-    replay: Arc<ReplayLog>,
+    replay: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
     emission_locks: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
     upload_index: Option<Arc<dyn UploadIndex>>,
@@ -211,7 +211,7 @@ impl NorteCodeRaepHost {
         service.configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
-        let replay = ReplayLog::new(config.replay_dir.clone(), config.replay_bytes);
+        let replay = FileReplayJournal::new(config.replay_dir.clone(), config.replay_bytes);
         Ok(Self {
             services: HashMap::from([(config.agent_id.clone(), Arc::clone(&service))]),
             service,
@@ -335,8 +335,11 @@ impl NorteCodeRaepHost {
 
     /// Moves the replay log to another directory.
     #[must_use]
-    pub fn with_replay_log(mut self, log: ReplayLog) -> Self {
-        self.replay = Arc::new(log);
+    pub fn with_replay_log(
+        mut self,
+        log: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
+    ) -> Self {
+        self.replay = log;
         self
     }
 

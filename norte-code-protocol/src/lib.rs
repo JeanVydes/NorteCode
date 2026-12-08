@@ -23,6 +23,7 @@ pub mod memory_directory;
 pub mod plans;
 pub use norte_code_prompts as prompts;
 
+pub mod replay;
 pub mod request_query;
 pub mod request_query_memory;
 pub mod request_record;

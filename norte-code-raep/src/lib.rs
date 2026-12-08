@@ -17,7 +17,7 @@ pub mod plugin_manager;
 mod plugin_metadata;
 mod query;
 
-pub use host::replay::ReplayLog;
+pub use host::replay::FileReplayJournal;
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;
@@ -351,14 +351,15 @@ async fn prepare_router_with(
     host_config.auth_principals = auth_principals;
     host_config.allowed_origins = allowed_origins();
     host_config.replay_dir = database.with_extension("replay");
-    let replay_log = ReplayLog::new(host_config.replay_dir.clone(), host_config.replay_bytes);
+    let replay_log =
+        FileReplayJournal::new(host_config.replay_dir.clone(), host_config.replay_bytes);
     let upload_index = Arc::new(store.uploads());
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
         NorteCodeRaepHost::with_agents(services, host_config)?
             .with_plugin_host(plugin_host)
-            .with_replay_log(replay_log)
+            .with_replay_log(Arc::new(replay_log))
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
