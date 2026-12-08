@@ -59,6 +59,8 @@ mod replay_access;
 mod requests;
 mod service_events;
 mod session_artifacts;
+mod session_keys;
+mod session_routing;
 mod sessions;
 pub(crate) mod stores;
 pub(crate) mod turn_admission;

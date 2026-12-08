@@ -104,6 +104,12 @@ impl NorteCodeRaepHost {
         .map_err(|error| HostError::Artifact(format!("pins cleanup task: {error}")))?
     }
 
+    /// The service that serves `agent_id`, or the configured default when it
+    /// is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no configured agent has that id.
     pub(crate) fn service_for_agent(&self, agent_id: &str) -> Result<Arc<Service>, HostError> {
         let requested = if agent_id.is_empty() {
             &self.config.agent_id
@@ -115,46 +121,7 @@ impl NorteCodeRaepHost {
             .cloned()
             .ok_or_else(|| HostError::InvalidFrame(format!("unknown agent `{requested}`")))
     }
-    pub(crate) fn service_for_session(&self, session_id: &str) -> Result<Arc<Service>, HostError> {
-        let agent_id = self.agent_for_session(session_id);
-        self.service_for_agent(&agent_id)
-    }
-    pub(crate) fn agent_for_session(&self, session_id: &str) -> String {
-        self.session_owner(session_id)
-    }
-    /// The agent that created the session, when the services know.
-    ///
-    /// A service whose own record says it made the session wins. Otherwise the
-    /// store is the tie-breaker: in a multi-agent host every service sees the
-    /// shared records, so a stored profile is only trusted when it names the
-    /// service's key; an in-memory service with its own store remaining unique
-    /// is also honoured.
-    pub(crate) fn session_owner(&self, session_id: &str) -> String {
-        let key = norte_code_wire::SessionKey::new(session_id);
-        let stored = |service: &Arc<Service>| service.stored_agent_profile(&key);
-        if let Some(agent_id) = self.services.iter().find_map(|(agent_id, service)| {
-            stored(service)
-                .flatten()
-                .filter(|profile| profile == agent_id)
-                .map(|_| agent_id.clone())
-        }) {
-            return agent_id;
-        }
-        let holders = self
-            .services
-            .iter()
-            .filter(|(_, service)| stored(service).is_some())
-            .map(|(agent_id, _)| agent_id.to_owned())
-            .collect::<Vec<_>>();
-        if let [agent_id] = holders.as_slice() {
-            return agent_id.clone();
-        }
-        self.services
-            .iter()
-            .find_map(|(_, service)| stored(service))
-            .flatten()
-            .unwrap_or_else(|| self.config.agent_id.clone())
-    }
+
     /// The RAEP `session_summary` for every session `principal` may see,
     /// newest first: what was last worked on is what was last updated, so
     /// the list reads in the order you worked.
@@ -428,69 +395,13 @@ impl NorteCodeRaepHost {
         }
         Ok(true)
     }
-    /// Returns the session a previous `Idempotency-Key` created.
-    pub async fn session_for_create_key(&self, key: &str) -> Option<String> {
-        self.state
-            .lock()
-            .await
-            .session_create_keys
-            .get(key)
-            .cloned()
-    }
-    /// Remembers the session created for an `Idempotency-Key`.
-    ///
-    /// The map keeps the same bound as the command idempotency cache so a
-    /// client that sends a fresh key on every create cannot grow it without
-    /// limit.
-    pub async fn remember_create_key(&self, key: &str, session_id: &str) {
-        let mut state = self.state.lock().await;
-        state
-            .session_create_keys
-            .insert(key.to_owned(), session_id.to_owned());
-        state.session_create_order.push_back(key.to_owned());
-        while state.session_create_order.len() > self.config.idempotency_capacity {
-            if let Some(oldest) = state.session_create_order.pop_front() {
-                state.session_create_keys.remove(&oldest);
-            }
-        }
-    }
-    pub(crate) async fn restore_session_owners(
-        &self,
-        owners: std::collections::HashMap<String, String>,
-    ) {
-        self.state.lock().await.session_owners = owners;
-    }
-    pub(crate) async fn claim_session(
-        &self,
-        session_id: &str,
-        principal: &str,
-    ) -> Result<(), HostError> {
-        let mut state = self.state.lock().await;
-        match state.session_owners.get(session_id) {
-            Some(owner) if owner != principal => Err(HostError::InvalidFrame(
-                "session belongs to another principal".to_owned(),
-            )),
-            Some(_) => Ok(()),
-            None => {
-                if let Some(index) = &self.upload_index {
-                    index.claim_session(session_id, principal).await?;
-                }
-                state
-                    .session_owners
-                    .insert(session_id.to_owned(), principal.to_owned());
-                Ok(())
-            }
-        }
-    }
-    /// Returns replay frames strictly after `last_seq`.
-    ///
-    /// A request older than what the session's file still holds comes back
-    /// empty and truncated, so the client reloads history instead of
-    /// pretending the stream is whole.
+    /// Attaches a connection to a session and returns the frames it must
+    /// replay first.
     ///
     /// # Errors
     ///
-    /// Returns an error when the replay file cannot be read.
+    /// Returns an error when the payload is not a valid attach, when the mode
+    /// is refused for this session, or when the replay file cannot be read.
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn attach(
         &self,
