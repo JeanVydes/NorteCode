@@ -37,7 +37,9 @@ static RESTORED: AtomicBool = AtomicBool::new(false);
 /// A TUI that is killed by the terminal closing (SIGHUP) or by something
 /// external (SIGTERM, SIGINT) would otherwise leave the terminal in raw mode
 /// with the kitty keyboard flags on, and every later keystroke arrives as
-/// escape noise.
+/// escape noise. Windows has no such signals to watch: closing the console is
+/// what ends the process, so there is nothing to restore behind it.
+#[cfg(unix)]
 pub(crate) fn watch_exit_signals() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     use signal_hook::iterator::Signals;
