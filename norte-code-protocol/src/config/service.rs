@@ -53,6 +53,25 @@ impl ServiceConfig {
             })
     }
 
+    /// Reads a service file as it is written, without merging or validating it.
+    ///
+    /// A tool that edits `service.json` in place needs the file's own text, not
+    /// the merged view the server runs with, so this parses it as the typed
+    /// configuration and returns both that and the raw value to write back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the file is unreadable or malformed.
+    pub fn read(path: &Path) -> Result<(Self, Value), ConfigError> {
+        let value = read_value(path)?;
+        let service: Self =
+            serde_json::from_value(value.clone()).map_err(|source| ConfigError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        Ok((service, value))
+    }
+
     /// Loads and validates a server configuration from user and project files.
     ///
     /// # Errors
