@@ -2267,7 +2267,6 @@ dependencies = [
  "async-trait",
  "libloading",
  "norte",
- "norte-code-plugin-api",
  "norte-code-wire",
  "schemars",
  "serde",

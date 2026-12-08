@@ -18,7 +18,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
-norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 
 [dev-dependencies]
 async-trait = { workspace = true }
