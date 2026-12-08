@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use norte_code_wire::{ArtifactOrigin, SessionArtifact, SessionKey};
 
-use super::{HostError, NorteCodeRaepHost};
+use super::{HostError, NorteCodeRaepHost, ServiceFailure};
 
 impl NorteCodeRaepHost {
     pub(crate) async fn session_artifacts(
@@ -17,7 +17,7 @@ impl NorteCodeRaepHost {
         let history = service
             .session_artifacts(&SessionKey::new(session.to_owned()))
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let indexed = match self.upload_index.as_ref() {
             Some(index) => index.for_session(session, Some(principal)).await?,
             None => Vec::new(),
@@ -84,7 +84,7 @@ impl NorteCodeRaepHost {
         self.service_for_session(session)?
             .session_artifact_bytes(&SessionKey::new(session.to_owned()), id)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))
     }
 }
 

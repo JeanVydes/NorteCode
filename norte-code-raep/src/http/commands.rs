@@ -4,7 +4,8 @@
 use super::*;
 
 use crate::host::{
-    attachments::AttachmentLifetime, turn_admission::TurnAdmission, turn_handles::TurnKey,
+    ServiceFailure, attachments::AttachmentLifetime, turn_admission::TurnAdmission,
+    turn_handles::TurnKey,
 };
 
 pub(super) async fn commands(
@@ -96,7 +97,11 @@ async fn start_http_turn(
     let result = tokio::time::timeout(host.command_timeout(), admission)
         .await
         .map(|reply| {
-            reply.unwrap_or_else(|_| Err(HostError::Service("turn task stopped".to_owned())))
+            reply.unwrap_or_else(|_| {
+                Err(HostError::Service(ServiceFailure::message(
+                    "turn task stopped",
+                )))
+            })
         });
     command_reply(result, request_id, session)
 }
@@ -171,7 +176,7 @@ fn command_reply(
         )
             .into_response(),
         Err(_) => {
-            let error = HostError::Service("command timed out".to_owned());
+            let error = HostError::Service(ServiceFailure::message("command timed out"));
             (
                 StatusCode::REQUEST_TIMEOUT,
                 Json(correlated_error_frame(

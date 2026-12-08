@@ -288,7 +288,7 @@ impl NorteCodeRaepHost {
                         false,
                     )
                     .await
-                    .map_err(|error| HostError::Service(error.to_string()))?;
+                    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
                 // The rewind removes `turns > replaces_turn_id` (inclusive) and
                 // keeps `turns < replaces_turn_id`. Those removals are the
                 // `rewound_turn_ids` the `HistoryRewound` payload reports.
@@ -418,7 +418,7 @@ impl NorteCodeRaepHost {
                     }
                     Err(error) => {
                         self.remove_turn_request(&frame.session_id, &turn_id).await;
-                        return Err(HostError::Service(error.to_string()));
+                        return Err(HostError::Service(ServiceFailure::caused_by(error)));
                     }
                 }
             }

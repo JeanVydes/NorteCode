@@ -22,6 +22,7 @@ use payloads::{
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
 use super::NorteCodeRaepHost;
+use super::ServiceFailure;
 use super::attachments::AttachmentLifetime;
 use super::turn_admission::TurnAdmission;
 
@@ -267,7 +268,7 @@ impl NorteCodeRaepHost {
                 kind,
             })
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         self.collect_service_events(session_id, stream).await
     }
     pub(crate) async fn delegator_control(
@@ -282,12 +283,12 @@ impl NorteCodeRaepHost {
                 .service
                 .set_delegator_suspended(&request.child_session_id, true)
                 .await
-                .map_err(|error| HostError::Service(error.to_string()))?,
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?,
             DelegatorControlAction::Release => self
                 .service
                 .set_delegator_suspended(&request.child_session_id, false)
                 .await
-                .map_err(|error| HostError::Service(error.to_string()))?,
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?,
         };
         Ok(vec![
             self.emit(
@@ -335,7 +336,7 @@ impl NorteCodeRaepHost {
         let events = service
             .submit(request)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         admission.accept();
         self.collect_service_events(&session_id, events).await
     }
@@ -415,8 +416,8 @@ impl NorteCodeRaepHost {
         }
         let result = work
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?
-            .map_err(HostError::Service)?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
         Ok(ServerEventKind::PluginChanged(
             norte_code_wire::PluginChanged {
                 operation: norte_code_wire::PluginChangeOperation::Installed,
@@ -430,9 +431,10 @@ impl NorteCodeRaepHost {
             crate::plugin_manager::update_plugins(name.as_deref())
         })
         .await
-        .map_err(|error| HostError::Service(error.to_string()))?
-        .map_err(HostError::Service)?;
-        let updated = summarize_plugin_updates(result).map_err(HostError::Service)?;
+        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+        .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+        let updated = summarize_plugin_updates(result)
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
         Ok(ServerEventKind::PluginChanged(
             norte_code_wire::PluginChanged {
                 operation: norte_code_wire::PluginChangeOperation::Updated,
@@ -450,7 +452,9 @@ impl NorteCodeRaepHost {
         let plugin_host = self
             .plugin_host
             .as_ref()
-            .ok_or_else(|| HostError::Service("plugin commands are unavailable".to_owned()))?
+            .ok_or_else(|| {
+                HostError::Service(ServiceFailure::message("plugin commands are unavailable"))
+            })?
             .clone();
         let session = norte_code_wire::SessionKey::new(session_id);
         let service = self.service_for_session(session_id).ok();
@@ -470,8 +474,8 @@ impl NorteCodeRaepHost {
             plugin_host.execute_command(&command_for_run, &arguments, invocation.as_ref())
         })
         .await
-        .map_err(|error| HostError::Service(error.to_string()))?
-        .map_err(|error| HostError::Service(error.to_string()))?;
+        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         Ok(ServerEventKind::PluginCommandCompleted(
             norte_code_wire::PluginCommandCompleted {
                 command,
@@ -487,8 +491,8 @@ async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
         move || crate::plugin_manager::remove_plugin(&name)
     })
     .await
-    .map_err(|error| HostError::Service(error.to_string()))?
-    .map_err(HostError::Service)?;
+    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
     Ok(ServerEventKind::PluginChanged(
         norte_code_wire::PluginChanged {
             operation: norte_code_wire::PluginChangeOperation::Removed,
@@ -503,8 +507,8 @@ async fn set_plugin_enabled(name: String, enabled: bool) -> Result<ServerEventKi
         move || crate::plugin_manager::set_plugin_enabled(&name, enabled)
     })
     .await
-    .map_err(|error| HostError::Service(error.to_string()))?
-    .map_err(HostError::Service)?;
+    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
     let operation = if enabled {
         norte_code_wire::PluginChangeOperation::Enabled
     } else {

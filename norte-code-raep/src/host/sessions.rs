@@ -43,7 +43,7 @@ impl NorteCodeRaepHost {
             service
                 .clear_data()
                 .await
-                .map_err(|error| HostError::Service(error.to_string()))?;
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         }
         if let Some(index) = &self.upload_index {
             index.clear().await?;
@@ -259,7 +259,7 @@ impl NorteCodeRaepHost {
             .service_for_agent(agent_id)?
             .start_session(title)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         self.claim_session(key.as_str(), principal).await?;
         if let Some(value) = agent_override {
             self.apply_agent_override(key.as_str(), value).await?;
@@ -330,7 +330,7 @@ impl NorteCodeRaepHost {
         self.service_for_session(session_id)?
             .rename(&SessionKey::new(session_id), title)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         Ok(true)
     }
     /// Deletes a session through the management API.
@@ -371,7 +371,7 @@ impl NorteCodeRaepHost {
                 },
             })
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         self.collect_service_events(session_id, events).await?;
         {
             let mut state = self.state.lock().await;

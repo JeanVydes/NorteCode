@@ -75,7 +75,7 @@ impl NorteCodeRaepHost {
         let events = service
             .submit(request)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let collected = self
             .collect_service_events(&frame.session_id, events)
             .await?;

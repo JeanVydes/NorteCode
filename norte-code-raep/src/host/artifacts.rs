@@ -370,7 +370,7 @@ impl NorteCodeRaepHost {
         let key = service
             .import_plain_history(imported.title, imported.history, imported_from, usage_total)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         {
             let mut state = self.state.lock().await;
             state

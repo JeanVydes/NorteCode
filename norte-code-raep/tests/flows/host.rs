@@ -1037,7 +1037,7 @@ async fn a_steer_the_service_cannot_run_reports_it_and_clears_the_retry() {
     assert!(
         matches!(
             host.handle(steer()).await,
-            Err(HostError::Service(ref message)) if message.contains("no model is configured")
+            Err(HostError::Service(ref failure)) if failure.message_text().contains("no model is configured")
         ),
         "the service refuses to run the steer"
     );

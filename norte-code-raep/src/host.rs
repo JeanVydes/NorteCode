@@ -9,7 +9,6 @@ use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use thiserror::Error;
 use tokio::sync::{Mutex, Semaphore, broadcast};
 
 use crate::payloads::payload;
@@ -30,11 +29,13 @@ mod exports;
 mod frames;
 mod history;
 mod host_config;
+mod host_error;
 mod imports;
 
 pub use host_config::HostConfig;
 #[cfg(test)]
 pub(crate) use host_config::env_limit;
+pub use host_error::{HostError, ServiceFailure};
 mod input;
 mod input_validation;
 mod modalities;
@@ -125,44 +126,6 @@ pub(crate) fn set_frame_client_id(frame: &mut Envelope<Value>, client_id: &str) 
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct QueuedTurnStatePayload {
     state: raep_types::TurnState,
-}
-
-/// Errors raised while translating or executing a RAEP frame.
-#[derive(Debug, Error)]
-pub enum HostError {
-    /// The frame is invalid or cannot be used in the current connection state.
-    #[error("invalid frame: {0}")]
-    InvalidFrame(String),
-    /// The client sent a frame type this host does not implement.
-    #[error("unknown frame type: {0}")]
-    UnknownType(String),
-    /// A frame id or turn id was reused for a different request.
-    #[error("idempotency conflict: {0}")]
-    IdempotencyConflict(String),
-    /// A turn was requested while the session was occupied under reject policy.
-    #[error("session is busy")]
-    SessionBusy,
-    /// A cancellation targeted a turn that is not active.
-    #[error("turn is not active")]
-    TurnNotActive,
-    /// The Norte Code service rejected a request before streaming it.
-    #[error("service request failed: {0}")]
-    Service(String),
-    /// Replay is unavailable for the requested sequence.
-    #[error("replay unavailable: {0}")]
-    Replay(String),
-    /// A frame could not be serialized.
-    #[error("serialization failed: {0}")]
-    Serialization(#[from] serde_json::Error),
-    /// The durable replay journal could not be read or written.
-    #[error("replay journal failed: {0}")]
-    ReplayJournal(String),
-    /// An upload could not be stored or resolved.
-    #[error("artifact failed: {0}")]
-    Artifact(String),
-    /// Upload metadata storage failed.
-    #[error(transparent)]
-    Upload(#[from] norte_code_protocol::uploads::UploadError),
 }
 
 /// A Norte Code service exposed through the RAEP wire.

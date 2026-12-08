@@ -47,7 +47,7 @@ impl NorteCodeRaepHost {
             let key = service
                 .start_session(None)
                 .await
-                .map_err(|error| HostError::Service(error.to_string()))?;
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
             (key.to_string(), true)
         } else {
             (frame.session_id.clone(), false)
@@ -106,7 +106,7 @@ impl NorteCodeRaepHost {
         service
             .touch_session(&SessionKey::new(session_id.clone()))
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         // A ghost record (its stored session is gone) would fail this attach
         // later with an id nobody sent; it is cleared here, where a client is
         // opening the session, and not on every list refresh.
@@ -227,7 +227,7 @@ impl NorteCodeRaepHost {
         service
             .activate_imported_session(&session_key)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         if !service.set_job_turn_policy(
             &session_key,
             job_turn_policy.unwrap_or(norte_code_wire::JobTurnPolicy::Always),
@@ -240,7 +240,7 @@ impl NorteCodeRaepHost {
         let history = service
             .session_history_with_provenance(&SessionKey::new(session_id.clone()))
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let history_start = history.len().saturating_sub(20);
         let history_summary = history
             .into_iter()

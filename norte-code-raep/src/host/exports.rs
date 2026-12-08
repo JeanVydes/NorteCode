@@ -77,7 +77,7 @@ impl NorteCodeRaepHost {
         }
         if !service
             .session_rewound_history_with_turns(&key)
-            .map_err(|error| HostError::Service(error.to_string()))?
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
             .is_empty()
         {
             return Err(HostError::InvalidFrame(
@@ -88,7 +88,7 @@ impl NorteCodeRaepHost {
         let history = service
             .session_history_with_provenance(&key)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let history_bytes = serialize_plain_text_history(history, self.config.max_export_bytes)?;
         let session_path = format!("sessions/{session_id}/session.json");
         let history_path = format!("sessions/{session_id}/history.jsonl");
