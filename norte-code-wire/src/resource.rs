@@ -126,8 +126,8 @@ pub struct SessionListPayload {
     #[serde(default)]
     pub sessions: Vec<SessionSummary>,
     /// Where the next page starts, when there is one.
-    #[serde(default)]
-    pub next_cursor: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// The child list endpoint sends the id, title, state and assigned agent. The

@@ -79,7 +79,7 @@ struct TelemetryFailedPayload {
 #[derive(Debug, serde::Serialize)]
 struct AgentListPayload {
     agents: Vec<Value>,
-    next_cursor: Value,
+    next_cursor: Option<String>,
 }
 
 // The child list is the shared shape, not a second struct with the same fields.

@@ -12,7 +12,7 @@ pub(super) async fn list_agents(
     }
     Json(payload(AgentListPayload {
         agents: host.agents(),
-        next_cursor: Value::Null,
+        next_cursor: None,
     }))
     .into_response()
 }
@@ -68,7 +68,7 @@ pub(super) async fn list_sessions(
     };
     Json(payload(SessionListPayload {
         sessions: host.session_summaries(&principal).await,
-        next_cursor: Value::Null,
+        next_cursor: None,
     }))
     .into_response()
 }
