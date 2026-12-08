@@ -243,6 +243,7 @@ arithmetic_side_effects = "deny"
 - **Branch first.** Every change starts on a new branch off `dev` (for example `feat/<topic>` or `fix/<topic>`). Never commit on `dev` or `main`.
 - **Open the pull request against `dev`**, never against `main`. Say so with the branch name and a short summary of the change.
 - Pushing to a feature branch and opening that pull request is fine when the user asked for it; merging is the user's decision, so never merge, squash, or enable auto-merge on any branch.
+- The full flow, including the protected-branch rules, lives in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
