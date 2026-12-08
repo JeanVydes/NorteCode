@@ -1,6 +1,7 @@
 //! Attaching a connection to a session, through the host's public interface.
 
 use super::*;
+use norte_code_store_sqlite::SqliteStore;
 use raep_types::FrameType;
 
 /// A `norte_code.command` extension frame carrying one client request.
@@ -22,8 +23,10 @@ fn command_frame(
     frame
 }
 
-#[tokio::test]
-async fn attach_delivers_replay_between_attached_and_state() {
+#[allow(clippy::too_many_lines)]
+async fn attach_delivers_replay_between_attached_and_state(
+    journal: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
+) {
     let service = Arc::new(
         Service::new(
             norte_code_protocol::config::Config::default(),
@@ -36,7 +39,9 @@ async fn attach_delivers_replay_between_attached_and_state() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(service, HostConfig::default())
+        .expect("host")
+        .with_replay_log(journal);
     let first = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -128,6 +133,37 @@ async fn attach_delivers_replay_between_attached_and_state() {
         [3, 4, 5]
     );
 }
+
+fn replay_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "norte-code-replay-{}",
+        raep_types::FrameId::generate()
+    ))
+}
+
+#[tokio::test]
+async fn a_file_journal_replays_between_attached_and_state() {
+    attach_delivers_replay_between_attached_and_state(Arc::new(FileReplayJournal::new(
+        replay_dir(),
+        64 * 1024,
+    )))
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_journal_replays_between_attached_and_state() {
+    attach_delivers_replay_between_attached_and_state(Arc::new(
+        norte_code_protocol::memory_replay::MemoryReplayJournal::new(64 * 1024),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_sqlite_journal_replays_between_attached_and_state() {
+    let store = SqliteStore::in_memory().await.expect("store");
+    attach_delivers_replay_between_attached_and_state(Arc::new(store.replay(64 * 1024))).await;
+}
+
 #[tokio::test]
 async fn attaching_emits_schema_shaped_state_without_replaying_history() {
     let service = Arc::new(
