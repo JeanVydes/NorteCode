@@ -266,9 +266,6 @@ impl SessionDirectory for SqliteStore {
         &self,
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<Vec<RequestRecord>> {
-        query
-            .validate()
-            .map_err(|error| Error::Other(error.to_string()))?;
         let (where_, values) = query.where_clause();
         let (page, page_values) = query.page_clause();
         let sql = format!(

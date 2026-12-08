@@ -759,11 +759,14 @@ fn query(
         filters: filters
             .iter()
             .map(|(column, value)| Filter {
-                column: (*column).to_owned(),
+                column: column.parse().expect("column"),
                 match_: Match::parse(value),
             })
             .collect(),
-        order: order.iter().map(|word| Order::parse(word)).collect(),
+        order: order
+            .iter()
+            .map(|word| Order::parse(word).expect("column"))
+            .collect(),
         limit,
         offset,
     }

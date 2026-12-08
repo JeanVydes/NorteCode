@@ -317,8 +317,11 @@ impl TelemetryQuery {
                     "`{word}` is not `column=value`; the columns are in `norte service telemetry --help`"
                 )));
             };
+            let column = column.parse().map_err(
+                |error: norte_code_wire::request_query::UnknownColumn| invalid(&error.to_string()),
+            )?;
             filters.push(norte_code_wire::request_query::Filter {
-                column: column.to_owned(),
+                column,
                 match_: norte_code_wire::request_query::Match::parse(value),
             });
         }
@@ -328,13 +331,11 @@ impl TelemetryQuery {
                 .order
                 .iter()
                 .map(|word| norte_code_wire::request_query::Order::parse(word))
-                .collect(),
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| invalid(&error.to_string()))?,
             limit: self.limit,
             offset: self.offset,
         };
-        request
-            .validate()
-            .map_err(|error| invalid(&error.to_string()))?;
         Ok(request)
     }
 }

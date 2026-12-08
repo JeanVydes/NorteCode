@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use norte_code_wire::request_query::{Match, RequestQuery, column};
+use norte_code_wire::request_query::{Match, RequestQuery};
 
 /// What a query becomes in SQL.
 pub trait RequestQuerySql {
@@ -23,10 +23,7 @@ impl RequestQuerySql for RequestQuery {
         let mut clauses = Vec::new();
         let mut values = Vec::new();
         for filter in &self.filters {
-            let Some(column) = column(&filter.column) else {
-                continue;
-            };
-            let sql = column.sql;
+            let sql = filter.column.sql();
             let clause = match &filter.match_ {
                 Match::Eq(value) => {
                     values.push(value.clone());
@@ -81,14 +78,11 @@ impl RequestQuerySql for RequestQuery {
         }
         let mut clause = String::new();
         for (index, order) in self.order.iter().enumerate() {
-            let Some(column) = column(&order.column) else {
-                continue;
-            };
             if index > 0 {
                 clause.push_str(", ");
             }
             let direction = if order.descending { "DESC" } else { "ASC" };
-            let _ = write!(clause, "{} {direction}", column.sql);
+            let _ = write!(clause, "{} {direction}", order.column.sql());
         }
         // The id breaks ties, so two rows of the same second never swap pages.
         if clause.is_empty() {

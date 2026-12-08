@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use norte::{CallId, Error, Result, SessionId};
+use norte::{CallId, Result, SessionId};
 use norte_code_wire::Phase;
 
 use crate::costs::CostRecord;
@@ -149,9 +149,6 @@ impl SessionDirectory for InMemoryDirectory {
         &self,
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<Vec<RequestRecord>> {
-        query
-            .validate()
-            .map_err(|error| Error::Other(error.to_string()))?;
         let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let mut records: Vec<RequestRecord> = requests
             .values()

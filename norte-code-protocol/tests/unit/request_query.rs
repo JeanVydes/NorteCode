@@ -14,11 +14,14 @@ fn query(
         filters: filters
             .iter()
             .map(|(column, value)| norte_code_wire::request_query::Filter {
-                column: (*column).to_owned(),
+                column: column.parse().expect("column"),
                 match_: Match::parse(value),
             })
             .collect(),
-        order: order.iter().map(|word| Order::parse(word)).collect(),
+        order: order
+            .iter()
+            .map(|word| Order::parse(word).expect("column"))
+            .collect(),
         limit,
         offset,
     }
@@ -98,8 +101,8 @@ fn a_limit_has_no_ceiling() {
 
 #[test]
 fn a_name_that_is_not_a_column_is_refused_with_the_list() {
-    let error = query(&[("nope", "1")], &[], None, None)
-        .validate()
+    let error = "nope"
+        .parse::<norte_code_wire::request_query::Column>()
         .expect_err("refused");
     assert!(error.to_string().contains("nope"));
     assert!(error.to_string().contains("duration_ms"));
@@ -107,10 +110,12 @@ fn a_name_that_is_not_a_column_is_refused_with_the_list() {
 
 #[test]
 fn every_column_can_be_filtered_and_ordered() {
-    for column in norte_code_wire::request_query::COLUMNS {
-        assert!(norte_code_wire::request_query::column(column.name).is_some());
-        query(&[(column.name, "1")], &[column.name], None, None)
-            .validate()
-            .expect("known column");
+    for column in norte_code_wire::request_query::Column::ALL {
+        let name = column.as_str();
+        assert!(
+            name.parse::<norte_code_wire::request_query::Column>()
+                .is_ok()
+        );
+        query(&[(name, "1")], &[name], None, None);
     }
 }

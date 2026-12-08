@@ -61,263 +61,326 @@ impl Match {
     }
 }
 
-/// One filter: a column and how to match it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Filter {
-    /// The column, as the row names it.
-    pub column: String,
-    /// The comparison.
-    pub match_: Match,
-}
-
-/// A column a query may name.
+/// A column a request row query may filter or order by.
+///
+/// It is the one place the set is declared: the name a query writes, the SQL
+/// expression it stands for and whether it holds a number all come from this
+/// enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Column {
+pub enum Column {
+    /// The `id` column.
+    Id,
+    /// The `session` column.
+    Session,
+    /// The `norte_session` column.
+    NorteSession,
+    /// The `turn` column.
+    /// It holds a number.
+    Turn,
+    /// The `provider` column.
+    Provider,
+    /// The `model` column.
+    Model,
+    /// The `endpoint` column.
+    Endpoint,
+    /// The `started_at` column.
+    StartedAt,
+    /// The `duration_ms` column.
+    /// It holds a number.
+    DurationMs,
+    /// The `first_token_ms` column.
+    /// It holds a number.
+    FirstTokenMs,
+    /// The `first_text_ms` column.
+    /// It holds a number.
+    FirstTextMs,
+    /// The `last_token_ms` column.
+    /// It holds a number.
+    LastTokenMs,
+    /// The `http_status` column.
+    /// It holds a number.
+    HttpStatus,
+    /// The `retry_count` column.
+    /// It holds a number.
+    RetryCount,
+    /// The `stream_chunk_count` column.
+    /// It holds a number.
+    StreamChunkCount,
+    /// The `max_inter_chunk_gap_ms` column.
+    /// It holds a number.
+    MaxInterChunkGapMs,
+    /// The `resolved_model` column.
+    ResolvedModel,
+    /// The `input_tokens` column.
+    /// It holds a number.
+    InputTokens,
+    /// The `output_tokens` column.
+    /// It holds a number.
+    OutputTokens,
+    /// The `reasoning_tokens` column.
+    /// It holds a number.
+    ReasoningTokens,
+    /// The `cache_read_tokens` column.
+    /// It holds a number.
+    CacheReadTokens,
+    /// The `cache_write_tokens` column.
+    /// It holds a number.
+    CacheWriteTokens,
+    /// The `estimated_input_tokens` column.
+    /// It holds a number.
+    EstimatedInputTokens,
+    /// The `cache_hit` column.
+    /// It holds a number.
+    CacheHit,
+    /// The `tool_calls` column.
+    ToolCalls,
+    /// The `reasoning` column.
+    Reasoning,
+    /// The `params` column.
+    Params,
+    /// The `extensions` column.
+    Extensions,
+    /// The `metadata` column.
+    Metadata,
+    /// The `cost_usd` column.
+    /// It holds a number.
+    CostUsd,
+    /// The `finish_reason` column.
+    FinishReason,
+    /// The `status` column.
+    Status,
+    /// The `error` column.
+    Error,
+    /// The `error_kind` column.
+    ErrorKind,
+    /// The `retry_after_ms` column.
+    /// It holds a number.
+    RetryAfterMs,
+    /// The `sandbox` column.
+    /// It holds a number.
+    Sandbox,
+    /// The `sandbox_network` column.
+    /// It holds a number.
+    SandboxNetwork,
+}
+
+impl Column {
+    /// Every column, in the order the ledger lists them.
+    pub const ALL: &[Self] = &[
+        Self::Id,
+        Self::Session,
+        Self::NorteSession,
+        Self::Turn,
+        Self::Provider,
+        Self::Model,
+        Self::Endpoint,
+        Self::StartedAt,
+        Self::DurationMs,
+        Self::FirstTokenMs,
+        Self::FirstTextMs,
+        Self::LastTokenMs,
+        Self::HttpStatus,
+        Self::RetryCount,
+        Self::StreamChunkCount,
+        Self::MaxInterChunkGapMs,
+        Self::ResolvedModel,
+        Self::InputTokens,
+        Self::OutputTokens,
+        Self::ReasoningTokens,
+        Self::CacheReadTokens,
+        Self::CacheWriteTokens,
+        Self::EstimatedInputTokens,
+        Self::CacheHit,
+        Self::ToolCalls,
+        Self::Reasoning,
+        Self::Params,
+        Self::Extensions,
+        Self::Metadata,
+        Self::CostUsd,
+        Self::FinishReason,
+        Self::Status,
+        Self::Error,
+        Self::ErrorKind,
+        Self::RetryAfterMs,
+        Self::Sandbox,
+        Self::SandboxNetwork,
+    ];
+
     /// The name a query writes.
-    pub name: &'static str,
-    /// The SQL expression, for the columns that are not stored under their
-    /// own name.
-    pub sql: &'static str,
-    /// Whether it holds a number, so a range compares numerically.
-    pub numeric: bool,
-}
-
-/// Every column of a request row a query may filter or order by.
-pub const COLUMNS: &[Column] = &[
-    Column {
-        name: "id",
-        sql: "id",
-        numeric: false,
-    },
-    Column {
-        name: "session",
-        sql: "session",
-        numeric: false,
-    },
-    Column {
-        name: "norte_session",
-        sql: "norte_session",
-        numeric: false,
-    },
-    Column {
-        name: "turn",
-        sql: "turn",
-        numeric: true,
-    },
-    Column {
-        name: "provider",
-        sql: "provider",
-        numeric: false,
-    },
-    Column {
-        name: "model",
-        sql: "model",
-        numeric: false,
-    },
-    Column {
-        name: "endpoint",
-        sql: "endpoint",
-        numeric: false,
-    },
-    Column {
-        name: "started_at",
-        sql: "started_at",
-        numeric: false,
-    },
-    Column {
-        name: "duration_ms",
-        sql: "duration_ms",
-        numeric: true,
-    },
-    Column {
-        name: "first_token_ms",
-        sql: "first_token_ms",
-        numeric: true,
-    },
-    Column {
-        name: "first_text_ms",
-        sql: "first_text_ms",
-        numeric: true,
-    },
-    Column {
-        name: "last_token_ms",
-        sql: "last_token_ms",
-        numeric: true,
-    },
-    Column {
-        name: "http_status",
-        sql: "http_status",
-        numeric: true,
-    },
-    Column {
-        name: "retry_count",
-        sql: "retry_count",
-        numeric: true,
-    },
-    Column {
-        name: "stream_chunk_count",
-        sql: "stream_chunk_count",
-        numeric: true,
-    },
-    Column {
-        name: "max_inter_chunk_gap_ms",
-        sql: "max_inter_chunk_gap_ms",
-        numeric: true,
-    },
-    Column {
-        name: "resolved_model",
-        sql: "resolved_model",
-        numeric: false,
-    },
-    Column {
-        name: "input_tokens",
-        sql: "input_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "output_tokens",
-        sql: "output_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "reasoning_tokens",
-        sql: "reasoning_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "cache_read_tokens",
-        sql: "cache_read_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "cache_write_tokens",
-        sql: "cache_write_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "estimated_input_tokens",
-        sql: "estimated_input_tokens",
-        numeric: true,
-    },
-    Column {
-        name: "cache_hit",
-        sql: "cache_hit",
-        numeric: true,
-    },
-    Column {
-        name: "tool_calls",
-        sql: "tool_calls",
-        numeric: false,
-    },
-    Column {
-        name: "reasoning",
-        sql: "reasoning",
-        numeric: false,
-    },
-    Column {
-        name: "params",
-        sql: "params",
-        numeric: false,
-    },
-    Column {
-        name: "extensions",
-        sql: "extensions",
-        numeric: false,
-    },
-    Column {
-        name: "metadata",
-        sql: "metadata",
-        numeric: false,
-    },
-    Column {
-        name: "cost_usd",
-        sql: "cost_usd",
-        numeric: true,
-    },
-    Column {
-        name: "finish_reason",
-        sql: "finish_reason",
-        numeric: false,
-    },
-    Column {
-        name: "status",
-        sql: "status",
-        numeric: false,
-    },
-    Column {
-        name: "error",
-        sql: "error",
-        numeric: false,
-    },
-    Column {
-        name: "error_kind",
-        sql: "error_kind",
-        numeric: false,
-    },
-    Column {
-        name: "retry_after_ms",
-        sql: "retry_after_ms",
-        numeric: true,
-    },
-    Column {
-        name: "sandbox",
-        sql: "sandbox",
-        numeric: true,
-    },
-    Column {
-        name: "sandbox_network",
-        sql: "sandbox_network",
-        numeric: true,
-    },
-];
-
-/// The column with this name.
-#[must_use]
-pub fn column(name: &str) -> Option<&'static Column> {
-    COLUMNS.iter().find(|column| column.name == name)
-}
-
-/// One ordering: a column and whether it goes down.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Order {
-    /// The column, as the row names it.
-    pub column: String,
-    /// True for descending, false for ascending.
-    pub descending: bool,
-}
-
-impl Order {
-    /// Reads `column` or `-column`.
     #[must_use]
-    pub fn parse(word: &str) -> Self {
-        match word.strip_prefix('-') {
-            Some(column) => Self {
-                column: column.to_owned(),
-                descending: true,
-            },
-            None => Self {
-                column: word.to_owned(),
-                descending: false,
-            },
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::Session => "session",
+            Self::NorteSession => "norte_session",
+            Self::Turn => "turn",
+            Self::Provider => "provider",
+            Self::Model => "model",
+            Self::Endpoint => "endpoint",
+            Self::StartedAt => "started_at",
+            Self::DurationMs => "duration_ms",
+            Self::FirstTokenMs => "first_token_ms",
+            Self::FirstTextMs => "first_text_ms",
+            Self::LastTokenMs => "last_token_ms",
+            Self::HttpStatus => "http_status",
+            Self::RetryCount => "retry_count",
+            Self::StreamChunkCount => "stream_chunk_count",
+            Self::MaxInterChunkGapMs => "max_inter_chunk_gap_ms",
+            Self::ResolvedModel => "resolved_model",
+            Self::InputTokens => "input_tokens",
+            Self::OutputTokens => "output_tokens",
+            Self::ReasoningTokens => "reasoning_tokens",
+            Self::CacheReadTokens => "cache_read_tokens",
+            Self::CacheWriteTokens => "cache_write_tokens",
+            Self::EstimatedInputTokens => "estimated_input_tokens",
+            Self::CacheHit => "cache_hit",
+            Self::ToolCalls => "tool_calls",
+            Self::Reasoning => "reasoning",
+            Self::Params => "params",
+            Self::Extensions => "extensions",
+            Self::Metadata => "metadata",
+            Self::CostUsd => "cost_usd",
+            Self::FinishReason => "finish_reason",
+            Self::Status => "status",
+            Self::Error => "error",
+            Self::ErrorKind => "error_kind",
+            Self::RetryAfterMs => "retry_after_ms",
+            Self::Sandbox => "sandbox",
+            Self::SandboxNetwork => "sandbox_network",
+        }
+    }
+
+    /// The SQL expression, for the columns not stored under their own name.
+    #[must_use]
+    pub fn sql(self) -> &'static str {
+        match self {
+            Self::Id
+            | Self::Session
+            | Self::NorteSession
+            | Self::Turn
+            | Self::Provider
+            | Self::Model
+            | Self::Endpoint
+            | Self::StartedAt
+            | Self::DurationMs
+            | Self::FirstTokenMs
+            | Self::FirstTextMs
+            | Self::LastTokenMs
+            | Self::HttpStatus
+            | Self::RetryCount
+            | Self::StreamChunkCount
+            | Self::MaxInterChunkGapMs
+            | Self::ResolvedModel
+            | Self::InputTokens
+            | Self::OutputTokens
+            | Self::ReasoningTokens
+            | Self::CacheReadTokens
+            | Self::CacheWriteTokens
+            | Self::EstimatedInputTokens
+            | Self::CacheHit
+            | Self::ToolCalls
+            | Self::Reasoning
+            | Self::Params
+            | Self::Extensions
+            | Self::Metadata
+            | Self::CostUsd
+            | Self::FinishReason
+            | Self::Status
+            | Self::Error
+            | Self::ErrorKind
+            | Self::RetryAfterMs
+            | Self::Sandbox
+            | Self::SandboxNetwork => self.as_str(),
+        }
+    }
+
+    /// Whether it holds a number, so a range compares numerically.
+    #[must_use]
+    pub fn numeric(self) -> bool {
+        match self {
+            Self::Id
+            | Self::Session
+            | Self::NorteSession
+            | Self::Provider
+            | Self::Model
+            | Self::Endpoint
+            | Self::StartedAt
+            | Self::ResolvedModel
+            | Self::ToolCalls
+            | Self::Reasoning
+            | Self::Params
+            | Self::Extensions
+            | Self::Metadata
+            | Self::FinishReason
+            | Self::Status
+            | Self::Error
+            | Self::ErrorKind => false,
+            Self::Turn
+            | Self::DurationMs
+            | Self::FirstTokenMs
+            | Self::FirstTextMs
+            | Self::LastTokenMs
+            | Self::HttpStatus
+            | Self::RetryCount
+            | Self::StreamChunkCount
+            | Self::MaxInterChunkGapMs
+            | Self::InputTokens
+            | Self::OutputTokens
+            | Self::ReasoningTokens
+            | Self::CacheReadTokens
+            | Self::CacheWriteTokens
+            | Self::EstimatedInputTokens
+            | Self::CacheHit
+            | Self::CostUsd
+            | Self::RetryAfterMs
+            | Self::Sandbox
+            | Self::SandboxNetwork => true,
         }
     }
 }
 
-/// What a request-ledger query asks for.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct RequestQuery {
-    /// Every filter, combined with AND.
-    #[serde(default)]
-    pub filters: Vec<Filter>,
-    /// The order, first to last; empty is oldest first.
-    #[serde(default)]
-    pub order: Vec<Order>,
-    /// How many rows to return; `None` is every row.
-    #[serde(default)]
-    pub limit: Option<u64>,
-    /// How many rows to skip.
-    #[serde(default)]
-    pub offset: Option<u64>,
+impl std::fmt::Display for Column {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl Serialize for Column {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Column {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        name.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl std::str::FromStr for Column {
+    type Err = UnknownColumn;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|column| column.as_str() == name)
+            .ok_or_else(|| UnknownColumn {
+                column: name.to_owned(),
+                columns: names(),
+            })
+    }
+}
+
+/// Every column name, joined for an error message.
+#[must_use]
+pub fn names() -> String {
+    Column::ALL
+        .iter()
+        .map(|column| column.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A query naming a column that does not exist.
@@ -339,32 +402,59 @@ impl std::fmt::Display for UnknownColumn {
     }
 }
 
-impl RequestQuery {
-    /// Checks every column the query names.
+impl std::error::Error for UnknownColumn {}
+
+/// One filter: a column and how to match it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    /// The column.
+    pub column: Column,
+    /// The comparison.
+    pub match_: Match,
+}
+
+/// One ordering: a column and whether it goes down.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Order {
+    /// The column.
+    pub column: Column,
+    /// True for descending, false for ascending.
+    pub descending: bool,
+}
+
+impl Order {
+    /// Reads `column` or `-column`.
     ///
     /// # Errors
     ///
-    /// Returns [`UnknownColumn`] for the first name that is not a column.
-    pub fn validate(&self) -> Result<(), UnknownColumn> {
-        let names = COLUMNS
-            .iter()
-            .map(|column| column.name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let check = |name: &str| {
-            column(name).map(|_| ()).ok_or_else(|| UnknownColumn {
-                column: name.to_owned(),
-                columns: names.clone(),
-            })
+    /// Returns [`UnknownColumn`] when the word names no column.
+    pub fn parse(word: &str) -> Result<Self, UnknownColumn> {
+        let (column, descending) = match word.strip_prefix('-') {
+            Some(column) => (column, true),
+            None => (word, false),
         };
-        for filter in &self.filters {
-            check(&filter.column)?;
-        }
-        for order in &self.order {
-            check(&order.column)?;
-        }
-        Ok(())
+        Ok(Self {
+            column: column.parse()?,
+            descending,
+        })
     }
+}
+
+/// What a request-ledger query asks for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RequestQuery {
+    /// Every filter, combined with AND.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    /// The order, first to last; empty is oldest first.
+    #[serde(default)]
+    pub order: Vec<Order>,
+    /// How many rows to return; `None` is every row.
+    #[serde(default)]
+    pub limit: Option<u64>,
+    /// How many rows to skip.
+    #[serde(default)]
+    pub offset: Option<u64>,
 }
 
 #[cfg(test)]
