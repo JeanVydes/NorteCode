@@ -773,7 +773,7 @@ fn verbose_activity_groups_reasoning_and_live_tools() {
     assert_eq!(name, "shell");
     assert_eq!(context.as_deref(), Some("cargo check"));
 
-    transcript.finish_tool("shell-1", false, false, None, None);
+    transcript.finish_tool("shell-1", norte_code_wire::ToolStatus::Ok, None, None);
     transcript.finish_activity();
     assert!(matches!(
         transcript.items.first(),

@@ -190,8 +190,7 @@ fn fold_tool_finished(
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.finish_tool(
             completion.call_id,
-            completion.is_error,
-            completion.detached,
+            norte_code_wire::ToolStatus::from_outcome(completion.detached, completion.is_error),
             completion.output,
             completion.error,
         );

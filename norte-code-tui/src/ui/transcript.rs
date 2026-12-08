@@ -1005,11 +1005,12 @@ impl Transcript {
     pub(crate) fn finish_tool(
         &mut self,
         call_id: &str,
-        is_error: bool,
-        detached: bool,
+        status: norte_code_wire::ToolStatus,
         output: Option<&str>,
         error: Option<&str>,
     ) {
+        let is_error = status == norte_code_wire::ToolStatus::Error;
+        let detached = status == norte_code_wire::ToolStatus::Cancelled;
         let mut finished = false;
         for_each_tool_mut(&mut self.items, &mut |item| {
             if let Item::Tool {
