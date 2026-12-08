@@ -269,6 +269,51 @@ pub enum RequestStatus {
     Reconstructed,
 }
 
+impl RequestStatus {
+    /// The word a stored row holds for this status.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Error => "error",
+            Self::Cancelled => "cancelled",
+            Self::Reconstructed => "reconstructed",
+        }
+    }
+}
+
+impl std::fmt::Display for RequestStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for RequestStatus {
+    type Err = UnknownRequestStatus;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        match word {
+            "ok" => Ok(Self::Ok),
+            "error" => Ok(Self::Error),
+            "cancelled" => Ok(Self::Cancelled),
+            "reconstructed" => Ok(Self::Reconstructed),
+            other => Err(UnknownRequestStatus(other.to_owned())),
+        }
+    }
+}
+
+/// A stored status word this build does not know.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnknownRequestStatus(String);
+
+impl std::fmt::Display for UnknownRequestStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "`{}` is not a status this build knows", self.0)
+    }
+}
+
+impl std::error::Error for UnknownRequestStatus {}
+
 /// One model request, as the host measured it.
 ///
 /// It is the transport shape of a stored request row: the times are RFC 3339

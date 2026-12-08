@@ -182,7 +182,10 @@ async fn records_first_output_and_first_visible_text_separately() {
 
 async fn cancelled_row(
     event: StreamEvent,
-) -> (norte_code_protocol::sqlite::RequestRecord, norte::SessionId) {
+) -> (
+    norte_code_protocol::request_record::RequestRecord,
+    norte::SessionId,
+) {
     let telemetry = Arc::new(Telemetry::default());
     let spec = ModelSpec {
         quirks: std::collections::BTreeSet::new(),

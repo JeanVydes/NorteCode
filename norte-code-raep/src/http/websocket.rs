@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::host::ServiceFailure;
 
 pub(super) async fn websocket(
     State(host): State<Arc<NorteCodeRaepHost>>,
@@ -127,7 +128,7 @@ async fn websocket_session(
                                     }
                                 }
                                 Err(_) => {
-                                    let error = HostError::Service("command timed out".to_owned());
+                                    let error = HostError::Service(ServiceFailure::message("command timed out"));
                                     if send_frame(
                                         &mut socket,
                                         correlated_error_frame(

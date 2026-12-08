@@ -22,7 +22,7 @@ use super::stores::QueuedTurn;
 
 /// Whether a turn is running and how far it got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+enum TurnStage {
     /// Accepted and sent to the service, before its first event arrived.
     Reserved,
     /// The service reported it started.
@@ -32,7 +32,7 @@ enum Phase {
 #[derive(Clone, Debug)]
 struct RunningTurn {
     id: TurnId,
-    phase: Phase,
+    stage: TurnStage,
 }
 
 /// What the host knows about the turns of every session.
@@ -57,7 +57,7 @@ impl TurnBook {
     pub(super) fn active(&self, session: &str) -> Option<TurnId> {
         self.running
             .get(session)
-            .filter(|turn| turn.phase == Phase::Active)
+            .filter(|turn| turn.stage == TurnStage::Active)
             .map(|turn| turn.id.clone())
     }
 
@@ -65,7 +65,7 @@ impl TurnBook {
     pub(super) fn reserved(&self, session: &str) -> Option<TurnId> {
         self.running
             .get(session)
-            .filter(|turn| turn.phase == Phase::Reserved)
+            .filter(|turn| turn.stage == TurnStage::Reserved)
             .map(|turn| turn.id.clone())
     }
 
@@ -83,7 +83,7 @@ impl TurnBook {
             .entry(session.to_owned())
             .or_insert(RunningTurn {
                 id: turn,
-                phase: Phase::Reserved,
+                stage: TurnStage::Reserved,
             });
     }
 
@@ -93,7 +93,7 @@ impl TurnBook {
             session.to_owned(),
             RunningTurn {
                 id: turn,
-                phase: Phase::Active,
+                stage: TurnStage::Active,
             },
         );
     }

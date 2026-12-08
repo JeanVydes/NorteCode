@@ -6,18 +6,14 @@ use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 
-#[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
-use super::capabilities::*;
 #[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::stores::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
 use super::*;
+use capabilities::{
+    AgentDetail, AgentVersion, AgentVersions, HelloPayload, InfoPayload, LimitsRef, ModelRef,
+    ProtocolRef, ReadinessPayload, ReadinessStatus, advertised_capabilities, agent_capabilities,
+    agent_profile_summary, configured_agent_model_refs,
+};
 
 use super::NorteCodeRaepHost;
 
@@ -246,12 +242,12 @@ impl NorteCodeRaepHost {
         // The telemetry records are the service's own `RequestRecord` struct
         // inside the canonical `service_data` payload: decode them through
         // the type instead of reading token counters by string key.
-        let records: Vec<norte_code_protocol::sqlite::RequestRecord> = frames
+        let records: Vec<norte_code_protocol::request_record::RequestRecord> = frames
             .iter()
             .find_map(|frame| {
                 let event: norte_code_wire::CanonicalEventPayload<
                     norte_code_wire::CanonicalServiceData<
-                        Vec<norte_code_protocol::sqlite::RequestRecord>,
+                        Vec<norte_code_protocol::request_record::RequestRecord>,
                     >,
                 > = serde_json::from_value(frame.payload.clone()).ok()?;
                 matches!(
@@ -288,10 +284,10 @@ impl NorteCodeRaepHost {
             }
             cost_usd += row.cost_usd.unwrap_or(0.0);
             match row.status {
-                norte_code_protocol::sqlite::RequestStatus::Error => errors += 1,
-                norte_code_protocol::sqlite::RequestStatus::Cancelled => cancelled += 1,
-                norte_code_protocol::sqlite::RequestStatus::Ok
-                | norte_code_protocol::sqlite::RequestStatus::Reconstructed => {}
+                norte_code_protocol::request_record::RequestStatus::Error => errors += 1,
+                norte_code_protocol::request_record::RequestStatus::Cancelled => cancelled += 1,
+                norte_code_protocol::request_record::RequestStatus::Ok
+                | norte_code_protocol::request_record::RequestStatus::Reconstructed => {}
             }
         }
         let request_count = records.len();

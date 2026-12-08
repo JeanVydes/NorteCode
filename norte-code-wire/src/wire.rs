@@ -26,8 +26,8 @@ pub struct ToolInfo {
     pub name: String,
     /// Whether a call is allowed.
     pub allowed: bool,
-    /// `session`, `global`, or `default`.
-    pub scope: String,
+    /// Which rule decides it.
+    pub scope: RuleScope,
 }
 
 /// Which attachments a session fork copies from the source session.
@@ -941,6 +941,8 @@ pub enum RuleScope {
     Session,
     /// This agent, in its config file.
     Global,
+    /// Nobody wrote a rule: the tool runs.
+    Default,
 }
 
 /// One compaction setting and its new value.

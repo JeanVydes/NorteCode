@@ -2195,6 +2195,7 @@ dependencies = [
  "norte-code-plugin-api",
  "norte-code-prompts",
  "norte-code-protocol",
+ "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-mcp",
  "norte-testing",
@@ -2226,7 +2227,6 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "sha2 0.10.9",
- "thiserror",
  "tokio",
  "tracing-subscriber",
 ]
@@ -2266,11 +2266,9 @@ dependencies = [
  "async-trait",
  "libloading",
  "norte",
- "norte-code-plugin-api",
  "norte-code-wire",
  "schemars",
  "serde",
- "serde_json",
  "thiserror",
  "tracing",
 ]
@@ -2290,18 +2288,16 @@ dependencies = [
  "norte",
  "norte-code-prompts",
  "norte-code-wire",
- "norte-testing",
+ "raep-types",
  "regex",
- "reqwest",
  "schemars",
- "sea-orm",
  "serde",
  "serde_ignored",
  "serde_json",
  "serde_norway",
  "thiserror",
  "tokio",
- "tracing",
+ "url",
  "uuid",
 ]
 
@@ -2318,11 +2314,11 @@ dependencies = [
  "norte-code-agent",
  "norte-code-plugin-host",
  "norte-code-protocol",
+ "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-testing",
  "raep-types",
  "reqwest",
- "sea-orm",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2333,6 +2329,25 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "norte-code-store-sqlite"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "norte",
+ "norte-code-protocol",
+ "norte-code-wire",
+ "norte-testing",
+ "raep-types",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

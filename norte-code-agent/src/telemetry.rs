@@ -22,8 +22,8 @@ use norte::{
     Continuation, Layer, LayerContext, ModelRequest, ModelStream, ReasoningRequest, StreamEvent,
     Usage,
 };
-use norte_code_protocol::sqlite::RequestRecord;
-use norte_code_protocol::sqlite::RequestStatus;
+use norte_code_protocol::request_record::RequestRecord;
+use norte_code_protocol::request_record::RequestStatus;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

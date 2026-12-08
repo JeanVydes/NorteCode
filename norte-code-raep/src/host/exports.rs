@@ -7,18 +7,10 @@ use raep_types::{Envelope, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
-use super::capabilities::*;
 #[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::stores::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
 use super::*;
+use payloads::{BundleAgent, ExportReadyPayload, HistoryExportItem, PortableSessionFile};
 
 use super::NorteCodeRaepHost;
 
@@ -85,7 +77,7 @@ impl NorteCodeRaepHost {
         }
         if !service
             .session_rewound_history_with_turns(&key)
-            .map_err(|error| HostError::Service(error.to_string()))?
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
             .is_empty()
         {
             return Err(HostError::InvalidFrame(
@@ -96,7 +88,7 @@ impl NorteCodeRaepHost {
         let history = service
             .session_history_with_provenance(&key)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let history_bytes = serialize_plain_text_history(history, self.config.max_export_bytes)?;
         let session_path = format!("sessions/{session_id}/session.json");
         let history_path = format!("sessions/{session_id}/history.jsonl");
@@ -119,9 +111,9 @@ impl NorteCodeRaepHost {
             raep_document_version: None,
             wire_version: Some(WIRE_VERSION.to_owned()),
             exported_at: u64::try_from(now_millis()).unwrap_or_default(),
-            exporter: Some(payload(BundleExporter {
-                server: &self.config.server_version,
-            })),
+            exporter: Some(norte_code_wire::Exporter {
+                server: self.config.server_version.clone(),
+            }),
             root_session_id: session_id.to_owned(),
             sessions: vec![crate::bundle::BundleSession {
                 session_id: session_id.to_owned(),

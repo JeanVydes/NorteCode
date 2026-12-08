@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 pub mod bundle;
-mod commands;
 mod host;
 mod http;
 mod payloads;
@@ -18,12 +17,8 @@ pub mod plugin_manager;
 mod plugin_metadata;
 mod query;
 
-pub use commands::AgentCommand;
-pub use host::replay::ReplayLog;
-pub use host::stores::{ArtifactRef, ArtifactStore, BlobArtifactStore};
-pub use host::uploads::{
-    ArtifactDetails, MemoryUploadIndex, SqliteUploadIndex, UploadIndex, UploadReceipt, UploadRecord,
-};
+pub use host::replay::FileReplayJournal;
+pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;
 
@@ -67,8 +62,10 @@ use norte_code_protocol::{
     config::{
         Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
     },
-    sqlite::{SessionDirectory, SqliteStore},
+    directory::SessionDirectory,
+    uploads::UploadIndex,
 };
+use norte_code_store_sqlite::SqliteStore;
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -85,70 +82,6 @@ use norte_code_wire::catalog::{Models, Providers};
 
 /// Moves pins written by the file-based pin store into the session stats.
 ///
-/// The file store was replaced by pins inside the session records, which is
-/// what the compaction reads; this rewrites their files once, then renames
-/// the directory so it never runs again. Failures are reported and skipped;
-/// nothing here may stop the server from starting.
-async fn migrate_pins_to_session_stats(
-    services: &HashMap<String, Arc<Service>>,
-    dir: &std::path::Path,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut migrated = true;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(session) = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(str::to_owned)
-        else {
-            migrated = false;
-            continue;
-        };
-        let Ok(content) = std::fs::read_to_string(&path) else {
-            migrated = false;
-            continue;
-        };
-        let Ok(turn_ids) = serde_json::from_str::<Vec<String>>(&content) else {
-            migrated = false;
-            continue;
-        };
-        if turn_ids.is_empty() {
-            continue;
-        }
-        let mut applied = false;
-        for service in services.values() {
-            if service
-                .pin_turns(
-                    &norte_code_wire::SessionKey::new(session.clone()),
-                    &turn_ids,
-                    true,
-                )
-                .await
-                .is_ok()
-            {
-                applied = true;
-                break;
-            }
-        }
-        if !applied {
-            eprintln!("warning: could not migrate pins for session `{session}`; skipping it");
-            migrated = false;
-        }
-    }
-    if migrated {
-        let renamed = dir.with_file_name("pins.migrated");
-        if let Err(error) = std::fs::rename(dir, &renamed) {
-            eprintln!(
-                "warning: could not rename {} after pin migration: {error}",
-                dir.display()
-            );
-        }
-    }
-}
-
 struct ServicePluginData<'a> {
     catalogue: &'a Catalogue,
     tools: &'a crate::plugin_metadata::PluginTools,
@@ -378,11 +311,10 @@ async fn prepare_router_with(
     let catalog = Arc::new(catalog);
     let database = database_path(database, data_dir)?;
     let store = Arc::new(SqliteStore::open(&database).await?);
-    let store_db = store.connection();
     tracing::info!(database = %database.display(), "session database opened");
     let session_store: Arc<dyn norte_code_protocol::Store> = store.clone();
     let blobs: Arc<dyn norte::BlobStore> = store.clone();
-    let directory: Arc<dyn SessionDirectory> = store;
+    let directory: Arc<dyn SessionDirectory> = store.clone();
     let plugin_data = ServicePluginData {
         catalogue: &offered,
         tools: &plugin_tools,
@@ -398,7 +330,6 @@ async fn prepare_router_with(
     )
     .await?;
     tracing::info!(agents = services.len(), "agent services initialized");
-    migrate_pins_to_session_stats(&services, &database.with_file_name("pins")).await;
     let auth_principals = std::env::var("NORTE_CODE_AUTH_USERS")
         .ok()
         .map(|users| {
@@ -420,15 +351,15 @@ async fn prepare_router_with(
     host_config.auth_principals = auth_principals;
     host_config.allowed_origins = allowed_origins();
     host_config.replay_dir = database.with_extension("replay");
-    host_config.legacy_pins_dir = Some(database.with_file_name("pins"));
-    let replay_log = ReplayLog::new(host_config.replay_dir.clone(), host_config.replay_bytes);
-    let upload_index = Arc::new(SqliteUploadIndex::open(store_db.clone()));
+    let replay_log =
+        FileReplayJournal::new(host_config.replay_dir.clone(), host_config.replay_bytes);
+    let upload_index = Arc::new(store.uploads());
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
         NorteCodeRaepHost::with_agents(services, host_config)?
             .with_plugin_host(plugin_host)
-            .with_replay_log(replay_log)
+            .with_replay_log(Arc::new(replay_log))
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );

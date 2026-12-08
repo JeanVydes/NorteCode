@@ -504,12 +504,7 @@ impl Service {
             .map(|tool| norte_code_wire::ToolInfo {
                 name: tool.name,
                 allowed: tool.allowed,
-                scope: match tool.scope {
-                    RuleScope::Session => "session",
-                    RuleScope::Global => "global",
-                    RuleScope::Default => "default",
-                }
-                .to_owned(),
+                scope: tool.scope,
             })
             .collect();
         single(

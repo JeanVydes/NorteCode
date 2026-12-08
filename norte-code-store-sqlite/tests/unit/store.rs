@@ -4,7 +4,7 @@ use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 
 #[tokio::test]
 async fn costs_round_trip_and_replace_by_request_index() {
-    use crate::costs::CostRecord;
+    use norte_code_protocol::costs::CostRecord;
 
     let store = SqliteStore::in_memory().await.expect("open");
     let record = CostRecord {
@@ -104,7 +104,7 @@ async fn interrupted_streaming_sessions_become_idle() {
             provider: "provider".to_owned(),
             model: "model".to_owned(),
             created_at: Utc::now(),
-            phase: Phase::Running,
+            phase: NortePhase::Running,
             stats: serde_json::json!({}),
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
@@ -115,7 +115,7 @@ async fn interrupted_streaming_sessions_become_idle() {
         .expect("save");
     assert_eq!(store.repair_interrupted().await.expect("repair"), 1);
     let sessions = store.sessions().await.expect("sessions");
-    assert_eq!(sessions[0].phase, Phase::Idle);
+    assert_eq!(sessions[0].phase, NortePhase::Idle);
     assert_eq!(store.repair_interrupted().await.expect("repair"), 0);
 }
 
@@ -301,7 +301,7 @@ async fn the_directory_round_trips_sessions() {
         provider: "openai".to_owned(),
         model: "gpt".to_owned(),
         created_at: Utc::now(),
-        phase: Phase::Idle,
+        phase: NortePhase::Idle,
         stats: serde_json::json!({"cost": 0.5}),
         denied_tools: vec!["command".to_owned()],
         allowed_tools: vec!["write".to_owned()],
@@ -390,7 +390,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, norte: SessionId) -> 
             provider: "openai".to_owned(),
             model: "gpt".to_owned(),
             created_at: Utc::now(),
-            phase: Phase::Idle,
+            phase: NortePhase::Idle,
             stats: serde_json::json!({}),
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
@@ -445,7 +445,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, norte: SessionId) -> 
 /// telemetry row, the effect and the question. Some keyed by the logical
 /// key and some by the session id, which is the point.
 async fn seed_rows(store: &SqliteStore, key: &str, norte: SessionId) {
-    use crate::costs::CostRecord;
+    use norte_code_protocol::costs::CostRecord;
 
     store
         .record_cost(&CostRecord {
@@ -586,7 +586,7 @@ async fn a_session_stored_before_the_directory_field_still_loads() {
         provider: "openai".to_owned(),
         model: "gpt".to_owned(),
         created_at: Utc::now(),
-        phase: Phase::Idle,
+        phase: NortePhase::Idle,
         stats: serde_json::json!({}),
         denied_tools: Vec::new(),
         allowed_tools: Vec::new(),
@@ -660,7 +660,7 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
                 expected_version: Some(3),
                 head: Some(node.id),
                 nodes: vec![node],
-                phase: Phase::Idle,
+                phase: NortePhase::Idle,
                 turn: 3,
                 metadata: None,
             })
@@ -674,7 +674,7 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
             expected_version: Some(4),
             head: Some(rewound.id),
             nodes: vec![rewound],
-            phase: Phase::Idle,
+            phase: NortePhase::Idle,
             turn: 2,
             metadata: None,
         })
@@ -682,19 +682,21 @@ async fn deleting_one_session_collects_its_exclusive_and_rewound_blobs() {
         .expect("rewind");
     store
         .execute(
-            "INSERT INTO raep_uploads (upload_id, session_id, blob_id, mime_type, bytes, sha256, expires_at)
-             VALUES ('upl_staged', 'removed', ?1, 'image/png', 6, ?1, 0)",
+            "INSERT INTO raep_global_artifacts (blob_id, owner) VALUES (?1, 'owner-one')",
             vec![staged.to_string().into()],
         )
         .await
-        .expect("save expired upload metadata");
+        .expect("keep staged blob referenced by a global artifact");
 
     store
         .delete_session("removed")
         .await
         .expect("delete first session");
     assert!(!store.contains(exclusive).await.expect("exclusive blob"));
-    assert!(!store.contains(staged).await.expect("staged blob"));
+    assert!(
+        store.contains(staged).await.expect("staged blob"),
+        "a global artifact still references it"
+    );
     assert!(store.contains(shared).await.expect("shared blob"));
     store
         .delete_session("kept")
@@ -757,11 +759,14 @@ fn query(
         filters: filters
             .iter()
             .map(|(column, value)| Filter {
-                column: (*column).to_owned(),
+                column: column.parse().expect("column"),
                 match_: Match::parse(value),
             })
             .collect(),
-        order: order.iter().map(|word| Order::parse(word)).collect(),
+        order: order
+            .iter()
+            .map(|word| Order::parse(word).expect("column"))
+            .collect(),
         limit,
         offset,
     }

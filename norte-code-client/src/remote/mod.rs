@@ -623,7 +623,7 @@ impl RemoteClient {
 /// `off` and `auto` name only the mode, while `on` adds an effort or a budget.
 #[derive(serde::Serialize)]
 struct ReasoningOverride {
-    mode: &'static str,
+    mode: norte_code_wire::overrides::ReasoningMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -632,28 +632,28 @@ struct ReasoningOverride {
 
 impl ReasoningOverride {
     fn automatic() -> Self {
-        Self::mode("auto")
+        Self::mode(norte_code_wire::overrides::ReasoningMode::Auto)
     }
 
     fn disabled() -> Self {
-        Self::mode("off")
+        Self::mode(norte_code_wire::overrides::ReasoningMode::Off)
     }
 
     fn effort(effort: &str) -> Self {
         Self {
             effort: Some(effort.to_owned()),
-            ..Self::mode("on")
+            ..Self::mode(norte_code_wire::overrides::ReasoningMode::On)
         }
     }
 
     fn budget(tokens: u32) -> Self {
         Self {
             budget_tokens: Some(tokens),
-            ..Self::mode("on")
+            ..Self::mode(norte_code_wire::overrides::ReasoningMode::On)
         }
     }
 
-    fn mode(mode: &'static str) -> Self {
+    fn mode(mode: norte_code_wire::overrides::ReasoningMode) -> Self {
         Self {
             mode,
             effort: None,

@@ -11,8 +11,8 @@
 //! service is writing to can be copied mid-transaction.
 
 use super::*;
-use crate::costs::CostRecord;
 use norte::{CallId, Message};
+use norte_code_protocol::costs::CostRecord;
 use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 use sea_orm::ConnectionTrait;
 
@@ -154,7 +154,7 @@ async fn seed(path: &Path) {
             provider: "openai".to_owned(),
             model: "gpt".to_owned(),
             created_at: Utc::now(),
-            phase: Phase::Idle,
+            phase: NortePhase::Idle,
             stats: serde_json::json!({"cost": 0.5}),
             denied_tools: vec!["command".to_owned()],
             allowed_tools: vec!["write".to_owned()],
@@ -339,7 +339,6 @@ async fn read_everything(store: &SqliteStore) {
         .collect();
     for id in ids {
         let id: BlobId = id.parse().expect("blob id");
-        let _ = store.blob_size(id).await.expect("blob size");
         let _ = store.contains(id).await.expect("blob contains");
     }
 }

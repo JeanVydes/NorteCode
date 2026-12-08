@@ -1,4 +1,4 @@
-use norte_code_protocol::sqlite::{RequestRecord, RequestStatus};
+use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
 use norte_code_wire::TelemetryWindow;
 
 use super::compute;

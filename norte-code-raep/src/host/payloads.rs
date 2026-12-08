@@ -18,6 +18,46 @@ pub(crate) enum DelegatorControlAction {
     Release,
 }
 
+/// A `SESSION_CLOSE` request.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseSessionRequest {
+    /// Whether the stored session is purged as well.
+    #[serde(default)]
+    pub(crate) purge: bool,
+}
+
+/// An `ACK` request: the last sequence the client has seen.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AckRequest {
+    pub(crate) last_seq: u64,
+}
+
+/// A `CANCEL_JOB` request.
+///
+/// The job may be named by the envelope instead, so both fields are optional
+/// and the envelope wins when it carries an id.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CancelJobRequest {
+    #[serde(default)]
+    pub(crate) job_id: Option<String>,
+    /// How long the job may take to stop, in milliseconds.
+    #[serde(default)]
+    pub(crate) grace_ms: Option<u64>,
+}
+
+/// A `JOB_GET` request: the job and where its output starts.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobGetRequest {
+    #[serde(default)]
+    pub(crate) job_id: Option<String>,
+    #[serde(default)]
+    pub(crate) from_index: Option<u64>,
+}
+
 /// The session-state payload.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct SessionStatePayload<'a> {
@@ -26,7 +66,7 @@ pub(crate) struct SessionStatePayload<'a> {
     pub(crate) title: Option<&'a str>,
     pub(crate) history_summary: Vec<norte_code_wire::HistoryItemPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) imported_from: Option<&'a Value>,
+    pub(crate) imported_from: Option<&'a norte_code_wire::ImportedFrom>,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -140,13 +180,6 @@ pub(crate) struct ImportPreviewPayload<'a> {
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct ImportedFromPayload<'a> {
-    pub(crate) exporter: &'a Option<Value>,
-    pub(crate) session_id: &'a str,
-    pub(crate) exported_at: u64,
-}
-
-#[derive(Debug, serde::Serialize)]
 pub(crate) struct ImportCommittedPayload<'a> {
     pub(crate) session_id: &'a str,
     pub(crate) id_map: BTreeMap<String, String>,
@@ -174,11 +207,6 @@ pub(crate) struct PortableSessionFile<'a> {
     pub(crate) agent: BundleAgent<'a>,
     pub(crate) title: &'a Option<String>,
     pub(crate) options: BTreeMap<String, Value>,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct BundleExporter<'a> {
-    pub(crate) server: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]

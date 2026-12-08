@@ -4,7 +4,7 @@ use norte::domain::message::Message;
 use norte::domain::part::Part;
 use norte::id::SessionId;
 
-use norte_code_protocol::sqlite::SessionDirectory;
+use norte_code_protocol::directory::SessionDirectory;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind, SessionKey};
 
 use crate::provider::ModelSpec;

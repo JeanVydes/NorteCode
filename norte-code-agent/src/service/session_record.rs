@@ -107,7 +107,7 @@ pub(super) struct SessionRecord {
         Option<String>,
     )>,
     /// Origin metadata for imported session history.
-    pub(super) imported_from: Option<serde_json::Value>,
+    pub(super) imported_from: Option<norte_code_wire::ImportedFrom>,
     /// Imported root session awaits its first controller attachment.
     pub(super) imported_suspended: bool,
     /// Output tokens, summed over reported requests.
