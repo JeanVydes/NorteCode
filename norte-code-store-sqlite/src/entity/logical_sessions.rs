@@ -44,7 +44,7 @@ impl Model {
     ///
     /// Returns the parse error when the column holds a word this build does
     /// not know.
-    pub fn phase(&self) -> serde_json::Result<norte_code_wire::Phase> {
-        serde_json::from_value(serde_json::Value::String(self.phase.clone()))
+    pub fn phase(&self) -> Result<norte_code_wire::Phase, norte_code_wire::UnknownPhase> {
+        self.phase.parse()
     }
 }

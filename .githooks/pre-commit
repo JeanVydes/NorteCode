@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fast checks that must pass before a commit: the same ones CI runs first,
+# so a formatting or generated-docs slip never reaches the remote.
+set -euo pipefail
+
+if ! cargo fmt --all -- --check; then
+  echo "pre-commit: run 'cargo fmt --all' and stage the result" >&2
+  exit 1
+fi
+
+if ! python3 tools/config_docs.py --check; then
+  echo "pre-commit: run 'python3 tools/config_docs.py' and stage the result" >&2
+  exit 1
+fi

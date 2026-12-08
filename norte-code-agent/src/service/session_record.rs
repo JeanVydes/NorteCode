@@ -63,13 +63,7 @@ pub(super) struct SessionRecord {
     pub(super) agent_profile: Option<String>,
     /// A model switch accepted while the session was busy. It replaces the
     /// current spec at the next idle turn boundary.
-    ///
-    /// The provider and the model are two fields: a model id may carry slashes
-    /// of its own, so the pair is never stored as one string to be taken apart
-    /// again.
-    pub(super) pending_provider: Option<String>,
-    /// The model id of the queued switch.
-    pub(super) pending_model: Option<String>,
+    pub(super) pending_model: Option<norte_code_protocol::pending_model::PendingModel>,
     pub(super) created_at: DateTime<Utc>,
     pub(super) phase: ProtocolPhase,
     /// Messages of this session already reported for usage.
@@ -107,7 +101,7 @@ pub(super) struct SessionRecord {
         Option<String>,
     )>,
     /// Origin metadata for imported session history.
-    pub(super) imported_from: Option<serde_json::Value>,
+    pub(super) imported_from: Option<norte_code_wire::ImportedFrom>,
     /// Imported root session awaits its first controller attachment.
     pub(super) imported_suspended: bool,
     /// Output tokens, summed over reported requests.
@@ -202,7 +196,6 @@ pub(super) fn record_from(
         title_source: entry.title_source,
         spec,
         agent_profile: stats.agent_profile,
-        pending_provider: stats.pending_provider,
         pending_model: stats.pending_model,
         created_at: entry.created_at,
         phase,

@@ -66,6 +66,12 @@ impl ApiError {
     pub fn is_session_not_attached(&self) -> bool {
         matches!(self, Self::Host(error) if error.is_session_not_attached())
     }
+
+    /// Whether the host says another client controls the session.
+    #[must_use]
+    pub fn is_session_busy(&self) -> bool {
+        matches!(self, Self::Host(error) if error.is_session_busy())
+    }
 }
 
 /// The error body the host writes when it rejects a request.

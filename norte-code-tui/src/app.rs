@@ -144,6 +144,7 @@ struct FrameContext<'a> {
 /// Returns the error the loop reported.
 pub(super) fn run() -> Result<(), crate::TuiError> {
     let mut session = TerminalSession::enter()?;
+    #[cfg(unix)]
     crate::terminal::watch_exit_signals();
 
     let mut model = UiModel::detached();

@@ -7,18 +7,10 @@ use raep_types::{Envelope, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
-use super::capabilities::*;
 #[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::stores::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
 use super::*;
+use payloads::{BundleAgent, ExportReadyPayload, HistoryExportItem, PortableSessionFile};
 
 use super::NorteCodeRaepHost;
 
@@ -77,7 +69,7 @@ impl NorteCodeRaepHost {
             .sessions()
             .into_iter()
             .find(|session| session.session.as_str() == session_id)
-            .ok_or_else(|| HostError::InvalidFrame("session not found".to_owned()))?;
+            .ok_or_else(|| HostError::SessionNotFound)?;
         if session.phase != norte_code_wire::Phase::Idle || service.has_running_jobs(&key) {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: export requires an idle session with no running jobs".to_owned(),
@@ -85,7 +77,7 @@ impl NorteCodeRaepHost {
         }
         if !service
             .session_rewound_history_with_turns(&key)
-            .map_err(|error| HostError::Service(error.to_string()))?
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
             .is_empty()
         {
             return Err(HostError::InvalidFrame(
@@ -96,13 +88,14 @@ impl NorteCodeRaepHost {
         let history = service
             .session_history_with_provenance(&key)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let history_bytes = serialize_plain_text_history(history, self.config.max_export_bytes)?;
         let session_path = format!("sessions/{session_id}/session.json");
         let history_path = format!("sessions/{session_id}/history.jsonl");
-        let agent = payload(BundleAgent {
-            id: &session_agent_id,
-        });
+        let agent = crate::bundle::AgentRef {
+            id: session_agent_id.clone(),
+            version: Some(self.config.server_version.clone()),
+        };
         let session_json = serde_json::to_vec(&PortableSessionFile {
             agent: BundleAgent {
                 id: &session_agent_id,
@@ -119,15 +112,15 @@ impl NorteCodeRaepHost {
             raep_document_version: None,
             wire_version: Some(WIRE_VERSION.to_owned()),
             exported_at: u64::try_from(now_millis()).unwrap_or_default(),
-            exporter: Some(payload(BundleExporter {
-                server: &self.config.server_version,
-            })),
+            exporter: Some(norte_code_wire::Exporter {
+                server: self.config.server_version.clone(),
+            }),
             root_session_id: session_id.to_owned(),
             sessions: vec![crate::bundle::BundleSession {
                 session_id: session_id.to_owned(),
                 parent_session_id: None,
                 agent,
-                state: Some("IDLE".to_owned()),
+                state: Some(norte_code_wire::Phase::Idle),
                 history_file: history_path,
                 last_seq: Some(self.current_seq(session_id).await),
                 usage_total: service.session_usage_total(&key),
@@ -205,12 +198,7 @@ pub(crate) fn validate_export_request(request: &ExportRequest) -> Result<(), Hos
             "encrypted exports are not supported".to_owned(),
         ));
     }
-    if request.include.children
-        || request.include.uploads
-        || request.include.job_output
-        || request.include.outputs
-        || request.include.workspace
-    {
+    if request.include.asks_for_more() {
         return Err(HostError::InvalidFrame(
             "SESSION_EXPORT requires children, uploads, job_output, outputs, and workspace all false"
                 .to_owned(),

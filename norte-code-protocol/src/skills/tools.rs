@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
 use crate::config::SkillLimitsConfig;
+use norte_code_prompts::{TOOL_SKILL, TOOL_SKILL_RESOURCE, TOOL_SKILL_SCRIPT};
 
 /// The `skill` tool arguments.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -61,7 +62,7 @@ impl SkillTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<SkillArgs> {
-        ToolDeclaration::new("skill", crate::prompts::TOOL_SKILL, Arc::new(self))
+        ToolDeclaration::new("skill", TOOL_SKILL, Arc::new(self))
     }
 
     fn list(&self, session: Option<SessionId>) -> ToolOutput {
@@ -198,11 +199,7 @@ impl SkillResourceTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<SkillResourceArgs> {
-        ToolDeclaration::new(
-            "skill_resource",
-            crate::prompts::TOOL_SKILL_RESOURCE,
-            Arc::new(self),
-        )
+        ToolDeclaration::new("skill_resource", TOOL_SKILL_RESOURCE, Arc::new(self))
     }
 }
 
@@ -315,11 +312,7 @@ impl SkillScriptTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<SkillScriptArgs> {
-        ToolDeclaration::new(
-            "skill_script",
-            crate::prompts::TOOL_SKILL_SCRIPT,
-            Arc::new(self),
-        )
+        ToolDeclaration::new("skill_script", TOOL_SKILL_SCRIPT, Arc::new(self))
     }
 
     async fn run(

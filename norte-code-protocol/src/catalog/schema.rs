@@ -557,12 +557,11 @@ fn validate_provider(id: &str, provider: &Provider) -> Result<(), CatalogError> 
         }
         schemas.push(wire.schema);
         validate_quirks(wire.schema, &wire.quirks, || format!("provider {id}"))?;
-        let url =
-            reqwest::Url::parse(&wire.api).map_err(|_| CatalogError::InvalidWireEndpoint {
-                provider: id.to_owned(),
-                api: wire.api.clone(),
-                reason: WireEndpointError::InvalidUrl,
-            })?;
+        let url = url::Url::parse(&wire.api).map_err(|_| CatalogError::InvalidWireEndpoint {
+            provider: id.to_owned(),
+            api: wire.api.clone(),
+            reason: WireEndpointError::InvalidUrl,
+        })?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(CatalogError::InvalidWireEndpoint {
                 provider: id.to_owned(),

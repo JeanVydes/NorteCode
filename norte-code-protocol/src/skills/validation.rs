@@ -280,35 +280,6 @@ fn safe_relative(path: &str) -> std::result::Result<PathBuf, String> {
     Ok(relative)
 }
 
-/// Matches the experimental `Bash(git:*)` form against a command call.
-pub(super) fn bash_allows(pattern: &str, arguments: &serde_json::Value) -> bool {
-    if pattern == "*" {
-        return true;
-    }
-    let program = arguments.get("command").and_then(|command| {
-        match command.get("kind").and_then(serde_json::Value::as_str) {
-            Some("program") => command
-                .get("program")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned),
-            Some("shell") => command
-                .get("script")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|script| script.split_whitespace().next())
-                .map(ToOwned::to_owned),
-            _ => None,
-        }
-    });
-    let Some(program) = program else {
-        return false;
-    };
-    match pattern.split_once(':') {
-        Some((prefix, "*")) => program == prefix,
-        Some(_) => false,
-        None => program == pattern,
-    }
-}
-
 pub(crate) fn escape(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for character in text.chars() {

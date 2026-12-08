@@ -12,14 +12,13 @@ authors.workspace = true
 norte = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-prompts = { path = "../norte-code-prompts" }
+raep-types = { workspace = true }
 
 async-trait = { workspace = true }
 chrono = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
 regex = { workspace = true }
-reqwest = { workspace = true }
-sea-orm = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_ignored = { workspace = true }
@@ -27,11 +26,8 @@ serde_json = { workspace = true }
 serde_norway = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true }
-
-[dev-dependencies]
-norte-testing = { workspace = true }
 
 [lints]
 workspace = true

@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::scroll_drag::Scrollbar;
 use crate::diff::LineKind;
+use crate::tool_kind::ToolKind;
 use serde::Serialize;
 
 use terminalui::components::console::Console;
@@ -672,71 +673,72 @@ impl Transcript {
             norte_code_wire::HistoryItemKind::SystemEvent
             | norte_code_wire::HistoryItemKind::Tool
             | norte_code_wire::HistoryItemKind::ToolCall => {
-                let mut lines = item.content.lines();
-                let first = lines.next().unwrap_or("tool").trim();
-                let has_brace = first.ends_with('{');
-                let summary = first.strip_suffix('{').unwrap_or(first).trim().to_owned();
-                let rest = lines.collect::<Vec<_>>().join("\n");
-                let arguments = if has_brace { format!("{{{rest}") } else { rest };
-                let edit = (summary == "edit")
-                    .then(|| serde_json::from_str::<crate::diff::EditArgs>(&arguments).ok())
-                    .flatten();
-                let shell = serde_json::from_str::<serde_json::Value>(&arguments)
-                    .ok()
-                    .and_then(|value| {
-                        serde_json::from_value::<crate::shell::ShellArgs>(value).ok()
-                    });
-                let command = shell.as_ref().and_then(crate::shell::ShellArgs::command);
-                let is_shell = matches!(summary.as_str(), "shell" | "bash");
-                let delegation = serde_json::from_str::<serde_json::Value>(&arguments)
-                    .ok()
-                    .and_then(|value| crate::delegation::label(&summary, &value, None));
-                let target = edit
-                    .as_ref()
-                    .and_then(|edit| edit.path.clone())
-                    .or(delegation)
-                    .or_else(|| command.map(str::to_owned));
-                let diff = edit
-                    .as_ref()
-                    .and_then(|edit| crate::diff::preview(None, edit));
-                let console = if is_shell {
-                    command.map(|command| {
-                        Box::new(
-                            Console::new(command)
-                                .with_max_visible(6)
-                                .with_output_preview()
-                                .with_output_visible(self.tool_preferences.output_expanded)
-                                .with_max_retained_lines(Some(self.retention.console_max_lines)),
-                        )
-                    })
-                } else {
-                    None
-                };
-                let call_id = item.id;
-                pending_calls.push_back((
-                    item.call_id.clone(),
-                    item.turn_id.clone(),
-                    call_id.clone(),
-                ));
-                self.push(Item::Tool {
-                    call_id,
-                    name: if summary.len() > 40 {
-                        let clipped: String = summary.chars().take(39).collect();
-                        format!("{clipped}…")
-                    } else {
-                        summary
-                    },
-                    target,
-                    state: ToolState::Done,
-                    expanded: self.tool_preferences.output_expanded,
-                    meta: None,
-                    diff,
-                    output: None,
-                    error: None,
-                    console,
-                });
+                self.append_history_tool(item, pending_calls);
             }
         }
+    }
+
+    /// A replayed tool call: its summary, its arguments and what they render to.
+    fn append_history_tool(
+        &mut self,
+        item: norte_code_wire::HistoryItem,
+        pending_calls: &mut VecDeque<(Option<String>, Option<String>, String)>,
+    ) {
+        let mut lines = item.content.lines();
+        let first = lines.next().unwrap_or("tool").trim();
+        let has_brace = first.ends_with('{');
+        let summary = first.strip_suffix('{').unwrap_or(first).trim().to_owned();
+        let rest = lines.collect::<Vec<_>>().join("\n");
+        let arguments = if has_brace { format!("{{{rest}") } else { rest };
+        let arguments: serde_json::Value = serde_json::from_str(&arguments).unwrap_or_default();
+        let edit = ToolKind::of(&summary)
+            .is_edit()
+            .then(|| serde_json::from_value::<crate::diff::EditArgs>(arguments.clone()).ok())
+            .flatten();
+        let shell = serde_json::from_value::<crate::shell::ShellArgs>(arguments.clone()).ok();
+        let command = shell.as_ref().and_then(crate::shell::ShellArgs::command);
+        let is_shell = ToolKind::of(&summary).is_shell();
+        let delegation = crate::delegation::label(&summary, &arguments, None);
+        let target = edit
+            .as_ref()
+            .and_then(|edit| edit.path.clone())
+            .or(delegation)
+            .or_else(|| command.map(str::to_owned));
+        let diff = edit
+            .as_ref()
+            .and_then(|edit| crate::diff::preview(None, edit));
+        let console = if is_shell {
+            command.map(|command| {
+                Box::new(
+                    Console::new(command)
+                        .with_max_visible(6)
+                        .with_output_preview()
+                        .with_output_visible(self.tool_preferences.output_expanded)
+                        .with_max_retained_lines(Some(self.retention.console_max_lines)),
+                )
+            })
+        } else {
+            None
+        };
+        let call_id = item.id;
+        pending_calls.push_back((item.call_id.clone(), item.turn_id.clone(), call_id.clone()));
+        self.push(Item::Tool {
+            call_id,
+            name: if summary.len() > 40 {
+                let clipped: String = summary.chars().take(39).collect();
+                format!("{clipped}…")
+            } else {
+                summary
+            },
+            target,
+            state: ToolState::Done,
+            expanded: self.tool_preferences.output_expanded,
+            meta: None,
+            diff,
+            output: None,
+            error: None,
+            console,
+        });
     }
 
     /// Gives a replayed result to the call it answers.
@@ -786,14 +788,13 @@ impl Transcript {
             } = item
                 && id == call_id
             {
-                if name == "edit" && output.starts_with("edit failed:") {
+                if ToolKind::of(name).is_edit() && output.starts_with("edit failed:") {
                     *state = ToolState::Failed;
                     *diff = None;
                     *error = Some(output.to_owned());
                 } else {
-                    *tool_output = (!matches!(name.as_str(), "shell" | "bash")
-                        && !output.is_empty())
-                    .then(|| output.to_owned());
+                    *tool_output = (!ToolKind::of(name).is_shell() && !output.is_empty())
+                        .then(|| output.to_owned());
                 }
                 if let Some(console) = console {
                     for line in output.lines() {
@@ -1001,11 +1002,12 @@ impl Transcript {
     pub(crate) fn finish_tool(
         &mut self,
         call_id: &str,
-        is_error: bool,
-        detached: bool,
+        status: norte_code_wire::ToolStatus,
         output: Option<&str>,
         error: Option<&str>,
     ) {
+        let is_error = status == norte_code_wire::ToolStatus::Error;
+        let detached = status == norte_code_wire::ToolStatus::Cancelled;
         let mut finished = false;
         for_each_tool_mut(&mut self.items, &mut |item| {
             if let Item::Tool {
@@ -1039,11 +1041,11 @@ impl Transcript {
                     }
                 }
                 let output = output.filter(|text| !text.is_empty());
-                let duplicate_console_output = matches!(name.as_str(), "shell" | "bash")
+                let duplicate_console_output = ToolKind::of(name).is_shell()
                     && console.as_ref().is_some_and(|console| {
                         console.lines().join("\n").trim() == output.unwrap_or_default().trim()
                     });
-                *tool_output = if (name == "edit"
+                *tool_output = if (ToolKind::of(name).is_edit()
                     && diff.as_ref().is_some_and(|diff| diff.number_width() > 0))
                     || duplicate_console_output
                     || detached
@@ -1052,7 +1054,7 @@ impl Transcript {
                 } else {
                     output.map(str::to_owned)
                 };
-                if name == "edit" && is_error {
+                if ToolKind::of(name).is_edit() && is_error {
                     *diff = None;
                     *meta = None;
                 }

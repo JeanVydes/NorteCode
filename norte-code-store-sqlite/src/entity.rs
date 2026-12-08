@@ -1,6 +1,6 @@
-//! `SeaORM` entities for the tables this crate stores.
+//! `SeaORM` entities for the tables the `SQLite` adapter stores.
 //!
-//! Each entity mirrors one table of the schema in [`crate::sqlite`]: the one
+//! Each entity mirrors one table of the schema in [`crate::schema`]: the one
 //! place a column's name and type is declared, so a query names a column
 //! through it instead of through a string. The schema itself is still the SQL
 //! the store creates, and a test opens a database written by an older build

@@ -5,17 +5,8 @@ use norte_code_wire::ServerEvent;
 use raep_types::{Envelope, FrameType, StandardFrameType, TurnId};
 use serde_json::Value;
 
-#[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
-use super::capabilities::*;
 #[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::stores::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use super::NorteCodeRaepHost;
@@ -133,7 +124,7 @@ impl NorteCodeRaepHost {
                 self.replay_last_seq(session_id).await?.unwrap_or(0)
             };
         frame.seq = Some(current.saturating_add(1));
-        self.append_replay(frame.clone()).await?;
+        self.append_replay(&frame).await?;
         {
             let mut state = self.state.lock().await;
             state

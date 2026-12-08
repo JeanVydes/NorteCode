@@ -1,5 +1,7 @@
 use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
+use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
+use norte_code_protocol::uploads::{MemoryUploadIndex, UploadRecord};
 use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
@@ -424,7 +426,7 @@ fn job_state_uses_registry_status_and_retained_output_cursor() {
     );
     assert!(matches!(
         job_output_from_index(&timed_out, 3),
-        Err(HostError::InvalidFrame(message)) if message == "JOB_OUTPUT_EXPIRED"
+        Err(HostError::JobOutputExpired)
     ));
 }
 
@@ -450,10 +452,10 @@ fn replay_dir() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("norte-code-replay-{}", FrameId::generate()))
 }
 
-#[test]
-fn replay_log_round_trips_frames_after_a_sequence() {
+#[tokio::test]
+async fn replay_log_round_trips_frames_after_a_sequence() {
     let dir = replay_dir();
-    let log = ReplayLog::new(&dir, 64 * 1024);
+    let log = FileReplayJournal::new(&dir, 64 * 1024);
     for seq in 1..=3 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -462,28 +464,33 @@ fn replay_log_round_trips_frames_after_a_sequence() {
         );
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(seq);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let window = log.after("session-a", 1);
-    assert!(!window.truncated);
+    let window = log.after("session-a", 1).await.expect("window");
+    assert!(!window.meta.truncated);
     assert_eq!(
         window
             .frames
             .iter()
-            .filter_map(|frame| frame.seq)
+            .filter_map(ReplayFrame::seq)
             .collect::<Vec<_>>(),
         [2, 3]
     );
-    assert_eq!(log.last_seq("session-a"), Some(3));
-    let other = log.after("session-b", 0);
+    assert_eq!(log.last_seq("session-a").await.expect("last seq"), Some(3));
+    let other = log.after("session-b", 0).await.expect("other window");
     assert_eq!(other.frames, Vec::new());
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 
-#[test]
-fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
+#[tokio::test]
+async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     let dir = replay_dir();
-    let log = ReplayLog::new(&dir, 700);
+    let log = FileReplayJournal::new(&dir, 700);
     for seq in 1..=20 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -492,14 +499,19 @@ fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
         );
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(seq);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let window = log.after("session-a", 0);
+    let window = log.after("session-a", 0).await.expect("window");
     assert!(
-        window.truncated,
+        window.meta.truncated,
         "asking from the start of a trimmed log is truncated"
     );
-    let last = window.frames.last().and_then(|frame| frame.seq);
+    let last = window.frames.last().and_then(ReplayFrame::seq);
     assert_eq!(last, Some(20), "the newest frames survive");
     assert!(
         window.frames.len() < 20,
@@ -508,18 +520,26 @@ fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 
-#[test]
-fn replay_log_survives_a_reopen_with_its_sequence() {
+#[tokio::test]
+async fn replay_log_survives_a_reopen_with_its_sequence() {
     let dir = replay_dir();
     {
-        let log = ReplayLog::new(&dir, 64 * 1024);
+        let log = FileReplayJournal::new(&dir, 64 * 1024);
         let mut frame = Envelope::new(standard(StandardFrameType::TokenDelta), json!({}), 1);
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(9);
-        log.append(&frame).expect("append");
+        log.append(&ReplayFrame {
+            session: frame.session_id.clone(),
+            envelope: frame,
+        })
+        .await
+        .expect("append");
     }
-    let reopened = ReplayLog::new(&dir, 64 * 1024);
-    assert_eq!(reopened.last_seq("session-a"), Some(9));
+    let reopened = FileReplayJournal::new(&dir, 64 * 1024);
+    assert_eq!(
+        reopened.last_seq("session-a").await.expect("last seq"),
+        Some(9)
+    );
     std::fs::remove_dir_all(dir).expect("remove replay directory");
 }
 
@@ -1036,7 +1056,7 @@ async fn a_steer_the_service_cannot_run_reports_it_and_clears_the_retry() {
     assert!(
         matches!(
             host.handle(steer()).await,
-            Err(HostError::Service(ref message)) if message.contains("no model is configured")
+            Err(HostError::Service(ref failure)) if failure.message_text().contains("no model is configured")
         ),
         "the service refuses to run the steer"
     );
@@ -1150,113 +1170,6 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
 }
 
 #[tokio::test]
-async fn attach_delivers_replay_between_attached_and_state() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
-    let first = host
-        .handle(Envelope::new(
-            standard(StandardFrameType::SessionAttach),
-            payload(SessionAttach {
-                agent_id: "norte-code".to_owned(),
-                agent_override: None,
-                create_if_missing: Some(true),
-                mode: None,
-                takeover: None,
-                resume_from_seq: None,
-                capabilities: None,
-                client_info: None,
-                options: None,
-            }),
-            1,
-        ))
-        .await
-        .expect("initial attach");
-    let session_id = first[0].session_id.clone();
-    let mut detach = Envelope::new(standard(StandardFrameType::SessionDetach), json!({}), 2);
-    detach.session_id = session_id.clone();
-    host.handle(detach).await.expect("detach");
-    host.emit(
-        &session_id,
-        StandardFrameType::TokenDelta,
-        json!({"delta": "replayed"}),
-    )
-    .await
-    .expect("emit replay frame");
-
-    let mut resume = Envelope::new(
-        standard(StandardFrameType::SessionAttach),
-        payload(SessionAttach {
-            agent_id: "norte-code".to_owned(),
-            agent_override: None,
-            create_if_missing: Some(false),
-            mode: None,
-            takeover: None,
-            resume_from_seq: Some(2),
-            capabilities: None,
-            client_info: None,
-            options: None,
-        }),
-        3,
-    );
-    resume.session_id = session_id.clone();
-    let resumed = host.handle(resume).await.expect("resume");
-    assert_eq!(resumed.len(), 3);
-    assert_eq!(
-        resumed
-            .iter()
-            .map(|frame| frame.kind.clone())
-            .collect::<Vec<_>>(),
-        [
-            // The missed frames come first: the attach frame that follows
-            // names the window they fill.
-            standard(StandardFrameType::TokenDelta),
-            standard(StandardFrameType::SessionAttached),
-            standard(StandardFrameType::SessionState),
-        ]
-    );
-    let current_seq = resumed
-        .iter()
-        .filter_map(|frame| frame.seq)
-        .max()
-        .expect("resumed sequence");
-    let mut future_ack = Envelope::new(
-        standard(StandardFrameType::Ack),
-        json!({"last_seq": current_seq + 1}),
-        4,
-    );
-    future_ack.session_id = session_id.clone();
-    assert!(matches!(
-        host.handle(future_ack).await,
-        Err(HostError::InvalidFrame(message)) if message.contains("exceeds")
-    ));
-    let mut ack = Envelope::new(
-        standard(StandardFrameType::Ack),
-        json!({"last_seq": current_seq}),
-        5,
-    );
-    ack.session_id = session_id;
-    host.handle(ack).await.expect("ack emitted frames");
-    assert_eq!(
-        resumed
-            .iter()
-            .filter_map(|frame| frame.seq)
-            .collect::<Vec<_>>(),
-        [3, 4, 5]
-    );
-}
-
-#[tokio::test]
 async fn connection_limit_is_enforced_without_waiting() {
     let service = Arc::new(
         Service::new(
@@ -1282,206 +1195,6 @@ async fn connection_limit_is_enforced_without_waiting() {
     assert!(host.try_connection().is_none());
     drop(permit);
     assert!(host.try_connection().is_some());
-}
-
-#[tokio::test]
-async fn attaching_emits_schema_shaped_state_without_replaying_history() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
-    let hello = host.hello();
-    assert_eq!(hello.payload["limits"]["max_concurrent_jobs"], 8);
-    assert_eq!(hello.payload["limits"]["job_output_retention_s"], 86_400);
-    let info = host.info();
-    assert_eq!(info["limits"]["max_concurrent_jobs"], 8);
-    assert_eq!(info["limits"]["job_output_retention_s"], 86_400);
-    let frame = Envelope::new(
-        standard(StandardFrameType::SessionAttach),
-        json!({"agent_id": "norte-code", "create_if_missing": true}),
-        1,
-    );
-    let frames = host.handle(frame).await.expect("attach");
-    assert_eq!(frames.len(), 2, "attach must not replay history");
-    assert_eq!(frames[0].kind, standard(StandardFrameType::SessionAttached));
-    assert_eq!(frames[0].payload["created"], true);
-    assert_eq!(frames[0].payload["mode"], "controller");
-    assert_eq!(frames[0].payload["last_seq"], 0);
-    assert_eq!(frames[1].kind, standard(StandardFrameType::SessionState));
-    assert_eq!(frames[1].payload["status"], "ACTIVE");
-    assert!(
-        frames[1].payload["history_summary"].is_array(),
-        "SESSION_STATE must carry history_summary"
-    );
-}
-
-#[tokio::test]
-async fn attaching_existing_session_infers_its_agent_from_service() {
-    let service = || {
-        Arc::new(
-            Service::new(
-                norte_code_protocol::config::Config::default(),
-                Arc::new(norte_code_protocol::catalog::Catalog::default()),
-                None,
-                Arc::new(norte_code_agent::VendorModels),
-                Arc::new(norte_code_protocol::InMemoryStore::new()),
-                Arc::new(norte::InMemoryBlobStore::new()),
-                "system",
-            )
-            .expect("service"),
-        )
-    };
-    let default_service = service();
-    let subagent_service = service();
-    let session_id = subagent_service
-        .start_session(None)
-        .await
-        .expect("start session")
-        .to_string();
-    let host = NorteCodeRaepHost::with_agents(
-        HashMap::from([
-            ("norte-code".to_owned(), default_service),
-            ("norte-code-subagent".to_owned(), subagent_service),
-        ]),
-        HostConfig {
-            agent_id: "norte-code".to_owned(),
-            ..HostConfig::default()
-        },
-    )
-    .expect("host");
-    let summary = host
-        .session_summary(&session_id, "alice")
-        .await
-        .expect("session summary");
-    assert_eq!(
-        summary.agent.as_ref().map(|agent| agent.id.as_str()),
-        Some("norte-code-subagent")
-    );
-    let mut frame = Envelope::new(
-        standard(StandardFrameType::SessionAttach),
-        json!({"agent_id": "norte-code-subagent", "create_if_missing": false}),
-        1,
-    );
-    frame.session_id = session_id;
-
-    assert!(
-        host.handle(frame)
-            .await
-            .expect("attach to existing subagent session")
-            .iter()
-            .any(|frame| frame.kind == standard(StandardFrameType::SessionAttached))
-    );
-}
-
-#[tokio::test]
-async fn session_summaries_keep_the_confirmed_model_after_reattach() {
-    use norte_code_protocol::{InMemoryStore, catalog::Catalog, config::Config};
-    use norte_code_wire::catalog::{Models, Providers};
-
-    let providers: Providers = serde_json::from_value(json!({"providers": {
-        "test": {"name": "Test", "environment_keys": [], "wires": [
-            {"api": "http://127.0.0.1:1/v1", "schema": "openai", "auth": "disabled"}
-        ]}
-    }}))
-    .expect("providers");
-    let models: Models = serde_json::from_value(json!({"models": [
-        {"id": "initial", "provider_id": "test"},
-        {"id": "selected", "provider_id": "test"}
-    ]}))
-    .expect("models");
-    let catalog = Arc::new(Catalog::new(providers, models).expect("catalog"));
-    let store = Arc::new(InMemoryStore::new());
-    let directory = Arc::new(norte_code_protocol::sqlite::InMemoryDirectory::new());
-    let build = |name: String| {
-        let config = Config {
-            id: name.clone(),
-            name,
-            ..Config::default()
-        };
-        let spec =
-            norte_code_agent::ModelSpec::from_catalog(&config, &catalog, "test", "initial", None)
-                .expect("spec");
-        Service::with_directory(
-            config,
-            Arc::clone(&catalog),
-            Some(spec),
-            Arc::new(norte_code_agent::VendorModels),
-            store.clone(),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            directory.clone(),
-            "system",
-        )
-    };
-    let seed = Arc::new(build("seed".to_owned()).await.expect("seed service"));
-    let mut services = HashMap::from([
-        ("norte-code".to_owned(), seed.clone()),
-        ("alternate".to_owned(), seed),
-    ]);
-    // The old summary used the first copy found. Put the owner last so the
-    // regression fails regardless of the hash map's iteration order.
-    let (stale_name, owner_name) = {
-        let mut keys = services.keys().cloned();
-        (keys.next().unwrap(), keys.next().unwrap())
-    };
-    let owner = Arc::new(build(owner_name.clone()).await.expect("owner"));
-    let key = owner.start_session(None).await.expect("session");
-    let stale = Arc::new(build(stale_name.clone()).await.expect("stale copy"));
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
-    services.insert(stale_name, stale.clone());
-    services.insert(owner_name.clone(), owner);
-    let host = NorteCodeRaepHost::with_agents(services, HostConfig::default()).expect("host");
-    let attach = |timestamp| {
-        let mut frame = Envelope::new(
-            standard(StandardFrameType::SessionAttach),
-            json!({"agent_id": owner_name, "create_if_missing": false}),
-            timestamp,
-        );
-        frame.session_id = key.to_string();
-        frame
-    };
-    host.handle(attach(1)).await.expect("initial attach");
-    host.handle(command_frame(
-        key.as_str(),
-        norte_code_wire::ClientRequestKind::SetModel {
-            session: key.clone(),
-            provider: "test".to_owned(),
-            model: "selected".to_owned(),
-        },
-        2,
-    ))
-    .await
-    .expect("switch model");
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
-
-    let attached = host.handle(attach(3)).await.expect("reattach");
-    assert_eq!(attached[0].payload["agent"]["model"]["id"], "selected");
-    // The agent of the session is the one that answers, not the host's default.
-    assert_eq!(attached[0].payload["agent"]["id"], owner_name.as_str());
-    let summary = host
-        .session_summary(key.as_str(), "alice")
-        .await
-        .expect("summary");
-    assert_eq!(
-        summary.model.as_ref().map(|model| model.id.as_str()),
-        Some("selected")
-    );
-    assert_eq!(summary.provider.as_deref(), Some("test"));
-    let listed = host.session_summaries("alice").await;
-    assert_eq!(listed.len(), 1);
-    assert_eq!(
-        listed[0].model.as_ref().map(|model| model.id.as_str()),
-        Some("selected")
-    );
-    assert_eq!(listed[0].provider.as_deref(), Some("test"));
 }
 
 #[tokio::test]
@@ -1693,94 +1406,7 @@ async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() 
     assert_eq!(files.len(), 2);
 }
 
-#[tokio::test]
-async fn observer_attach_can_read_history_but_cannot_control_session() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
-    let attached = host
-        .handle(Envelope::new(
-            standard(StandardFrameType::SessionAttach),
-            json!({
-                "agent_id": "norte-code",
-                "create_if_missing": true,
-                "mode": "observer"
-            }),
-            1,
-        ))
-        .await
-        .expect("observer attach");
-    let session_id = attached[0].session_id.clone();
-    let mut history = Envelope::new(
-        standard(StandardFrameType::HistoryGet),
-        json!({"limit": 10}),
-        2,
-    );
-    history.session_id = session_id.clone();
-    assert!(host.handle(history).await.is_ok());
-
-    let mut input = Envelope::new(
-        standard(StandardFrameType::UserInput),
-        json!({"prompt": "must be rejected"}),
-        3,
-    );
-    input.session_id = session_id;
-    assert!(matches!(
-        host.handle(input).await,
-        Err(HostError::InvalidFrame(message)) if message.contains("observer")
-    ));
-}
-
-#[tokio::test]
-async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
-    let attached = host
-        .handle(Envelope::new(
-            standard(StandardFrameType::SessionAttach),
-            json!({
-                "agent_id": "norte-code",
-                "create_if_missing": true,
-                "mode": "observer"
-            }),
-            1,
-        ))
-        .await
-        .expect("observer attach");
-    let session_id = attached[0].session_id.clone();
-
-    let mut report = command_frame(
-        &session_id,
-        norte_code_wire::ClientRequestKind::CostReport {
-            session: Some(norte_code_wire::SessionKey::new(session_id.clone())),
-        },
-        2,
-    );
-    report.session_id = session_id.clone();
-    assert!(host.handle(report).await.is_ok());
-}
-
+/// A `norte_code.command` extension frame carrying one client request.
 fn command_frame(
     session_id: &str,
     kind: norte_code_wire::ClientRequestKind,

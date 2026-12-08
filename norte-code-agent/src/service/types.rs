@@ -55,7 +55,8 @@ pub(super) struct Stats {
     /// committed after that; a settle that runs in between keeps the telemetry
     /// here instead of dropping it, so the request that follows is measured
     /// with its own numbers.
-    pub(super) pending: std::collections::VecDeque<norte_code_protocol::sqlite::RequestRecord>,
+    pub(super) pending:
+        std::collections::VecDeque<norte_code_protocol::request_record::RequestRecord>,
 }
 
 /// One MCP server, as the startup block reports it.

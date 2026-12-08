@@ -1,9 +1,6 @@
 //! Short reader-facing notices for failed attachments.
 
-use std::path::PathBuf;
-
 use super::error::AttachmentError;
-use super::mime::MimeType;
 
 /// How strongly a notice should be shown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,34 +12,14 @@ pub(crate) enum NoticeTone {
 }
 
 /// What happened to an attachment the reader tried to add.
+///
+/// It is the error itself, plus the two failures that happen outside the
+/// attachment pipeline (the upload and the clipboard). The text comes from the
+/// error's own `Display`, so a message is written once.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum AttachmentNotice {
-    /// The platform reported a malformed media type.
-    InvalidMime {
-        /// The value the platform reported.
-        value: String,
-    },
-    /// The file extension does not name a media type we know.
-    UnknownMime {
-        /// The file whose type is unknown.
-        path: PathBuf,
-    },
-    /// The media type exists but the host will not accept it.
-    UnsupportedMime {
-        /// The rejected media type.
-        mime: MimeType,
-    },
-    /// The host does not advertise uploads.
-    UploadsUnavailable,
-    /// The active model could not be resolved.
-    ModelUnknown,
-    /// The active model does not accept this input.
-    ModalityRejected {
-        /// The modality the model rejected.
-        kind: &'static str,
-        /// The model that rejected it.
-        model: String,
-    },
+    /// A failure of the attachment pipeline.
+    Failed(AttachmentError),
     /// The upload did not complete.
     UploadFailed {
         /// The reason the host reported.
@@ -59,16 +36,7 @@ impl AttachmentNotice {
     /// Build the reader-facing text.
     pub(crate) fn text(&self) -> String {
         match self {
-            Self::InvalidMime { value } => format!("invalid media type `{value}`"),
-            Self::UnknownMime { path } => {
-                format!("unknown media type for {}", path.display())
-            }
-            Self::UnsupportedMime { mime } => format!("unsupported media type `{}`", mime.as_str()),
-            Self::UploadsUnavailable => "the host does not accept uploads".to_owned(),
-            Self::ModelUnknown => "active model is unknown".to_owned(),
-            Self::ModalityRejected { kind, model } => {
-                format!("model {model} does not accept {kind} input")
-            }
+            Self::Failed(error) => error.to_string(),
             Self::UploadFailed { reason } => format!("upload failed: {reason}"),
             Self::ClipboardUnavailable { reason } => format!("clipboard unavailable: {reason}"),
         }
@@ -78,22 +46,13 @@ impl AttachmentNotice {
     pub(crate) const fn tone(&self) -> NoticeTone {
         match self {
             Self::UploadFailed { .. } | Self::ClipboardUnavailable { .. } => NoticeTone::Error,
-            _ => NoticeTone::Warn,
+            Self::Failed(_) => NoticeTone::Warn,
         }
     }
 }
 
 impl From<AttachmentError> for AttachmentNotice {
     fn from(error: AttachmentError) -> Self {
-        match error {
-            AttachmentError::InvalidMime { value } => Self::InvalidMime { value },
-            AttachmentError::UnknownMime { path } => Self::UnknownMime { path },
-            AttachmentError::UnsupportedMime { mime, .. } => Self::UnsupportedMime { mime },
-            AttachmentError::UploadsUnavailable => Self::UploadsUnavailable,
-            AttachmentError::ModelUnknown => Self::ModelUnknown,
-            AttachmentError::ModalityRejected { kind, model } => {
-                Self::ModalityRejected { kind, model }
-            }
-        }
+        Self::Failed(error)
     }
 }

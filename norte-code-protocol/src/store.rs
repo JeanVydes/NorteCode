@@ -1,4 +1,3 @@
-#![allow(missing_docs)]
 //! The durable-state contracts used by Norte Code's own runtime.
 //!
 //! This module replaces the storage contracts that used to come from
@@ -63,31 +62,42 @@ impl From<StoreError> for norte::Error {
 /// An immutable node in the conversation graph.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
+    /// This node's id.
     pub id: NodeId,
+    /// The node it grew from, or `None` for a root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<NodeId>,
+    /// What the node holds.
     pub kind: NodeKind,
+    /// The message it carries.
     pub message: Message,
+    /// When it was written.
     pub created_at: DateTime<Utc>,
+    /// Anything the host attached to it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<String, Value>,
+    /// The shape version of this node, so an older reader can refuse it.
     #[serde(default = "node_schema_version")]
     pub schema_version: u16,
 }
 
+/// What a node holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NodeKind {
+    /// One conversation message.
     Message,
 }
 
+/// The node shape this build writes.
 #[must_use]
 pub const fn node_schema_version() -> u16 {
     1
 }
 
 impl Node {
+    /// A node of `kind` carrying `message`, grown from `parent`.
     #[must_use]
     pub fn new(kind: NodeKind, message: Message, parent: Option<NodeId>) -> Self {
         Self {
@@ -101,6 +111,7 @@ impl Node {
         }
     }
 
+    /// A message node grown from `parent`.
     #[must_use]
     pub fn message(message: Message, parent: Option<NodeId>) -> Self {
         Self::new(NodeKind::Message, message, parent)
@@ -110,19 +121,28 @@ impl Node {
 /// Durable conversation state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
+    /// The session id.
     pub id: SessionId,
+    /// The newest node, when the session has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<NodeId>,
+    /// What the session is doing.
     pub phase: norte_code_wire::Phase,
+    /// Bumped by every commit, for compare-and-swap.
     pub version: u64,
+    /// The turn counter.
     pub turn: u64,
+    /// Anything the host attached to it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<String, Value>,
+    /// When it was created.
     pub created_at: DateTime<Utc>,
+    /// When it last changed.
     pub updated_at: DateTime<Utc>,
 }
 
 impl Session {
+    /// An idle session at version zero.
     #[must_use]
     pub fn new() -> Self {
         let now = Utc::now();
@@ -137,6 +157,7 @@ impl Session {
             updated_at: now,
         }
     }
+    /// Whether no turn is running.
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.phase.is_idle()
@@ -152,14 +173,21 @@ impl Default for Session {
 /// One atomic transition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commit {
+    /// The session it changes.
     pub session_id: SessionId,
+    /// The version it expects to find, or `None` to create the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_version: Option<u64>,
+    /// The nodes it appends.
     pub nodes: Vec<Node>,
+    /// The head after it, when it moves one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<NodeId>,
+    /// The phase after it.
     pub phase: norte_code_wire::Phase,
+    /// The turn counter after it.
     pub turn: u64,
+    /// Metadata to replace, when the commit sets any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<BTreeMap<String, Value>>,
 }
@@ -188,6 +216,7 @@ impl Commit {
         Ok(())
     }
 
+    /// Applies this commit to the session it was built for.
     pub fn apply(self, session: &mut Session) {
         if let Some(metadata) = self.metadata {
             session.metadata = metadata;
@@ -203,11 +232,22 @@ impl Commit {
 /// Persistence port.
 #[async_trait]
 pub trait Store: Send + Sync {
+    /// Appends the commit's nodes and moves the session to its phase.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Conflict`] when the expected version is not the
+    /// stored one, and a storage error when the write fails.
     async fn commit(&self, commit: Commit) -> StoreResult<Session>;
+    /// Reads one stored session.
     async fn load(&self, session: SessionId) -> StoreResult<Session>;
+    /// Reads one node by id.
     async fn node(&self, id: NodeId) -> StoreResult<Node>;
+    /// The chain from a node up to its root, oldest first.
     async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>>;
+    /// The nodes directly below `id`.
     async fn children(&self, id: NodeId) -> StoreResult<Vec<NodeId>>;
+    /// The messages from the root down to `head`.
     async fn history(&self, head: Option<NodeId>) -> StoreResult<Vec<norte::Message>> {
         let Some(head) = head else {
             return Ok(Vec::new());
@@ -220,8 +260,9 @@ pub trait Store: Send + Sync {
     }
 }
 
+/// The blob contracts, re-exported from Norte core.
 pub use norte::blob::InMemoryBlobStore;
-/// Re-exported blob contracts from Norte core.
+/// The blob id and the port it is stored behind.
 pub use norte::{BlobId, BlobStore};
 
 #[derive(Default)]
@@ -238,6 +279,7 @@ pub struct InMemoryStore {
 }
 
 impl InMemoryStore {
+    /// An empty store.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

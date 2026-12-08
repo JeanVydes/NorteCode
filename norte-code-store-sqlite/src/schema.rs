@@ -190,21 +190,10 @@ pub(super) async fn delete_session(
     Ok(())
 }
 
-async fn collect_blobs(transaction: &sea_orm::DatabaseTransaction, key: &str) -> Result<(), DbErr> {
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            transaction.get_database_backend(),
-            "INSERT OR IGNORE INTO removed_blobs SELECT blob_id FROM raep_uploads WHERE session_id = ?1",
-            [key.into()],
-        ))
-        .await?;
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            transaction.get_database_backend(),
-            "DELETE FROM raep_uploads WHERE session_id = ?1",
-            [key.into()],
-        ))
-        .await?;
+async fn collect_blobs(
+    transaction: &sea_orm::DatabaseTransaction,
+    _key: &str,
+) -> Result<(), DbErr> {
     transaction
         .execute_unprepared(
             "INSERT OR IGNORE INTO removed_blobs
@@ -224,6 +213,15 @@ async fn collect_blobs(transaction: &sea_orm::DatabaseTransaction, key: &str) ->
         .await?;
     Ok(())
 }
+
+pub(super) const REPLAY_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS replay_frames (
+    session_id TEXT NOT NULL,
+    seq INTEGER,
+    frame TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_replay_frames_session ON replay_frames(session_id, seq);
+";
 
 pub(super) const MEDIA_VIEW: &str = "
 CREATE VIEW IF NOT EXISTS media_blob_parts AS

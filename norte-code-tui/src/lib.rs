@@ -37,6 +37,7 @@ mod telemetry;
 mod telemetry_series;
 mod terminal;
 mod theme;
+mod tool_kind;
 mod tui_error;
 mod ui;
 mod ui_model;

@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use rustix::fs::{FlockOperation, flock};
 
 fn state_dir() -> io::Result<PathBuf> {
@@ -24,10 +25,22 @@ fn open_lock(dir: &Path, name: &str) -> io::Result<File> {
         .open(dir.join(name))
 }
 
+#[cfg(unix)]
 fn exclusive(file: &File) -> io::Result<()> {
     flock(file, FlockOperation::LockExclusive).map_err(Into::into)
 }
 
+#[cfg(unix)]
+fn shared(file: &File) -> io::Result<()> {
+    flock(file, FlockOperation::LockShared).map_err(Into::into)
+}
+
+#[cfg(unix)]
+fn unlock(file: &File) -> io::Result<()> {
+    flock(file, FlockOperation::Unlock).map_err(Into::into)
+}
+
+#[cfg(unix)]
 fn any_clients(file: &File) -> io::Result<bool> {
     match flock(file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => {
@@ -37,6 +50,65 @@ fn any_clients(file: &File) -> io::Result<bool> {
         Err(rustix::io::Errno::AGAIN) => Ok(true),
         Err(error) => Err(error.into()),
     }
+}
+
+/// One terminal client holds the lock for as long as it runs.
+#[cfg(windows)]
+fn shared(file: &File) -> io::Result<()> {
+    lock(file, true)
+}
+
+/// A client that finds the lock free is the only one running.
+#[cfg(windows)]
+fn any_clients(file: &File) -> io::Result<bool> {
+    match lock(file, true) {
+        Ok(()) => {
+            unlock(file)?;
+            Ok(false)
+        }
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Takes the gate for the whole startup and shutdown decision.
+#[cfg(windows)]
+fn exclusive(file: &File) -> io::Result<()> {
+    lock(file, false)
+}
+
+#[cfg(windows)]
+fn unlock(file: &File) -> io::Result<()> {
+    lock(file, false)
+}
+
+/// Locks one byte of the file, shared or exclusive, waiting when asked.
+#[cfg(windows)]
+fn lock(file: &File, shared: bool) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    // Overlapped I/O is what lets LockFileEx name a byte range.
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    let handle = HANDLE::from(file.as_raw_handle());
+    let mut overlapped = OVERLAPPED::default();
+    let mut flags = 0;
+    if !shared {
+        flags |= LOCKFILE_EXCLUSIVE_LOCK;
+    }
+    if shared {
+        flags |= LOCKFILE_FAIL_IMMEDIATELY;
+    }
+    // SAFETY: the handle is a valid open file for the call's duration, and
+    // the overlapped structure outlives it.
+    let locked = unsafe { LockFileEx(handle, flags, 0, 1, 0, &mut overlapped) };
+    if locked == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Serializes startup and shutdown decisions across local TUI processes.
@@ -75,14 +147,14 @@ where
     let clients = open_lock(dir, "tui-clients.lock")?;
     let active = any_clients(&clients)?;
     prepare(active)?;
-    flock(&clients, FlockOperation::LockShared)?;
-    flock(&gate, FlockOperation::Unlock)?;
+    shared(&clients)?;
+    unlock(&gate)?;
     let result = run();
     exclusive(&gate)?;
-    flock(&clients, FlockOperation::Unlock)?;
+    unlock(&clients)?;
     let remaining = any_clients(&clients)?;
     let stopped = if remaining { Ok(()) } else { stop() };
-    flock(&gate, FlockOperation::Unlock)?;
+    unlock(&gate)?;
     result.and(stopped)
 }
 

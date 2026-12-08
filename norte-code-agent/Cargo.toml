@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-prompts = { path = "../norte-code-prompts" }
 norte-code-wire = { path = "../norte-code-wire" }
 
@@ -31,6 +32,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
 norte-testing = { workspace = true }
 
 [lints]

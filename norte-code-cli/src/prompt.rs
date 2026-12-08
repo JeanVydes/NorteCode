@@ -53,10 +53,44 @@ pub struct Options {
 /// Seconds a run waits for a finished turn when the caller names none.
 pub const DEFAULT_TIMEOUT_S: u64 = 300;
 
+/// The machine name of a failure, stable for a reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    /// The session runs another agent.
+    AgentMismatch,
+    /// The session could not be attached.
+    Attach,
+    /// The run was cancelled.
+    Cancelled,
+    /// The configuration is invalid.
+    Configuration,
+    /// The model cannot do what was asked.
+    ModelIncompatible,
+    /// No turn was running.
+    NoTurn,
+    /// The input was rejected.
+    Rejected,
+    /// The runtime failed.
+    Runtime,
+    /// The service failed.
+    Service,
+    /// The session does not exist.
+    SessionNotFound,
+    /// The turn was stopped.
+    Stopped,
+    /// The event stream failed.
+    Stream,
+    /// The event stream ended early.
+    StreamClosed,
+    /// The run timed out.
+    Timeout,
+}
+
 /// A failure, as the JSON stderr carries.
 pub struct Failure {
-    /// A stable machine name, such as `model_incompatible`.
-    pub kind: &'static str,
+    /// What went wrong, as a machine reads it.
+    pub kind: FailureKind,
     /// What a person reads.
     pub message: String,
     /// The session the run was using, when it had one.
@@ -64,7 +98,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+    fn new(kind: FailureKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -94,7 +128,10 @@ pub fn run(prompt: &str, mode: Mode, options: &Options) -> Result<(), Failure> {
         .enable_all()
         .build()
         .map_err(|error| {
-            Failure::new("runtime", format!("could not start the runtime: {error}"))
+            Failure::new(
+                FailureKind::Runtime,
+                format!("could not start the runtime: {error}"),
+            )
         })?;
     runtime.block_on(run_prompt(prompt, mode, options))
 }
@@ -103,17 +140,22 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
     let url = service::service_url();
     let token = service::service_auth();
     let api = RestClient::new(&url, &token)
-        .map_err(|error| Failure::new("configuration", error.to_string()))?;
+        .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
     let (summary, created) = match options.session_id.as_deref() {
         Some(id) => (
             api.sessions()
                 .await
                 .map_err(|error| {
-                    Failure::new("service", format!("could not list the sessions: {error}"))
+                    Failure::new(
+                        FailureKind::Service,
+                        format!("could not list the sessions: {error}"),
+                    )
                 })?
                 .into_iter()
                 .find(|session| session.session_id == id)
-                .ok_or_else(|| Failure::new("session_not_found", format!("no session `{id}`")))?,
+                .ok_or_else(|| {
+                    Failure::new(FailureKind::SessionNotFound, format!("no session `{id}`"))
+                })?,
             false,
         ),
         None => (
@@ -124,7 +166,10 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
             )
             .await
             .map_err(|error| {
-                Failure::new("service", format!("could not create a session: {error}"))
+                Failure::new(
+                    FailureKind::Service,
+                    format!("could not create a session: {error}"),
+                )
             })?,
             true,
         ),
@@ -136,7 +181,7 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         && !created
     {
         return Err(Failure::new(
-            "agent_mismatch",
+            FailureKind::AgentMismatch,
             format!("the session runs agent `{current}`, not `{requested}`"),
         )
         .of(&session));
@@ -172,7 +217,7 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
     };
     // A cancelled run leaves nothing behind, even with `--persists`: the
     // session was interrupted, not used.
-    let cancelled = matches!(&outcome, Err(failure) if failure.kind == "cancelled");
+    let cancelled = matches!(&outcome, Err(failure) if failure.kind == FailureKind::Cancelled);
     if created
         && (!options.persists || cancelled)
         && let Err(error) = api.delete_session(&session).await
@@ -198,13 +243,13 @@ async fn converse(
 ) -> Result<(), Failure> {
     api.attach(session, agent).await.map_err(|error| {
         Failure::new(
-            "attach",
+            FailureKind::Attach,
             format!("could not attach to the session: {error}"),
         )
     })?;
     configure(api, session, provider, model, options).await?;
     let client = RemoteClient::new(url, Some(token), Some(agent.to_owned()))
-        .map_err(|error| Failure::new("configuration", error.to_string()))?;
+        .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
     // The stream addresses the session by the agent that owns it, so the
     // client has to know it before the first connection.
     client.remember_session_agent(&norte_code_wire::SessionSummary {
@@ -217,7 +262,7 @@ async fn converse(
     });
     let mut stream = client.open_events(session).await.map_err(|error| {
         Failure::new(
-            "stream",
+            FailureKind::Stream,
             format!("could not open the session stream: {error}"),
         )
     })?;
@@ -238,16 +283,24 @@ async fn converse(
     }
     // Ctrl-C and SIGTERM ask the host to cancel the turn, then end the run.
     let mut interrupt = Box::pin(async {
+        #[cfg(unix)]
         let mut term =
             match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-                Ok(signal) => signal,
-                Err(_) => return,
+                Ok(signal) => Some(signal),
+                Err(_) => None,
             };
         tokio::select! {
             result = tokio::signal::ctrl_c() => {
                 let _ = result;
             }
-            _ = term.recv() => {}
+            _ = async {
+                #[cfg(unix)]
+                if let Some(term) = term.as_mut() {
+                    term.recv().await;
+                }
+                #[cfg(not(unix))]
+                std::future::pending::<()>().await;
+            } => {}
         }
     });
     let mut deadline = timeout_s
@@ -269,7 +322,7 @@ async fn converse(
                 {
                     let _ = api.cancel_turn(session, &id).await;
                 }
-                return Err(Failure::new("cancelled", "interrupted by the user"));
+                return Err(Failure::new(FailureKind::Cancelled, "interrupted by the user"));
             }
             // The timeout wraps the read itself, so a stream that sends
             // nothing at all still runs out.
@@ -284,8 +337,7 @@ async fn converse(
                 Err(()) => {
                     printer.flush();
                     let seconds = timeout_s.unwrap_or_default();
-                    return Err(Failure::new(
-                        "timeout",
+                    return Err(Failure::new(FailureKind::Timeout,
                         format!("the turn was silent for {seconds}s; the session is {session}"),
                     ));
                 }
@@ -296,7 +348,7 @@ async fn converse(
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(
-                "stream_closed",
+                FailureKind::StreamClosed,
                 "the session stream closed before the turn finished",
             ));
         };
@@ -316,24 +368,27 @@ async fn converse(
             ServerEventKind::TurnStopped(stopped) => {
                 printer.flush();
                 if stopped.reason == norte_code_wire::TURN_CANCELLED_REASON {
-                    return Err(Failure::new("cancelled", "the turn was cancelled"));
+                    return Err(Failure::new(
+                        FailureKind::Cancelled,
+                        "the turn was cancelled",
+                    ));
                 }
                 return Err(Failure::new(
-                    "stopped",
+                    FailureKind::Stopped,
                     format!("the turn stopped: {}", stopped.reason),
                 ));
             }
             ServerEventKind::Error(error) => {
                 printer.flush();
                 return Err(Failure::new(
-                    "service",
+                    FailureKind::Service,
                     format!("{}: {}", error.code, error.message),
                 ));
             }
             ServerEventKind::ReasoningDowngraded(downgraded) => {
                 printer.flush();
                 return Err(Failure::new(
-                    "model_incompatible",
+                    FailureKind::ModelIncompatible,
                     downgraded.reason.clone(),
                 ));
             }
@@ -350,7 +405,10 @@ async fn converse(
             api.send_prompt(session, Some(&text), None, None, "queue")
                 .await
                 .map_err(|error| {
-                    Failure::new("rejected", format!("the message was rejected: {error}"))
+                    Failure::new(
+                        FailureKind::Rejected,
+                        format!("the message was rejected: {error}"),
+                    )
                 })?;
             sent = true;
         }
@@ -358,7 +416,7 @@ async fn converse(
     if turn.is_none() {
         // The stream said nothing about a turn, so there is no answer to print.
         return Err(Failure::new(
-            "no_turn",
+            FailureKind::NoTurn,
             "the session accepted the message but reported no turn",
         ));
     }
@@ -386,7 +444,7 @@ async fn configure(
         .await
         .map_err(|error| {
             Failure::new(
-                "model_incompatible",
+                FailureKind::ModelIncompatible,
                 format!("the session did not take the model: {error}"),
             )
         })?;
@@ -403,7 +461,7 @@ async fn configure(
         .await
         .map_err(|error| {
             Failure::new(
-                "model_incompatible",
+                FailureKind::ModelIncompatible,
                 format!("the session did not take the reasoning: {error}"),
             )
         })?;
@@ -654,7 +712,7 @@ impl<'a> Printer<'a> {
 /// The one-line JSON a failure writes to stderr.
 #[derive(serde::Serialize)]
 struct FailureLine<'a> {
-    kind: &'a str,
+    kind: FailureKind,
     message: &'a str,
     session: Option<&'a str>,
 }

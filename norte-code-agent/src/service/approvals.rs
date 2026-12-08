@@ -22,17 +22,10 @@ use super::tooling::ToolActivity;
 
 /// Where a rule comes from.
 ///
-/// It is what tells a rule somebody wrote from the one every session starts
-/// with, which is the whole reason the tool list is worth asking for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuleScope {
-    /// This session only, set with `/allow <tool>` or `/deny <tool>`.
-    Session,
-    /// Every session, kept in the user config.
-    Global,
-    /// Nobody wrote a rule: the tool runs.
-    Default,
-}
+/// It is the wire's own scope: the tool list travels with it, so the host and
+/// the client cannot disagree about the set. `Default` is the one every
+/// session starts with, which is the whole reason the list is worth asking for.
+pub use norte_code_wire::RuleScope;
 
 /// How a tool is decided, and by which rule.
 ///

@@ -33,13 +33,13 @@ impl NorteCodeRaepHost {
                 self.config.agent_id
             )));
         }
-        let override_value = configure.agent_override.unwrap_or(Value::Null);
-        let (reasoning, model) = if override_value.is_null() {
-            (None, None)
-        } else {
-            let decoded = decode_override(&override_value)?;
-            validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
-            decoded
+        let (reasoning, model) = match &configure.agent_override {
+            Some(override_value) => {
+                let decoded = decode_override(override_value);
+                validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
+                decoded
+            }
+            None => (None, None),
         };
         let mut output = Vec::new();
         if let Some((provider, model_id)) = model {

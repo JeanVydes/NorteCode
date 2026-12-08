@@ -1,39 +1,21 @@
 //! One domain of the RAEP host, as `impl NorteCodeRaepHost` blocks.
 
 use crate::payloads::payload;
+use norte_code_protocol::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
+use norte_code_wire::UploadReceipt;
 use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::capabilities::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::stores::*;
-#[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use payloads::{
+    ImportCommittedPayload, OutputPartFinishedPayload, OutputPartKind, OutputPartSource,
+    OutputPartStartedPayload, OutputPartStatus,
+};
 
 use super::NorteCodeRaepHost;
 use super::exports::purge_expired_exports;
-
-fn purge_expired_imports(state: &mut super::stores::HostState) {
-    let now = now_millis();
-    let expired: Vec<_> = state
-        .imports
-        .iter()
-        .filter(|(_, import)| import.expires_at <= now)
-        .map(|(_, import)| import.path.clone())
-        .collect();
-    for path in expired {
-        bundle_store::remove(&path);
-    }
-    state.imports.retain(|_, import| import.expires_at > now);
-}
 
 fn first_session(
     imported: &StoredImportPayload,
@@ -71,10 +53,10 @@ impl NorteCodeRaepHost {
         principal: Option<&str>,
     ) -> Result<ArtifactRef, HostError> {
         if bytes.len() > self.config.max_artifact_bytes {
-            return Err(HostError::Artifact(format!(
-                "artifact exceeds {} byte limit",
-                self.config.max_artifact_bytes
-            )));
+            return Err(HostError::Artifact(ArtifactError::TooLarge {
+                what: "artifact",
+                limit: self.config.max_artifact_bytes,
+            }));
         }
         if let Some(principal) = principal
             && let Some(index) = &self.upload_index
@@ -85,7 +67,7 @@ impl NorteCodeRaepHost {
         let reference = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .put(mime_type, bytes)
             .await?;
         if let Some(principal) = principal {
@@ -127,16 +109,18 @@ impl NorteCodeRaepHost {
             .await
             .is_none()
         {
-            return Err(HostError::Artifact("session not found".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::NotFound {
+                what: "session",
+            }));
         }
         if bytes.is_empty() {
-            return Err(HostError::Artifact("upload must not be empty".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::EmptyUpload));
         }
         if bytes.len() > self.config.max_artifact_bytes {
-            return Err(HostError::Artifact(format!(
-                "upload exceeds {} byte limit",
-                self.config.max_artifact_bytes
-            )));
+            return Err(HostError::Artifact(ArtifactError::TooLarge {
+                what: "upload",
+                limit: self.config.max_artifact_bytes,
+            }));
         }
         let kind = if mime_type.starts_with("image/") {
             AcceptedPartKind::Image
@@ -147,39 +131,38 @@ impl NorteCodeRaepHost {
         } else {
             AcceptedPartKind::Document
         };
-        validate_media_mime(kind, mime_type).map_err(HostError::Artifact)?;
+        validate_media_mime(kind, mime_type)
+            .map_err(|message| HostError::Artifact(ArtifactError::UnsupportedMedia(message)))?;
+        let upload_index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "upload metadata",
+            })
+        })?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?;
-        let upload_index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("upload metadata storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?;
         let upload_id = format!("upl_{}", uuid::Uuid::new_v4());
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
+        let stored = artifact_store.put(mime_type, bytes).await?;
         let sha256 = crate::bundle::sha256(bytes);
         upload_index
-            .store(
-                artifact_store.as_ref(),
-                UploadRecord {
-                    id: upload_id.clone(),
-                    session_id: session_id.to_owned(),
-                    owner: owner.map(str::to_owned),
-                    blob_id: sha256.clone(),
-                    mime_type: mime_type.to_owned(),
-                    bytes: bytes.len() as u64,
-                    sha256: sha256.clone(),
-                    expires_at,
-                    referenced: false,
-                    details: Some(ArtifactDetails {
-                        origin: norte_code_wire::ArtifactOrigin::UserUpload,
-                        name,
-                        created_at: now_millis(),
-                    }),
-                },
-                bytes,
-            )
+            .insert(UploadRecord {
+                id: upload_id.clone(),
+                session_id: session_id.to_owned(),
+                owner: owner.map(str::to_owned),
+                blob_id: stored.id,
+                mime_type: mime_type.to_owned(),
+                bytes: bytes.len() as u64,
+                sha256: sha256.clone(),
+                expires_at,
+                referenced: false,
+                details: Some(ArtifactDetails {
+                    origin: norte_code_wire::ArtifactOrigin::UserUpload,
+                    name,
+                    created_at: now_millis(),
+                }),
+            })
             .await?;
         Ok(UploadReceipt {
             upload_id,
@@ -196,10 +179,11 @@ impl NorteCodeRaepHost {
         owner: Option<&str>,
         output: bool,
     ) -> Result<UploadRecord, HostError> {
-        let index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("upload metadata storage is disabled".to_owned()))?;
+        let index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "upload metadata",
+            })
+        })?;
         let expected_prefix = if output { "out_" } else { "upl_" };
         let record = index
             .get(asset_id)
@@ -211,7 +195,7 @@ impl NorteCodeRaepHost {
                     && record.id.starts_with(expected_prefix)
                     && (!output || record.referenced)
             })
-            .ok_or_else(|| HostError::Artifact("upload not found".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::NotFound { what: "upload" }))?;
         Ok(record)
     }
     /// Fetches one generated output after checking its session and owner.
@@ -231,7 +215,9 @@ impl NorteCodeRaepHost {
             .await
             .is_none()
         {
-            return Err(HostError::Artifact("session not found".to_owned()));
+            return Err(HostError::Artifact(ArtifactError::NotFound {
+                what: "session",
+            }));
         }
         let record = self
             .resolve_session_asset(session_id, output_id, owner, true)
@@ -239,7 +225,7 @@ impl NorteCodeRaepHost {
         let bytes = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .get(&record.blob_id)
             .await?;
         Ok((bytes, record.mime_type))
@@ -276,12 +262,14 @@ impl NorteCodeRaepHost {
                 None => false,
             };
             if !in_memory && !durable {
-                return Err(HostError::Artifact("artifact not found".to_owned()));
+                return Err(HostError::Artifact(ArtifactError::NotFound {
+                    what: "artifact",
+                }));
             }
         }
         self.artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("artifact storage is disabled".to_owned()))?
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "artifact" }))?
             .get(id)
             .await
     }
@@ -302,124 +290,19 @@ impl NorteCodeRaepHost {
             let export = state
                 .exports
                 .get(id)
-                .ok_or_else(|| HostError::Artifact("export not found or expired".to_owned()))?;
+                .ok_or_else(|| HostError::Artifact(ArtifactError::NotFound { what: "export" }))?;
             if export
                 .owner
                 .as_deref()
                 .is_some_and(|owner| owner != principal)
             {
-                return Err(HostError::Artifact(
-                    "export not found or expired".to_owned(),
-                ));
+                return Err(HostError::Artifact(ArtifactError::NotFound {
+                    what: "export",
+                }));
             }
             (export.path.clone(), export.expires_at)
         };
         Ok((bundle_store::read_bytes(&path)?, expires_at))
-    }
-    /// Validates a portable bundle and stores a one-hour import preview.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an invalid/oversized bundle, unsupported history
-    /// content, or a preview store failure.
-    pub async fn preview_import_as(
-        &self,
-        bytes: &[u8],
-        principal: &str,
-    ) -> Result<Value, HostError> {
-        if bytes.len() > self.config.max_export_bytes {
-            return Err(HostError::InvalidFrame(
-                "PAYLOAD_TOO_LARGE: import exceeds max_export_bytes".to_owned(),
-            ));
-        }
-        let (manifest, files) = crate::bundle::read_bundle(bytes, self.config.max_export_bytes)
-            .map_err(|error| HostError::InvalidFrame(format!("BUNDLE_INVALID: {error}")))?;
-        if manifest.sessions.len() != 1
-            || manifest.sessions[0].session_id != manifest.root_session_id
-            || manifest.sessions[0].parent_session_id.is_some()
-            || files.len() != 2
-        {
-            return Err(HostError::InvalidFrame(
-                "BUNDLE_UNSUPPORTED: this host imports a single text-only root session".to_owned(),
-            ));
-        }
-        let session = &manifest.sessions[0];
-        let items = parse_portable_history(files.get(&session.history_file).ok_or_else(|| {
-            HostError::InvalidFrame("BUNDLE_INVALID: history file is missing".to_owned())
-        })?)?;
-        let session_json_path = format!("sessions/{}/session.json", session.session_id);
-        let session_json: Value =
-            serde_json::from_slice(files.get(&session_json_path).ok_or_else(|| {
-                HostError::InvalidFrame("BUNDLE_INVALID: session.json is missing".to_owned())
-            })?)?;
-        let title = session_json
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        if title.as_ref().is_some_and(|title| title.len() > 512) {
-            return Err(HostError::InvalidFrame(
-                "BUNDLE_INVALID: session title exceeds 512 bytes".to_owned(),
-            ));
-        }
-        let agent_id = session
-            .agent
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                HostError::InvalidFrame("BUNDLE_INVALID: session agent id is missing".to_owned())
-            })?;
-        let version = session
-            .agent
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let available = self.services.contains_key(agent_id)
-            && (version.is_empty() || version == self.config.server_version);
-        let expires_at = now_millis().saturating_add(60 * 60 * 1000);
-        let import_id = format!("imp_{}", uuid::Uuid::new_v4().simple());
-        let path = bundle_store::write_json(
-            &self.config.replay_dir.join("imports"),
-            &StoredImportPayload {
-                manifest: manifest.clone(),
-                usage_total: session.usage_total.clone(),
-                history: items,
-                title,
-            },
-        )?;
-        {
-            let mut state = self.state.lock().await;
-            purge_expired_imports(&mut state);
-            if state.imports.len() >= 4 {
-                bundle_store::remove(&path);
-                return Err(HostError::InvalidFrame(
-                    "IMPORT_STORE_FULL: active preview limit reached".to_owned(),
-                ));
-            }
-            state.imports.insert(
-                import_id.clone(),
-                StoredImport {
-                    path,
-                    owner: principal.to_owned(),
-                    expires_at,
-                },
-            );
-        }
-        Ok(payload(ImportPreviewPayload {
-            import_id: &import_id,
-            bundle_version: &manifest.bundle_version,
-            sessions: manifest.sessions.len(),
-            signature: ImportSignatureStatus::Absent,
-            agents: vec![ImportAgentAvailability {
-                agent_id,
-                version,
-                available,
-            }],
-            warnings: [
-                "Only plain-text user and assistant history is restored.",
-                "Children, uploads, job output, generated outputs, and workspace data are not imported.",
-            ],
-            expires_at,
-        }))
     }
     /// Commits a previously validated portable bundle preview.
     ///
@@ -440,13 +323,13 @@ impl NorteCodeRaepHost {
         }
         let path = {
             let mut state = self.state.lock().await;
-            purge_expired_imports(&mut state);
+            super::imports::purge_expired_imports(&mut state);
             let import = state
                 .imports
                 .get(import_id)
-                .ok_or_else(|| HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()))?;
+                .ok_or_else(|| HostError::ImportNotFound)?;
             if import.owner != principal {
-                return Err(HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()));
+                return Err(HostError::ImportNotFound);
             }
             import.path.clone()
         };
@@ -457,18 +340,8 @@ impl NorteCodeRaepHost {
             .unwrap_or(true)
             .then(|| imported.usage_total.clone())
             .flatten();
-        let agent_id = source
-            .agent
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                HostError::InvalidFrame("BUNDLE_INVALID: missing agent id".to_owned())
-            })?;
-        let version = source
-            .agent
-            .get("version")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let agent_id = source.agent.id.as_str();
+        let version = source.agent.version.as_deref().unwrap_or_default();
         let mapped = request
             .agent_map
             .get(&format!("{agent_id}@{version}"))
@@ -483,20 +356,20 @@ impl NorteCodeRaepHost {
                 import.owner == principal && import.expires_at > now_millis()
             });
             if !can_consume {
-                return Err(HostError::InvalidFrame("IMPORT_NOT_FOUND".to_owned()));
+                return Err(HostError::ImportNotFound);
             }
             state.imports.remove(import_id);
         }
         bundle_store::remove(&path);
-        let imported_from = payload(ImportedFromPayload {
-            exporter: &imported.manifest.exporter,
-            session_id: &source.session_id,
+        let imported_from = norte_code_wire::ImportedFrom {
+            exporter: imported.manifest.exporter.clone(),
+            session_id: source.session_id.clone(),
             exported_at: imported.manifest.exported_at,
-        });
+        };
         let key = service
             .import_plain_history(imported.title, imported.history, imported_from, usage_total)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         {
             let mut state = self.state.lock().await;
             state
@@ -540,40 +413,40 @@ impl NorteCodeRaepHost {
             norte_code_wire::MediaKind::Audio => (OutputPartKind::Audio, norte::Modality::Audio),
             norte_code_wire::MediaKind::Video => (OutputPartKind::Video, norte::Modality::Video),
             _ => {
-                return Err(HostError::Artifact(format!(
-                    "unsupported media kind: {:?}",
-                    media.kind
+                return Err(HostError::Artifact(ArtifactError::UnsupportedKind(
+                    media.kind,
                 )));
             }
         };
         let mime_type = media.mime.as_str();
-        validate_media_mime(input_kind, mime_type).map_err(HostError::Artifact)?;
+        validate_media_mime(input_kind, mime_type)
+            .map_err(|message| HostError::Artifact(ArtifactError::UnsupportedMedia(message)))?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "output" }))?;
         let bytes = match &media.source {
             norte_code_wire::MediaSource::Inline(bytes) => bytes.clone(),
             norte_code_wire::MediaSource::Blob(id) => artifact_store.get(id).await?,
             norte_code_wire::MediaSource::ProviderFile(reference) => {
                 let blob = reference.blob.as_deref().ok_or_else(|| {
-                    HostError::Artifact(
+                    HostError::Artifact(ArtifactError::MissingBlob(
                         "generated provider file has no durable blob reference".to_owned(),
-                    )
+                    ))
                 })?;
                 artifact_store.get(blob).await?
             }
             norte_code_wire::MediaSource::Url(_) => {
-                return Err(HostError::Artifact(
+                return Err(HostError::Artifact(ArtifactError::MissingBlob(
                     "generated media URL was not materialized into the blob store".to_owned(),
-                ));
+                )));
             }
         };
         let output_limit = self.output_part_bytes_limit();
         if bytes.is_empty() || bytes.len() > output_limit {
-            return Err(HostError::Artifact(format!(
-                "generated media must be between 1 and {output_limit} bytes"
-            )));
+            return Err(HostError::Artifact(ArtifactError::EmptyMedia {
+                limit: output_limit,
+            }));
         }
         Ok((kind, mime_type.to_owned(), bytes))
     }
@@ -585,15 +458,17 @@ impl NorteCodeRaepHost {
         media: &norte_code_wire::MediaPart,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let (kind, mime_type, bytes) = self.load_generated_media(media).await?;
+        let upload_index = self.upload_index.as_ref().ok_or_else(|| {
+            HostError::Artifact(ArtifactError::Disabled {
+                what: "output metadata",
+            })
+        })?;
         let artifact_store = self
             .artifact_store
             .as_ref()
-            .ok_or_else(|| HostError::Artifact("output storage is disabled".to_owned()))?;
-        let upload_index = self
-            .upload_index
-            .as_ref()
-            .ok_or_else(|| HostError::Artifact("output metadata storage is disabled".to_owned()))?;
+            .ok_or_else(|| HostError::Artifact(ArtifactError::Disabled { what: "output" }))?;
         let output_id = format!("out_{}", uuid::Uuid::new_v4());
+        let stored = artifact_store.put(&mime_type, &bytes).await?;
         let sha256 = crate::bundle::sha256(&bytes);
         let owner = self
             .state
@@ -603,34 +478,30 @@ impl NorteCodeRaepHost {
             .get(session_id)
             .cloned();
         upload_index
-            .store(
-                artifact_store.as_ref(),
-                UploadRecord {
-                    id: output_id.clone(),
-                    session_id: session_id.to_owned(),
-                    owner,
-                    blob_id: sha256.clone(),
-                    mime_type: mime_type.clone(),
-                    bytes: bytes.len() as u64,
-                    sha256: sha256.clone(),
-                    expires_at: i64::MAX,
-                    referenced: true,
-                    details: Some(ArtifactDetails {
-                        origin: norte_code_wire::ArtifactOrigin::AssistantOutput {
-                            turn: Some(turn),
-                            part_index: Some(index),
-                        },
-                        name: media
-                            .metadata
-                            .extension
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        created_at: now_millis(),
-                    }),
-                },
-                &bytes,
-            )
+            .insert(UploadRecord {
+                id: output_id.clone(),
+                session_id: session_id.to_owned(),
+                owner,
+                blob_id: stored.id,
+                mime_type: mime_type.clone(),
+                bytes: bytes.len() as u64,
+                sha256: sha256.clone(),
+                expires_at: i64::MAX,
+                referenced: true,
+                details: Some(ArtifactDetails {
+                    origin: norte_code_wire::ArtifactOrigin::AssistantOutput {
+                        turn: Some(turn),
+                        part_index: Some(index),
+                    },
+                    name: media
+                        .metadata
+                        .extension
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    created_at: now_millis(),
+                }),
+            })
             .await?;
         let name = media.metadata.extension.get("name").and_then(Value::as_str);
         let alt = media.metadata.extension.get("alt").and_then(Value::as_str);

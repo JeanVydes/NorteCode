@@ -42,7 +42,7 @@ impl Service {
 
     /// Returns importer provenance stored with a portable session.
     #[must_use]
-    pub fn session_imported_from(&self, key: &SessionKey) -> Option<serde_json::Value> {
+    pub fn session_imported_from(&self, key: &SessionKey) -> Option<norte_code_wire::ImportedFrom> {
         self.lock_sessions()
             .get(key)
             .and_then(|record| record.imported_from.clone())
@@ -126,7 +126,6 @@ impl Service {
             title,
             title_source: SessionTitleSource::User,
             spec: stored_spec,
-            pending_provider: None,
             pending_model: None,
             created_at: Utc::now(),
             phase: ProtocolPhase::Idle,
@@ -331,7 +330,6 @@ impl Service {
             title_source: SessionTitleSource::User,
             spec: Some(spec),
             agent_profile,
-            pending_provider: None,
             pending_model: None,
             created_at: Utc::now(),
             phase: ProtocolPhase::Idle,

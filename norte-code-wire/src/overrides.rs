@@ -22,13 +22,27 @@ pub struct AgentOverride {
     pub provider: Option<String>,
 }
 
+/// What a client asks of the model's reasoning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningMode {
+    /// No reasoning.
+    #[serde(alias = "disabled")]
+    Off,
+    /// The model decides.
+    #[serde(alias = "automatic")]
+    Auto,
+    /// Reasoning on, with an effort or a budget.
+    On,
+}
+
 /// The `reasoning` fragment: a mode and, for `on`, an effort or a budget.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReasoningOverride {
-    /// `off`, `auto` or `on`; absent reads as `auto`.
+    /// What is asked of the reasoning; absent reads as [`ReasoningMode::Auto`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
+    pub mode: Option<ReasoningMode>,
     /// The effort name, for `mode: on`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,

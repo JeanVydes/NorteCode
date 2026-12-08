@@ -9,9 +9,10 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::HostError;
+use crate::host::artifact_error::ArtifactError;
 
-fn failure(error: impl std::fmt::Display) -> HostError {
-    HostError::Artifact(format!("bundle spool error: {error}"))
+fn failure(error: impl std::error::Error + Send + Sync + 'static) -> HostError {
+    HostError::Artifact(ArtifactError::Storage(Box::new(error)))
 }
 
 fn create_file(path: &Path) -> Result<File, HostError> {

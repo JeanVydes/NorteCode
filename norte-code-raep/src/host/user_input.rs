@@ -5,6 +5,7 @@
 use super::*;
 
 use super::NorteCodeRaepHost;
+use super::turn_shaping::TurnShaping;
 
 struct ResolvedContent {
     text: String,
@@ -123,8 +124,8 @@ impl NorteCodeRaepHost {
             .resolve_input_content(
                 &frame.session_id,
                 owner,
-                input.prompt,
-                input.content,
+                input.prompt.clone(),
+                input.content.clone(),
                 session_spec.as_ref(),
                 &supported,
             )
@@ -146,63 +147,15 @@ impl NorteCodeRaepHost {
                 .clone()
                 .unwrap_or(raep_types::QueuePolicy::Reject)
         };
-        // A steer reaches a request in flight, so it carries none of the
-        // per-turn shaping the other policies honor.
-        if queue_policy == raep_types::QueuePolicy::Steer
-            && (input.overrides.is_some()
-                || input.response_format.is_some()
-                || input.metadata.is_some()
-                || requested_output
-                    .iter()
-                    .any(|modality| modality != &raep_types::Modality::Text))
-        {
-            return Err(HostError::InvalidFrame(
-                "steer accepts text and media only; send overrides, response_format, output parts and metadata on a regular input".to_owned(),
-            ));
-        }
-        // Per-turn `overrides` (RFC 12.4): translate the known fields onto
-        // the turn's own reasoning/budget. Model changes are not a per-turn
-        // concept in the service, so a model override here is rejected.
-        let (override_reasoning, override_model) = match input.overrides.clone() {
-            Some(ref value) => {
-                let decoded = decode_override(value)?;
-                validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
-                decoded
-            }
-            None => (None, None),
-        };
-        if override_model.is_some() {
-            return Err(HostError::InvalidFrame(
-                "model override is not supported on USER_INPUT; use SESSION_CONFIGURE".to_owned(),
-            ));
-        }
-        // `response_format` (RFC 12.6): carried to the service as
-        // `SendMessage.response_format`. See `validate_response_format_shape`
-        // for the shape validation and the capability check below.
-        let response_format = input
-            .response_format
-            .clone()
-            .map(|format| {
-                Ok::<_, HostError>(norte_code_wire::ResponseFormat {
-                    kind: match format.kind {
-                        ResponseFormatKind::Text => norte_code_wire::ResponseFormatType::Text,
-                        ResponseFormatKind::JsonSchema => {
-                            norte_code_wire::ResponseFormatType::JsonSchema
-                        }
-                    },
-                    schema: format.schema.clone(),
-                    strict: format.strict,
-                })
-            })
-            .transpose()?;
+        let shaping = TurnShaping::of(&input, &queue_policy, &requested_output)?;
         let queued_turn = QueuedTurn {
             turn_id: turn_id.clone(),
             text,
             attachments,
-            reasoning: override_reasoning,
+            reasoning: shaping.reasoning,
             metadata: input.metadata.clone(),
             output: requested_output,
-            response_format,
+            response_format: shaping.response_format,
             replaces_turn_id: input.replaces_turn_id.clone(),
         };
         let (queued_position, steer_in_flight) = {
@@ -288,7 +241,7 @@ impl NorteCodeRaepHost {
                         false,
                     )
                     .await
-                    .map_err(|error| HostError::Service(error.to_string()))?;
+                    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
                 // The rewind removes `turns > replaces_turn_id` (inclusive) and
                 // keeps `turns < replaces_turn_id`. Those removals are the
                 // `rewound_turn_ids` the `HistoryRewound` payload reports.
@@ -319,7 +272,7 @@ impl NorteCodeRaepHost {
                     .await
             {
                 self.remove_turn_request(&frame.session_id, &turn_id).await;
-                return Err(error);
+                return Err(error.into());
             }
             let accepted = match self
                 .emit_with_turn_id(
@@ -418,7 +371,7 @@ impl NorteCodeRaepHost {
                     }
                     Err(error) => {
                         self.remove_turn_request(&frame.session_id, &turn_id).await;
-                        return Err(HostError::Service(error.to_string()));
+                        return Err(HostError::Service(ServiceFailure::caused_by(error)));
                     }
                 }
             }
@@ -548,7 +501,7 @@ impl NorteCodeRaepHost {
                         )));
                     }
                     let blob = upload.blob_id.parse().map_err(|_| {
-                        HostError::Artifact("stored upload has an invalid blob id".to_owned())
+                        HostError::Artifact(ArtifactError::InvalidId { what: "blob" })
                     })?;
                     let name = part
                         .name

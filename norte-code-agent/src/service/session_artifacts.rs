@@ -22,14 +22,10 @@ impl Service {
         for (mut item, inline) in self.artifact_parts(key).await? {
             if inline.is_none() {
                 let blob = item.blob_id.parse()?;
-                item.bytes = if let Some(bytes) = self.directory.blob_size(blob).await? {
-                    bytes
-                } else {
-                    match self.blobs.get(blob).await {
-                        Ok(bytes) => bytes.len() as u64,
-                        Err(norte::Error::BlobNotFound(_)) => continue,
-                        Err(error) => return Err(error.into()),
-                    }
+                item.bytes = match self.blobs.get(blob).await {
+                    Ok(bytes) => bytes.len() as u64,
+                    Err(norte::Error::BlobNotFound(_)) => continue,
+                    Err(error) => return Err(error.into()),
                 };
             }
             artifacts.push(item);

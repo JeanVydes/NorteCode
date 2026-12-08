@@ -1,0 +1,27 @@
+[package]
+name = "norte-code-store-jsonl"
+description = "The JSON Lines adapter for Norte Code's persistence ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+norte = { workspace = true }
+norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-wire = { path = "../norte-code-wire" }
+
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }
+norte-code-wire = { path = "../norte-code-wire" }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

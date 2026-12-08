@@ -15,7 +15,8 @@ use super::workspace::{PathKind, check_path_kind, transform_path};
 use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
-use norte_code_protocol::sqlite::{InMemoryDirectory, SessionDirectory};
+use norte_code_protocol::directory::SessionDirectory;
+use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::events::*;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -31,8 +32,8 @@ use norte::{
 };
 use norte_code_protocol::InMemoryStore;
 use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
-use norte_code_protocol::sqlite::RequestStatus;
-use norte_code_protocol::sqlite::SqliteStore;
+use norte_code_protocol::request_record::RequestStatus;
+use norte_code_store_sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
 use norte_code_wire::{
     ClientRequest, ClientRequestKind, CompactionReason, CompactionWhen, Delta, ErrorCode,

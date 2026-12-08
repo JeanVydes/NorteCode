@@ -6,22 +6,31 @@
 //! into a block per module would be several implementations of the same trait.
 
 use super::{
-    BlobId, CallId, CostRecord, Error, Fault, PendingEffect, RequestQuerySql, RequestRecord,
-    RequestStatus, Result, SessionDirectory, SessionId, SqliteStore, StoredSession, Utc, assets,
-    async_trait, decode, encode, request_columns, rust_u64, sqlite_u64,
+    CallId, CostRecord, Error, Fault, PendingEffect, RequestQuerySql, RequestRecord, RequestStatus,
+    Result, SessionDirectory, SessionId, SqliteStore, StoredSession, Utc, async_trait, decode,
+    encode, request_columns, rust_u64, sqlite_u64,
 };
+use crate::encode_text;
 use crate::entity::{costs, effects, logical_sessions, requests, session_compactions};
+use crate::schema as assets;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, Set,
     Statement,
 };
 
+use std::str::FromStr;
+
 /// Converts a stored row into the record a caller reads.
 fn request_record(row: requests::Model) -> Result<RequestRecord> {
     let token =
         |value: Option<i64>, what: &str| value.map(|value| rust_u64(value, what)).transpose();
-    let status = RequestStatus::parse(&row.status, &row.id)?;
+    let status = RequestStatus::from_str(&row.status).map_err(|error| {
+        Error::from(Fault::Corrupt {
+            what: format!("the status of {}", row.id),
+            reason: error.to_string(),
+        })
+    })?;
     Ok(RequestRecord {
         id: row.id,
         session: row.session,
@@ -59,10 +68,18 @@ fn request_record(row: requests::Model) -> Result<RequestRecord> {
         extensions: decode(&row.extensions, "request extensions")?,
         metadata: decode(&row.metadata, "request metadata")?,
         cost_usd: row.cost_usd,
-        finish_reason: row.finish_reason,
+        finish_reason: row
+            .finish_reason
+            .as_deref()
+            .map(|text| decode(text, "finish reason"))
+            .transpose()?,
         status,
         error: row.error,
-        error_kind: row.error_kind,
+        error_kind: row
+            .error_kind
+            .as_deref()
+            .map(|text| decode(text, "error kind"))
+            .transpose()?,
         retry_after_ms: token(row.retry_after_ms, "retry after")?,
     })
 }
@@ -208,23 +225,6 @@ impl SessionDirectory for SqliteStore {
         .await
     }
 
-    async fn blob_size(&self, id: BlobId) -> Result<Option<u64>> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                sea_orm::DatabaseBackend::Sqlite,
-                "SELECT length(bytes) AS size FROM blobs WHERE id = ?1",
-                [id.to_string().into()],
-            ))
-            .await
-            .map_err(Fault::from)?;
-        row.map(|row| {
-            let size = row.try_get::<i64>("", "size").map_err(Fault::from)?;
-            Ok(u64::try_from(size).unwrap_or(0))
-        })
-        .transpose()
-    }
-
     async fn clear_data(&self) -> Result<()> {
         self.transact_async(async |transaction| {
             transaction
@@ -275,9 +275,6 @@ impl SessionDirectory for SqliteStore {
         &self,
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<Vec<RequestRecord>> {
-        query
-            .validate()
-            .map_err(|error| Error::Other(error.to_string()))?;
         let (where_, values) = query.where_clause();
         let (page, page_values) = query.page_clause();
         let sql = format!(
@@ -412,10 +409,10 @@ impl SessionDirectory for SqliteStore {
             extensions: Set(encode(&record.extensions, "request extensions")?),
             metadata: Set(encode(&record.metadata, "request metadata")?),
             cost_usd: Set(record.cost_usd),
-            finish_reason: Set(record.finish_reason.clone()),
-            status: Set(record.status.as_str().to_owned()),
+            finish_reason: Set(record.finish_reason.as_ref().map(encode_text).transpose()?),
+            status: Set(record.status.to_string()),
             error: Set(record.error.clone()),
-            error_kind: Set(record.error_kind.clone()),
+            error_kind: Set(record.error_kind.as_ref().map(encode_text).transpose()?),
             retry_after_ms: Set(record.retry_after_ms.map(sqlite_u64)),
             sandbox: Set(record.sandbox),
             sandbox_network: Set(record.sandbox_network),

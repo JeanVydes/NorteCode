@@ -1,4 +1,4 @@
-//! The session replay log: the frames a client missed while detached.
+//! The session replay journal: the frames a client missed while detached.
 //!
 //! One append-only JSONL file per session, capped by bytes. A session that
 //! outgrows its cap keeps its newest half, and an attach that asks for a
@@ -12,21 +12,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use async_trait::async_trait;
+use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
 use raep_types::Envelope;
 use serde_json::Value;
 
-use super::HostError;
-
-/// What an attach gets back for a `resume_from_seq`.
-pub(crate) struct ReplayWindow {
-    /// Frames strictly after the requested sequence, oldest first.
-    pub(crate) frames: Vec<Envelope<Value>>,
-    /// Whether older frames existed and are no longer retained.
-    pub(crate) truncated: bool,
-}
-
 /// The per-session replay files.
-pub struct ReplayLog {
+pub struct FileReplayJournal {
     root: PathBuf,
     max_bytes: u64,
     /// Serializes appends, trims and reads. The files are small and the
@@ -34,8 +26,9 @@ pub struct ReplayLog {
     lock: Mutex<()>,
 }
 
-impl ReplayLog {
-    /// Opens the log at `root`, keeping at most `max_bytes` per session.
+impl FileReplayJournal {
+    /// Opens the journal at `root`, keeping at most `max_bytes` per session.
+    #[must_use]
     pub fn new(root: impl Into<PathBuf>, max_bytes: u64) -> Self {
         Self {
             root: root.into(),
@@ -62,39 +55,32 @@ impl ReplayLog {
         self.root.join(format!("{safe}.jsonl"))
     }
 
-    /// Appends one frame to its session's log, trimming the file if it grew
-    /// past the cap.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`HostError::Replay`] when the log cannot be written.
-    pub(crate) fn append(&self, frame: &Envelope<Value>) -> Result<(), HostError> {
-        let session = frame.session_id.clone();
-        if session.is_empty() {
-            return Ok(());
-        }
-        let mut line = serde_json::to_vec(frame)
-            .map_err(|error| HostError::Replay(format!("unserializable frame: {error}")))?;
-        line.push(b'\n');
+    /// Runs `work` with the journal locked.
+    fn locked<T>(&self, work: impl FnOnce() -> T) -> T {
         let _guard = self
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = self.path(&session);
+        work()
+    }
+
+    /// Appends one line and trims the file if it grew past the cap.
+    fn append_locked(&self, session: &str, line: &[u8]) -> Result<(), ReplayError> {
+        let path = self.path(session);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
-                .map_err(|error| HostError::Replay(format!("replay directory: {error}")))?;
+                .map_err(|error| ReplayError::Backend(format!("replay directory: {error}")))?;
         }
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&path)
-            .map_err(|error| HostError::Replay(format!("replay file: {error}")))?;
-        file.write_all(&line)
-            .map_err(|error| HostError::Replay(format!("replay append: {error}")))?;
+            .map_err(|error| ReplayError::Backend(format!("replay file: {error}")))?;
+        file.write_all(line)
+            .map_err(|error| ReplayError::Backend(format!("replay append: {error}")))?;
         let size = file
             .metadata()
-            .map_err(|error| HostError::Replay(format!("replay metadata: {error}")))?
+            .map_err(|error| ReplayError::Backend(format!("replay metadata: {error}")))?
             .len();
         drop(file);
         if size > self.max_bytes {
@@ -104,133 +90,148 @@ impl ReplayLog {
     }
 
     /// Keeps the newest half of the log, at a line boundary.
-    fn trim(&self, path: &Path) -> Result<(), HostError> {
-        let content =
-            fs::read(path).map_err(|error| HostError::Replay(format!("replay read: {error}")))?;
+    fn trim(&self, path: &Path) -> Result<(), ReplayError> {
+        let content = fs::read(path)
+            .map_err(|error| ReplayError::Backend(format!("replay read: {error}")))?;
         let keep_from = content.len().saturating_sub((self.max_bytes / 2) as usize);
-        let boundary = content[keep_from..]
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(content.len(), |offset| keep_from + offset + 1);
-        let trimmed = &content[boundary.min(content.len())..];
+        let boundary = content.get(keep_from..).map_or(content.len(), |tail| {
+            tail.iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(content.len(), |offset| keep_from + offset + 1)
+        });
+        let trimmed = content
+            .get(boundary.min(content.len())..)
+            .unwrap_or_default();
         let temporary = path.with_extension("jsonl.tmp");
         fs::write(&temporary, trimmed)
-            .map_err(|error| HostError::Replay(format!("replay trim: {error}")))?;
+            .map_err(|error| ReplayError::Backend(format!("replay trim: {error}")))?;
         fs::rename(&temporary, path)
-            .map_err(|error| HostError::Replay(format!("replay rotate: {error}")))?;
+            .map_err(|error| ReplayError::Backend(format!("replay rotate: {error}")))?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ReplayJournal for FileReplayJournal {
+    async fn append(&self, frame: &ReplayFrame) -> Result<(), ReplayError> {
+        if frame.session.is_empty() {
+            return Ok(());
+        }
+        let mut line = serde_json::to_vec(&frame.envelope)?;
+        line.push(b'\n');
+        self.locked(|| self.append_locked(&frame.session, &line))
+    }
+
+    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
+        Ok(self.locked(|| {
+            let path = self.path(session);
+            let Ok(file) = File::open(&path) else {
+                return ReplayWindow {
+                    frames: Vec::new(),
+                    meta: norte_code_wire::ReplayMeta::after(after, after, after > 0),
+                };
+            };
+            let mut frames = VecDeque::new();
+            let mut first_seq = None;
+            for line in BufReader::new(file).lines() {
+                let Ok(line) = line else { continue };
+                let Ok(frame) = serde_json::from_str::<Envelope<Value>>(&line) else {
+                    continue;
+                };
+                if let Some(seq) = frame.seq {
+                    first_seq.get_or_insert(seq);
+                }
+                frames.push_back(frame);
+            }
+            let truncated = first_seq.is_some_and(|first| after.saturating_add(1) < first);
+            let frames: Vec<ReplayFrame> = frames
+                .into_iter()
+                .filter(|frame| frame.seq.is_some_and(|seq| seq > after))
+                .map(|envelope| ReplayFrame {
+                    session: envelope.session_id.clone(),
+                    envelope,
+                })
+                .collect();
+            let to_seq = frames
+                .last()
+                .and_then(norte_code_protocol::replay::ReplayFrame::seq)
+                .unwrap_or(after);
+            ReplayWindow {
+                frames,
+                meta: norte_code_wire::ReplayMeta::after(after, to_seq, truncated),
+            }
+        }))
+    }
+
+    async fn last_seq(&self, session: &str) -> Result<Option<u64>, ReplayError> {
+        Ok(self.locked(|| {
+            let Ok(file) = File::open(self.path(session)) else {
+                return None;
+            };
+            let mut last = None;
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                if let Ok(frame) = serde_json::from_str::<Envelope<Value>>(&line)
+                    && let Some(seq) = frame.seq
+                {
+                    last = Some(seq);
+                }
+            }
+            last
+        }))
+    }
+
+    async fn total(&self) -> Result<(u64, u64), ReplayError> {
+        Ok(self.locked(|| {
+            let Ok(entries) = fs::read_dir(&self.root) else {
+                return (0, 0);
+            };
+            let mut frames = 0;
+            let mut bytes = 0;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                bytes += entry.metadata().map(|meta| meta.len()).unwrap_or_default();
+                if let Ok(file) = File::open(&path) {
+                    frames += BufReader::new(file).lines().map_while(Result::ok).count() as u64;
+                }
+            }
+            (frames, bytes)
+        }))
+    }
+
+    async fn remove(&self, session: &str) -> Result<(), ReplayError> {
+        self.locked(|| {
+            let _ = fs::remove_file(self.path(session));
+        });
         Ok(())
     }
 
-    /// Reads the frames a session keeps after `after`.
-    ///
-    /// A log that cannot be read is an empty window, not an error: the
-    /// client still gets a well-formed attach and reloads history.
-    pub(crate) fn after(&self, session: &str, after: u64) -> ReplayWindow {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = self.path(session);
-        let Ok(file) = File::open(&path) else {
-            return ReplayWindow {
-                frames: Vec::new(),
-                truncated: after > 0,
+    async fn clear(&self) -> Result<(), ReplayError> {
+        self.locked(|| {
+            let entries = match fs::read_dir(&self.root) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => {
+                    return Err(ReplayError::Backend(format!("replay directory: {error}")));
+                }
             };
-        };
-        let mut frames = VecDeque::new();
-        let mut first_seq = None;
-        for line in BufReader::new(file).lines() {
-            let Ok(line) = line else { continue };
-            let Ok(frame) = serde_json::from_str::<Envelope<Value>>(&line) else {
-                continue;
-            };
-            if let Some(seq) = frame.seq {
-                first_seq.get_or_insert(seq);
+            for entry in entries {
+                let entry = entry
+                    .map_err(|error| ReplayError::Backend(format!("replay entry: {error}")))?;
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+                {
+                    fs::remove_file(entry.path()).map_err(|error| {
+                        ReplayError::Backend(format!("replay removal: {error}"))
+                    })?;
+                }
             }
-            frames.push_back(frame);
-        }
-        let truncated = first_seq.is_some_and(|first| after.saturating_add(1) < first);
-        let frames = frames
-            .into_iter()
-            .filter(|frame| frame.seq.is_some_and(|seq| seq > after))
-            .collect();
-        ReplayWindow { frames, truncated }
-    }
-
-    /// The last sequence the log holds for a session, if it has one.
-    pub(crate) fn last_seq(&self, session: &str) -> Option<u64> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let file = File::open(self.path(session)).ok()?;
-        let mut last = None;
-        for line in BufReader::new(file).lines().map_while(Result::ok) {
-            if let Ok(frame) = serde_json::from_str::<Envelope<Value>>(&line)
-                && let Some(seq) = frame.seq
-            {
-                last = Some(seq);
-            }
-        }
-        last
-    }
-
-    /// The frames and bytes the log currently holds, across sessions.
-    pub(crate) fn total(&self) -> (u64, u64) {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Ok(entries) = fs::read_dir(&self.root) else {
-            return (0, 0);
-        };
-        let mut frames = 0;
-        let mut bytes = 0;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-                continue;
-            }
-            bytes += entry.metadata().map(|meta| meta.len()).unwrap_or_default();
-            if let Ok(file) = File::open(&path) {
-                frames += BufReader::new(file).lines().map_while(Result::ok).count() as u64;
-            }
-        }
-        (frames, bytes)
-    }
-
-    /// Deletes a session's log, when the session is gone.
-    pub(crate) fn remove(&self, session: &str) {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = fs::remove_file(self.path(session));
-    }
-
-    /// Removes all replay journals while preserving non-replay files nearby.
-    pub(crate) fn clear(&self) -> Result<(), HostError> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(HostError::Replay(format!("replay directory: {error}"))),
-        };
-        for entry in entries {
-            let entry = entry.map_err(|error| HostError::Replay(error.to_string()))?;
-            if entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "jsonl")
-            {
-                fs::remove_file(entry.path())
-                    .map_err(|error| HostError::Replay(format!("replay removal: {error}")))?;
-            }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 

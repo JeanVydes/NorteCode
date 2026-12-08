@@ -26,7 +26,7 @@ impl NorteCodeRaepHost {
             .service
             .session_history_with_provenance(&SessionKey::new(frame.session_id.clone()))
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         // The system prompt is the agent's own preamble, not something either
         // side said in the conversation: a client that draws it shows the
         // person a wall of instructions before their first message. It stays
@@ -56,7 +56,7 @@ impl NorteCodeRaepHost {
             let rewound = self
                 .service
                 .session_rewound_history_with_turns(&SessionKey::new(frame.session_id.clone()))
-                .map_err(|error| HostError::Service(error.to_string()))?;
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
             history.extend(rewound.into_iter().map(
                 |(turn, role, kind, text, timestamp, call_id)| {
                     let item = history_payload(ReplayedHistory {
@@ -132,7 +132,7 @@ impl NorteCodeRaepHost {
                 restore_workspace,
             )
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let side_effects = self
             .service
             .rewound_tool_calls(
@@ -240,7 +240,7 @@ impl NorteCodeRaepHost {
             .service
             .pin_turns(&key, &turn_ids, pinned)
             .await
-            .map_err(|error| HostError::Service(error.to_string()))?;
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         Ok(vec![
             self.emit(
                 &frame.session_id,

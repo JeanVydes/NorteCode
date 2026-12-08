@@ -1,12 +1,13 @@
 use super::*;
 use crate::http::artifacts::parse_byte_range;
-use crate::{BlobArtifactStore, HostConfig, MemoryUploadIndex};
+use crate::{BlobArtifactStore, HostConfig};
 use axum::body::Body;
 use axum::http::Request;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use norte_code_agent::Service;
 use norte_code_protocol::InMemoryStore;
+use norte_code_protocol::uploads::MemoryUploadIndex;
 use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{AttachMode, Envelope, FrameType, SessionAttach, StandardFrameType};
 use std::sync::Arc;
@@ -160,7 +161,11 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
                     origin: Some(json!({"kind": "assistant"})),
                 },
             ],
-            json!({"session_id": "original"}),
+            norte_code_wire::ImportedFrom {
+                exporter: None,
+                session_id: "original".to_owned(),
+                exported_at: 0,
+            },
             Some(norte_code_wire::usage::UsageTotal {
                 input_tokens: Some(11),
                 output_tokens: Some(7),

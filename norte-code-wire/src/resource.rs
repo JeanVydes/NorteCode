@@ -126,8 +126,8 @@ pub struct SessionListPayload {
     #[serde(default)]
     pub sessions: Vec<SessionSummary>,
     /// Where the next page starts, when there is one.
-    #[serde(default)]
-    pub next_cursor: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// The child list endpoint sends the id, title, state and assigned agent. The
@@ -269,6 +269,59 @@ pub enum RequestStatus {
     Reconstructed,
 }
 
+impl RequestStatus {
+    /// The word a stored row holds for this status.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Error => "error",
+            Self::Cancelled => "cancelled",
+            Self::Reconstructed => "reconstructed",
+        }
+    }
+}
+
+impl std::fmt::Display for RequestStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for RequestStatus {
+    type Err = UnknownRequestStatus;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        match word {
+            "ok" => Ok(Self::Ok),
+            "error" => Ok(Self::Error),
+            "cancelled" => Ok(Self::Cancelled),
+            "reconstructed" => Ok(Self::Reconstructed),
+            other => Err(UnknownRequestStatus(other.to_owned())),
+        }
+    }
+}
+
+/// A stored status word this build does not know.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnknownRequestStatus(String);
+
+impl std::fmt::Display for UnknownRequestStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "`{}` is not a status this build knows", self.0)
+    }
+}
+
+impl std::error::Error for UnknownRequestStatus {}
+
+/// The timestamp a record without one reads as: the epoch.
+///
+/// It is explicit because a missing start time is not "now": it is a row
+/// written before the field existed, and a report should see it as old.
+fn epoch() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::UNIX_EPOCH
+}
+
 /// One model request, as the host measured it.
 ///
 /// It is the transport shape of a stored request row: the times are RFC 3339
@@ -297,9 +350,11 @@ pub struct TelemetryRecord {
     /// The base URL the request went to, when the provider declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// When the request started, in RFC 3339.
-    #[serde(default)]
-    pub started_at: String,
+    /// When the request started.
+    ///
+    /// Serialized as RFC 3339 text, which is the shape a client already reads.
+    #[serde(default = "epoch")]
+    pub started_at: chrono::DateTime<chrono::Utc>,
     /// How long it took, including streaming.
     #[serde(default)]
     pub duration_ms: u64,
@@ -374,7 +429,7 @@ pub struct TelemetryRecord {
     pub cost_usd: Option<f64>,
     /// Why generation stopped, as the wire named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finish_reason: Option<String>,
+    pub finish_reason: Option<crate::request_row::FinishReason>,
     /// How the request ended.
     #[serde(default)]
     pub status: RequestStatus,
@@ -383,7 +438,7 @@ pub struct TelemetryRecord {
     pub error: Option<String>,
     /// The kind of provider failure, when it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_kind: Option<String>,
+    pub error_kind: Option<crate::request_row::ErrorKind>,
     /// How long the provider asked the caller to wait before retrying.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,

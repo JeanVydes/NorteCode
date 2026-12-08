@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use norte::{FnExecutor, Result, SessionId, ToolContext, ToolDeclaration, ToolOutput};
+use norte_code_prompts::TOOL_TODO;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,7 +80,7 @@ impl TodoTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<TodoArgs> {
-        ToolDeclaration::new("todo", crate::prompts::TOOL_TODO, Arc::new(self))
+        ToolDeclaration::new("todo", TOOL_TODO, Arc::new(self))
     }
 }
 
