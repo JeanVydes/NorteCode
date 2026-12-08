@@ -55,7 +55,7 @@ pub(super) struct StoredStats {
     pub(super) rewound_history: Vec<RewoundItem>,
     /// Origin metadata for imported session history.
     #[serde(default)]
-    pub(super) imported_from: Option<serde_json::Value>,
+    pub(super) imported_from: Option<norte_code_wire::ImportedFrom>,
     /// Imported root session awaits its first controller attachment.
     #[serde(default)]
     pub(super) imported_suspended: bool,

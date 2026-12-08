@@ -161,7 +161,11 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
                     origin: Some(json!({"kind": "assistant"})),
                 },
             ],
-            json!({"session_id": "original"}),
+            norte_code_wire::ImportedFrom {
+                exporter: None,
+                session_id: "original".to_owned(),
+                exported_at: 0,
+            },
             Some(norte_code_wire::usage::UsageTotal {
                 input_tokens: Some(11),
                 output_tokens: Some(7),

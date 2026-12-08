@@ -53,7 +53,7 @@ pub struct BundleManifest {
     pub exported_at: u64,
     /// Exporting server metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub exporter: Option<serde_json::Value>,
+    pub exporter: Option<norte_code_wire::Exporter>,
     /// Original root session identifier.
     pub root_session_id: String,
     /// Sessions included in the bundle.

@@ -42,7 +42,7 @@ impl Service {
 
     /// Returns importer provenance stored with a portable session.
     #[must_use]
-    pub fn session_imported_from(&self, key: &SessionKey) -> Option<serde_json::Value> {
+    pub fn session_imported_from(&self, key: &SessionKey) -> Option<norte_code_wire::ImportedFrom> {
         self.lock_sessions()
             .get(key)
             .and_then(|record| record.imported_from.clone())

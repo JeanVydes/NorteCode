@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use super::*;
 use payloads::{
     ImportAgentAvailability, ImportCommittedPayload, ImportPreviewPayload, ImportSignatureStatus,
-    ImportedFromPayload, OutputPartFinishedPayload, OutputPartKind, OutputPartSource,
-    OutputPartStartedPayload, OutputPartStatus,
+    OutputPartFinishedPayload, OutputPartKind, OutputPartSource, OutputPartStartedPayload,
+    OutputPartStatus,
 };
 
 use super::NorteCodeRaepHost;
@@ -482,11 +482,11 @@ impl NorteCodeRaepHost {
             state.imports.remove(import_id);
         }
         bundle_store::remove(&path);
-        let imported_from = payload(ImportedFromPayload {
-            exporter: &imported.manifest.exporter,
-            session_id: &source.session_id,
+        let imported_from = norte_code_wire::ImportedFrom {
+            exporter: imported.manifest.exporter.clone(),
+            session_id: source.session_id.clone(),
             exported_at: imported.manifest.exported_at,
-        });
+        };
         let key = service
             .import_plain_history(imported.title, imported.history, imported_from, usage_total)
             .await

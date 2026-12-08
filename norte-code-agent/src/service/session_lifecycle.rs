@@ -312,7 +312,7 @@ impl Service {
         &self,
         title: Option<String>,
         items: Vec<super::ImportedHistoryItem>,
-        imported_from: serde_json::Value,
+        imported_from: norte_code_wire::ImportedFrom,
         usage_total: Option<norte_code_wire::usage::UsageTotal>,
     ) -> Result<SessionKey, ServiceError> {
         const MAX_ITEMS: usize = 100_000;

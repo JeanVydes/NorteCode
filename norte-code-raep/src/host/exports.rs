@@ -10,9 +10,7 @@ use std::collections::BTreeMap;
 #[allow(clippy::wildcard_imports)]
 #[allow(unused_imports)]
 use super::*;
-use payloads::{
-    BundleAgent, BundleExporter, ExportReadyPayload, HistoryExportItem, PortableSessionFile,
-};
+use payloads::{BundleAgent, ExportReadyPayload, HistoryExportItem, PortableSessionFile};
 
 use super::NorteCodeRaepHost;
 
@@ -113,9 +111,9 @@ impl NorteCodeRaepHost {
             raep_document_version: None,
             wire_version: Some(WIRE_VERSION.to_owned()),
             exported_at: u64::try_from(now_millis()).unwrap_or_default(),
-            exporter: Some(payload(BundleExporter {
-                server: &self.config.server_version,
-            })),
+            exporter: Some(norte_code_wire::Exporter {
+                server: self.config.server_version.clone(),
+            }),
             root_session_id: session_id.to_owned(),
             sessions: vec![crate::bundle::BundleSession {
                 session_id: session_id.to_owned(),

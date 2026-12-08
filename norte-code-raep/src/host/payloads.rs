@@ -26,7 +26,7 @@ pub(crate) struct SessionStatePayload<'a> {
     pub(crate) title: Option<&'a str>,
     pub(crate) history_summary: Vec<norte_code_wire::HistoryItemPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) imported_from: Option<&'a Value>,
+    pub(crate) imported_from: Option<&'a norte_code_wire::ImportedFrom>,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -140,13 +140,6 @@ pub(crate) struct ImportPreviewPayload<'a> {
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct ImportedFromPayload<'a> {
-    pub(crate) exporter: &'a Option<Value>,
-    pub(crate) session_id: &'a str,
-    pub(crate) exported_at: u64,
-}
-
-#[derive(Debug, serde::Serialize)]
 pub(crate) struct ImportCommittedPayload<'a> {
     pub(crate) session_id: &'a str,
     pub(crate) id_map: BTreeMap<String, String>,
@@ -174,11 +167,6 @@ pub(crate) struct PortableSessionFile<'a> {
     pub(crate) agent: BundleAgent<'a>,
     pub(crate) title: &'a Option<String>,
     pub(crate) options: BTreeMap<String, Value>,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct BundleExporter<'a> {
-    pub(crate) server: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
