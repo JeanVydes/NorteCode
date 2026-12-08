@@ -136,9 +136,18 @@ pub(super) async fn create_session(
         };
     }
     let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
-    let agent_override = body.get("agent_override").filter(|value| !value.is_null());
+    let agent_override = match body.get("agent_override").filter(|value| !value.is_null()) {
+        Some(value) => {
+            match serde_json::from_value::<norte_code_wire::overrides::AgentOverride>(value.clone())
+            {
+                Ok(decoded) => Some(decoded),
+                Err(error) => return invalid(&format!("agent_override: {error}")),
+            }
+        }
+        None => None,
+    };
     let session = match host
-        .create_session(agent_id, title, agent_override, &principal)
+        .create_session(agent_id, title, agent_override.as_ref(), &principal)
         .await
     {
         Ok(session) => session,

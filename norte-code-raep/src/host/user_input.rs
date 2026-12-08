@@ -163,8 +163,8 @@ impl NorteCodeRaepHost {
         // Per-turn `overrides` (RFC 12.4): translate the known fields onto
         // the turn's own reasoning/budget. Model changes are not a per-turn
         // concept in the service, so a model override here is rejected.
-        let (override_reasoning, override_model) = match input.overrides.clone() {
-            Some(ref value) => {
+        let (override_reasoning, override_model) = match &input.overrides {
+            Some(value) => {
                 let decoded = decode_override(value)?;
                 validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
                 decoded

@@ -252,7 +252,7 @@ impl NorteCodeRaepHost {
         &self,
         agent_id: &str,
         title: Option<String>,
-        agent_override: Option<&Value>,
+        agent_override: Option<&norte_code_wire::overrides::AgentOverride>,
         principal: &str,
     ) -> Result<String, HostError> {
         let key = self
@@ -275,7 +275,7 @@ impl NorteCodeRaepHost {
     pub(crate) async fn apply_agent_override(
         &self,
         session_id: &str,
-        value: &Value,
+        value: &norte_code_wire::overrides::AgentOverride,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let decoded = decode_override(value)?;
         validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;

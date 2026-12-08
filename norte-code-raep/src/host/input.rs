@@ -49,7 +49,7 @@ pub(crate) struct AcceptedUserInput {
     /// fields are applied to this turn; unknown fields fail instead of being
     /// silently dropped.
     #[serde(default)]
-    pub(super) overrides: Option<Value>,
+    pub(super) overrides: Option<norte_code_wire::overrides::AgentOverride>,
     /// Output modalities the client wants back. This host only produces text:
     /// anything other than `["text"]` is rejected.
     #[serde(default)]

@@ -1,6 +1,6 @@
 //! Decoding session and turn configuration overrides.
 
-use serde_json::Value;
+use norte_code_wire::overrides::AgentOverride;
 
 use super::HostError;
 
@@ -12,15 +12,13 @@ use super::HostError;
 /// host cannot honour gets an error naming it rather than a silent no-op.
 pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
-pub(crate) fn decode_override(value: &Value) -> Result<OverrideParts, HostError> {
-    let decoded: norte_code_wire::overrides::AgentOverride = serde_json::from_value(value.clone())
-        .map_err(|error| HostError::InvalidFrame(format!("AGENT_OVERRIDE_DENIED: {error}")))?;
+pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, HostError> {
     let reasoning = decoded
         .reasoning
         .as_ref()
         .map(decode_reasoning_override)
         .transpose()?;
-    let model = match (decoded.model, decoded.provider) {
+    let model = match (decoded.model.clone(), decoded.provider.clone()) {
         (Some(model), provider) => {
             Some((model.provider.or(provider).unwrap_or_default(), model.id))
         }

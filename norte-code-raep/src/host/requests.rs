@@ -52,7 +52,7 @@ pub(crate) struct SessionConfigurePayload {
     pub(super) agent_id: Option<String>,
     /// Per-session configuration fragment. See [`decode_override`].
     #[serde(default)]
-    pub(super) agent_override: Option<Value>,
+    pub(super) agent_override: Option<norte_code_wire::overrides::AgentOverride>,
     /// Session options supported by this host.
     #[serde(default)]
     pub(super) options: Option<Value>,

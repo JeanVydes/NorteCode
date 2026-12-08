@@ -115,7 +115,11 @@ impl NorteCodeRaepHost {
         // `SESSION_CONFIGURE`. Applied through the same translation, after
         // the session is bound but before `SESSION_ATTACHED` is emitted.
         let override_frames = match attach.agent_override.as_ref() {
-            Some(value) => self.apply_agent_override(&session_id, value).await?,
+            Some(value) => {
+                let value: norte_code_wire::overrides::AgentOverride =
+                    serde_json::from_value(value.clone())?;
+                self.apply_agent_override(&session_id, &value).await?
+            }
             None => Vec::new(),
         };
         self.state
