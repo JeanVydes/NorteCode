@@ -189,7 +189,9 @@ impl Acc {
                 self.reconstructed = self.reconstructed.saturating_add(1);
             }
         }
-        if record.error_kind.as_deref() == Some("rate_limited") || record.http_status == Some(429) {
+        if record.error_kind == Some(norte_code_wire::ErrorKind::RateLimited)
+            || record.http_status == Some(429)
+        {
             self.rate_limited = self.rate_limited.saturating_add(1);
         }
         if record.cache_hit {

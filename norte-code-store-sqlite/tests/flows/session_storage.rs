@@ -241,7 +241,7 @@ async fn seed(path: &Path) {
             extensions: serde_json::Value::Null,
             metadata: serde_json::json!({"region": "local"}),
             cost_usd: Some(0.02),
-            finish_reason: Some("stop".to_owned()),
+            finish_reason: Some(norte_code_wire::FinishReason::Stop),
             status: RequestStatus::Ok,
             error: None,
             error_kind: None,

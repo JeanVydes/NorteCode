@@ -109,7 +109,7 @@ pub struct RequestRecord {
     pub cost_usd: Option<f64>,
     /// Why generation stopped, as the wire named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finish_reason: Option<String>,
+    pub finish_reason: Option<norte_code_wire::FinishReason>,
     /// How the request ended.
     pub status: RequestStatus,
     /// The provider or transport error, when the request failed.
@@ -119,7 +119,7 @@ pub struct RequestRecord {
     ///
     /// The typed half of `error`: a report should count rate limits without
     /// parsing messages.
-    pub error_kind: Option<String>,
+    pub error_kind: Option<norte_code_wire::ErrorKind>,
     /// How long the provider asked the caller to wait before retrying.
     pub retry_after_ms: Option<u64>,
 }
