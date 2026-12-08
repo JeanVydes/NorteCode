@@ -189,7 +189,9 @@ impl Acc {
                 self.reconstructed = self.reconstructed.saturating_add(1);
             }
         }
-        if record.error_kind.as_deref() == Some("rate_limited") || record.http_status == Some(429) {
+        if record.error_kind == Some(norte_code_wire::ErrorKind::RateLimited)
+            || record.http_status == Some(429)
+        {
             self.rate_limited = self.rate_limited.saturating_add(1);
         }
         if record.cache_hit {
@@ -223,7 +225,7 @@ impl Acc {
         }
         // UTC always: the string is compared and sliced, which only holds
         // when every timestamp carries the same offset.
-        let started = record.started_at.to_utc().to_rfc3339();
+        let started = record.started_at.to_rfc3339();
         if self
             .first
             .as_deref()
@@ -585,7 +587,7 @@ pub fn compute(
             .add(record);
         // UTC always: the string is compared and sliced, which only holds
         // when every timestamp carries the same offset.
-        let started = record.started_at.to_utc().to_rfc3339();
+        let started = record.started_at.to_rfc3339();
         let hour = started.get(..13).unwrap_or(&started).to_owned();
         let day = started.get(..10).unwrap_or(&started).to_owned();
         hourly.entry(hour).or_default().add(record);

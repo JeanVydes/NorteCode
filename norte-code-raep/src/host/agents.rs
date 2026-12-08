@@ -293,7 +293,7 @@ impl NorteCodeRaepHost {
         let request_count = records.len();
         Ok(payload(norte_code_wire::TelemetryReport {
             session: None,
-            records: records.iter().map(Into::into).collect(),
+            records: records.clone(),
             summary: norte_code_wire::TelemetrySummary {
                 requests: u64::try_from(request_count).unwrap_or(u64::MAX),
                 errors,

@@ -49,4 +49,12 @@ impl ClientError {
             .as_ref()
             .is_some_and(HostError::is_session_not_attached)
     }
+
+    /// Whether the host says another client controls the session.
+    #[must_use]
+    pub fn is_session_busy(&self) -> bool {
+        self.refusal
+            .as_ref()
+            .is_some_and(HostError::is_session_busy)
+    }
 }

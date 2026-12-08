@@ -101,7 +101,9 @@ impl Model {
     /// Returns the parse error when the column holds a word this build does
     /// not know: a row written by a newer build is a thing to report, not to
     /// count as an error.
-    pub fn status(&self) -> serde_json::Result<norte_code_wire::RequestStatus> {
-        serde_json::from_value(serde_json::Value::String(self.status.clone()))
+    pub fn status(
+        &self,
+    ) -> Result<norte_code_wire::RequestStatus, norte_code_wire::UnknownRequestStatus> {
+        self.status.parse()
     }
 }

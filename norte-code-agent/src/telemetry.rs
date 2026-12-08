@@ -399,7 +399,7 @@ impl Layer for TelemetryLayer {
                     RequestStatus::Error,
                 );
                 record.error = Some(error.to_string());
-                record.error_kind = error_kind_label(&error);
+                record.error_kind = error_kind(&error);
                 record.retry_after_ms = error
                     .retry_after()
                     .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
@@ -541,11 +541,11 @@ struct TelemetryStream {
     retry_count: Option<u32>,
     resolved_model: Option<String>,
     usage: Option<Usage>,
-    finish_reason: Option<String>,
+    finish_reason: Option<norte_code_wire::FinishReason>,
     tool_calls: Vec<String>,
     status: Option<RequestStatus>,
     error: Option<String>,
-    error_kind: Option<String>,
+    error_kind: Option<norte_code_wire::ErrorKind>,
     retry_after_ms: Option<u64>,
     finished: bool,
     metadata: RequestMetadata,
@@ -647,7 +647,7 @@ impl Stream for TelemetryStream {
                 }
                 match &event {
                     StreamEvent::Usage(usage) => self.usage = Some(usage.clone()),
-                    StreamEvent::Finish(reason) => self.finish_reason = Some(finish_label(reason)),
+                    StreamEvent::Finish(reason) => self.finish_reason = Some(finish_reason(reason)),
                     StreamEvent::ToolCallStart { name, .. } => self.tool_calls.push(name.clone()),
                     StreamEvent::ResponseMetadata {
                         http_status,
@@ -669,7 +669,7 @@ impl Stream for TelemetryStream {
             Poll::Ready(Some(Err(error))) => {
                 self.status = Some(RequestStatus::Error);
                 self.error = Some(error.to_string());
-                self.error_kind = error_kind_label(&error);
+                self.error_kind = error_kind(&error);
                 self.retry_after_ms = error
                     .retry_after()
                     .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
@@ -772,16 +772,17 @@ fn is_stream_chunk(event: &StreamEvent) -> bool {
     )
 }
 
-fn finish_label(reason: &norte::FinishReason) -> String {
+fn finish_reason(reason: &norte::FinishReason) -> norte_code_wire::FinishReason {
+    use norte_code_wire::FinishReason as Row;
     match reason {
-        norte::FinishReason::Stop => "stop".to_owned(),
-        norte::FinishReason::ToolCalls => "tool_calls".to_owned(),
-        norte::FinishReason::Length => "length".to_owned(),
-        norte::FinishReason::ContentFilter => "content_filter".to_owned(),
-        norte::FinishReason::Refusal => "refusal".to_owned(),
-        norte::FinishReason::Cancelled => "cancelled".to_owned(),
-        norte::FinishReason::Other(other) => other.clone(),
-        _ => "other".to_owned(),
+        norte::FinishReason::Stop => Row::Stop,
+        norte::FinishReason::ToolCalls => Row::ToolCalls,
+        norte::FinishReason::Length => Row::Length,
+        norte::FinishReason::ContentFilter => Row::ContentFilter,
+        norte::FinishReason::Refusal => Row::Refusal,
+        norte::FinishReason::Cancelled => Row::Cancelled,
+        norte::FinishReason::Other(other) => Row::Other(other.clone()),
+        _ => Row::Other("other".to_owned()),
     }
 }
 
@@ -789,30 +790,28 @@ fn finish_label(reason: &norte::FinishReason) -> String {
 ///
 /// A report should count rate limits without parsing error messages, so the
 /// variant is stored beside the text. A non-provider error has no kind.
-fn error_kind_label(error: &norte::Error) -> Option<String> {
+fn error_kind(error: &norte::Error) -> Option<norte_code_wire::ErrorKind> {
     use norte::ProviderErrorKind as Kind;
+    use norte_code_wire::ErrorKind as Row;
     let kind = match error {
         norte::Error::Provider(provider) => provider.kind,
         _ => return None,
     };
-    Some(
-        match kind {
-            Kind::RateLimited => "rate_limited",
-            Kind::QuotaExceeded => "quota_exceeded",
-            Kind::InvalidRequest => "invalid_request",
-            Kind::Authentication => "authentication",
-            Kind::Permission => "permission",
-            Kind::NotFound => "not_found",
-            Kind::ContentFilter => "content_filter",
-            Kind::ModelOverloaded => "model_overloaded",
-            Kind::ServerError => "server_error",
-            Kind::Transport => "transport",
-            Kind::Decode => "decode",
-            Kind::Cancelled => "cancelled",
-            _ => "other",
-        }
-        .to_owned(),
-    )
+    Some(match kind {
+        Kind::RateLimited => Row::RateLimited,
+        Kind::QuotaExceeded => Row::QuotaExceeded,
+        Kind::InvalidRequest => Row::InvalidRequest,
+        Kind::Authentication => Row::Authentication,
+        Kind::Permission => Row::Permission,
+        Kind::NotFound => Row::NotFound,
+        Kind::ContentFilter => Row::ContentFilter,
+        Kind::ModelOverloaded => Row::ModelOverloaded,
+        Kind::ServerError => Row::ServerError,
+        Kind::Transport => Row::Transport,
+        Kind::Decode => Row::Decode,
+        Kind::Cancelled => Row::Cancelled,
+        _ => Row::Other("other".to_owned()),
+    })
 }
 
 fn reasoning_label(reasoning: ReasoningRequest) -> String {

@@ -7,7 +7,7 @@ use std::fs;
 
 use clap::Subcommand;
 
-use norte_code_protocol::config::{ensure_user_service_config, user_config_path};
+use norte_code_protocol::config::{ServiceConfig, ensure_user_service_config, user_config_path};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -110,19 +110,14 @@ fn sane_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn default_agent_id(root: &serde_json::Value) -> Option<String> {
-    if let Some(id) = root.get("default_agent").and_then(|v| v.as_str()) {
-        return Some(id.to_owned());
+fn default_agent_id(service: &ServiceConfig) -> Option<String> {
+    if !service.default_agent.is_empty() {
+        return Some(service.default_agent.clone());
     }
-    let agents = root.get("agents")?.as_array()?;
-    if agents.len() == 1 {
-        return agents
-            .first()
-            .and_then(|a| a.get("id"))
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+    match service.agents.as_slice() {
+        [only] => Some(only.id.clone()),
+        _ => None,
     }
-    None
 }
 
 fn agent_at_mut<'a>(
@@ -134,54 +129,39 @@ fn agent_at_mut<'a>(
         .ok_or_else(|| format!("agent index {index} is invalid"))
 }
 
-fn find_agent_index(root: &mut serde_json::Value, agent: Option<&str>) -> Result<usize, String> {
+fn find_agent_index(service: &ServiceConfig, agent: Option<&str>) -> Result<usize, String> {
+    let names = || {
+        service
+            .agents
+            .iter()
+            .map(|agent| agent.id.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let target = match agent {
         Some(name) => name.to_owned(),
-        None => default_agent_id(root).ok_or_else(|| {
-            let names: Vec<String> = root
-                .get("agents")
-                .and_then(|v| v.as_array())
-                .map(|agents| {
-                    agents
-                        .iter()
-                        .filter_map(|a| a.get("id").and_then(|v| v.as_str()))
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
+        None => default_agent_id(service).ok_or_else(|| {
             format!(
                 "could not pick an agent; name one with --agent. Available: {}",
-                names.join(", ")
+                names()
             )
         })?,
     };
-    let agents = root
-        .get_mut("agents")
-        .and_then(|v| v.as_array_mut())
-        .ok_or("service.json has no `agents` array".to_owned())?;
-    let index = agents
+    service
+        .agents
         .iter()
-        .position(|a| a.get("id").and_then(|v| v.as_str()) == Some(target.as_str()));
-    index.ok_or_else(|| {
-        let names: Vec<String> = agents
-            .iter()
-            .filter_map(|a| a.get("id").and_then(|v| v.as_str()))
-            .map(str::to_owned)
-            .collect();
-        format!(
-            "agent `{target}` not found; available: {}",
-            names.join(", ")
-        )
-    })
+        .position(|entry| entry.id == target)
+        .ok_or_else(|| format!("agent `{target}` not found; available: {}", names()))
 }
 
-fn load_service_json() -> Result<(std::path::PathBuf, serde_json::Value), String> {
+/// The service file, read both as its typed configuration and as the value to
+/// write back.
+fn load_service_json() -> Result<(std::path::PathBuf, ServiceConfig, serde_json::Value), String> {
     ensure_user_service_config().map_err(|e| format!("{e}"))?;
     let path = user_config_path().ok_or("could not resolve service.json path".to_owned())?;
-    let raw = fs::read_to_string(&path).map_err(|e| format!("{e}"))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("could not parse service.json: {e}"))?;
-    Ok((path, value))
+    let (service, value) = ServiceConfig::read(&path)
+        .map_err(|error| format!("could not read service.json: {error}"))?;
+    Ok((path, service, value))
 }
 
 fn atomic_write(path: &std::path::Path, body: &str) -> Result<(), String> {
@@ -239,14 +219,13 @@ fn add(args: AddArgs) -> Result<(), String> {
     entry.insert("allow".to_owned(), serde_json::json!(args.allow));
     entry.insert("deny".to_owned(), serde_json::json!(args.deny));
 
-    let (path, mut root) = load_service_json()?;
-    let index = find_agent_index(&mut root, args.agent.as_deref())?;
+    let (path, service, mut root) = load_service_json()?;
+    let index = find_agent_index(&service, args.agent.as_deref())?;
     let agent = agent_at_mut(&mut root, index)?;
-    let agent_id = agent
-        .get("id")
-        .and_then(|id| id.as_str())
-        .unwrap_or_default()
-        .to_owned();
+    let agent_id = service
+        .agents
+        .get(index)
+        .map_or_else(String::new, |a| a.id.clone());
     let servers = agent
         .as_object_mut()
         .ok_or("agent entry is not an object".to_owned())?
@@ -273,14 +252,13 @@ fn add(args: AddArgs) -> Result<(), String> {
 }
 
 fn remove(name: &str, agent: Option<&str>) -> Result<(), String> {
-    let (path, mut root) = load_service_json()?;
-    let index = find_agent_index(&mut root, agent)?;
+    let (path, service, mut root) = load_service_json()?;
+    let index = find_agent_index(&service, agent)?;
     let agent = agent_at_mut(&mut root, index)?;
-    let agent_id = agent
-        .get("id")
-        .and_then(|id| id.as_str())
-        .unwrap_or_default()
-        .to_owned();
+    let agent_id = service
+        .agents
+        .get(index)
+        .map_or_else(String::new, |a| a.id.clone());
     let servers = agent.get_mut("mcpServers").and_then(|v| v.as_object_mut());
     let Some(servers) = servers else {
         return Err(format!("agent `{agent_id}` has no MCP servers"));
@@ -306,28 +284,19 @@ fn remove(name: &str, agent: Option<&str>) -> Result<(), String> {
 }
 
 fn list(agent: Option<&str>) -> Result<(), String> {
-    let (_path, root) = load_service_json()?;
-    let agents = root
-        .get("agents")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    for agent_entry in &agents {
-        let agent_id = agent_entry
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("(unnamed)")
-            .to_owned();
+    let (_path, service, _root) = load_service_json()?;
+    for agent_entry in &service.agents {
+        let agent_id = if agent_entry.id.is_empty() {
+            "(unnamed)".to_owned()
+        } else {
+            agent_entry.id.clone()
+        };
         if let Some(filter) = agent
             && filter != &agent_id
         {
             continue;
         }
-        let servers = agent_entry
-            .get("mcpServers")
-            .and_then(|v| v.as_object())
-            .cloned()
-            .unwrap_or_default();
+        let servers = &agent_entry.mcp_servers;
         println!(
             "  {}  {}",
             crate::output::bold(&agent_id),
@@ -337,19 +306,14 @@ fn list(agent: Option<&str>) -> Result<(), String> {
             println!("  {}", crate::output::muted("  (none)"));
             continue;
         }
-        for (name, cfg) in &servers {
-            let target = if let Some(url) = cfg.get("url").and_then(|v| v.as_str()) {
-                url.to_owned()
+        for (name, cfg) in servers {
+            let target = cfg.url.clone().unwrap_or_else(|| cfg.command.clone());
+            let target = if target.is_empty() {
+                "(no command)".to_owned()
             } else {
-                cfg.get("command")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("(no command)")
-                    .to_owned()
+                target
             };
-            let enabled = cfg
-                .get("enabled")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
+            let enabled = cfg.enabled;
             let marker = if enabled {
                 crate::output::ok("●")
             } else {

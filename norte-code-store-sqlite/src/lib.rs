@@ -387,6 +387,11 @@ fn decode<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> std::result
     })
 }
 
+/// One closed-set value as the JSON text its column holds.
+fn encode_text<T: Serialize>(value: &T) -> std::result::Result<String, Fault> {
+    encode(value, "column value")
+}
+
 /// A session as stored.
 fn encode_session(session: &Session) -> std::result::Result<String, Fault> {
     encode(session, "session")

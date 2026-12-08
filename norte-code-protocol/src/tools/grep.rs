@@ -6,6 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use globset::Glob;
 use norte::{FnExecutor, Result, ToolDeclaration, ToolOutput};
+use norte_code_prompts::TOOL_GREP;
 use regex::RegexBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -53,7 +54,7 @@ impl GrepTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<GrepArgs> {
-        ToolDeclaration::new("grep", crate::prompts::TOOL_GREP, Arc::new(self))
+        ToolDeclaration::new("grep", TOOL_GREP, Arc::new(self))
     }
 }
 

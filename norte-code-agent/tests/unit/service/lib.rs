@@ -16,7 +16,7 @@ use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
 use norte_code_protocol::directory::SessionDirectory;
-use norte_code_protocol::memory_directory::InMemoryDirectory;
+use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::events::*;
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -126,8 +126,8 @@ pub struct SessionListPayload {
     #[serde(default)]
     pub sessions: Vec<SessionSummary>,
     /// Where the next page starts, when there is one.
-    #[serde(default)]
-    pub next_cursor: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// The child list endpoint sends the id, title, state and assigned agent. The
@@ -314,6 +314,14 @@ impl std::fmt::Display for UnknownRequestStatus {
 
 impl std::error::Error for UnknownRequestStatus {}
 
+/// The timestamp a record without one reads as: the epoch.
+///
+/// It is explicit because a missing start time is not "now": it is a row
+/// written before the field existed, and a report should see it as old.
+fn epoch() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::UNIX_EPOCH
+}
+
 /// One model request, as the host measured it.
 ///
 /// It is the transport shape of a stored request row: the times are RFC 3339
@@ -342,9 +350,11 @@ pub struct TelemetryRecord {
     /// The base URL the request went to, when the provider declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// When the request started, in RFC 3339.
-    #[serde(default)]
-    pub started_at: String,
+    /// When the request started.
+    ///
+    /// Serialized as RFC 3339 text, which is the shape a client already reads.
+    #[serde(default = "epoch")]
+    pub started_at: chrono::DateTime<chrono::Utc>,
     /// How long it took, including streaming.
     #[serde(default)]
     pub duration_ms: u64,
@@ -419,7 +429,7 @@ pub struct TelemetryRecord {
     pub cost_usd: Option<f64>,
     /// Why generation stopped, as the wire named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finish_reason: Option<String>,
+    pub finish_reason: Option<crate::request_row::FinishReason>,
     /// How the request ended.
     #[serde(default)]
     pub status: RequestStatus,
@@ -428,7 +438,7 @@ pub struct TelemetryRecord {
     pub error: Option<String>,
     /// The kind of provider failure, when it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_kind: Option<String>,
+    pub error_kind: Option<crate::request_row::ErrorKind>,
     /// How long the provider asked the caller to wait before retrying.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,

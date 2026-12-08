@@ -41,5 +41,13 @@ norte-code-wire = { path = "../norte-code-wire" }
 raep-types = { workspace = true }
 norte-code-protocol = { path = "../norte-code-protocol" }
 
+# The file locks of the lifecycle use the Win32 API on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
 [lints]
 workspace = true

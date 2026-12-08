@@ -36,19 +36,6 @@ pub struct ReplayWindow {
     pub meta: norte_code_wire::ReplayMeta,
 }
 
-/// The bounds of a replay window, as an attach reports them.
-///
-/// `after` is the sequence the client already has; the window starts right
-/// after it and ends at the newest frame it kept.
-#[must_use]
-pub fn window_meta(after: u64, to_seq: u64, truncated: bool) -> norte_code_wire::ReplayMeta {
-    norte_code_wire::ReplayMeta {
-        from_seq: Some(after.saturating_add(1)),
-        to_seq: Some(to_seq),
-        truncated,
-    }
-}
-
 /// A failure while reading or writing the replay journal.
 #[derive(Debug, Error)]
 pub enum ReplayError {
