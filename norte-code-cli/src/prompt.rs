@@ -283,16 +283,24 @@ async fn converse(
     }
     // Ctrl-C and SIGTERM ask the host to cancel the turn, then end the run.
     let mut interrupt = Box::pin(async {
+        #[cfg(unix)]
         let mut term =
             match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-                Ok(signal) => signal,
-                Err(_) => return,
+                Ok(signal) => Some(signal),
+                Err(_) => None,
             };
         tokio::select! {
             result = tokio::signal::ctrl_c() => {
                 let _ = result;
             }
-            _ = term.recv() => {}
+            _ = async {
+                #[cfg(unix)]
+                if let Some(term) = term.as_mut() {
+                    term.recv().await;
+                }
+                #[cfg(not(unix))]
+                std::future::pending::<()>().await;
+            } => {}
         }
     });
     let mut deadline = timeout_s
