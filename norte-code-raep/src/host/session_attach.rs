@@ -326,3 +326,7 @@ impl NorteCodeRaepHost {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/flows/attach.rs"]
+mod tests;
