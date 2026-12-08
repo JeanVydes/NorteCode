@@ -26,7 +26,7 @@ impl<'a> FrameExtension<'a> {
 
     /// The client id this frame claims, when it has a usable one.
     #[must_use]
-    pub fn client_id(&self) -> Option<&'a str> {
+    pub fn client_id(self) -> Option<&'a str> {
         self.value?
             .get(NAMESPACE)?
             .get(CLIENT_ID)?
