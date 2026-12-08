@@ -49,7 +49,6 @@ impl NorteCodeRaepHost {
             index.clear().await?;
         }
         self.clear_bundle_artifacts().await?;
-        self.clear_legacy_pins().await?;
         let replay = Arc::clone(&self.replay);
         tokio::task::spawn_blocking(move || replay.clear())
             .await
@@ -80,34 +79,6 @@ impl NorteCodeRaepHost {
         .map_err(|error| {
             HostError::Artifact(ArtifactError::Cleanup {
                 task: "artifact",
-                source: Box::new(error),
-            })
-        })?
-    }
-
-    async fn clear_legacy_pins(&self) -> Result<(), HostError> {
-        let Some(path) = self.config.legacy_pins_dir.clone() else {
-            return Ok(());
-        };
-        tokio::task::spawn_blocking(move || {
-            for path in [path.clone(), path.with_file_name("pins.migrated")] {
-                match std::fs::remove_dir_all(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(HostError::Artifact(ArtifactError::Cleanup {
-                            task: "pins",
-                            source: Box::new(error),
-                        }));
-                    }
-                }
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|error| {
-            HostError::Artifact(ArtifactError::Cleanup {
-                task: "pins",
                 source: Box::new(error),
             })
         })?

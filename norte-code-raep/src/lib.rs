@@ -82,70 +82,6 @@ use norte_code_wire::catalog::{Models, Providers};
 
 /// Moves pins written by the file-based pin store into the session stats.
 ///
-/// The file store was replaced by pins inside the session records, which is
-/// what the compaction reads; this rewrites their files once, then renames
-/// the directory so it never runs again. Failures are reported and skipped;
-/// nothing here may stop the server from starting.
-async fn migrate_pins_to_session_stats(
-    services: &HashMap<String, Arc<Service>>,
-    dir: &std::path::Path,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut migrated = true;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(session) = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(str::to_owned)
-        else {
-            migrated = false;
-            continue;
-        };
-        let Ok(content) = std::fs::read_to_string(&path) else {
-            migrated = false;
-            continue;
-        };
-        let Ok(turn_ids) = serde_json::from_str::<Vec<String>>(&content) else {
-            migrated = false;
-            continue;
-        };
-        if turn_ids.is_empty() {
-            continue;
-        }
-        let mut applied = false;
-        for service in services.values() {
-            if service
-                .pin_turns(
-                    &norte_code_wire::SessionKey::new(session.clone()),
-                    &turn_ids,
-                    true,
-                )
-                .await
-                .is_ok()
-            {
-                applied = true;
-                break;
-            }
-        }
-        if !applied {
-            eprintln!("warning: could not migrate pins for session `{session}`; skipping it");
-            migrated = false;
-        }
-    }
-    if migrated {
-        let renamed = dir.with_file_name("pins.migrated");
-        if let Err(error) = std::fs::rename(dir, &renamed) {
-            eprintln!(
-                "warning: could not rename {} after pin migration: {error}",
-                dir.display()
-            );
-        }
-    }
-}
-
 struct ServicePluginData<'a> {
     catalogue: &'a Catalogue,
     tools: &'a crate::plugin_metadata::PluginTools,
@@ -394,7 +330,6 @@ async fn prepare_router_with(
     )
     .await?;
     tracing::info!(agents = services.len(), "agent services initialized");
-    migrate_pins_to_session_stats(&services, &database.with_file_name("pins")).await;
     let auth_principals = std::env::var("NORTE_CODE_AUTH_USERS")
         .ok()
         .map(|users| {
@@ -416,7 +351,6 @@ async fn prepare_router_with(
     host_config.auth_principals = auth_principals;
     host_config.allowed_origins = allowed_origins();
     host_config.replay_dir = database.with_extension("replay");
-    host_config.legacy_pins_dir = Some(database.with_file_name("pins"));
     let replay_log = ReplayLog::new(host_config.replay_dir.clone(), host_config.replay_bytes);
     let upload_index = Arc::new(store.uploads());
     let session_owners = upload_index.session_owners().await?;
