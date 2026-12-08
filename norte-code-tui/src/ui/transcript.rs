@@ -690,18 +690,15 @@ impl Transcript {
         let summary = first.strip_suffix('{').unwrap_or(first).trim().to_owned();
         let rest = lines.collect::<Vec<_>>().join("\n");
         let arguments = if has_brace { format!("{{{rest}") } else { rest };
+        let arguments: serde_json::Value = serde_json::from_str(&arguments).unwrap_or_default();
         let edit = ToolKind::of(&summary)
             .is_edit()
-            .then(|| serde_json::from_str::<crate::diff::EditArgs>(&arguments).ok())
+            .then(|| serde_json::from_value::<crate::diff::EditArgs>(arguments.clone()).ok())
             .flatten();
-        let shell = serde_json::from_str::<serde_json::Value>(&arguments)
-            .ok()
-            .and_then(|value| serde_json::from_value::<crate::shell::ShellArgs>(value).ok());
+        let shell = serde_json::from_value::<crate::shell::ShellArgs>(arguments.clone()).ok();
         let command = shell.as_ref().and_then(crate::shell::ShellArgs::command);
         let is_shell = ToolKind::of(&summary).is_shell();
-        let delegation = serde_json::from_str::<serde_json::Value>(&arguments)
-            .ok()
-            .and_then(|value| crate::delegation::label(&summary, &value, None));
+        let delegation = crate::delegation::label(&summary, &arguments, None);
         let target = edit
             .as_ref()
             .and_then(|edit| edit.path.clone())
