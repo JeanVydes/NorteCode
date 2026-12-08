@@ -5,6 +5,7 @@ use norte_code_wire::ServerEventKind;
 use crate::client::UiCommand;
 use crate::diff::{EditArgs, preview};
 use crate::shell::ShellArgs;
+use crate::tool_kind::ToolKind;
 use crate::ui;
 use crate::ui_model::{TurnState, UiModel};
 
@@ -224,7 +225,7 @@ fn fold_tool_started(
     model.session_mut().turn = TurnState::Streaming;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         let edit = arguments
-            .filter(|_| tool == "edit")
+            .filter(|_| ToolKind::of(tool).is_edit())
             .and_then(|value| serde_json::from_value::<EditArgs>(value.clone()).ok());
         let shell =
             arguments.and_then(|value| serde_json::from_value::<ShellArgs>(value.clone()).ok());
@@ -250,7 +251,7 @@ fn fold_tool_started(
             Some(model.default_agent_id()),
         )
         .or(target);
-        let console = if matches!(tool, "shell" | "bash") {
+        let console = if ToolKind::of(tool).is_shell() {
             command.map(|command| {
                 Box::new(
                     terminalui::components::console::Console::new(command)
