@@ -198,12 +198,7 @@ pub(crate) fn validate_export_request(request: &ExportRequest) -> Result<(), Hos
             "encrypted exports are not supported".to_owned(),
         ));
     }
-    if request.include.children
-        || request.include.uploads
-        || request.include.job_output
-        || request.include.outputs
-        || request.include.workspace
-    {
+    if request.include.asks_for_more() {
         return Err(HostError::InvalidFrame(
             "SESSION_EXPORT requires children, uploads, job_output, outputs, and workspace all false"
                 .to_owned(),
