@@ -12,7 +12,7 @@ pub(super) async fn list_agents(
     }
     Json(payload(AgentListPayload {
         agents: host.agents(),
-        next_cursor: Value::Null,
+        next_cursor: None,
     }))
     .into_response()
 }
@@ -68,7 +68,7 @@ pub(super) async fn list_sessions(
     };
     Json(payload(SessionListPayload {
         sessions: host.session_summaries(&principal).await,
-        next_cursor: Value::Null,
+        next_cursor: None,
     }))
     .into_response()
 }
@@ -177,6 +177,46 @@ pub(super) async fn read_session(
     }
 }
 
+/// The fields a session can be patched with.
+///
+/// Only the title changes here; the others are accepted as `null` so a client
+/// that sends a whole summary back does not fail, and refused when they would
+/// change something this host does not store.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SessionPatch {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    labels: Option<Value>,
+    #[serde(default)]
+    pinned: Option<Value>,
+    #[serde(default)]
+    archived: Option<Value>,
+}
+
+impl SessionPatch {
+    /// The title, if the rest of the patch only clears fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the client when a field it cannot set is not null,
+    /// or when no title was sent.
+    fn into_title(self) -> Result<String, String> {
+        for (name, value) in [
+            ("labels", &self.labels),
+            ("pinned", &self.pinned),
+            ("archived", &self.archived),
+        ] {
+            if value.as_ref().is_some_and(|value| !value.is_null()) {
+                return Err(format!("{name} is not supported by this host"));
+            }
+        }
+        self.title
+            .ok_or_else(|| "PATCH must set the title".to_owned())
+    }
+}
+
 pub(super) async fn patch_session(
     State(host): State<Arc<NorteCodeRaepHost>>,
     headers: HeaderMap,
@@ -187,29 +227,15 @@ pub(super) async fn patch_session(
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    let body = body.map_or(Value::Null, |Json(value)| value);
-    let Some(object) = body.as_object() else {
-        return invalid("PATCH body must be a JSON object");
+    let patch: SessionPatch = match body.map_or(Ok(SessionPatch::default()), |Json(value)| {
+        serde_json::from_value(value)
+    }) {
+        Ok(patch) => patch,
+        Err(error) => return invalid(&format!("PATCH body: {error}")),
     };
-    let mut title = None;
-    for (key, value) in object {
-        match key.as_str() {
-            "title" => {
-                let Some(text) = value.as_str() else {
-                    return invalid("title must be a string");
-                };
-                title = Some(text.to_owned());
-            }
-            "labels" | "pinned" | "archived" => {
-                if !value.is_null() {
-                    return invalid(&format!("{key} is not supported by this host"));
-                }
-            }
-            other => return invalid(&format!("unknown field `{other}`")),
-        }
-    }
-    let Some(title) = title else {
-        return invalid("PATCH must set the title");
+    let title = match patch.into_title() {
+        Ok(title) => title,
+        Err(message) => return invalid(&message),
     };
     match host.rename_session(&session_id, &title, &principal).await {
         Ok(true) => match host.session_summary(&session_id, &principal).await {

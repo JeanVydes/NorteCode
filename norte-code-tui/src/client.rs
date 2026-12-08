@@ -1288,7 +1288,7 @@ async fn run_session_stream(
             .await
         {
             Ok(stream) => Ok(stream),
-            Err(error) if !force_control && error.to_string().contains("SESSION_BUSY") => {
+            Err(error) if !force_control && error.is_session_busy() => {
                 client
                     .open_events_with_mode(
                         session.as_str(),

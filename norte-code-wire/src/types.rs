@@ -691,6 +691,31 @@ impl fmt::Display for Phase {
     }
 }
 
+impl std::str::FromStr for Phase {
+    type Err = UnknownPhase;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        match word {
+            "idle" => Ok(Self::Idle),
+            "running" | "streaming" => Ok(Self::Running),
+            "awaiting_tool" => Ok(Self::AwaitingTool),
+            other => Err(UnknownPhase(other.to_owned())),
+        }
+    }
+}
+
+/// A stored phase word this build does not know.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnknownPhase(String);
+
+impl fmt::Display for UnknownPhase {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "`{}` is not a phase this build knows", self.0)
+    }
+}
+
+impl std::error::Error for UnknownPhase {}
+
 /// Where a delegated child session stands.
 ///
 /// It travels on the wire and is read by clients that show a subagent list, so

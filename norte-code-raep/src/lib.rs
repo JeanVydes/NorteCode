@@ -21,6 +21,7 @@ pub use host::replay::FileReplayJournal;
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;
+pub mod storage;
 
 /// Extensions owned by the `NorteCode` server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,9 +64,7 @@ use norte_code_protocol::{
         Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
     },
     directory::SessionDirectory,
-    uploads::UploadIndex,
 };
-use norte_code_store_sqlite::SqliteStore;
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -235,14 +234,14 @@ pub async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 pub async fn run_server_at(
     bind: Option<std::net::SocketAddr>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_server_at_with_data(bind, None, None).await
+    run_server_at_with_data(bind, storage::Backend::default(), None).await
 }
 
 /// Runs the server, storing its state where the caller says.
 ///
-/// `database` names the `SQLite` file, and `data_dir` the directory it would
-/// live in when no file is named. Both are only used when set, so a caller
-/// that passes nothing gets the configured location.
+/// `backend` picks the adapter (memory, SQLite or JSON Lines) and `data_dir`
+/// the directory a durable one writes to. `data_dir` is only used when set, so
+/// a caller that passes nothing gets the configured location.
 ///
 /// # Errors
 ///
@@ -250,10 +249,10 @@ pub async fn run_server_at(
 /// built, or the address cannot be bound.
 pub async fn run_server_at_with_data(
     bind: Option<std::net::SocketAddr>,
-    database: Option<&std::path::Path>,
+    backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = prepare_router_with(database, data_dir).await?;
+    let app = prepare_router_with(backend, data_dir).await?;
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -271,7 +270,7 @@ pub async fn run_server_at_with_data(
     Ok(())
 }
 async fn prepare_router_with(
-    database: Option<&std::path::Path>,
+    backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
@@ -309,12 +308,10 @@ async fn prepare_router_with(
         "provider catalogue loaded"
     );
     let catalog = Arc::new(catalog);
-    let database = database_path(database, data_dir)?;
-    let store = Arc::new(SqliteStore::open(&database).await?);
-    tracing::info!(database = %database.display(), "session database opened");
-    let session_store: Arc<dyn norte_code_protocol::Store> = store.clone();
-    let blobs: Arc<dyn norte::BlobStore> = store.clone();
-    let directory: Arc<dyn SessionDirectory> = store.clone();
+    let storage = storage::open(backend, data_dir).await?;
+    let session_store = Arc::clone(&storage.store);
+    let blobs = Arc::clone(&storage.blobs);
+    let directory = Arc::clone(&storage.directory);
     let plugin_data = ServicePluginData {
         catalogue: &offered,
         tools: &plugin_tools,
@@ -350,16 +347,13 @@ async fn prepare_router_with(
     host_config.auth_token = std::env::var("NORTE_CODE_AUTH_TOKEN").ok();
     host_config.auth_principals = auth_principals;
     host_config.allowed_origins = allowed_origins();
-    host_config.replay_dir = database.with_extension("replay");
-    let replay_log =
-        FileReplayJournal::new(host_config.replay_dir.clone(), host_config.replay_bytes);
-    let upload_index = Arc::new(store.uploads());
+    let upload_index = Arc::clone(&storage.uploads);
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
         NorteCodeRaepHost::with_agents(services, host_config)?
             .with_plugin_host(plugin_host)
-            .with_replay_log(Arc::new(replay_log))
+            .with_replay_log(storage.replay)
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
@@ -404,49 +398,4 @@ async fn shutdown_signal() {
         () = terminate => {}
     }
     eprintln!("norte-code: shutting down");
-}
-/// The path the service stores its state in: the sessions database and the
-/// sibling files that hang off it (replay log, upload index, pin migration
-/// output).
-///
-/// It defaults to `$XDG_DATA_HOME/norte-code/sessions.db` (or the platform
-/// equivalent), not `./norte-code.db`: a service whose state files land in
-/// whatever directory it happens to be launched from spreads its files
-/// across the filesystem and, on the project root, pollutes the repository.
-/// `NORTE_CODE_DATABASE` overrides it, and the `database` argument (from
-/// `--database`) overrides both. `data_dir` (from `--data-dir`) replaces the
-/// base directory, so the upload index and the replay log follow the file.
-fn database_path(
-    database: Option<&std::path::Path>,
-    data_dir: Option<&std::path::Path>,
-) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    use std::path::PathBuf;
-
-    if let Some(path) = database
-        .map(std::path::Path::to_path_buf)
-        .or_else(|| std::env::var_os("NORTE_CODE_DATABASE").map(PathBuf::from))
-    {
-        if let Some(parent) = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        return Ok(path);
-    }
-    let base = data_dir
-        .map(std::path::Path::to_path_buf)
-        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
-        })
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .ok_or("neither `XDG_DATA_HOME`, `HOME` nor `APPDATA` is set; set NORTE_CODE_DATABASE")?;
-    let default = base.join("norte-code").join("sessions.db");
-    // `--data-dir` moves the whole directory, so the replay log and the
-    // upload index follow the database instead of staying behind.
-    if let Some(parent) = default.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    Ok(default)
 }

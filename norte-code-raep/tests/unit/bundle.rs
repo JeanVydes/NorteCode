@@ -11,7 +11,10 @@ fn manifest() -> BundleManifest {
         sessions: vec![BundleSession {
             session_id: "source".to_owned(),
             parent_session_id: None,
-            agent: serde_json::json!({"id": "test"}),
+            agent: crate::bundle::AgentRef {
+                id: "test".to_owned(),
+                version: None,
+            },
             state: None,
             history_file: "sessions/source/history.jsonl".to_owned(),
             last_seq: None,
@@ -49,7 +52,10 @@ fn bundle_rejects_disconnected_sessions() {
     manifest.sessions.push(BundleSession {
         session_id: "child".to_owned(),
         parent_session_id: Some("missing".to_owned()),
-        agent: serde_json::json!({"id": "test"}),
+        agent: crate::bundle::AgentRef {
+            id: "test".to_owned(),
+            version: None,
+        },
         state: None,
         history_file: "sessions/child/history.jsonl".to_owned(),
         last_seq: None,

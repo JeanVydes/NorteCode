@@ -75,7 +75,7 @@ impl NorteCodeRaepHost {
         // A new session is made by attaching with an empty id, or by POSTing
         // one; reusing an id that is gone is "not found".
         if !exists {
-            return Err(HostError::InvalidFrame("session not found".to_owned()));
+            return Err(HostError::SessionNotFound);
         }
         if is_controller
             && attach.takeover == Some(false)
@@ -89,8 +89,8 @@ impl NorteCodeRaepHost {
                     attachments.has_controller_other_than(client_id.as_deref())
                 })
         {
-            return Err(HostError::InvalidFrame(
-                "SESSION_BUSY: another client currently controls this session".to_owned(),
+            return Err(HostError::Busy(
+                "another client currently controls this session".to_owned(),
             ));
         }
         // `agent_mismatch` (RFC 6): for an existing session, the requested
@@ -146,14 +146,7 @@ impl NorteCodeRaepHost {
                     window.meta,
                 )
             }
-            None => (
-                Vec::new(),
-                norte_code_wire::ReplayMeta {
-                    from_seq: None,
-                    to_seq: None,
-                    truncated: false,
-                },
-            ),
+            None => (Vec::new(), norte_code_wire::ReplayMeta::default()),
         };
         let last_seq = self.current_seq(&session_id).await;
         let session_key = SessionKey::new(session_id.clone());
@@ -289,8 +282,8 @@ impl NorteCodeRaepHost {
                         && attach.takeover == Some(false)
                         && attachments.has_controller_other_than(client_id.as_deref()) =>
                 {
-                    return Err(HostError::InvalidFrame(
-                        "SESSION_BUSY: another client currently controls this session".to_owned(),
+                    return Err(HostError::Busy(
+                        "another client currently controls this session".to_owned(),
                     ));
                 }
                 Some(attachments) => attachments.open(attachment),

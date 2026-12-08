@@ -41,6 +41,15 @@ impl HostError {
     pub fn is_session_not_attached(&self) -> bool {
         self.code == "INVALID_FRAME" && self.message.contains("session is not attached")
     }
+
+    /// Whether the host says another client controls the session.
+    ///
+    /// The client then attaches again as an observer, which can read but not
+    /// change the session.
+    #[must_use]
+    pub fn is_session_busy(&self) -> bool {
+        self.code == "SESSION_BUSY"
+    }
 }
 
 impl std::fmt::Display for HostError {

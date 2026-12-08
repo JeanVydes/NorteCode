@@ -76,10 +76,7 @@ pub(super) struct StoredStats {
     pub(super) pending_steers: Vec<Steered>,
     /// A model switch accepted while the session was busy.
     #[serde(default)]
-    pub(super) pending_provider: Option<String>,
-    /// The model id of the queued switch.
-    #[serde(default)]
-    pub(super) pending_model: Option<String>,
+    pub(super) pending_model: Option<norte_code_protocol::pending_model::PendingModel>,
     /// The tool selection frozen when this session was created.
     #[serde(flatten)]
     pub(super) tool_selection: super::ToolSelection,
@@ -182,7 +179,6 @@ impl StoredStats {
             reasoning: record.reasoning.clone(),
             pending_reasoning: record.pending_reasoning.clone(),
             pending_steers: record.pending_steers.clone(),
-            pending_provider: record.pending_provider.clone(),
             pending_model: record.pending_model.clone(),
             tool_selection: record.tool_selection.clone(),
             parent_client: record.parent_client.clone(),

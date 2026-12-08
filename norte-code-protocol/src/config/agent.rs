@@ -283,7 +283,10 @@ impl Agent {
 
     fn validate_identity(&self) -> Result<(), ConfigError> {
         if self.id.trim().is_empty() {
-            return Err(invalid("id", "must not be empty"));
+            return Err(invalid(
+                "id",
+                format!("agent `{}` must set an id", self.name),
+            ));
         }
         if self.version != CONFIG_VERSION {
             return Err(invalid(

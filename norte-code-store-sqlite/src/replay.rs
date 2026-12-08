@@ -139,7 +139,7 @@ impl ReplayJournal for SqliteReplayJournal {
             .unwrap_or(u64::try_from(after).unwrap_or_default());
         Ok(ReplayWindow {
             frames: kept,
-            meta: norte_code_protocol::replay::window_meta(
+            meta: norte_code_wire::ReplayMeta::after(
                 u64::try_from(after).unwrap_or_default(),
                 to_seq,
                 truncated,

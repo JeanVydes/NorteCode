@@ -26,6 +26,21 @@ pub struct ReplayMeta {
     pub truncated: bool,
 }
 
+impl ReplayMeta {
+    /// A window of the frames after `after`, ending at `to_seq`.
+    ///
+    /// It starts right after the sequence the client already has, so the two
+    /// numbers always describe one contiguous window.
+    #[must_use]
+    pub fn after(after: u64, to_seq: u64, truncated: bool) -> Self {
+        Self {
+            from_seq: Some(after.saturating_add(1)),
+            to_seq: Some(to_seq),
+            truncated,
+        }
+    }
+}
+
 /// The session snapshot sent with the attach response.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]

@@ -1,6 +1,6 @@
 use super::*;
 use norte_code_protocol::directory::SessionDirectory;
-use norte_code_protocol::memory_directory::InMemoryDirectory;
+use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::{Phase, SessionTitleSource};
 
 fn stored_session(session: SessionId, key: &str) -> StoredSession {

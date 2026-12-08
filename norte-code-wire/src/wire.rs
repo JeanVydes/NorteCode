@@ -164,39 +164,106 @@ pub enum ConfigureApply {
 }
 
 /// Which sections an export bundle carries.
-/// The many bools here mirror the bundle's own include flags; the lint
-/// that counts bools in a struct does not apply because unset sections
-/// are worse (three-valued include state) than packed bools.
-#[allow(clippy::struct_excessive_bools)]
+///
+/// One `Include` per section, not a bool: a client that was upgraded may send
+/// a section this build does not know, and `Unset` is different from `No` in a
+/// patch. The flags are independent, so this is a set and not one state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportInclude {
     /// Whether child session histories are included.
     #[serde(default)]
-    pub children: bool,
+    pub children: Include,
     /// Whether uploaded blobs are included.
     #[serde(default)]
-    pub uploads: bool,
+    pub uploads: Include,
     /// Whether detached job outputs are included.
     #[serde(default)]
-    pub job_output: bool,
+    pub job_output: Include,
     /// Whether produced outputs are included.
     #[serde(default)]
-    pub outputs: bool,
+    pub outputs: Include,
     /// Whether the workspace manifest is included.
     #[serde(default)]
-    pub workspace: bool,
+    pub workspace: Include,
+}
+
+/// Whether one section of an export bundle is wanted.
+///
+/// It reads from a boolean, which is what a client sends today, and writes as
+/// its name, so `unset`, `yes` and `no` stay distinguishable in a response.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Include {
+    /// The client did not say; the host default applies.
+    #[default]
+    Unset,
+    /// Include the section.
+    Yes,
+    /// Leave the section out.
+    No,
+}
+
+impl<'de> serde::Deserialize<'de> for Include {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Flag(bool),
+            Name(String),
+        }
+
+        Ok(match Written::deserialize(deserializer)? {
+            Written::Flag(true) => Self::Yes,
+            Written::Flag(false) => Self::No,
+            Written::Name(name) => match name.as_str() {
+                "unset" => Self::Unset,
+                "yes" => Self::Yes,
+                "no" => Self::No,
+                other => {
+                    return Err(serde::de::Error::unknown_variant(
+                        other,
+                        &["unset", "yes", "no"],
+                    ));
+                }
+            },
+        })
+    }
+}
+
+impl Include {
+    /// Whether the section is wanted.
+    #[must_use]
+    pub fn is_wanted(self) -> bool {
+        matches!(self, Self::Yes)
+    }
+}
+
+impl ExportInclude {
+    /// Whether any section beyond the session itself is asked for.
+    ///
+    /// The sections are independent flags, not one state: a client may want
+    /// uploads without job output. A host that supports none of them asks this
+    /// instead of listing them.
+    #[must_use]
+    pub fn asks_for_more(self) -> bool {
+        self.children.is_wanted()
+            || self.uploads.is_wanted()
+            || self.job_output.is_wanted()
+            || self.outputs.is_wanted()
+            || self.workspace.is_wanted()
+    }
 }
 
 impl Default for ExportInclude {
     /// The host default: children, uploads, job output and outputs on.
     fn default() -> Self {
         Self {
-            children: true,
-            uploads: true,
-            job_output: true,
-            outputs: true,
-            workspace: false,
+            children: Include::Yes,
+            uploads: Include::Yes,
+            job_output: Include::Yes,
+            outputs: Include::Yes,
+            workspace: Include::No,
         }
     }
 }

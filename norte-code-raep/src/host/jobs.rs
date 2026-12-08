@@ -28,7 +28,7 @@ impl NorteCodeRaepHost {
         let job = service
             .stop_session_job_with_grace(&session, &job_id, Some(grace))
             .await
-            .ok_or_else(|| HostError::InvalidFrame("JOB_NOT_FOUND".to_owned()))?;
+            .ok_or_else(|| HostError::JobNotFound)?;
         let triggered_new_turn = service
             .session_job_triggered_new_turn(&session, &job_id)
             .unwrap_or(false);
@@ -125,12 +125,12 @@ impl NorteCodeRaepHost {
             .as_ref()
             .map(ToString::to_string)
             .or(request.job_id)
-            .ok_or_else(|| HostError::InvalidFrame("JOB_NOT_FOUND".to_owned()))?;
+            .ok_or_else(|| HostError::JobNotFound)?;
         let from_index = request.from_index.unwrap_or(0);
         let service = self.service_for_session(&frame.session_id)?;
         let job = service
             .session_job_with_output_retention(&SessionKey::new(frame.session_id.clone()), &job_id)
-            .ok_or_else(|| HostError::InvalidFrame("JOB_NOT_FOUND".to_owned()))?;
+            .ok_or_else(|| HostError::JobNotFound)?;
         let output = job_output_from_index(&job, from_index)?;
         Ok(vec![
             self.emit(
@@ -155,7 +155,7 @@ pub(crate) fn job_output_from_index(
     let retained_bytes = u64::try_from(job.output.len()).unwrap_or(u64::MAX);
     let retained_from = job.output_bytes_total.saturating_sub(retained_bytes);
     if from_index < retained_from {
-        return Err(HostError::InvalidFrame("JOB_OUTPUT_EXPIRED".to_owned()));
+        return Err(HostError::JobOutputExpired);
     }
     if from_index > job.output_bytes_total {
         return Err(HostError::InvalidFrame(

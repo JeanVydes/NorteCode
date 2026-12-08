@@ -601,8 +601,10 @@ impl Service {
                     let record = sessions
                         .get_mut(&session)
                         .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-                    record.pending_provider = Some(provider.clone());
-                    record.pending_model = Some(model.clone());
+                    record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
+                        provider: provider.clone(),
+                        model: model.clone(),
+                    });
                 }
                 self.persist(&session).await?;
                 Ok(single(
@@ -683,7 +685,6 @@ impl Service {
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
             record.spec = Some(spec);
-            record.pending_provider = None;
             record.pending_model = None;
         }
         self.persist(key).await
@@ -697,12 +698,11 @@ impl Service {
         request_id: u64,
         key: &SessionKey,
     ) -> Result<Option<ServerEvent>, ServiceError> {
-        let Some((provider, model)) = self.lock_sessions().get(key).and_then(|record| {
-            Some((
-                record.pending_provider.clone()?,
-                record.pending_model.clone()?,
-            ))
-        }) else {
+        let Some(norte_code_protocol::pending_model::PendingModel { provider, model }) = self
+            .lock_sessions()
+            .get(key)
+            .and_then(|record| record.pending_model.clone())
+        else {
             return Ok(None);
         };
         let spec = match self.resolve_model_switch(key, &provider, &model) {
@@ -741,7 +741,6 @@ impl Service {
             let Some(record) = sessions.get_mut(key) else {
                 return;
             };
-            record.pending_provider = None;
             record.pending_model = None;
         }
         if let Err(error) = self.persist(key).await {

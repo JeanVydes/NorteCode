@@ -128,11 +128,7 @@ impl ReplayJournal for FileReplayJournal {
             let Ok(file) = File::open(&path) else {
                 return ReplayWindow {
                     frames: Vec::new(),
-                    meta: norte_code_wire::ReplayMeta {
-                        from_seq: Some(after.saturating_add(1)),
-                        to_seq: Some(after),
-                        truncated: after > 0,
-                    },
+                    meta: norte_code_wire::ReplayMeta::after(after, after, after > 0),
                 };
             };
             let mut frames = VecDeque::new();
@@ -162,11 +158,7 @@ impl ReplayJournal for FileReplayJournal {
                 .unwrap_or(after);
             ReplayWindow {
                 frames,
-                meta: norte_code_wire::ReplayMeta {
-                    from_seq: Some(after.saturating_add(1)),
-                    to_seq: Some(to_seq),
-                    truncated,
-                },
+                meta: norte_code_wire::ReplayMeta::after(after, to_seq, truncated),
             }
         }))
     }
