@@ -508,9 +508,18 @@ fn error_status(error: &HostError) -> StatusCode {
         | HostError::TurnNotActive
         | HostError::Busy(_) => StatusCode::CONFLICT,
         HostError::UnsupportedVersion => StatusCode::UPGRADE_REQUIRED,
-        HostError::SessionNotFound => StatusCode::NOT_FOUND,
+        HostError::SessionNotFound | HostError::ImportNotFound | HostError::JobNotFound => {
+            StatusCode::NOT_FOUND
+        }
         HostError::Service(_) => StatusCode::SERVICE_UNAVAILABLE,
-        _ => StatusCode::UNPROCESSABLE_ENTITY,
+        HostError::Serialization(_) | HostError::Artifact(_) | HostError::Upload(_) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+        HostError::InvalidFrame(_)
+        | HostError::Replay(_)
+        | HostError::ReplayJournal(_)
+        | HostError::JobNotRunning
+        | HostError::JobOutputExpired => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 
