@@ -25,6 +25,7 @@ pub use norte_code_prompts as prompts;
 
 pub mod replay;
 pub mod request_query;
+pub mod request_query_memory;
 pub mod request_record;
 pub mod request_record_wire;
 pub mod skills;

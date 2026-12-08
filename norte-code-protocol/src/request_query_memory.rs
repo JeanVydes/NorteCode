@@ -3,7 +3,7 @@
 //! A backend that cannot push a query down to its own storage uses this to
 //! answer it the same way, so the result does not depend on the backend.
 
-use norte_code_protocol::request_record::RequestRecord;
+use crate::request_record::RequestRecord;
 use norte_code_wire::request_query::Column;
 
 /// Whether a record passes one filter.

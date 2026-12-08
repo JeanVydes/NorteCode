@@ -2303,6 +2303,7 @@ dependencies = [
  "norte-code-agent",
  "norte-code-plugin-host",
  "norte-code-protocol",
+ "norte-code-store-jsonl",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
@@ -2322,6 +2323,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-store-jsonl"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "norte",
+ "norte-code-protocol",
+ "norte-code-wire",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "norte-code-store-memory"
 version = "0.1.0"
 dependencies = [
@@ -2330,6 +2345,7 @@ dependencies = [
  "norte-code-protocol",
  "norte-code-wire",
  "raep-types",
+ "serde",
  "serde_json",
  "tokio",
 ]

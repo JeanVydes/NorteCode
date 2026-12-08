@@ -5,7 +5,6 @@
 //! durable adapters, so a consumer never learns which one it was given.
 
 mod directory;
-mod query;
 mod replay;
 
 pub use directory::InMemoryDirectory;

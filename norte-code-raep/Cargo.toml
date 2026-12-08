@@ -16,6 +16,8 @@ chrono = { workspace = true }
 futures-util = { workspace = true }
 norte-code-agent = { path = "../norte-code-agent" }
 norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
+norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
@@ -33,7 +35,6 @@ zip = { workspace = true }
 
 [dev-dependencies]
 tower = { workspace = true }
-norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-testing = { workspace = true }
 reqwest = { workspace = true }
 
