@@ -22,8 +22,6 @@ pub mod keys;
 pub mod pending_model;
 pub mod plans;
 
-pub use norte_code_prompts as prompts;
-
 pub mod replay;
 pub mod request_query;
 pub mod request_query_memory;
