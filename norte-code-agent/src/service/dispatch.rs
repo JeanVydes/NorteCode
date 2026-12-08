@@ -458,7 +458,7 @@ impl Service {
             request_id,
             None,
             ServerEventKind::Telemetry(norte_code_wire::Telemetry {
-                records: records.iter().map(Into::into).collect(),
+                records: records.clone(),
             }),
         ))
     }

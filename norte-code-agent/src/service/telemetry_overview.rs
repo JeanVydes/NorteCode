@@ -225,7 +225,7 @@ impl Acc {
         }
         // UTC always: the string is compared and sliced, which only holds
         // when every timestamp carries the same offset.
-        let started = record.started_at.to_utc().to_rfc3339();
+        let started = record.started_at.to_rfc3339();
         if self
             .first
             .as_deref()
@@ -587,7 +587,7 @@ pub fn compute(
             .add(record);
         // UTC always: the string is compared and sliced, which only holds
         // when every timestamp carries the same offset.
-        let started = record.started_at.to_utc().to_rfc3339();
+        let started = record.started_at.to_rfc3339();
         let hour = started.get(..13).unwrap_or(&started).to_owned();
         let day = started.get(..10).unwrap_or(&started).to_owned();
         hourly.entry(hour).or_default().add(record);

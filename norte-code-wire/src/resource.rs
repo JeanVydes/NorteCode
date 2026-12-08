@@ -314,6 +314,14 @@ impl std::fmt::Display for UnknownRequestStatus {
 
 impl std::error::Error for UnknownRequestStatus {}
 
+/// The timestamp a record without one reads as: the epoch.
+///
+/// It is explicit because a missing start time is not "now": it is a row
+/// written before the field existed, and a report should see it as old.
+fn epoch() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::UNIX_EPOCH
+}
+
 /// One model request, as the host measured it.
 ///
 /// It is the transport shape of a stored request row: the times are RFC 3339
@@ -342,9 +350,11 @@ pub struct TelemetryRecord {
     /// The base URL the request went to, when the provider declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// When the request started, in RFC 3339.
-    #[serde(default)]
-    pub started_at: String,
+    /// When the request started.
+    ///
+    /// Serialized as RFC 3339 text, which is the shape a client already reads.
+    #[serde(default = "epoch")]
+    pub started_at: chrono::DateTime<chrono::Utc>,
     /// How long it took, including streaming.
     #[serde(default)]
     pub duration_ms: u64,

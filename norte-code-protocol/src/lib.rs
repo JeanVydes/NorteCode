@@ -28,7 +28,6 @@ pub mod replay;
 pub mod request_query;
 pub mod request_query_memory;
 pub mod request_record;
-pub mod request_record_wire;
 pub mod skills;
 pub mod store;
 pub mod time;
