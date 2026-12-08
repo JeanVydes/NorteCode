@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 pub mod bundle;
-mod commands;
 mod host;
 mod http;
 mod payloads;
@@ -18,7 +17,6 @@ pub mod plugin_manager;
 mod plugin_metadata;
 mod query;
 
-pub use commands::AgentCommand;
 pub use host::replay::ReplayLog;
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
