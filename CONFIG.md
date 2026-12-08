@@ -168,7 +168,7 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.compaction.enabled` | boolean | `true` |  | Whether compaction may run. |
 | `agents.<index>.compaction.keep_recent` | integer | `6` | >= 0 | How many recent messages to keep verbatim. |
 | `agents.<index>.compaction.threshold` | number | `0.9` |  | The used-context fraction that triggers it. |
-| `agents.<index>.compaction.trigger` | string |  | `idle` or `eager` | When an automatic compaction may run. |
+| `agents.<index>.compaction.trigger` | string |  | `idle` or `eager` | When automatic compaction may run. |
 | `agents.<index>.default_model` | string or null | `null` |  | The model a new session uses when none is named. |
 | `agents.<index>.default_provider` | string or null | `null` |  | The provider a new session uses when none is named. |
 | `agents.<index>.default_subagent_delegation` | string or null | `null` |  | Agent a delegation uses when the request names none. |
@@ -181,6 +181,7 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.delegation.max_held_messages` | integer | `20` | >= 0 | How many parent messages are replayed when a child finishes. |
 | `agents.<index>.description` | string or null | `null` |  | Human-readable description. |
 | `agents.<index>.extensions` | object | `{}` |  | Vendor request extras, keyed `<wire-family>:<dotted.path>`. |
+| `agents.<index>.id` | string | `"norte-code"` |  | Stable identifier of this agent, written by hand in `service.json`. |
 | `agents.<index>.max_iterations` | integer or null | `null` | >= 0 | How many model iterations one turn may run, or `None` for no limit. |
 | `agents.<index>.mcpServers` | object of keys to McpServerConfig |  |  | MCP servers whose tools the agent may call. |
 | `agents.<index>.mcpServers.<key>` | McpServerConfig |  |  |  |
@@ -199,7 +200,7 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.mcpServers.<key>.url` | string or null | `null` |  | The endpoint, for a remote server. |
 | `agents.<index>.mcp_limits` | object |  |  | Limits shared by every configured MCP server. |
 | `agents.<index>.mcp_limits.request_timeout_ms` | integer | `60000` | >= 0 | Deadline for a handshake, tool listing or tool call. |
-| `agents.<index>.name` | string | `"norte-code"` |  | Stable identifier used by RAEP attachment. |
+| `agents.<index>.name` | string | `"norte-code"` |  | The label a person reads: the rail of the terminal interface is the only place it is shown. Nothing refers to an agent by it. |
 | `agents.<index>.origin_url` | string or null | `null` |  | Optional URL of a remote JSON definition for this agent. |
 | `agents.<index>.plugins` | object of keys to PluginPolicyConfig |  |  | Plugin permissions, keyed by the name the plugin reports. |
 | `agents.<index>.plugins.<key>` | PluginPolicyConfig |  |  |  |
