@@ -12,12 +12,8 @@ use super::HostError;
 /// host cannot honour gets an error naming it rather than a silent no-op.
 pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
-pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, HostError> {
-    let reasoning = decoded
-        .reasoning
-        .as_ref()
-        .map(decode_reasoning_override)
-        .transpose()?;
+pub(crate) fn decode_override(decoded: &AgentOverride) -> OverrideParts {
+    let reasoning = decoded.reasoning.as_ref().map(decode_reasoning_override);
     let model = match (decoded.model.clone(), decoded.provider.clone()) {
         (Some(model), provider) => {
             Some((model.provider.or(provider).unwrap_or_default(), model.id))
@@ -25,7 +21,7 @@ pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, 
         (None, Some(provider)) => Some((provider, String::new())),
         (None, None) => None,
     };
-    Ok((reasoning, model))
+    (reasoning, model)
 }
 
 /// Rejects override values this host cannot honour.
@@ -65,12 +61,14 @@ pub(crate) fn validate_override(
 /// `mode: auto` maps to `Automatic` and `mode: off` to `Disabled`.
 pub(crate) fn decode_reasoning_override(
     value: &norte_code_wire::overrides::ReasoningOverride,
-) -> Result<norte_code_wire::Reasoning, HostError> {
-    let mode = value.mode.as_deref().unwrap_or("auto");
-    Ok(match mode {
-        "off" | "disabled" => norte_code_wire::Reasoning::Disabled,
-        "auto" | "automatic" => norte_code_wire::Reasoning::Automatic,
-        "on" => {
+) -> norte_code_wire::Reasoning {
+    let mode = value
+        .mode
+        .unwrap_or(norte_code_wire::overrides::ReasoningMode::Auto);
+    match mode {
+        norte_code_wire::overrides::ReasoningMode::Off => norte_code_wire::Reasoning::Disabled,
+        norte_code_wire::overrides::ReasoningMode::Auto => norte_code_wire::Reasoning::Automatic,
+        norte_code_wire::overrides::ReasoningMode::On => {
             if let Some(tokens) = value.budget_tokens {
                 norte_code_wire::Reasoning::Budget { tokens }
             } else if let Some(effort) = &value.effort {
@@ -83,10 +81,5 @@ pub(crate) fn decode_reasoning_override(
                 }
             }
         }
-        other => {
-            return Err(HostError::InvalidFrame(format!(
-                "reasoning.mode `{other}` is not supported"
-            )));
-        }
-    })
+    }
 }

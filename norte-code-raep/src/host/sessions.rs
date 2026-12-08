@@ -260,7 +260,7 @@ impl NorteCodeRaepHost {
         session_id: &str,
         value: &norte_code_wire::overrides::AgentOverride,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        let decoded = decode_override(value)?;
+        let decoded = decode_override(value);
         validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
         let session = SessionKey::new(session_id);
         let mut frames = Vec::new();

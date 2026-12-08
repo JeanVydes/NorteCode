@@ -35,7 +35,7 @@ impl NorteCodeRaepHost {
         }
         let (reasoning, model) = match &configure.agent_override {
             Some(override_value) => {
-                let decoded = decode_override(override_value)?;
+                let decoded = decode_override(override_value);
                 validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
                 decoded
             }
