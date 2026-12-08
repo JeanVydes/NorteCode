@@ -18,6 +18,46 @@ pub(crate) enum DelegatorControlAction {
     Release,
 }
 
+/// A `SESSION_CLOSE` request.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseSessionRequest {
+    /// Whether the stored session is purged as well.
+    #[serde(default)]
+    pub(crate) purge: bool,
+}
+
+/// An `ACK` request: the last sequence the client has seen.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AckRequest {
+    pub(crate) last_seq: u64,
+}
+
+/// A `CANCEL_JOB` request.
+///
+/// The job may be named by the envelope instead, so both fields are optional
+/// and the envelope wins when it carries an id.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CancelJobRequest {
+    #[serde(default)]
+    pub(crate) job_id: Option<String>,
+    /// How long the job may take to stop, in milliseconds.
+    #[serde(default)]
+    pub(crate) grace_ms: Option<u64>,
+}
+
+/// A `JOB_GET` request: the job and where its output starts.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JobGetRequest {
+    #[serde(default)]
+    pub(crate) job_id: Option<String>,
+    #[serde(default)]
+    pub(crate) from_index: Option<u64>,
+}
+
 /// The session-state payload.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct SessionStatePayload<'a> {

@@ -131,11 +131,9 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
-        let purge = frame
-            .payload
-            .get("purge")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let request: CloseSessionRequest = serde_json::from_value(frame.payload)
+            .map_err(|error| HostError::InvalidFrame(format!("SESSION_CLOSE: {error}")))?;
+        let purge = request.purge;
         let events = self
             .submit_service(
                 &frame.session_id,
@@ -171,11 +169,9 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
-        let last_seq = frame
-            .payload
-            .get("last_seq")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| HostError::InvalidFrame("ACK.last_seq is required".to_owned()))?;
+        let request: AckRequest = serde_json::from_value(frame.payload)
+            .map_err(|error| HostError::InvalidFrame(format!("ACK: {error}")))?;
+        let last_seq = request.last_seq;
         let state = self.state.lock().await;
         if last_seq
             > state

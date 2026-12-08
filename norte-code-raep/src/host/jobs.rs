@@ -11,35 +11,18 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
-        if frame
-            .payload
-            .get("grace_ms")
-            .is_some_and(|value| value.as_u64().is_none())
-        {
-            return Err(HostError::InvalidFrame(
-                "CANCEL_JOB.grace_ms must be a non-negative integer".to_owned(),
-            ));
-        }
+        let request: CancelJobRequest = serde_json::from_value(frame.payload)
+            .map_err(|error| HostError::InvalidFrame(format!("CANCEL_JOB: {error}")))?;
         let job_id = frame
             .job_id
             .as_ref()
             .map(ToString::to_string)
-            .or_else(|| {
-                frame
-                    .payload
-                    .get("job_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
+            .or(request.job_id)
             .ok_or_else(|| HostError::InvalidFrame("CANCEL_JOB.job_id is required".to_owned()))?;
-        let grace = frame
-            .payload
-            .get("grace_ms")
-            .and_then(Value::as_u64)
-            .map_or_else(
-                || std::time::Duration::from_secs(5),
-                std::time::Duration::from_millis,
-            );
+        let grace = request.grace_ms.map_or_else(
+            || std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis,
+        );
         let session = SessionKey::new(frame.session_id.clone());
         let service = self.service_for_session(&frame.session_id)?;
         let job = service
@@ -135,32 +118,15 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id).await?;
+        let request: JobGetRequest = serde_json::from_value(frame.payload)
+            .map_err(|error| HostError::InvalidFrame(format!("JOB_GET: {error}")))?;
         let job_id = frame
             .job_id
             .as_ref()
             .map(ToString::to_string)
-            .or_else(|| {
-                frame
-                    .payload
-                    .get("job_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
+            .or(request.job_id)
             .ok_or_else(|| HostError::InvalidFrame("JOB_NOT_FOUND".to_owned()))?;
-        if frame
-            .payload
-            .get("from_index")
-            .is_some_and(|value| value.as_u64().is_none())
-        {
-            return Err(HostError::InvalidFrame(
-                "JOB_GET.from_index must be a non-negative integer".to_owned(),
-            ));
-        }
-        let from_index = frame
-            .payload
-            .get("from_index")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        let from_index = request.from_index.unwrap_or(0);
         let service = self.service_for_session(&frame.session_id)?;
         let job = service
             .session_job_with_output_retention(&SessionKey::new(frame.session_id.clone()), &job_id)
