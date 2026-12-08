@@ -1,8 +1,8 @@
 use raep_types::{Envelope, FrameType, StandardFrameType};
 use serde_json::json;
 
-use crate::memory_replay::MemoryReplayJournal;
-use crate::replay::{ReplayFrame, ReplayJournal};
+use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
+use norte_code_store_memory::MemoryReplayJournal;
 
 fn frame(session: &str, seq: u64) -> ReplayFrame {
     let mut envelope = Envelope::new(
@@ -10,7 +10,7 @@ fn frame(session: &str, seq: u64) -> ReplayFrame {
         json!({ "seq": seq }),
         i64::try_from(seq).expect("test sequence fits in i64"),
     );
-    envelope.session_id = session.to_owned();
+    session.clone_into(&mut envelope.session_id);
     envelope.seq = Some(seq);
     ReplayFrame {
         session: session.to_owned(),

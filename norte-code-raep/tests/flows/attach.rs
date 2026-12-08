@@ -1,6 +1,7 @@
 //! Attaching a connection to a session, through the host's public interface.
 
 use super::*;
+use norte_code_store_memory::{InMemoryDirectory, MemoryReplayJournal};
 use norte_code_store_sqlite::SqliteStore;
 use raep_types::FrameType;
 
@@ -42,6 +43,10 @@ async fn attach_delivers_replay_between_attached_and_state(
     let host = NorteCodeRaepHost::new(service, HostConfig::default())
         .expect("host")
         .with_replay_log(journal);
+    let directory = std::env::temp_dir().join(format!(
+        "norte-code-attach-{}",
+        raep_types::FrameId::generate()
+    ));
     let first = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -132,6 +137,7 @@ async fn attach_delivers_replay_between_attached_and_state(
             .collect::<Vec<_>>(),
         [3, 4, 5]
     );
+    let _ = std::fs::remove_dir_all(directory);
 }
 
 fn replay_dir() -> std::path::PathBuf {
@@ -152,9 +158,9 @@ async fn a_file_journal_replays_between_attached_and_state() {
 
 #[tokio::test]
 async fn a_memory_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(
-        norte_code_protocol::memory_replay::MemoryReplayJournal::new(64 * 1024),
-    ))
+    attach_delivers_replay_between_attached_and_state(Arc::new(MemoryReplayJournal::new(
+        64 * 1024,
+    )))
     .await;
 }
 
@@ -278,7 +284,7 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     .expect("models");
     let catalog = Arc::new(Catalog::new(providers, models).expect("catalog"));
     let store = Arc::new(InMemoryStore::new());
-    let directory = Arc::new(norte_code_protocol::memory_directory::InMemoryDirectory::new());
+    let directory = Arc::new(InMemoryDirectory::new());
     let build = |name: String| {
         let config = Config {
             id: name.clone(),

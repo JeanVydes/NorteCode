@@ -33,6 +33,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 tower = { workspace = true }
+norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-testing = { workspace = true }
 reqwest = { workspace = true }
 

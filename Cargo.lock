@@ -2183,6 +2183,7 @@ dependencies = [
  "norte-code-plugin-api",
  "norte-code-prompts",
  "norte-code-protocol",
+ "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-mcp",
@@ -2302,6 +2303,7 @@ dependencies = [
  "norte-code-agent",
  "norte-code-plugin-host",
  "norte-code-protocol",
+ "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-testing",
@@ -2317,6 +2319,19 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "norte-code-store-memory"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte",
+ "norte-code-protocol",
+ "norte-code-wire",
+ "raep-types",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
