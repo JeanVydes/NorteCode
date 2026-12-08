@@ -20,6 +20,7 @@ pub mod costs;
 pub mod directory;
 pub mod keys;
 pub mod memory_directory;
+pub mod memory_replay;
 pub mod plans;
 
 pub use norte_code_prompts as prompts;
