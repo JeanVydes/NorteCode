@@ -2341,6 +2341,7 @@ dependencies = [
  "norte-code-protocol",
  "norte-code-wire",
  "norte-testing",
+ "raep-types",
  "sea-orm",
  "serde",
  "serde_json",

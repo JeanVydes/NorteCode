@@ -214,6 +214,15 @@ async fn collect_blobs(
     Ok(())
 }
 
+pub(super) const REPLAY_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS replay_frames (
+    session_id TEXT NOT NULL,
+    seq INTEGER,
+    frame TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_replay_frames_session ON replay_frames(session_id, seq);
+";
+
 pub(super) const MEDIA_VIEW: &str = "
 CREATE VIEW IF NOT EXISTS media_blob_parts AS
 SELECT nodes.id AS node_id,

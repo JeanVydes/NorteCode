@@ -40,6 +40,7 @@ pub enum SqliteError {
 mod blobs;
 pub mod entity;
 mod graph;
+mod replay;
 mod telemetry;
 mod uploads_entity;
 mod uploads_sqlite;
@@ -48,6 +49,7 @@ pub mod schema;
 
 use schema as assets;
 
+pub use replay::SqliteReplayJournal;
 pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 
 /// A `SQLite` store: Norte's graph and blobs, plus host tables.
@@ -131,6 +133,7 @@ impl SqliteStore {
             .await?;
         create_tables(connection).await?;
         connection.execute_unprepared(assets::SCHEMA).await?;
+        connection.execute_unprepared(assets::REPLAY_TABLE).await?;
         connection.execute_unprepared(assets::MEDIA_VIEW).await?;
         Ok(store)
     }
@@ -409,6 +412,10 @@ fn request_columns() -> &'static str {
 }
 
 #[allow(clippy::too_many_lines)]
+#[cfg(test)]
+#[path = "../tests/unit/replay.rs"]
+mod replay_tests;
+
 #[cfg(test)]
 #[path = "../tests/unit/store.rs"]
 mod tests;
