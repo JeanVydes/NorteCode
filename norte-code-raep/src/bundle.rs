@@ -6,7 +6,8 @@ use std::io::{Cursor, Read, Write};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
 
 /// A file hash and length recorded in the bundle manifest.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -137,7 +138,7 @@ pub fn read_bundle(
     let mut total = 0_usize;
     for index in 0..archive.len() {
         let entry = archive.by_index(index)?;
-        let path = entry.name().to_owned();
+        let path = entry.name()?.into_owned();
         if path != "manifest.json" {
             validate_path(&path)?;
         }
