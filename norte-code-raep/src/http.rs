@@ -462,7 +462,10 @@ fn correlated_error_frame(
     session_id: String,
 ) -> Envelope<Value> {
     let code = error_code(error);
-    let retryable = matches!(error, HostError::SessionBusy);
+    let retryable = matches!(
+        error,
+        HostError::SessionBusy | HostError::Busy(_) | HostError::TurnNotActive
+    );
     let mut frame = Envelope::new(
         FrameType::Standard(StandardFrameType::Error),
         payload(raep_types::ErrorPayload {
