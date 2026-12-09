@@ -2,7 +2,7 @@ use super::*;
 use norte_code_core::config::RaepLimitsConfig;
 use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use norte_code_core::uploads::{MemoryUploadIndex, UploadRecord};
-use norte_code_store_memory::InMemoryStore;
+use norte_code_store_memory::{InMemoryStore, MemoryReplayJournal};
 use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
@@ -12,6 +12,22 @@ use std::collections::{HashMap, HashSet};
 
 use axum::{body::Body, http::Request};
 use tower::ServiceExt;
+
+/// A service with the default configuration and no model.
+fn plain_service() -> Arc<Service> {
+    Arc::new(
+        Service::new(
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    )
+}
 
 #[test]
 fn agent_summary_keeps_configured_model_visible_without_credentials() {
@@ -243,12 +259,16 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
         .expect("service"),
     );
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
-    let host = NorteCodeRaepHost::new(service, HostConfig::default())
-        .expect("host")
-        .with_artifact_store(Arc::new(BlobArtifactStore::new(
-            Arc::clone(&blobs) as Arc<dyn BlobStore>
-        )))
-        .with_upload_index(Arc::new(MemoryUploadIndex::default()));
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host")
+    .with_artifact_store(Arc::new(BlobArtifactStore::new(
+        Arc::clone(&blobs) as Arc<dyn BlobStore>
+    )))
+    .with_upload_index(Arc::new(MemoryUploadIndex::default()));
     let session = host
         .create_session("", None, None, "alice")
         .await
@@ -314,6 +334,7 @@ async fn generated_output_http_download_supports_ranges_and_auth() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host")
         .with_artifact_store(Arc::new(BlobArtifactStore::new(
@@ -546,19 +567,12 @@ async fn replay_log_survives_a_reopen_with_its_sequence() {
 
 #[tokio::test]
 async fn service_turn_events_keep_the_client_turn_id() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_core::config::Config::default(),
-            Arc::new(norte_code_core::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        plain_service(),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let client_turn_id = TurnId::new("turn_from_client").expect("turn id");
     let queued_turn_id = TurnId::new("queued_turn").expect("queued turn id");
     {
@@ -666,6 +680,7 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
             max_queued_inputs: 1,
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
     let attach = Envelope::new(
@@ -796,7 +811,12 @@ async fn scripted_plugin_host(
         "echo-plugin".to_owned(),
     )]));
     let host = Arc::new(
-        NorteCodeRaepHost::new(Arc::clone(&service), HostConfig::default()).expect("host"),
+        NorteCodeRaepHost::new(
+            Arc::clone(&service),
+            HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
     );
     let session_id = attach_session(&host).await;
     (host, service, session_id)
@@ -855,7 +875,14 @@ async fn scripted_host(
 ) -> (Arc<NorteCodeRaepHost>, String) {
     let model_dyn: Arc<dyn norte::Model> = model;
     let service = test_service(Some(scripted_spec()), SingleModel(model_dyn));
-    let host = Arc::new(NorteCodeRaepHost::new(service, config).expect("host"));
+    let host = Arc::new(
+        NorteCodeRaepHost::new(
+            service,
+            config,
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
+    );
     let session_id = attach_session(&host).await;
     (host, session_id)
 }
@@ -863,7 +890,12 @@ async fn scripted_host(
 /// A host with no model configured, with one attached session.
 async fn vendor_host(config: HostConfig) -> (NorteCodeRaepHost, String) {
     let service = test_service(None, norte_code_agent::VendorModels);
-    let host = NorteCodeRaepHost::new(service, config).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        config,
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let session_id = attach_session(&host).await;
     (host, session_id)
 }
@@ -1114,7 +1146,14 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
             .expect("test owns service")
             .with_interceptor(gate.clone()),
     );
-    let host = Arc::new(NorteCodeRaepHost::new(service, HostConfig::default()).expect("host"));
+    let host = Arc::new(
+        NorteCodeRaepHost::new(
+            service,
+            HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
+    );
     let session_id = attach_session(&host).await;
 
     // The first input holds the turn lock while the interceptor pauses its tool.
@@ -1190,6 +1229,7 @@ async fn connection_limit_is_enforced_without_waiting() {
             max_connections: 1,
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
     let permit = host.try_connection().expect("first connection");
@@ -1212,7 +1252,12 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -1328,7 +1373,12 @@ async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() 
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let info = host.info();
     let capabilities = info["capabilities"].as_array().expect("capability list");
     let capability_names = capabilities
@@ -1456,6 +1506,7 @@ async fn cancel_reaches_the_service_of_the_sessions_agent() {
                 ("other-agent".to_owned(), other_service),
             ]),
             HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     );
@@ -1627,7 +1678,12 @@ async fn context_pin_pins_and_unpins_turns() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attach = Envelope::new(
         standard(StandardFrameType::SessionAttach),
         payload(SessionAttach {

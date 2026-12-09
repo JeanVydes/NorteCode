@@ -40,9 +40,7 @@ async fn attach_delivers_replay_between_attached_and_state(
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default())
-        .expect("host")
-        .with_replay_log(journal);
+    let host = NorteCodeRaepHost::new(service, HostConfig::default(), journal).expect("host");
     let directory = std::env::temp_dir().join(format!(
         "norte-code-attach-{}",
         raep_types::FrameId::generate()
@@ -184,7 +182,12 @@ async fn attaching_emits_schema_shaped_state_without_replaying_history() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let hello = host.hello();
     assert_eq!(hello.payload["limits"]["max_concurrent_jobs"], 8);
     assert_eq!(hello.payload["limits"]["job_output_retention_s"], 86_400);
@@ -241,6 +244,7 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
             agent_id: "norte-code".to_owned(),
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
     let summary = host
@@ -323,7 +327,12 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
     services.insert(stale_name, stale.clone());
     services.insert(owner_name.clone(), owner);
-    let host = NorteCodeRaepHost::with_agents(services, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::with_agents(
+        services,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attach = |timestamp| {
         let mut frame = Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -382,7 +391,12 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -429,7 +443,12 @@ async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),

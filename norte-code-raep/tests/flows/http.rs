@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use norte_code_agent::Service;
 use norte_code_core::uploads::MemoryUploadIndex;
-use norte_code_store_memory::InMemoryStore;
+use norte_code_store_memory::{InMemoryStore, MemoryReplayJournal};
 use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{AttachMode, Envelope, FrameType, SessionAttach, StandardFrameType};
 use std::sync::Arc;
@@ -36,6 +36,7 @@ fn test_host(token: Option<&str>) -> Arc<NorteCodeRaepHost> {
                 auth_token: token.map(str::to_owned),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     )
@@ -62,6 +63,7 @@ async fn export_download_is_authenticated_range_capable_bundle() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("authenticated host"),
     );
@@ -193,6 +195,7 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     );
@@ -480,6 +483,7 @@ async fn session_uploads_are_authenticated_and_scoped() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("authenticated host")
         .with_artifact_store(Arc::new(BlobArtifactStore::new(
@@ -619,6 +623,7 @@ async fn browser_origin_must_be_on_the_allow_list() {
                 allowed_origins: vec!["https://app.example".to_owned()],
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     );
@@ -883,6 +888,7 @@ async fn session_creation_uses_the_requested_agent() {
                 agent_id: "norte-code".to_owned(),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("multi-agent host"),
     );
@@ -1142,6 +1148,7 @@ async fn a_session_is_hidden_from_another_principal() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     );
@@ -1215,6 +1222,7 @@ async fn child_session_list_is_scoped_to_parent_owner() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
     );
@@ -1566,6 +1574,7 @@ async fn plugin_widgets_are_returned_to_an_authenticated_client() {
             auth_token: Some("test-token".to_owned()),
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .unwrap()
     .with_plugin_host(plug);

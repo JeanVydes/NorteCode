@@ -158,11 +158,19 @@ pub(crate) fn summarize_plugin_updates(
 impl NorteCodeRaepHost {
     /// Creates a host around the server-owned Norte Code service.
     ///
+    /// `replay` is the journal the composition root chose: this adapter never
+    /// opens a backend of its own, so a host cannot end up with two replay
+    /// files for the same sessions.
+    ///
     /// # Errors
     ///
     /// Returns an error when the configured agent identifier is empty or the
     /// replay capacity is zero.
-    pub fn new(service: Arc<Service>, config: HostConfig) -> Result<Self, HostError> {
+    pub fn new(
+        service: Arc<Service>,
+        config: HostConfig,
+        replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
+    ) -> Result<Self, HostError> {
         if config.agent_id.is_empty() {
             return Err(HostError::InvalidFrame(
                 "agent_id must not be empty".to_owned(),
@@ -191,7 +199,6 @@ impl NorteCodeRaepHost {
         service.configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
-        let replay = FileReplayJournal::new(config.replay_dir.clone(), config.replay_bytes);
         Ok(Self {
             services: HashMap::from([(config.agent_id.clone(), Arc::clone(&service))]),
             service,
@@ -199,7 +206,7 @@ impl NorteCodeRaepHost {
             state: Mutex::new(HostState::default()),
             create_session_lock: Mutex::new(()),
             events,
-            replay: Arc::new(replay),
+            replay,
             emission_locks: std::sync::Mutex::new(HashMap::new()),
             artifact_store: None,
             upload_index: None,
@@ -220,6 +227,7 @@ impl NorteCodeRaepHost {
     pub fn with_agents(
         services: HashMap<String, Arc<Service>>,
         config: HostConfig,
+        replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     ) -> Result<Self, HostError> {
         let service = services.get(&config.agent_id).cloned().ok_or_else(|| {
             HostError::InvalidFrame(format!(
@@ -227,7 +235,7 @@ impl NorteCodeRaepHost {
                 config.agent_id
             ))
         })?;
-        let mut host = Self::new(service, config)?;
+        let mut host = Self::new(service, config, replay)?;
         for service in services.values() {
             service.configure_job_limits(
                 host.config.max_concurrent_jobs,
@@ -324,13 +332,6 @@ impl NorteCodeRaepHost {
             fallback.get_or_insert_with(|| (Arc::clone(service), session));
         }
         fallback
-    }
-
-    /// Moves the replay log to another directory.
-    #[must_use]
-    pub fn with_replay_log(mut self, log: Arc<dyn norte_code_core::replay::ReplayJournal>) -> Self {
-        self.replay = log;
-        self
     }
 
     /// Enables durable storage for client-uploaded artifacts.

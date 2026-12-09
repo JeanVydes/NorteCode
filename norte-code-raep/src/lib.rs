@@ -345,9 +345,8 @@ async fn prepare_router_with(
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
-        NorteCodeRaepHost::with_agents(services, host_config)?
+        NorteCodeRaepHost::with_agents(services, host_config, storage.replay)?
             .with_plugin_host(plugin_host)
-            .with_replay_log(storage.replay)
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
