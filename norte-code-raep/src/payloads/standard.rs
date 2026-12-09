@@ -34,12 +34,6 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             }))
         }
         ServerEventKind::ToolStarted(started) => {
-            let arguments = started
-                .arguments
-                .as_ref()
-                .and_then(|arguments| arguments.as_object())
-                .cloned()
-                .unwrap_or_default();
             let executor = if started.origin.is_some() {
                 norte_code_wire::ToolExecutor::Plugin
             } else {
@@ -48,8 +42,8 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             Some(payload(ToolStarted {
                 tool_call_id: started.call_id.clone(),
                 tool_name: started.tool.clone(),
-                arguments: Value::Object(arguments),
-                source: started.source.clone(),
+                arguments: Value::Null,
+                source: None,
                 origin: started.origin.clone(),
                 executor,
                 attempt: 1,

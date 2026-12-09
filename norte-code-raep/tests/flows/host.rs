@@ -1,3 +1,5 @@
+#[path = "host/history_window.rs"]
+mod history_window;
 use super::*;
 use crate::runtime::AgentRuntime;
 use norte_code_config::RaepLimitsConfig;
@@ -2097,4 +2099,5 @@ async fn persisted_turns_page_end_to_end_with_stable_items_and_bounded_attach_pr
         cursor = page.next;
     }
     assert_eq!(ids.len(), 32);
+    history_window::check_private_pages(&host, session.as_str()).await;
 }
