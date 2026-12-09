@@ -14,19 +14,10 @@ use norte_code_wire::plugin_widgets::{
 
 /// The version of the plugin interface a plugin was built against.
 ///
-/// A plugin is a shared library loaded into a process that is already running,
-/// and the two sides have to agree on the shape of what they pass to each
-/// other. They cannot agree at compile time — the plugin is built on its own,
-/// against its own copy of this crate — so the version is a number both sides
-/// carry and the host refuses a plugin whose number is not its own.
-///
-/// Changes to the [`Plugin`] vtable or the layout of its argument and return
-/// types require every plugin to be rebuilt. The host rejects a different version before constructing the
-/// trait object, because calling an old vtable can crash the process.
-///
-/// The check is an exact match on purpose: a plugin built against another
-/// version is a plugin whose method table this host cannot call safely, so it
-/// is refused with the two numbers named rather than loaded on a guess.
+/// The host refuses a known interface mismatch before calling the factory.
+/// Equality does **not** establish ABI compatibility: a Rust trait object has
+/// no stable cross-build ABI. Only install trusted plugins built with the same
+/// compiler, target, crate versions, features, and compatible allocator.
 pub const PLUGIN_ABI_VERSION: u32 = 5;
 
 /// The symbol a plugin exports to say which version it was built against.
@@ -362,7 +353,7 @@ impl Plugins {
         plugin.execute_command(command, arguments, invocation)
     }
 
-    /// one thing and meaning another.
+    /// Aggregates the first offering for each distinct provider or model key.
     #[must_use]
     pub fn catalogue(&self) -> Catalogue {
         let mut catalogue = Catalogue::default();
@@ -374,14 +365,13 @@ impl Plugins {
             let offered = plugin.catalogue();
             let providers_offered = offered.providers.len();
             let models_offered = offered.models.len();
-            let mut providers_added = 0;
-            let mut models_added = 0;
+            let providers_before = catalogue.providers.len();
+            let models_before = catalogue.models.len();
             for (id, provider) in offered.providers {
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     catalogue.providers.entry(id)
                 {
                     entry.insert(provider);
-                    providers_added += 1;
                 }
             }
             for model in offered.models {
@@ -390,8 +380,9 @@ impl Plugins {
                     continue;
                 }
                 catalogue.models.push(model);
-                models_added += 1;
             }
+            let providers_added = catalogue.providers.len().saturating_sub(providers_before);
+            let models_added = catalogue.models.len().saturating_sub(models_before);
             let elapsed_ms = started_at.elapsed().as_millis();
             if providers_offered > 0 && models_added == 0 {
                 tracing::warn!(

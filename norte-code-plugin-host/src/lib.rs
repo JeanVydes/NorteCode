@@ -133,7 +133,7 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
             }
             Err(error) => {
                 remember_failure(&path, &error);
-                eprintln!("warning: could not load plugin {}: {error}", path.display());
+                tracing::warn!(path = %path.display(), %error, "could not load plugin");
             }
         }
     }
@@ -143,12 +143,15 @@ fn load_one(path: &Path) -> Result<Box<dyn Plugin>, String> {
     let library = library(path)?;
     check_abi(&library)?;
     let create: libloading::Symbol<unsafe extern "C" fn() -> *mut dyn Plugin> =
+        // SAFETY: trusted same-build plugins export this exact factory signature.
         unsafe { library.get(b"create_plugin\0") }
             .map_err(|error| format!("does not export create_plugin: {error}"))?;
+    // SAFETY: the plugin factory contract transfers one Box allocation to the host.
     let raw = unsafe { create() };
     if raw.is_null() {
         return Err("create_plugin returned a null pointer".to_owned());
     }
+    // SAFETY: the non-null factory result is uniquely owned; LIBRARIES retains the vtable.
     Ok(unsafe { Box::from_raw(raw) })
 }
 
@@ -160,6 +163,7 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
         return Ok(Arc::clone(library));
     }
     let library = Arc::new(
+        // SAFETY: loading runs native initialization; installation is a trust boundary.
         unsafe { libloading::Library::new(path) }
             .map_err(|error| format!("could not load library: {error}"))?,
     );
@@ -169,8 +173,10 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
 
 fn check_abi(library: &libloading::Library) -> Result<(), String> {
     let version: libloading::Symbol<unsafe extern "C" fn() -> u32> =
+        // SAFETY: the plugin contract reserves this symbol for the C version getter.
         unsafe { library.get(PLUGIN_ABI_SYMBOL) }
             .map_err(|error| format!("does not export norte_plugin_abi_version: {error}"))?;
+    // SAFETY: the checked symbol borrows the still-loaded library.
     let theirs = unsafe { version() };
     validate_abi(theirs)
 }

@@ -1206,7 +1206,7 @@ pub(crate) fn server_event_from_frame(
             session,
             kind,
         })),
-        Err(error) => Ok(decode_error(error.to_string())),
+        Err(error) => Err(error),
     }
 }
 

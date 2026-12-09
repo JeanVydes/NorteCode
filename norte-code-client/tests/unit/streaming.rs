@@ -136,3 +136,21 @@ fn an_undecodable_frame_is_reported_not_dropped() {
     assert!(frames[0].event.is_none());
     assert_eq!(frames[1].seq, Some(4), "the next frame still decodes");
 }
+
+#[test]
+fn an_oversized_partial_frame_without_a_delimiter_is_reported() {
+    let mut partial = vec![b'a'; MAX_SSE_BUFFER_BYTES.saturating_add(1)];
+    let events = take_sse_events(&mut partial);
+    assert!(
+        matches!(events.as_slice(), [DecodedEvent { event: norte_code_wire::ServerEvent { kind: norte_code_wire::ServerEventKind::Error(error), .. }, seq: None, .. }] if error.code == norte_code_wire::ErrorCode::ReplayUnavailable)
+    );
+}
+
+#[test]
+fn a_bad_frame_ends_the_batch_before_a_later_cursor() {
+    let mut bytes = b"data: {broken}\n\ndata: {}\n\n".to_vec();
+    let events = take_sse_events(&mut bytes);
+    assert!(
+        matches!(events.as_slice(), [DecodedEvent { event: norte_code_wire::ServerEvent { kind: norte_code_wire::ServerEventKind::Error(error), .. }, seq: None, .. }] if error.code == norte_code_wire::ErrorCode::ReplayUnavailable)
+    );
+}

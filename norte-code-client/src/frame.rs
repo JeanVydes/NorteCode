@@ -11,35 +11,6 @@ pub(crate) struct ForkPayload {
     pub(crate) session_id: String,
 }
 
-/// A command response body: the events a command produced, or the error
-/// that rejected it. Decoded as a struct, never by key.
-#[cfg(feature = "native")]
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CommandResponseBody {
-    #[serde(default)]
-    pub(crate) events: Vec<Envelope<Value>>,
-    #[serde(default)]
-    pub(crate) error: Option<RejectError>,
-}
-
-#[cfg(feature = "native")]
-impl CommandResponseBody {
-    pub(crate) fn error_message(&self) -> String {
-        self.error.as_ref().map_or_else(
-            || "RAEP command failed".to_owned(),
-            |error| error.message.clone(),
-        )
-    }
-}
-
-/// A rejected command's error body.
-#[cfg(feature = "native")]
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct RejectError {
-    #[serde(default)]
-    pub(crate) message: String,
-}
-
 /// The frame kinds this client maps onto protocol events. The wire spells
 /// them in screaming snake case; the enum is the closed set, so a new frame
 /// type is a compile error here, not a silent fall-through.

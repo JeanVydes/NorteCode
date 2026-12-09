@@ -63,6 +63,7 @@ async fn updating_one_widget_preserves_every_clients_selection() {
     let host = PluginHostAdapter::new();
     let widgets = plugins.widget_registrations();
     host.install_plugins(Arc::new(plugins), &widgets);
+    host.install_plugins(Arc::new(Plugins::new()), &[]); // Reinitialization must not clear the installed widget catalog.
     let first = host.widgets(request("first", "codex", None)).await;
     let second = host.widgets(request("second", "openai", None)).await;
     assert_eq!(second.updates, []);

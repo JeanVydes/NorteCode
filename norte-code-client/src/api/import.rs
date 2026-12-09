@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::client::status_error;
+use super::response::status_error;
 use super::{ApiError, Endpoint, RestClient};
 
 /// The preview the host answers with before an import is committed.

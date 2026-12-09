@@ -1,8 +1,7 @@
 //! The REST client: one base URL, one token, one HTTP client.
 
-use futures_util::StreamExt as _;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use raep_types::{Envelope, FrameType};
@@ -10,8 +9,8 @@ use raep_types::{Envelope, FrameType};
 use norte_code_wire::{ClientRequest, ClientRequestKind};
 
 use super::endpoint::SessionEventsRequest;
-use super::{ApiError, CommandResponse, Endpoint, RemoteError, now_millis};
-use crate::host_error::HostError;
+use super::response::{MAX_DOWNLOAD_BYTES, bounded_bytes, decode, request_error, status_error};
+use super::{ApiError, CommandResponse, Endpoint, now_millis};
 /// The REST side of a Norte Code host.
 ///
 /// It owns the base URL, the bearer token and one HTTP client. Streaming is
@@ -45,10 +44,12 @@ impl RestClient {
                 "The server URL cannot contain a query or fragment.".to_owned(),
             ));
         }
+        let builder = reqwest::Client::builder();
+        // Browser fetch does not expose a separate TCP connect timeout.
+        #[cfg(not(target_arch = "wasm32"))]
+        let builder = builder.connect_timeout(std::time::Duration::from_secs(10));
         Ok(Self {
-            http: reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .timeout(std::time::Duration::from_secs(30))
+            http: builder
                 .build()
                 .map_err(|error| ApiError::Request(error.to_string()))?,
             base_url: trimmed.trim_end_matches('/').to_owned(),
@@ -250,7 +251,8 @@ impl RestClient {
             .post(self.url(&Endpoint::SessionUpload { id: session }))
             .query(options)
             .header(reqwest::header::CONTENT_TYPE, mime_type)
-            .body(bytes);
+            .body(bytes)
+            .timeout(DEFAULT_REQUEST_TIMEOUT);
         let response = self
             .authorized(request)
             .send()
@@ -319,10 +321,10 @@ impl RestClient {
         body: Option<Value>,
         timeout: Option<std::time::Duration>,
     ) -> Result<reqwest::Response, ApiError> {
-        let mut request = self.http.request(endpoint.method(), self.url(endpoint));
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
+        let mut request = self
+            .http
+            .request(endpoint.method(), self.url(endpoint))
+            .timeout(timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT));
         let body = match (body, endpoint.body()?) {
             (Some(body), _) | (None, Some(body)) => Some(body),
             (None, None) => None,
@@ -345,93 +347,4 @@ impl RestClient {
     }
 }
 
-/// The largest error body read from a failed response.
-///
-/// The server's own error documents are small; a body past this is not one of
-/// them, and reading it would let a broken or hostile server grow the client's
-/// memory with the size of its answer.
-const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-
-/// The largest artifact this client downloads in one response.
-///
-/// The host enforces its own upload limit, but a client cannot trust a remote
-/// server to apply it: this is the bound the client itself holds.
-const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
-
-fn request_error(error: &reqwest::Error) -> ApiError {
-    ApiError::Request(error.to_string())
-}
-
-async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, ApiError> {
-    let status = response.status();
-    if !status.is_success() {
-        return Err(status_error(response).await);
-    }
-    response
-        .json::<T>()
-        .await
-        .map_err(|error| ApiError::InvalidResponse(error.to_string()))
-}
-
-pub(super) async fn status_error(response: reqwest::Response) -> ApiError {
-    let status = response.status().as_u16();
-    let detail = bounded_text(response, MAX_ERROR_BODY_BYTES).await;
-    if let Some(error) = HostError::parse(&detail) {
-        return ApiError::Host(error);
-    }
-    let message = serde_json::from_str::<RemoteErrorResponse>(&detail)
-        .ok()
-        .and_then(|body| body.error)
-        .map(|error| error.message)
-        .filter(|message| !message.trim().is_empty());
-    match message {
-        Some(message) => ApiError::InvalidResponse(message),
-        None if detail.trim().is_empty() => ApiError::HttpStatus(status),
-        None => ApiError::InvalidResponse(format!("HTTP {status}: {detail}")),
-    }
-}
-
-/// Reads a response body as text, keeping at most `limit` bytes.
-///
-/// The body is cut at the limit rather than refused: an error message that is
-/// too long is still worth its beginning, and the cut is marked so nobody
-/// mistakes it for the whole answer.
-async fn bounded_text(response: reqwest::Response, limit: usize) -> String {
-    let mut bytes = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let Ok(chunk) = chunk else {
-            return String::from_utf8_lossy(&bytes).into_owned();
-        };
-        let room = limit.saturating_sub(bytes.len());
-        let kept = chunk.get(..chunk.len().min(room)).unwrap_or(&chunk[..]);
-        bytes.extend_from_slice(kept);
-        if bytes.len() >= limit {
-            bytes.extend_from_slice(b"[truncated]");
-            break;
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-/// Reads a body incrementally, refusing one larger than `limit`.
-async fn bounded_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ApiError> {
-    let mut bytes = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| request_error(&error))?;
-        if bytes.len().saturating_add(chunk.len()) > limit {
-            return Err(ApiError::InvalidResponse(format!(
-                "the response is larger than the {limit}-byte limit"
-            )));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
-#[derive(Deserialize)]
-struct RemoteErrorResponse {
-    #[serde(default)]
-    error: Option<RemoteError>,
-}
+const DEFAULT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);

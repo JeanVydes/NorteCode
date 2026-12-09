@@ -27,7 +27,8 @@ fn a_workspace_requires_a_package_when_it_contains_multiple_plugins() {
             ]}
         ]
     });
-    let packages = plugin_packages(&metadata).expect("workspace packages");
+    let packages = plugin_packages(&serde_json::to_vec(&metadata).expect("cargo metadata"))
+        .expect("workspace packages");
     let error = select_plugin_package(&packages, None).expect_err("ambiguous workspace");
     assert!(error.contains("first, second"), "{error}");
 
@@ -48,7 +49,8 @@ fn a_single_workspace_plugin_is_selected_without_a_package_name() {
             ]}
         ]
     });
-    let packages = plugin_packages(&metadata).expect("workspace packages");
+    let packages = plugin_packages(&serde_json::to_vec(&metadata).expect("cargo metadata"))
+        .expect("workspace packages");
     assert_eq!(
         select_plugin_package(&packages, None)
             .expect("unique plugin")
@@ -98,4 +100,44 @@ fn the_error_keeps_the_last_lines_and_not_the_whole_log() {
 #[test]
 fn an_error_without_output_still_says_something() {
     assert_eq!(tail(b"", 4), "no output");
+}
+
+#[test]
+fn publishing_a_disabled_plugin_preserves_its_state_and_refuses_a_damaged_registry() {
+    let root = std::env::temp_dir().join(format!("norte-registry-test-{}", uuid::Uuid::new_v4()));
+    let dir = root.join("installed");
+    std::fs::create_dir_all(&dir).expect("temp registry");
+    let original = root.join("demo.so");
+    let disabled = dir.join("demo.so.disabled");
+    let sidecar = dir.join("sources.json");
+    std::fs::write(&original, b"new").expect("staged bytes");
+    std::fs::write(&disabled, b"old").expect("installed bytes");
+    let source = PluginSource {
+        url: "fixture".into(),
+        package: None,
+    };
+    std::fs::write(&sidecar, b"bad-json").unwrap();
+    assert!(install_library(&dir, &original, source.clone()).is_err());
+    assert_eq!(std::fs::read(&disabled).unwrap(), b"old");
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"bad-json");
+    std::fs::write(&sidecar, b"{}").unwrap();
+    let writer = RegistryWrite::acquire(&dir).expect("first writer");
+    assert!(install_library(&dir, &original, source.clone()).is_err());
+    assert!(
+        writer
+            .publish("demo", Some(source.clone()), || Err(std::io::Error::other(
+                "switch failed"
+            )))
+            .is_err()
+    );
+    assert!(
+        load_sources(&dir).unwrap().is_empty(),
+        "a failed switch must restore the previous metadata"
+    );
+    drop(writer);
+    assert_eq!(install_library(&dir, &original, source).unwrap(), "demo");
+    assert!(!dir.join("demo.so").exists());
+    assert_eq!(std::fs::read(&disabled).unwrap(), b"new");
+    assert_eq!(load_sources(&dir).unwrap()["demo"].url, "fixture");
+    std::fs::remove_dir_all(&root).unwrap();
 }

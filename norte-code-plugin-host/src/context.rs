@@ -1,7 +1,7 @@
 //! Loaded plugins and scoped widget invalidations.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use norte_code_wire::plugin_widgets::{
@@ -99,9 +99,7 @@ impl WidgetRevisions {
 pub struct PluginHostAdapter {
     registry: OnceLock<Registry>,
     revisions: Arc<watch::Sender<WidgetRevisions>>,
-    session_resolver: Arc<std::sync::RwLock<Option<Arc<SessionResolver>>>>,
-    steering: Arc<std::sync::RwLock<Option<Arc<SessionSteerer>>>>,
-    session_reader: Arc<std::sync::RwLock<Option<Arc<SessionReader>>>>,
+    sessions: Arc<RwLock<Option<Arc<SessionAccess>>>>,
 }
 
 impl PluginHostAdapter {
@@ -111,9 +109,7 @@ impl PluginHostAdapter {
         Arc::new(Self {
             registry: OnceLock::new(),
             revisions: Arc::new(watch::Sender::new(WidgetRevisions::default())),
-            session_resolver: Arc::new(std::sync::RwLock::new(None)),
-            steering: Arc::new(std::sync::RwLock::new(None)),
-            session_reader: Arc::new(std::sync::RwLock::new(None)),
+            sessions: Arc::new(RwLock::default()),
         })
     }
 
@@ -122,8 +118,8 @@ impl PluginHostAdapter {
     #[must_use]
     pub fn context(&self, plugin: &str) -> PluginContext {
         let revisions = Arc::clone(&self.revisions);
-        let session_resolver = Arc::clone(&self.session_resolver);
-        let steering = Arc::clone(&self.steering);
+        let resolver = Arc::clone(&self.sessions);
+        let steering = Arc::clone(&self.sessions);
         let plugin = plugin.to_owned();
         PluginContext::new(move |id| {
             let key = WidgetKey {
@@ -133,19 +129,9 @@ impl PluginHostAdapter {
             revisions.send_if_modified(|state| state.invalidate(&key));
         })
         .with_steering(
-            move |session| {
-                session_resolver
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                    .and_then(|resolver| resolver(session))
-            },
+            move |session| session_access(&resolver).and_then(|caps| (caps.resolve)(session)),
             move |session, text| {
-                steering
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                    .is_some_and(|handler| handler(session, text))
+                session_access(&steering).is_some_and(|caps| (caps.steer)(session, text))
             },
         )
     }
@@ -156,27 +142,21 @@ impl PluginHostAdapter {
     /// about the service that provides them.
     pub fn set_session_access(&self, access: SessionAccess) {
         *self
-            .session_resolver
+            .sessions
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.resolve);
-        *self
-            .session_reader
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.read);
-        *self
-            .steering
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.steer);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(access));
     }
 
     /// Installs the loaded plugins and the widgets they declare.
     pub fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {
-        self.revisions.send_modify(|revisions| {
-            revisions.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
-        });
-        let _ = self.registry.set(Registry {
-            commands: plugins.command_registry(),
-            plugins,
+        self.registry.get_or_init(|| {
+            self.revisions.send_modify(|revisions| {
+                revisions.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
+            });
+            Registry {
+                commands: plugins.command_registry(),
+                plugins,
+            }
         });
     }
 
@@ -194,10 +174,12 @@ impl PluginHostAdapter {
         let revision = wait_for_revision(&mut revisions, &request).await;
         let updates = if let Some(registry) = self.registry.get() {
             let plugins = Arc::clone(&registry.plugins);
-            let session_reader = Arc::clone(&self.session_reader);
-            tokio::task::spawn_blocking(move || widget_updates(&plugins, request, &session_reader))
-                .await
-                .unwrap_or_default()
+            let access = session_access(&self.sessions);
+            tokio::task::spawn_blocking(move || {
+                widget_updates(&plugins, request, access.as_deref())
+            })
+            .await
+            .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -257,18 +239,24 @@ pub fn invocation(selection: PluginSelection, view: SessionView) -> PluginInvoca
     }
 }
 
+fn session_access(sessions: &RwLock<Option<Arc<SessionAccess>>>) -> Option<Arc<SessionAccess>> {
+    sessions
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 fn widget_updates(
     plugins: &Plugins,
     request: PluginWidgetRequest,
-    session_reader: &std::sync::RwLock<Option<Arc<SessionReader>>>,
+    access: Option<&SessionAccess>,
 ) -> Vec<WidgetUpdate> {
-    let view = request.selection.session.as_ref().and_then(|session| {
-        let reader = session_reader
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()?;
-        Some(reader(session))
-    });
+    let view = request
+        .selection
+        .session
+        .as_ref()
+        .zip(access)
+        .map(|(session, caps)| (caps.read)(session));
     let invocation = invocation(request.selection, view.unwrap_or_default());
     let mut bytes_left = MAX_WIDGET_RESPONSE_BYTES;
     request

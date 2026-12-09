@@ -16,6 +16,7 @@ mod history;
 mod import;
 mod mcp;
 mod plugins;
+pub(crate) mod response;
 mod secrets;
 mod sessions;
 mod shared;
@@ -94,7 +95,6 @@ pub struct RemoteError {
 #[derive(Clone, Debug, Deserialize)]
 pub struct CommandResponse {
     /// Whether the host accepted the frame.
-    #[serde(default)]
     pub accepted: bool,
     /// The events the command produced.
     #[serde(default)]

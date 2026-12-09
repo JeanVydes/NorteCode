@@ -11,7 +11,6 @@
 //! not come to read. What the build said when it *failed* is kept, because
 //! that is the one thing worth reading.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -37,75 +36,11 @@ pub fn plugin_dir() -> PathBuf {
     PathBuf::from(home).join(".config/norte-code/plugins")
 }
 
-/// The sidecar that remembers where each installed plugin came from.
-///
-/// The plugin directory holds built libraries and nothing that says which
-/// repository produced one, so an update would have nothing to re-clone. This
-/// file records the source URL and selected workspace package by library file
-/// stem. A plugin installed before it existed has no entry and must be
-/// reinstalled once with `/plugins add`.
-fn sources_path() -> PathBuf {
-    plugin_dir().join("sources.json")
-}
+mod sources;
 
-/// Where an installed plugin came from.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct PluginSource {
-    url: String,
-    package: Option<String>,
-}
-
-/// The source URL and workspace package of each installed plugin.
-fn load_sources() -> BTreeMap<String, PluginSource> {
-    let Ok(text) = std::fs::read_to_string(sources_path()) else {
-        return BTreeMap::new();
-    };
-    parse_sources(&text).unwrap_or_default()
-}
-
-fn parse_sources(text: &str) -> Option<BTreeMap<String, PluginSource>> {
-    let stored: serde_json::Value = serde_json::from_str(text).ok()?;
-    let stored = stored.as_object()?;
-    stored
-        .iter()
-        .map(|(stem, source)| {
-            // Older sidecars stored the bare URL instead of an object.
-            let source = match source {
-                serde_json::Value::String(url) => PluginSource {
-                    url: url.clone(),
-                    package: None,
-                },
-                stored => serde_json::from_value(stored.clone()).ok()?,
-            };
-            Some((stem.clone(), source))
-        })
-        .collect()
-}
-
-/// Writes the source map, best effort: a plugin that installed still works
-/// even if the sidecar cannot be written.
-fn save_sources(sources: &BTreeMap<String, PluginSource>) {
-    let path = sources_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(sources) {
-        let _ = std::fs::write(path, text);
-    }
-}
-
-/// Records where a freshly installed library came from.
-fn remember_source(stem: &str, url: &str, package: &str) {
-    let mut sources = load_sources();
-    sources.insert(
-        stem.to_owned(),
-        PluginSource {
-            url: url.to_owned(),
-            package: Some(package.to_owned()),
-        },
-    );
-    save_sources(&sources);
-}
+#[cfg(test)]
+use sources::parse_sources;
+use sources::{PluginSource, RegistryWrite, load_sources};
 
 /// List installed plugins. Each .so file in the plugin directory is a plugin;
 /// its file name (without extension) is the plugin name.
@@ -127,54 +62,41 @@ pub(crate) fn list_plugins() -> Vec<String> {
 /// command needs is the file — to load it, or to say what it is called.
 #[must_use]
 pub fn installed_libraries() -> Vec<PathBuf> {
-    let plugin_dir = plugin_dir();
-    let mut paths = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&plugin_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if is_library(&path) {
-                paths.push(path);
-            }
-        }
-    }
-    paths.sort();
-    paths
+    installed_entries()
+        .into_iter()
+        .filter(|path| is_library(path))
+        .collect()
 }
 
 /// Remove an installed plugin by name.
 ///
-/// The name is either the one the plugin answers with or the one its file has:
-/// the list shows both, and a person removing a plugin types the one they
-/// read.
+/// The name is the library stem shown in the installed list, whether the
+/// plugin is enabled or disabled.
 ///
 /// # Errors
 ///
 /// Returns an error when the plugin is not installed or the file cannot be removed.
 pub fn remove_plugin(name: &str) -> Result<(), String> {
+    let dir = plugin_dir();
+    let write = RegistryWrite::acquire(&dir)?;
     let path = library_named(name).ok_or_else(|| format!("plugin {name} not found"))?;
-    std::fs::remove_file(&path).map_err(|e| format!("could not remove {name}: {e}"))?;
-    if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-        let mut sources = load_sources();
-        if sources.remove(stem).is_some() {
-            save_sources(&sources);
-        }
-    }
-    Ok(())
+    write.publish(name, None, || std::fs::remove_file(&path))
 }
 
 /// The library a plugin is known by.
 ///
-/// The file name first — it is what the plugin is on disk — and then the name
-/// the plugin answers with, which is the one a person read in the list.
+/// Lists and operations identify both enabled and disabled entries by their original library stem.
 pub(crate) fn library_named(name: &str) -> Option<PathBuf> {
-    let libraries = installed_libraries();
-    if let Some(path) = libraries
-        .iter()
-        .find(|path| path.file_stem().and_then(|stem| stem.to_str()) == Some(name))
-    {
-        return Some(path.clone());
-    }
-    None
+    installed_entries()
+        .into_iter()
+        .find(|path| library_stem(path) == Some(name))
+}
+
+fn library_stem(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    Path::new(name.strip_suffix(DISABLED_SUFFIX).unwrap_or(name))
+        .file_stem()?
+        .to_str()
 }
 
 /// Install one plugin package from a git URL.
@@ -210,9 +132,7 @@ pub fn install_plugin(
     // The temporary directory goes either way: a failed build leaves a
     // directory with a whole `target/` in it, and nobody asked for that.
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    let (stem, package) = installed?;
-    remember_source(&stem, url, &package);
-    Ok(stem)
+    installed
 }
 
 /// Installs every plugin package in a workspace, one after another.
@@ -241,7 +161,6 @@ pub fn install_all_plugins(
     for (package, result) in results {
         match result {
             Ok(stem) => {
-                remember_source(&stem, url, &package);
                 stems.push(stem);
             }
             Err(error) => {
@@ -265,7 +184,7 @@ pub fn install_all_plugins(
 
 /// Rebuilds installed plugins from the repositories they came from.
 ///
-/// With `only`, just the plugin whose name or library stem matches; without
+/// With `only`, just the plugin whose library stem matches; without
 /// it, every plugin with a recorded source. Each plugin is rebuilt on its own
 /// and its outcome is reported, so one failure does not stop the rest.
 ///
@@ -275,7 +194,7 @@ pub fn install_all_plugins(
 /// named plugin that is not installed.
 #[allow(clippy::type_complexity)]
 pub fn update_plugins(only: Option<&str>) -> Result<Vec<(String, Result<String, String>)>, String> {
-    let sources = load_sources();
+    let sources = load_sources(&plugin_dir())?;
     if sources.is_empty() {
         return Err(
             "no plugin has a recorded source; reinstall one with /plugins add <url>".to_owned(),
@@ -285,8 +204,7 @@ pub fn update_plugins(only: Option<&str>) -> Result<Vec<(String, Result<String, 
         Some(name) => {
             let path = library_named(name).ok_or_else(|| format!("plugin {name} not found"))?;
             Some(
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
+                library_stem(&path)
                     .map(str::to_owned)
                     .ok_or_else(|| format!("plugin {name} not found"))?,
             )
@@ -299,16 +217,6 @@ pub fn update_plugins(only: Option<&str>) -> Result<Vec<(String, Result<String, 
             continue;
         }
         let result = install_plugin(&source.url, source.package.as_deref(), &|_, _, _| {});
-        // A crate that renamed its library leaves the old stem pointing at a
-        // file that is gone; the install recorded the new one.
-        if let Ok(new_stem) = &result
-            && *new_stem != stem
-        {
-            let mut current = load_sources();
-            if current.remove(&stem).is_some() {
-                save_sources(&current);
-            }
-        }
         results.push((stem, result));
     }
     if results.is_empty() {
@@ -343,40 +251,7 @@ fn build_all_plugins(
     tmp_dir: &Path,
     on_progress: &dyn Fn(usize, usize, &str),
 ) -> Result<Vec<(String, Result<String, String>)>, String> {
-    if Command::new("git").arg("--version").output().is_err() {
-        return Err("git is not installed".to_owned());
-    }
-    if Command::new("cargo").arg("--version").output().is_err() {
-        return Err("cargo is not installed".to_owned());
-    }
-    let clone = Command::new("git")
-        .args(["clone", "--depth", "1", url])
-        .arg(tmp_dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "/bin/true")
-        .env("SSH_ASKPASS", "/bin/true")
-        .output()
-        .map_err(|e| format!("could not run git: {e}"))?;
-    if !clone.status.success() {
-        return Err(format!(
-            "git clone failed: {}",
-            tail(&clone.stderr, BUILD_ERROR_LINES)
-        ));
-    }
-    let metadata = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(tmp_dir)
-        .output()
-        .map_err(|error| format!("could not inspect the workspace with cargo: {error}"))?;
-    if !metadata.status.success() {
-        return Err(format!(
-            "cargo metadata failed: {}",
-            tail(&metadata.stderr, BUILD_ERROR_LINES)
-        ));
-    }
-    let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout)
-        .map_err(|error| format!("cargo metadata returned invalid JSON: {error}"))?;
-    let packages = plugin_packages(&metadata)?;
+    let packages = checkout_packages(url, tmp_dir)?;
     if packages.is_empty() {
         return Err(
             "the repository has no cdylib plugin package; a plugin must expose a cdylib target"
@@ -386,16 +261,19 @@ fn build_all_plugins(
     let total = packages.len();
     let mut results = Vec::new();
     for (index, package) in packages.iter().enumerate() {
-        on_progress(index + 1, total, &package.name);
-        let result =
-            build_and_install_package(tmp_dir, package).map(|stem| (stem, package.name.clone()));
-        results.push((package.name.clone(), result.map(|(stem, _)| stem)));
+        on_progress(index.saturating_add(1), total, &package.name);
+        let result = build_and_install_package(tmp_dir, package, url);
+        results.push((package.name.clone(), result));
     }
     Ok(results)
 }
 
 /// Builds one already-inspected package and installs its library.
-fn build_and_install_package(tmp_dir: &Path, package: &PluginPackage) -> Result<String, String> {
+fn build_and_install_package(
+    tmp_dir: &Path,
+    package: &PluginPackage,
+    url: &str,
+) -> Result<String, String> {
     let build = Command::new("cargo")
         .args([
             "build",
@@ -419,7 +297,14 @@ fn build_and_install_package(tmp_dir: &Path, package: &PluginPackage) -> Result<
             package.name
         )
     })?;
-    install_library(&library)
+    install_library(
+        &plugin_dir(),
+        &library,
+        PluginSource {
+            url: url.to_owned(),
+            package: Some(package.name.clone()),
+        },
+    )
 }
 
 /// Copies a built library into the plugin directory, atomically.
@@ -429,23 +314,32 @@ fn build_and_install_package(tmp_dir: &Path, package: &PluginPackage) -> Result<
 /// resolves a plugin by name, which loads it to read its name — and a
 /// shared library rewritten under its own mapping crashes on unload. A
 /// rename swaps the directory entry and leaves the old mapping intact.
-fn install_library(library: &Path) -> Result<String, String> {
-    let plugin_dir = plugin_dir();
-    std::fs::create_dir_all(&plugin_dir)
-        .map_err(|e| format!("could not create {}: {e}", plugin_dir.display()))?;
-    let file_name = library
+fn install_library(dir: &Path, library: &Path, source: PluginSource) -> Result<String, String> {
+    let write = RegistryWrite::acquire(dir)?;
+    let file = library
         .file_name()
-        .ok_or_else(|| "the built library has no name".to_owned())?;
-    let dest = plugin_dir.join(file_name);
-    let staging = plugin_dir.join(format!(".{}.new", file_name.to_string_lossy()));
-    std::fs::copy(library, &staging)
-        .map_err(|e| format!("could not copy the plugin library: {e}"))?;
-    std::fs::rename(&staging, &dest)
-        .map_err(|e| format!("could not install the plugin library: {e}"))?;
-    Ok(dest
-        .file_stem()
         .and_then(|s| s.to_str())
-        .map_or_else(|| "plugin".to_owned(), std::borrow::ToOwned::to_owned))
+        .ok_or("the built library has no name")?;
+    let stem = library_stem(library).ok_or("the built library has no stem")?;
+    let enabled = dir.join(file);
+    let disabled = dir.join(format!("{file}{DISABLED_SUFFIX}"));
+    let dest = if disabled.try_exists().map_err(|e| e.to_string())? {
+        if enabled.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!("both enabled and disabled copies of {stem} exist"));
+        }
+        disabled
+    } else {
+        enabled
+    };
+    let staging = dir.join(format!(".{}.new", uuid::Uuid::new_v4()));
+    let result = std::fs::copy(library, &staging)
+        .map_err(|error| format!("could not stage {stem}: {error}"))
+        .and_then(|_| write.publish(stem, Some(source), || std::fs::rename(&staging, &dest)));
+    if result.is_err() {
+        let _ = std::fs::remove_file(staging);
+    }
+    result?;
+    Ok(stem.to_owned())
 }
 
 /// Clone, inspect, build and install one workspace plugin.
@@ -462,21 +356,22 @@ fn build_plugin_inner(
     selected_package: Option<&str>,
     tmp_dir: &Path,
     on_progress: &dyn Fn(usize, usize, &str),
-) -> Result<(String, String), String> {
-    if Command::new("git").arg("--version").output().is_err() {
-        return Err("git is not installed".to_owned());
-    }
-    if Command::new("cargo").arg("--version").output().is_err() {
-        return Err("cargo is not installed".to_owned());
-    }
-
-    // Clone the repository.
+) -> Result<String, String> {
     on_progress(1, 4, "cloning");
+    let packages = checkout_packages(url, tmp_dir)?;
+    on_progress(2, 4, "selecting the workspace package");
+    let package = select_plugin_package(&packages, selected_package)?;
+    on_progress(3, 4, &format!("building {}", package.name));
+    let stem = build_and_install_package(tmp_dir, &package, url)?;
+    on_progress(4, 4, "installing");
+    Ok(stem)
+}
+
+/// Clones without credential prompts and inspects the workspace once.
+fn checkout_packages(url: &str, tmp_dir: &Path) -> Result<Vec<PluginPackage>, String> {
     let clone = Command::new("git")
-        .args(["clone", "--depth", "1", url])
+        .args(["clone", "--depth", "1", "--", url])
         .arg(tmp_dir)
-        // A clone that asks for a password is a clone that waits forever on a
-        // terminal that is busy drawing something else.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "/bin/true")
         .env("SSH_ASKPASS", "/bin/true")
@@ -488,7 +383,6 @@ fn build_plugin_inner(
             tail(&clone.stderr, BUILD_ERROR_LINES)
         ));
     }
-
     let metadata = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(tmp_dir)
@@ -500,15 +394,7 @@ fn build_plugin_inner(
             tail(&metadata.stderr, BUILD_ERROR_LINES)
         ));
     }
-    let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout)
-        .map_err(|error| format!("cargo metadata returned invalid JSON: {error}"))?;
-    on_progress(2, 4, "inspecting the workspace");
-    let packages = plugin_packages(&metadata)?;
-    let package = select_plugin_package(&packages, selected_package)?;
-    on_progress(3, 4, &format!("building {}", package.name));
-    let stem = build_and_install_package(tmp_dir, &package)?;
-    on_progress(4, 4, "installing");
-    Ok((stem, package.name))
+    plugin_packages(&metadata.stdout)
 }
 
 /// The `cargo metadata` fields this host reads.
@@ -554,8 +440,8 @@ struct CargoArtifactTarget {
 }
 
 /// Reads the workspace members that declare a `cdylib` target.
-fn plugin_packages(metadata: &serde_json::Value) -> Result<Vec<PluginPackage>, String> {
-    let metadata: CargoMetadata = serde_json::from_value(metadata.clone())
+fn plugin_packages(metadata: &[u8]) -> Result<Vec<PluginPackage>, String> {
+    let metadata: CargoMetadata = serde_json::from_slice(metadata)
         .map_err(|error| format!("cargo metadata did not describe workspace packages: {error}"))?;
     let mut plugins = Vec::new();
     for package in metadata.packages {
@@ -686,11 +572,7 @@ pub fn plugin_info() -> Vec<norte_code_wire::PluginInfo> {
         .filter_map(|path| {
             let file = path.file_name()?.to_str()?.to_owned();
             let disabled = file.ends_with(".disabled");
-            let name = path
-                .file_stem()?
-                .to_str()?
-                .trim_end_matches(".disabled")
-                .to_owned();
+            let name = library_stem(&path)?.to_owned();
             // The file is renamed when a plugin is disabled, and the registry
             // remembers the name it loaded under: both spellings name the same
             // library, so a plugin disabled after it loaded still reads as
@@ -729,20 +611,14 @@ pub fn plugin_info() -> Vec<norte_code_wire::PluginInfo> {
 
 /// Enables or disables a plugin by renaming its library.
 ///
-/// The name is either the one the plugin answers with or the one its file has,
-/// enabled or disabled, so a person types what the list shows.
+/// The library stem shown in the plugin list identifies both states.
 ///
 /// # Errors
 ///
 /// Returns an error when the plugin is not installed or the rename fails.
 pub fn set_plugin_enabled(name: &str, enabled: bool) -> Result<(), String> {
-    let path = installed_entries()
-        .into_iter()
-        .find(|path| {
-            let stem = path.file_stem().and_then(|s| s.to_str());
-            stem == Some(name)
-        })
-        .ok_or_else(|| format!("plugin {name} not found"))?;
+    let _write = RegistryWrite::acquire(&plugin_dir())?;
+    let path = library_named(name).ok_or_else(|| format!("plugin {name} not found"))?;
     let currently_enabled = is_library(&path);
     if currently_enabled == enabled {
         return Ok(());
@@ -760,6 +636,9 @@ pub fn set_plugin_enabled(name: &str, enabled: bool) -> Result<(), String> {
     } else {
         path.with_file_name(format!("{file_name}{DISABLED_SUFFIX}"))
     };
+    if renamed.try_exists().map_err(|e| e.to_string())? {
+        return Err(format!("cannot rename {name}: destination already exists"));
+    }
     std::fs::rename(&path, &renamed).map_err(|e| {
         format!(
             "could not {} {name}: {e}",
@@ -809,7 +688,7 @@ fn tail(output: &[u8], lines: usize) -> String {
         .filter(|line| !line.trim().is_empty())
         .collect();
     if kept.len() > lines {
-        kept = kept.split_off(kept.len() - lines);
+        kept = kept.split_off(kept.len().saturating_sub(lines));
     }
     if kept.is_empty() {
         "no output".to_owned()
@@ -825,7 +704,11 @@ fn tail(output: &[u8], lines: usize) -> String {
 /// recording, is not in the map — it shows up in the list with no source.
 #[must_use]
 pub fn recorded_sources() -> std::collections::BTreeMap<String, (String, Option<String>)> {
-    load_sources()
+    load_sources(&plugin_dir())
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "plugin source metadata is unavailable");
+            std::collections::BTreeMap::new()
+        })
         .into_iter()
         .map(|(stem, source)| (stem, (source.url, source.package)))
         .collect()
