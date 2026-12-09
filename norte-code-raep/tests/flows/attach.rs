@@ -147,10 +147,9 @@ fn replay_dir() -> std::path::PathBuf {
 
 #[tokio::test]
 async fn a_file_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(FileReplayJournal::new(
-        replay_dir(),
-        64 * 1024,
-    )))
+    attach_delivers_replay_between_attached_and_state(Arc::new(
+        norte_code_store_jsonl::JsonlReplayJournal::open(replay_dir(), 64 * 1024),
+    ))
     .await;
 }
 

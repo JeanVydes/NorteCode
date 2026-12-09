@@ -49,7 +49,6 @@ mod jobs;
 mod overrides;
 pub(crate) mod payloads;
 mod queue;
-pub(crate) mod replay;
 mod replay_access;
 mod requests;
 mod service_events;
@@ -89,9 +88,6 @@ use norte_code_core::uploads::UploadIndex;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use replay::*;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use stores::*;

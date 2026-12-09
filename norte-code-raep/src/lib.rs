@@ -14,7 +14,6 @@ mod http;
 mod payloads;
 mod query;
 
-pub use host::replay::FileReplayJournal;
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;

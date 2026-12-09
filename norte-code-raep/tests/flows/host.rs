@@ -477,7 +477,7 @@ fn replay_dir() -> std::path::PathBuf {
 #[tokio::test]
 async fn replay_log_round_trips_frames_after_a_sequence() {
     let dir = replay_dir();
-    let log = FileReplayJournal::new(&dir, 64 * 1024);
+    let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
     for seq in 1..=3 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -512,7 +512,7 @@ async fn replay_log_round_trips_frames_after_a_sequence() {
 #[tokio::test]
 async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     let dir = replay_dir();
-    let log = FileReplayJournal::new(&dir, 700);
+    let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 700);
     for seq in 1..=20 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -546,7 +546,7 @@ async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
 async fn replay_log_survives_a_reopen_with_its_sequence() {
     let dir = replay_dir();
     {
-        let log = FileReplayJournal::new(&dir, 64 * 1024);
+        let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
         let mut frame = Envelope::new(standard(StandardFrameType::TokenDelta), json!({}), 1);
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(9);
@@ -557,7 +557,7 @@ async fn replay_log_survives_a_reopen_with_its_sequence() {
         .await
         .expect("append");
     }
-    let reopened = FileReplayJournal::new(&dir, 64 * 1024);
+    let reopened = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
     assert_eq!(
         reopened.last_seq("session-a").await.expect("last seq"),
         Some(9)
