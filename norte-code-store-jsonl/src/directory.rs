@@ -122,12 +122,11 @@ impl JsonlDirectory {
         let mut positions: HashMap<String, usize> = HashMap::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let row: T = decode(line, name)?;
-            match positions.get(&key(&row)) {
-                Some(&index) => rows[index] = row,
-                None => {
-                    positions.insert(key(&row), rows.len());
-                    rows.push(row);
-                }
+            if let Some(&index) = positions.get(&key(&row)) {
+                rows[index] = row;
+            } else {
+                positions.insert(key(&row), rows.len());
+                rows.push(row);
             }
         }
         Ok(rows)

@@ -86,12 +86,30 @@ pub async fn open(
                 directory: store,
             })
         }
-        Backend::Jsonl => Ok(Storage {
-            directory: Arc::new(norte_code_store_jsonl::JsonlDirectory::open(
+        Backend::Jsonl => {
+            // Every port gets a durable adapter: a backend that keeps only
+            // the session records would come back after a restart with
+            // sessions pointing at a graph that is gone.
+            let directory = Arc::new(norte_code_store_jsonl::JsonlDirectory::open(
                 root.join("jsonl"),
-            )?),
-            ..memory()
-        }),
+            )?);
+            Ok(Storage {
+                store: Arc::new(norte_code_store_jsonl::JsonlStore::open(
+                    root.join("jsonl").join("graph"),
+                )?),
+                blobs: Arc::new(norte_code_store_jsonl::JsonlBlobStore::open(
+                    root.join("jsonl").join("blobs"),
+                )?),
+                replay: Arc::new(norte_code_store_jsonl::JsonlReplayJournal::open(
+                    root.join("jsonl").join("replay"),
+                    REPLAY_BYTES,
+                )),
+                uploads: Arc::new(norte_code_store_jsonl::JsonlUploadIndex::open(
+                    root.join("jsonl").join("uploads"),
+                )?),
+                directory,
+            })
+        }
     }
 }
 
