@@ -36,6 +36,36 @@ type SessionResolver =
 type SessionSteerer = dyn Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync;
 type SessionReader = dyn Fn(&norte_code_wire::SessionKey) -> SessionView + Send + Sync;
 
+/// The three session operations a plugin may reach, as three closures.
+///
+/// It is the whole surface: a plugin can name a session, read what a widget
+/// shows about it, and steer text into it. Nothing else of the host is
+/// reachable from here, which is what keeps this a capability set and not a
+/// second way to hold the service.
+pub struct SessionAccess {
+    resolve: Arc<SessionResolver>,
+    read: Arc<SessionReader>,
+    steer: Arc<SessionSteerer>,
+}
+
+impl SessionAccess {
+    /// Builds the access from what the host can do, each as its own closure.
+    pub fn new(
+        resolve: impl Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey>
+        + Send
+        + Sync
+        + 'static,
+        read: impl Fn(&norte_code_wire::SessionKey) -> SessionView + Send + Sync + 'static,
+        steer: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            resolve: Arc::new(resolve),
+            read: Arc::new(read),
+            steer: Arc::new(steer),
+        }
+    }
+}
+
 struct Registry {
     plugins: Arc<Plugins>,
     commands: CommandRegistry,
@@ -124,27 +154,19 @@ impl PluginHostAdapter {
     ///
     /// The closures are what the host can do; the plugin host knows nothing
     /// about the service that provides them.
-    pub fn set_session_access(
-        &self,
-        resolver: impl Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey>
-        + Send
-        + Sync
-        + 'static,
-        reader: impl Fn(&norte_code_wire::SessionKey) -> SessionView + Send + Sync + 'static,
-        steering: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
-    ) {
+    pub fn set_session_access(&self, access: SessionAccess) {
         *self
             .session_resolver
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(resolver));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.resolve);
         *self
             .session_reader
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(reader));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.read);
         *self
             .steering
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(steering));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(access.steer);
     }
 
     /// Installs the loaded plugins and the widgets they declare.

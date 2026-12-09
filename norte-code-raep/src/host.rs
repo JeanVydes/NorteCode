@@ -256,7 +256,7 @@ impl NorteCodeRaepHost {
         let weak_reader_host = Arc::downgrade(self);
         let weak_steerer_host = Arc::downgrade(self);
         let runtime = tokio::runtime::Handle::current();
-        plugin_host.set_session_access(
+        plugin_host.set_session_access(norte_code_plugin_host::SessionAccess::new(
             move |engine_session| {
                 weak_resolver_host
                     .upgrade()?
@@ -308,7 +308,7 @@ impl NorteCodeRaepHost {
                 });
                 true
             },
-        );
+        ));
     }
 
     fn service_session_for_engine_id(

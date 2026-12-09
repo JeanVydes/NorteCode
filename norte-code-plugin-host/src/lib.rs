@@ -19,7 +19,7 @@ pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
-pub use context::{PluginHostAdapter, SessionView, invocation};
+pub use context::{PluginHostAdapter, SessionAccess, SessionView, invocation};
 pub use installer::{
     install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
     recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
