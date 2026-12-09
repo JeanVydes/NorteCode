@@ -19,3 +19,11 @@ Use `--agent-file -` or `--agent-override -` for UTF-8 JSON from stdin; `-p -` r
 The portable RAEP text bundle records a registered agent reference, not a session-bound definition. Export rejects custom/patched sessions rather than silently dropping their policy. This does not prevent restart and reattach on the original store.
 
 Stdout contains the answer by default; `--transcript` prints recorded items, and `--raw --stream` prints protocol frames. Prompt failures produce JSON on stderr and a nonzero status. `--timeout N` bounds silence between events, not total elapsed time.
+
+### Review one tool invocation
+
+With an authenticated service, `norte -p 'Read the fixture' --review-tools` lets a person decide an `ask` from the current controller's private terminal. It shows the registered tool identity, revision, and exact arguments. Use `next` for long arguments; a resize restarts inspection. Type the shown `allow ID` only on the last page, or `deny ID` at any point; the decision applies only to that invocation. The terminal must be interactive. This flag does not grant a permission to future calls, switch controllers, or work with raw/transcript output. Ordinary noninteractive runs cannot approve an `ask`.
+
+For `norte tui`, set `"interactive_tool_review": true` in the client's `cli.json` (default: false). Connect as an authenticated controller over HTTPS or loopback HTTP. In the private page, use Page Down for remaining arguments, F9 or Esc to deny, or F8 followed by F10 to allow once. Leaving the page or losing terminal focus cannot grant permission. Observers receive no private review page; an explicit takeover does not inherit the old controller's approval channel. Reattach without takeover to request a new one. Do not share or record the terminal while it displays private arguments.
+
+Ordinary live frames, replay and history show that a tool was called, without its structured arguments or pre-edit source. This is not blanket confidentiality: a tool result, assistant reply, or user message may independently contain the same information. The model's durable context retains the original call for correct continuation.

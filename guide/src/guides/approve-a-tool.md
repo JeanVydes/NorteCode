@@ -88,3 +88,7 @@ or turn-wide permission is inferred from a one-time approval.
 `Service::tool_rules` also exposes a typed evaluation (Allow/Ask/Deny, exact
 source, static and dynamic revisions). The older wire `allowed` boolean and
 scope are compatibility projections, not evidence of invocation consent.
+
+## What observers see
+
+The ordinary event stream, replay, and transcript show a tool's name, call identity and outcome, not its structured arguments, argument deltas, or pre-edit source. Old journal records are projected when read, without rewriting sequence numbers. Historical tool calls do not grant access to their original arguments. Only the current authorized controller with a private review channel can inspect the exact pending invocation. The model's internal conversation is not rewritten by this projection. Ordinary assistant text and tool results remain visible and may intentionally repeat input; this is not general-purpose secret filtering.
