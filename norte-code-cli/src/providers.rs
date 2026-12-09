@@ -426,7 +426,7 @@ pub(crate) fn build_client(url: &str) -> Result<norte_code_client::RestClient, S
 }
 
 fn cli_token() -> String {
-    let path = norte_code_core::config::user_cli_path();
+    let path = norte_code_config::user_cli_path();
     let Some(path) = path else {
         return String::new();
     };

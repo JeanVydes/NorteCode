@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use norte_code_core::config::{Agent, ServiceConfig};
+use norte_code_config::{Agent, ServiceConfig};
 
 use super::{agent_at_mut, default_agent_id, find_agent_index};
 

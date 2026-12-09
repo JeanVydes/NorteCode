@@ -25,7 +25,7 @@ fn managed_skill_is_created_preserved_and_removed() {
     let registry = norte_code_agent::skills::SkillRegistry::discover(
         std::slice::from_ref(&root),
         10,
-        norte_code_core::config::SkillLimitsConfig::default(),
+        norte_code_config::SkillLimitsConfig::default(),
     );
     assert!(
         registry.get("norte-code").is_some(),

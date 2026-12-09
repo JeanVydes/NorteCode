@@ -198,7 +198,7 @@ fn configured_skill_limits_reach_discovery() {
 
 async fn shell_limits_from_config_reach_the_registered_tool() {
     let mut config = Config::default();
-    config.tools.shell_limits = norte_code_core::config::ShellLimitsConfig {
+    config.tools.shell_limits = norte_code_config::ShellLimitsConfig {
         allow_indefinite: false,
         default_timeout_ms: 50,
         max_timeout_ms: 5_000,

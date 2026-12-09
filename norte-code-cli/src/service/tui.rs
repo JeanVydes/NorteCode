@@ -2,12 +2,12 @@ use super::{down, probe, service_url, up};
 use std::time::Duration;
 
 pub fn prepare_for_tui(_active: bool, force: bool) -> Result<(), String> {
-    let path = norte_code_core::config::user_cli_path();
-    let config = norte_code_core::config::CliConfig::load(path.as_deref(), None)
+    let path = norte_code_config::user_cli_path();
+    let config = norte_code_config::CliConfig::load(path.as_deref(), None)
         .map_err(|error| format!("could not read client config: {error}"))?
         .config;
     let url = service_url();
-    if config.service_type == norte_code_core::config::ServiceType::Remote {
+    if config.service_type == norte_code_config::ServiceType::Remote {
         return Ok(());
     }
     if !force {
@@ -25,11 +25,11 @@ pub fn prepare_for_tui(_active: bool, force: bool) -> Result<(), String> {
 }
 
 pub(crate) fn stop_after_tui() -> Result<(), String> {
-    let path = norte_code_core::config::user_cli_path();
-    let config = norte_code_core::config::CliConfig::load(path.as_deref(), None)
+    let path = norte_code_config::user_cli_path();
+    let config = norte_code_config::CliConfig::load(path.as_deref(), None)
         .map_err(|error| format!("could not read client config: {error}"))?
         .config;
-    if config.service_type == norte_code_core::config::ServiceType::Remote {
+    if config.service_type == norte_code_config::ServiceType::Remote {
         Ok(())
     } else {
         down()

@@ -3,7 +3,7 @@
 use std::pin::Pin;
 
 use futures_core::Stream;
-use norte_code_core::config::Config;
+use norte_code_config::Config;
 use norte_code_wire::ServerEvent;
 use tokio_util::sync::CancellationToken;
 

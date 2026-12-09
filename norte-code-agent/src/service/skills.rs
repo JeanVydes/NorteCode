@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use crate::skills::SkillRegistry;
+use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
-use norte_code_core::config::Config;
 use norte_code_wire::ServerEventKind;
 
 use super::mapping::single;

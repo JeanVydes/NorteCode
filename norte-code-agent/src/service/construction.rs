@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use crate::tools::TodoState;
 use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
+use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
-use norte_code_core::config::Config;
 use norte_code_core::directory::SessionDirectory;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_store_memory::InMemoryStore;
@@ -276,7 +276,7 @@ impl Service {
             session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),
             approval_rules,
-            config_path: Mutex::new(norte_code_core::config::user_config_path()),
+            config_path: Mutex::new(norte_code_config::user_config_path()),
             telemetry: Arc::new(Telemetry::default()),
         };
         // Fail at construction, not at the first message, when the model's

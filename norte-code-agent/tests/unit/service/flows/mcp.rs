@@ -9,13 +9,13 @@ async fn a_real_mcp_server_publishes_its_tools_into_the_service() {
     let mut config = config();
     config.mcp_servers.insert(
         "everything".to_owned(),
-        norte_code_core::config::McpServerConfig {
+        norte_code_config::McpServerConfig {
             command: "npx".to_owned(),
             args: vec![
                 "-y".to_owned(),
                 "@modelcontextprotocol/server-everything".to_owned(),
             ],
-            ..norte_code_core::config::McpServerConfig::default()
+            ..norte_code_config::McpServerConfig::default()
         },
     );
     let reference = ModelRef::new(

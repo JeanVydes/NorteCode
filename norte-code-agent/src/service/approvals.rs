@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::runtime::{ConsultationPoint, Interception, InterceptionContext, TurnInterceptor};
 use norte::{Result, SessionId};
-use norte_code_core::config::ApprovalsConfig;
+use norte_code_config::ApprovalsConfig;
 
 use super::tooling::ToolActivity;
 

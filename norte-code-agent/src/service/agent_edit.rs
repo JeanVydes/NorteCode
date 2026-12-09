@@ -5,7 +5,7 @@
 //! Approvals and MCP reach `service.json`, which a restart reads; compaction is
 //! also applied to the configuration in force, so the change is live.
 
-use norte_code_core::config::{
+use norte_code_config::{
     ConfinementEdit, McpEdit, edit_agent_mcp, set_agent_compaction, set_agent_confinement,
 };
 use norte_code_wire::{AgentEdit, RuleScope};
@@ -31,12 +31,13 @@ impl Service {
         } else {
             agent_id.to_owned()
         };
-        let path = norte_code_core::config::agent_config_path(self.config_path().as_deref())
-            .ok_or_else(|| {
+        let path = norte_code_config::agent_config_path(self.config_path().as_deref()).ok_or_else(
+            || {
                 ServiceError::Approval(
                     "no config path; set --config before editing an agent".to_owned(),
                 )
-            })?;
+            },
+        )?;
         let mcp_changed = self.apply_agent_edit(&agent, &path, change).await?;
         if mcp_changed {
             return Ok(self.mcp_list_event(request_id));

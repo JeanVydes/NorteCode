@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use norte_code_core::config::RaepLimitsConfig;
+use norte_code_config::RaepLimitsConfig;
 
 const DEFAULT_REPLAY_CAPACITY: usize = 2_000;
 const DEFAULT_MAX_CONNECTIONS: usize = 64;

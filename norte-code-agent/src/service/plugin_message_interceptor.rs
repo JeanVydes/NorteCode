@@ -51,7 +51,7 @@ impl PluginMessageInterceptor {
     pub(super) fn new(
         messages: Arc<PluginMessages>,
         blobs: Arc<dyn BlobStore>,
-        config: &norte_code_core::config::PluginMessagesConfig,
+        config: &norte_code_config::PluginMessagesConfig,
         capabilities: &Capabilities,
     ) -> Self {
         Self {

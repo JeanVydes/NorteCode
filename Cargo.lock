@@ -2218,6 +2218,7 @@ dependencies = [
  "globset",
  "ignore",
  "norte",
+ "norte-code-config",
  "norte-code-core",
  "norte-code-plugin-api",
  "norte-code-prompts",
@@ -2247,6 +2248,7 @@ dependencies = [
  "futures-util",
  "norte-code-agent",
  "norte-code-client",
+ "norte-code-config",
  "norte-code-core",
  "norte-code-plugin-host",
  "norte-code-raep",
@@ -2281,6 +2283,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-config"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "norte-code-wire",
+ "schemars",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "thiserror",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "norte-code-core"
 version = "0.1.0"
 dependencies = [
@@ -2292,7 +2309,6 @@ dependencies = [
  "regex",
  "schemars",
  "serde",
- "serde_ignored",
  "serde_json",
  "thiserror",
  "tokio",
@@ -2341,6 +2357,7 @@ dependencies = [
  "futures-util",
  "norte",
  "norte-code-agent",
+ "norte-code-config",
  "norte-code-core",
  "norte-code-plugin-host",
  "norte-code-store-jsonl",
@@ -2421,7 +2438,7 @@ dependencies = [
  "futures-util",
  "image",
  "norte-code-client",
- "norte-code-core",
+ "norte-code-config",
  "norte-code-wire",
  "png 0.17.16",
  "pulldown-cmark",

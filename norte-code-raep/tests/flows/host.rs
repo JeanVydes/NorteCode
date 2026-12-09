@@ -1,5 +1,5 @@
 use super::*;
-use norte_code_core::config::RaepLimitsConfig;
+use norte_code_config::RaepLimitsConfig;
 use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use norte_code_core::uploads::{MemoryUploadIndex, UploadRecord};
 use norte_code_store_memory::{InMemoryStore, MemoryReplayJournal};
@@ -17,7 +17,7 @@ use tower::ServiceExt;
 fn plain_service() -> Arc<Service> {
     Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -31,10 +31,10 @@ fn plain_service() -> Arc<Service> {
 
 #[test]
 fn agent_summary_keeps_configured_model_visible_without_credentials() {
-    let config = norte_code_core::config::Config {
+    let config = norte_code_config::Config {
         default_provider: Some("nvidia".to_owned()),
         default_model: Some("nvidia/model".to_owned()),
-        ..norte_code_core::config::Config::default()
+        ..norte_code_config::Config::default()
     };
     let service = Service::new(
         config,
@@ -248,7 +248,7 @@ async fn upload_index_keeps_session_and_owner_boundaries() {
 async fn generated_audio_output_is_durable_and_owner_scoped() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -313,7 +313,7 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
 async fn generated_output_http_download_supports_ranges_and_auth() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -664,7 +664,7 @@ async fn service_turn_events_keep_the_client_turn_id() {
 async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -829,7 +829,7 @@ fn scripted_spec() -> norte_code_agent::ModelSpec {
         provider: "test".to_owned(),
         model: "scripted".to_owned(),
         endpoint: "https://example.invalid/v1".to_owned(),
-        api_key: norte_code_core::config::ApiKey::new("test"),
+        api_key: norte_code_config::ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
         capabilities: norte::Capabilities::builder()
@@ -838,7 +838,7 @@ fn scripted_spec() -> norte_code_agent::ModelSpec {
             .output(norte::Modality::Text)
             .build(),
         headers: std::collections::BTreeMap::new(),
-        http: norte_code_core::config::ProviderHttpConfig::default(),
+        http: norte_code_config::ProviderHttpConfig::default(),
     }
 }
 
@@ -855,7 +855,7 @@ fn test_service<F: norte_code_agent::ModelFactory + 'static>(
         Arc::new(norte_testing::ScriptedModel::new(reference).turn_text("Generated title"));
     Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             spec,
             Arc::new(factory),
@@ -1213,7 +1213,7 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
 async fn connection_limit_is_enforced_without_waiting() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -1242,7 +1242,7 @@ async fn connection_limit_is_enforced_without_waiting() {
 async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -1363,7 +1363,7 @@ fn history_keeps_a_message_without_a_turn_after_the_turn_it_follows() {
 async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
@@ -1478,7 +1478,8 @@ fn command_frame(
 
 #[tokio::test]
 async fn cancel_reaches_the_service_of_the_sessions_agent() {
-    use norte_code_core::{catalog::Catalog, config::Config};
+    use norte_code_config::Config;
+    use norte_code_core::catalog::Catalog;
 
     let build = |name: &str| {
         Arc::new(
@@ -1668,7 +1669,7 @@ fn session_job_turn_policy_is_parsed_and_unknown_options_are_rejected() {
 async fn context_pin_pins_and_unpins_turns() {
     let service = Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),

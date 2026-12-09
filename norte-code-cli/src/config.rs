@@ -12,7 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use norte_code_core::config::{
+use norte_code_config::{
     ServiceConfig, atomic_write_with, ensure_user_service_config, user_config_path,
 };
 
@@ -86,7 +86,7 @@ fn unknown_key(document: &serde_json::Value) -> Result<Option<String>, String> {
         if let Some(object) = single.as_object_mut() {
             object.remove("raep_limits");
         }
-        let _: norte_code_core::config::Agent =
+        let _: norte_code_config::Agent =
             serde_ignored::deserialize(single, |path| unknown.push(path.to_string()))
                 .map_err(|error| error.to_string())?;
     }

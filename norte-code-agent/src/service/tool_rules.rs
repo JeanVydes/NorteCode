@@ -588,13 +588,13 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .or_else(norte_code_core::config::user_config_path)
+            .or_else(norte_code_config::user_config_path)
             .ok_or_else(|| {
                 ServiceError::Approval(
                     "no user config path; set --config before choosing a global rule".to_owned(),
                 )
             })?;
-        norte_code_core::config::update_user_approval(&path, tool, allow)?;
+        norte_code_config::update_user_approval(&path, tool, allow)?;
         if allow {
             self.approval_rules.allow_global(tool);
         } else {
@@ -618,13 +618,13 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .or_else(norte_code_core::config::user_config_path)
+            .or_else(norte_code_config::user_config_path)
             .ok_or_else(|| {
                 ServiceError::Approval(
                     "no user config path; set --config before choosing a global rule".to_owned(),
                 )
             })?;
-        norte_code_core::config::forget_user_approval(&path, tool)?;
+        norte_code_config::forget_user_approval(&path, tool)?;
         self.approval_rules.forget_global(tool);
         Ok(())
     }

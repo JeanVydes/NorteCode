@@ -3,8 +3,8 @@ use std::fs;
 
 pub(crate) fn config() -> Result<(), String> {
     output::print_heading("config");
-    let path = norte_code_core::config::user_config_path()
-        .ok_or("could not resolve the user config path")?;
+    let path =
+        norte_code_config::user_config_path().ok_or("could not resolve the user config path")?;
     if !path.exists() {
         println!(
             "  {} no service.json at {}",
@@ -14,7 +14,7 @@ pub(crate) fn config() -> Result<(), String> {
         return Ok(());
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("{e}"))?;
-    let config: norte_code_core::config::ServiceConfig =
+    let config: norte_code_config::ServiceConfig =
         serde_json::from_str(&raw).map_err(|e| format!("could not parse service.json: {e}"))?;
     output::print_kv("config file", &path.display().to_string());
     output::print_kv("default agent", &config.default_agent);
@@ -49,7 +49,7 @@ pub(crate) fn config() -> Result<(), String> {
         println!();
     }
     // cli.json
-    if let Some(path) = norte_code_core::config::user_cli_path() {
+    if let Some(path) = norte_code_config::user_cli_path() {
         if path.exists() {
             output::print_heading("cli");
             output::print_kv("cli file", &path.display().to_string());

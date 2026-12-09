@@ -32,7 +32,7 @@ use norte_code_wire::catalog::{
     AuthKind, Model as CatalogModel, Provider as CatalogProvider, WireSchema,
 };
 
-use norte_code_core::config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
+use norte_code_config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
 
 use crate::ServiceError;
 

@@ -11,10 +11,8 @@
 
 pub mod agent_commands;
 pub mod catalog;
-pub mod config;
 pub mod costs;
 pub mod directory;
-pub mod keys;
 pub mod pending_model;
 
 pub mod replay;

@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
-use norte_code_core::config::SkillLimitsConfig;
+use norte_code_config::SkillLimitsConfig;
 use norte_code_prompts::{TOOL_SKILL, TOOL_SKILL_RESOURCE, TOOL_SKILL_SCRIPT};
 
 /// The `skill` tool arguments.

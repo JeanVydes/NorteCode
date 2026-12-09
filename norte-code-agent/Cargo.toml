@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+norte-code-config = { path = "../norte-code-config" }
 norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-core = { path = "../norte-code-core" }
 norte-code-store-memory = { path = "../norte-code-store-memory" }

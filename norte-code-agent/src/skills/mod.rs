@@ -29,7 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
-use norte_code_core::config::SkillLimitsConfig;
+use norte_code_config::SkillLimitsConfig;
 
 /// The roots discovery uses, in increasing precedence.
 ///

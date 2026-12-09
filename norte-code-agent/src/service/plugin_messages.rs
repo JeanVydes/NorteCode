@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use norte::domain::part::Part;
 use norte::id::{CallId, SessionId};
-use norte_code_core::config::{Config, PluginMessagesConfig, PluginPolicies, allows_user_messages};
+use norte_code_config::{Config, PluginMessagesConfig, PluginPolicies, allows_user_messages};
 use norte_code_plugin_api::{HostEffects, UserMessageDraft};
 use norte_code_wire::{PluginId, PluginMessageRejection};
 

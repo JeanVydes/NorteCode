@@ -53,11 +53,11 @@ use std::{
 };
 
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+use norte_code_config::{
+    Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
+};
 use norte_code_core::{
     catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files},
-    config::{
-        Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
-    },
     directory::SessionDirectory,
 };
 use norte_code_plugin_host::plugins::{Catalogue, Plugins};
@@ -70,7 +70,7 @@ fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
     agents
         .into_iter()
         .map(|mut agent| {
-            agent.keys = Some(std::sync::Arc::new(norte_code_core::keys::FileKeyStore));
+            agent.keys = Some(std::sync::Arc::new(norte_code_config::keys::FileKeyStore));
             agent
         })
         .collect()

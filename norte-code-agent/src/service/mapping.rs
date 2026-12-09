@@ -11,7 +11,7 @@ use crate::runtime::Harness;
 use crate::runtime::StreamDelta;
 use norte::ToolStream;
 use norte::{CallId, ProviderErrorKind, SessionId, Usage};
-use norte_code_core::config::RetryConfig;
+use norte_code_config::RetryConfig;
 
 use norte_code_wire::{Delta, ErrorCode, OutputStream, ServerEvent, ServerEventKind, SessionKey};
 use tokio::sync::mpsc;

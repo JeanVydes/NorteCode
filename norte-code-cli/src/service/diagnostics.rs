@@ -112,8 +112,8 @@ pub(crate) fn doctor() -> Result<(), String> {
     }
 
     // Paths
-    let cfg_dir = norte_code_core::config::user_config_path()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()));
+    let cfg_dir =
+        norte_code_config::user_config_path().and_then(|p| p.parent().map(|p| p.to_path_buf()));
     output::print_heading("paths");
     if let Some(dir) = &cfg_dir {
         check!("config dir", dir.exists(), "found", "missing");
@@ -152,7 +152,7 @@ pub(crate) fn doctor() -> Result<(), String> {
 
     // Files
     output::print_heading("files");
-    let service_path = norte_code_core::config::user_config_path();
+    let service_path = norte_code_config::user_config_path();
     match service_path {
         Some(p) if p.exists() => {
             ok_count += 1;
@@ -161,7 +161,7 @@ pub(crate) fn doctor() -> Result<(), String> {
                 output::ok("✓"),
                 output::muted(&p.display().to_string())
             );
-            match norte_code_core::config::ServiceConfig::load(Some(&p), None) {
+            match norte_code_config::ServiceConfig::load(Some(&p), None) {
                 Ok(cfg) => {
                     ok_count += 1;
                     println!(
@@ -192,7 +192,7 @@ pub(crate) fn doctor() -> Result<(), String> {
             );
         }
     }
-    if let Some(p) = norte_code_core::config::user_cli_path() {
+    if let Some(p) = norte_code_config::user_cli_path() {
         if p.exists() {
             ok_count += 1;
             println!(

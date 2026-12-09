@@ -18,6 +18,7 @@ name = "norte-schema"
 path = "src/bin/schema.rs"
 
 [dependencies]
+norte-code-config = { path = "../norte-code-config" }
 norte-code-tui = { path = "../norte-code-tui" }
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
 norte-code-core = { path = "../norte-code-core" }

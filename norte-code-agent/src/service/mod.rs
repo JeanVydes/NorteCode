@@ -91,8 +91,8 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
-use norte_code_core::config::Config;
 use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{JobTurnPolicy, Phase, ServerEvent, ServerEventKind, SessionKey};
 

@@ -16,7 +16,7 @@ use tower::ServiceExt;
 fn test_service() -> Arc<Service> {
     Arc::new(
         Service::new(
-            norte_code_core::config::Config::default(),
+            norte_code_config::Config::default(),
             Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
