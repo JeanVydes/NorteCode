@@ -1,15 +1,20 @@
 //! The conversation graph kept in JSON Lines.
 //!
-//! Every session and node is one line, appended as it changes and replayed
-//! when the store opens, so the last line for an id wins. The store answers
-//! from memory after that.
+//! Every commit is one line, appended as it happens and replayed when the
+//! store opens, so the last line for an id wins. The store answers from memory
+//! after that.
 //!
-//! A commit is one step: it is validated against a copy of the graph, the
-//! records it produced are written, and only then is the new state published.
-//! The lock is held across all three, so what the file holds and what memory
-//! answers with cannot disagree, and a failed write leaves no trace. What that
-//! does not give is crash durability in the middle of a write: a torn line is
-//! a corrupt file the next open refuses, not a half-applied commit.
+//! A commit is one step: it is checked against the graph, the line it produced
+//! is written and synced, and only then is the new state published. The lock is
+//! held across all of them, so what the file holds and what memory answers with
+//! cannot disagree, and a commit that failed before touching the file leaves no
+//! trace.
+//!
+//! A failure that may have reached the file is different: the line could be
+//! there, whole or torn, and the caller was told the commit failed. The store
+//! refuses every later write rather than append to a file whose last line it
+//! does not know, and the file is read again by reopening it. A torn line is
+//! corrupt, and the next open says so instead of silently dropping it.
 //!
 //! The lock is this process's. Two processes on one file would still race.
 
@@ -104,6 +109,9 @@ impl Graph {
 pub struct JsonlStore {
     path: PathBuf,
     graph: Mutex<Graph>,
+    /// Set when a write may have reached the file without being published: the
+    /// store then refuses every later write until it is reopened.
+    poisoned: std::sync::atomic::AtomicBool,
 }
 
 impl JsonlStore {
@@ -118,9 +126,21 @@ impl JsonlStore {
         let store = Self {
             path,
             graph: Mutex::new(Graph::default()),
+            poisoned: std::sync::atomic::AtomicBool::new(false),
         };
         store.replay()?;
         Ok(store)
+    }
+
+    /// Whether an earlier write may have reached the file unapplied.
+    fn is_poisoned(&self) -> bool {
+        self.poisoned.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Refuses every later write: the file's tail is no longer known here.
+    fn poison(&self) {
+        self.poisoned
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Loads the file into the graph.
@@ -222,6 +242,26 @@ impl JsonlStore {
                 )));
             }
         }
+        // A cycle among the new nodes: each parent is followed through the
+        // commit's own nodes, and meeting a node twice is a loop. A parent
+        // outside the commit is an older node, which is what a fork is.
+        let parents: BTreeMap<NodeId, Option<NodeId>> = commit
+            .nodes
+            .iter()
+            .map(|node| (node.id, node.parent))
+            .collect();
+        for node in &commit.nodes {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut cursor = Some(node.id);
+            while let Some(current) = cursor {
+                if !seen.insert(current) {
+                    return Err(StoreError::InvalidInput(format!(
+                        "the commit has a cycle at node {current}"
+                    )));
+                }
+                cursor = parents.get(&current).copied().flatten();
+            }
+        }
         let nodes = commit.nodes.clone();
         commit.apply(&mut session);
         Ok(Prepared { session, nodes })
@@ -259,11 +299,24 @@ impl Store for JsonlStore {
         })?;
         let prepared = Self::prepare(&graph, commit)?;
         let session_id = prepared.session.id;
-        self.append(&Record::Commit {
+        if self.is_poisoned() {
+            return Err(StoreError::from(Error::Other(format!(
+                "jsonl graph: a previous write to {} may have reached the file without being \
+                 applied, so it is read-only until it is reopened",
+                self.path.display()
+            ))));
+        }
+        let record = Record::Commit {
             session: Box::new(prepared.session.clone()),
             nodes: prepared.nodes.clone(),
-        })
-        .map_err(StoreError::from)?;
+        };
+        if let Err(error) = self.append(&record) {
+            // Past the open, a failure may have written part of the line: the
+            // file and memory would disagree from here on, and the next write
+            // would append to a tail this process does not know.
+            self.poison();
+            return Err(StoreError::from(error));
+        }
         let session = prepared.session.clone();
         Self::apply(&mut graph, prepared);
         debug_assert_eq!(graph.sessions.get(&session_id), Some(&session));

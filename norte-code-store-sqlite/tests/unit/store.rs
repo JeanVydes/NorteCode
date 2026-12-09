@@ -181,6 +181,57 @@ async fn history_walks_the_chain_in_order_and_refuses_a_broken_one() {
 }
 
 #[tokio::test]
+async fn a_cycle_in_a_stored_graph_is_reported_as_one() {
+    let store = SqliteStore::in_memory().await.expect("open");
+    let session_id = SessionId::new();
+    store
+        .commit(Commit {
+            session_id,
+            expected_version: None,
+            nodes: Vec::new(),
+            head: None,
+            phase: NortePhase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect("create");
+    let root = Node::message(Message::user("root"), None);
+    let child = Node::message(Message::user("child"), Some(root.id));
+    store
+        .commit(Commit {
+            session_id,
+            expected_version: Some(1),
+            head: Some(child.id),
+            nodes: vec![root.clone(), child.clone()],
+            phase: NortePhase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect("append");
+    // A cycle written behind the commit's back: the root now points at its own
+    // child. The walk ends on the path check, and the error says cycle, not a
+    // missing node: both rows exist.
+    store
+        .execute(
+            "UPDATE nodes SET parent = ?1 WHERE id = ?2",
+            vec![child.id.to_string().into(), root.id.to_string().into()],
+        )
+        .await
+        .expect("rewrite the parent");
+    let error = store
+        .history(Some(child.id))
+        .await
+        .expect_err("a cycle is an error");
+    assert!(
+        matches!(error, StoreError::InvalidInput(_)),
+        "a cycle is not a missing node: {error:?}"
+    );
+    assert!(error.to_string().contains("cycle"), "{error}");
+}
+
+#[tokio::test]
 async fn the_effect_journal_tracks_intents_until_they_finish() {
     let store = SqliteStore::in_memory().await.expect("open");
     let session = SessionId::new();

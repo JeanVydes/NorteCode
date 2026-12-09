@@ -173,6 +173,88 @@ async fn every_successful_commit_of_many_sessions_survives_a_reopen() {
 }
 
 #[tokio::test]
+async fn a_commit_that_cycles_is_refused_before_it_is_written() {
+    let path = file("cycle");
+    let session = SessionId::new();
+    let store = JsonlStore::open(&path).expect("open");
+    store.commit(create(session)).await.expect("create");
+    // Two new nodes, each the other's parent: a reader could never walk it.
+    let first = Node::message(Message::user("a"), None);
+    let second = Node::message(Message::user("b"), Some(first.id));
+    let mut first = first;
+    first.parent = Some(second.id);
+    let loaded = store.load(session).await.expect("load");
+    let error = store
+        .commit(Commit {
+            session_id: session,
+            expected_version: Some(loaded.version),
+            head: Some(second.id),
+            nodes: vec![first, second],
+            phase: Phase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect_err("a cycle is refused");
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
+    let loaded = store.load(session).await.expect("load");
+    assert_eq!(loaded.version, 1, "nothing was written");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_node_that_names_itself_is_refused() {
+    let path = file("self-parent");
+    let session = SessionId::new();
+    let store = JsonlStore::open(&path).expect("open");
+    store.commit(create(session)).await.expect("create");
+    let mut node = Node::message(Message::user("a"), None);
+    node.parent = Some(node.id);
+    let loaded = store.load(session).await.expect("load");
+    let error = store
+        .commit(Commit {
+            session_id: session,
+            expected_version: Some(loaded.version),
+            head: Some(node.id),
+            nodes: vec![node],
+            phase: Phase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect_err("a self parent is refused");
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_store_that_may_have_written_refuses_more_commits() {
+    let path = file("poisoned");
+    let session = SessionId::new();
+    let store = JsonlStore::open(&path).expect("open");
+    let created = store.commit(create(session)).await.expect("create");
+    let head = created.head.expect("head");
+    // The file is replaced by a directory after it was opened: the append can
+    // no longer reach it, and this process cannot know what is on disk.
+    std::fs::remove_file(&path).expect("remove");
+    std::fs::create_dir(&path).expect("directory");
+    store
+        .commit(next(session, created.version, head))
+        .await
+        .expect_err("the write fails");
+    // Every later write is refused, even one that would otherwise succeed.
+    let error = store
+        .commit(next(session, created.version, head))
+        .await
+        .expect_err("the store is poisoned");
+    assert!(
+        error.to_string().contains("reopened"),
+        "the error says why: {error}"
+    );
+    let _ = std::fs::remove_dir_all(&path);
+}
+
+#[tokio::test]
 async fn a_failed_write_publishes_nothing() {
     let path = file("failed");
     let session = SessionId::new();

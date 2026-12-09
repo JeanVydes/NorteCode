@@ -193,6 +193,12 @@ pub struct Commit {
 
 impl Commit {
     /// Validates commit.
+    ///
+    /// It checks what the commit can be judged on alone: no id twice, a head
+    /// that is one of its own nodes, and no node that names itself or repeats a
+    /// parent inside the commit, which is a cycle no reader could walk out of.
+    /// A parent outside the commit is checked by the store, which knows the
+    /// graph: it may be an older node, and a fork shares it.
     /// # Errors
     /// Returns invalid input.
     pub fn validate(&self) -> Result<()> {
@@ -201,6 +207,12 @@ impl Commit {
             if !seen.insert(node.id) {
                 return Err(Error::InvalidInput(format!(
                     "commit contains duplicate node {}",
+                    node.id
+                )));
+            }
+            if node.parent == Some(node.id) {
+                return Err(Error::InvalidInput(format!(
+                    "node {} names itself as its parent",
                     node.id
                 )));
             }

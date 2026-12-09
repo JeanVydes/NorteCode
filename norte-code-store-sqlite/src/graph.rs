@@ -17,6 +17,8 @@ use sea_orm::{
     QuerySelect, Set, TransactionTrait,
 };
 
+use std::collections::BTreeMap;
+
 /// A node payload longer than this is refused before it is parsed.
 fn oversized_node(length: i64) -> Fault {
     Fault::Corrupt {
@@ -168,7 +170,24 @@ impl Store for SqliteStore {
             .first()
             .and_then(|row| row.try_get::<Option<String>>("", "parent").ok().flatten());
         if let Some(parent) = missing_parent {
-            return Err(StoreError::NodeNotFound(parent.parse().unwrap_or(head)));
+            let parent: NodeId = parent.parse().unwrap_or(head);
+            // A parent that is stored but already appeared in the chain is a
+            // cycle, which is a broken graph and not a missing row: the walk
+            // stopped there because the path check refused to revisit it.
+            let stored = nodes::Entity::find()
+                .filter(nodes::Column::Id.eq(parent.to_string()))
+                .select_only()
+                .column(nodes::Column::Seq)
+                .into_tuple::<i64>()
+                .one(&self.db)
+                .await
+                .map_err(Fault::from)?;
+            if stored.is_some() {
+                return Err(StoreError::InvalidInput(format!(
+                    "the stored graph has a cycle at node {parent}"
+                )));
+            }
+            return Err(StoreError::NodeNotFound(parent));
         }
         Ok(messages)
     }
@@ -226,6 +245,12 @@ async fn commit_session(
                 node.id
             )));
         }
+    }
+    // A cycle among the new nodes: each parent is followed through the commit's
+    // own nodes, and meeting a node twice is a loop. A parent outside the
+    // commit is an older node, which is what a fork is.
+    refuse_cycles(&commit.nodes)?;
+    for node in &commit.nodes {
         let data = encode(node, "node")?;
         let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
         if length > MAX_NODE_JSON_BYTES {
@@ -267,4 +292,27 @@ async fn commit_session(
     .await
     .map_err(Fault::from)?;
     Ok(session)
+}
+
+/// Refuses a commit whose new nodes form a cycle.
+///
+/// Each parent is followed through the commit's own nodes only: a parent
+/// outside it is an older node, which is what a fork or a rewind is. Meeting a
+/// node twice is a loop no reader could walk out of.
+fn refuse_cycles(nodes: &[Node]) -> std::result::Result<(), Fault> {
+    let parents: BTreeMap<NodeId, Option<NodeId>> =
+        nodes.iter().map(|node| (node.id, node.parent)).collect();
+    for node in nodes {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor = Some(node.id);
+        while let Some(current) = cursor {
+            if !seen.insert(current) {
+                return Err(Fault::InvalidInput(format!(
+                    "the commit has a cycle at node {current}"
+                )));
+            }
+            cursor = parents.get(&current).copied().flatten();
+        }
+    }
+    Ok(())
 }
