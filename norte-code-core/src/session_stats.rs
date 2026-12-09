@@ -34,6 +34,27 @@ pub struct PromptRevision {
     pub content: norte::BlobId,
 }
 
+/// Where a session gets its model. Legacy rows keep their recorded pair.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum ModelSelection {
+    /// An explicit or pre-provenance provider and model pair.
+    #[default]
+    Pinned,
+    /// Use the effective agent's current configured model.
+    Profile,
+}
+impl From<bool> for ModelSelection {
+    fn from(follows: bool) -> Self {
+        if follows { Self::Profile } else { Self::Pinned }
+    }
+}
+impl From<ModelSelection> for bool {
+    fn from(value: ModelSelection) -> Self {
+        value == ModelSelection::Profile
+    }
+}
+
 /// The counters and settings a session persists.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredStats {
@@ -107,8 +128,8 @@ pub struct StoredStats {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_revisions: Vec<PromptRevision>,
     /// Whether the model tracks this agent's configured default. Legacy records stay pinned.
-    #[serde(default)]
-    pub follows_profile_model: bool,
+    #[serde(default, rename = "follows_profile_model")]
+    pub model_selection: ModelSelection,
     /// A model switch accepted while the session was busy.
     #[serde(default)]
     pub pending_model: Option<crate::pending_model::PendingModel>,

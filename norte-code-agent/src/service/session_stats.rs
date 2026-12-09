@@ -34,7 +34,7 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             pending_reasoning: record.durable.pending_reasoning.clone(),
             pending_steers: record.live.pending_steers.clone(),
             prompt_revisions: record.durable.prompt_revisions.clone(),
-            follows_profile_model: record.durable.follows_profile_model,
+            model_selection: record.durable.model_selection,
             pending_model: record.durable.pending_model.clone(),
             tool_selection: record.durable.tool_selection.clone(),
             parent_client: record.durable.delegation.parent_client.clone(),
