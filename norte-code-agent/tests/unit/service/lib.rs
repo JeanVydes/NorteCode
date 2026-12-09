@@ -10,7 +10,6 @@ use super::prompt::skills_block;
 use super::prompt::{MAX_PROJECT_INSTRUCTIONS_BYTES, PROJECT_INSTRUCTIONS_FILE};
 use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::sandbox::{macos_profile, sandbox_command};
-use super::workspace::{PathKind, check_path_kind, transform_path};
 use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};

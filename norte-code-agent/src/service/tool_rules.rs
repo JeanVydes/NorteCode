@@ -22,13 +22,13 @@ use self::environment::ToolEnvironment;
 
 use self::subagents::{SubagentRunner, SubagentTool};
 use background::ShellCalls;
+use confined_runner::ConfinedRunner;
 use effects::journalled;
 use manage::ManageJobs;
 use plans::PlanTool;
 use plugin_messages::PluginMessagePolicy;
 use sandbox::SandboxRunner;
 use tooling::{RecordingFunction, recording_tool};
-use workspace::{Confined, PathKind, Workspace, confined};
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -57,46 +57,14 @@ impl Service {
         if !selection.allows(declaration.name) {
             return Ok(());
         }
-        let name = declaration.name;
         // Two gates: whether a crash may already have run the call, then the
-        // workspace confine. Approval rules are evaluated before calls run by
-        // the engine's `ToolRuleInterceptor`.
+        // tool's own confine, which is on its file system or its runner.
+        // Approval rules are evaluated before calls run by the engine's
+        // `ToolRuleInterceptor`.
         let declaration = journalled(declaration, Arc::clone(&self.effects));
         let recorded = recording_tool(declaration, Arc::clone(&self.activity));
-        let tool = confined(Arc::new(recorded), self.confine(name));
-        tools.register(tool)?;
+        tools.register(Arc::new(recorded))?;
         Ok(())
-    }
-    /// The path arguments a tool names, and what they are expected to be.
-    ///
-    /// A tool the host does not know gets no confine: a rule naming a path
-    /// field of a tool nobody here wrote would be a guess, and an MCP tool's
-    /// paths are its server's business.
-    pub(super) fn confine(&self, tool: &str) -> Workspace {
-        let enforce_root = self.config().tools.confinement.workspace_only;
-        let fields = match tool {
-            "read" | "write" | "edit" => vec![Confined {
-                key: "path",
-                default_to_root: false,
-                kind: PathKind::File,
-            }],
-            "grep" => vec![Confined {
-                key: "path",
-                default_to_root: true,
-                kind: PathKind::FileOrDirectory,
-            }],
-            "shell" => vec![Confined {
-                key: "cwd",
-                default_to_root: false,
-                kind: PathKind::Directory,
-            }],
-            _ => Vec::new(),
-        };
-        Workspace {
-            root: self.workspace_root.clone(),
-            enforce_root,
-            fields,
-        }
     }
     /// Existing sessions keep their selection so their tool prefix does not
     /// change on configuration reload. New sessions use the current profile.
@@ -173,15 +141,26 @@ impl Service {
                 .with_env(env.clone())
                 .with_secrets(secrets.clone())
                 .with_blobs(Arc::clone(&self.blobs));
-            let shell = if self.config().tools.confinement.sandbox.enabled {
-                shell.with_runner(Arc::new(SandboxRunner::new(
-                    &self.workspace_root,
-                    &self.config().tools.confinement.sandbox,
+            // The shell's `cwd` is the one path argument it carries, so it
+            // meets the same confine as the file tools' paths. The sandbox is
+            // the inner runner: the confine decides whether the process may
+            // start there, and the sandbox decides what it can reach.
+            let runner: Arc<dyn norte_tools::CommandRunner> =
+                if self.config().tools.confinement.sandbox.enabled {
+                    Arc::new(SandboxRunner::new(
+                        &self.workspace_root,
+                        &self.config().tools.confinement.sandbox,
+                    ))
+                } else {
+                    Arc::new(norte_tools::LocalRunner)
+                };
+            shell
+                .with_runner(Arc::new(ConfinedRunner::new(
+                    runner,
+                    self.workspace_root.clone(),
+                    self.config().tools.confinement.workspace_only,
                 )))
-            } else {
-                shell
-            };
-            shell.into_declaration()
+                .into_declaration()
         };
         // One shell. Whether a call holds the turn or is let go of is the
         // request's `detach` field, so there is nothing here to keep in step:

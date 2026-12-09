@@ -2,41 +2,23 @@
 //!
 //! Norte's file tools take their bytes from a [`FileSystem`], so where a path
 //! lands is a decision of the port and not of the executor. This is the
-//! implementation this host hands them, and it keeps the gate the tools met
-//! before the port existed:
-//!
-//! - A relative path is joined to the workspace root, and a path that resolves
-//!   outside it is refused.
-//! - The whole path is resolved before it is compared, because a repository can
-//!   carry `link -> /etc` and the OS follows it after the check. A dangling
-//!   symlink is refused rather than followed: its target could be outside and
-//!   would be created there.
-//! - A FIFO, socket or device is refused by type before anything is opened:
-//!   opening a FIFO with no writer blocks forever, so a tool call could wedge
-//!   the turn.
-//!
-//! It is a gate on the paths a file tool names, not a sandbox: the `shell` tool
-//! can still reach outside the workspace.
-//!
-//! With `tools.confinement.workspace_only` off the path is handed through as
-//! the caller wrote it, so a host working across repositories can name any file.
-//! The special-file check stays either way: it protects the tool from blocking,
-//! not the filesystem from the model.
+//! implementation this host hands them, over the [`Workspace`] the protocol
+//! tools share: a relative path is joined to the root, an escape is refused
+//! after the whole path is resolved, and a FIFO, socket or device is refused by
+//! type before anything is opened.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use norte::{Error, Result};
+use norte_code_protocol::tools::{PathKind, Workspace, check_kind};
 use norte_tools::files::{FileKind, FileSystem, LocalFileSystem};
-
-use super::workspace::resolve_inside;
 
 /// The file system the file tools of this host read and write through.
 pub(super) struct ConfinedFileSystem {
     inner: Arc<dyn FileSystem>,
-    root: PathBuf,
-    enforce_root: bool,
+    workspace: Workspace,
 }
 
 impl ConfinedFileSystem {
@@ -44,8 +26,7 @@ impl ConfinedFileSystem {
     pub(super) fn new(inner: Arc<dyn FileSystem>, root: PathBuf, enforce_root: bool) -> Self {
         Self {
             inner,
-            root,
-            enforce_root,
+            workspace: Workspace::new(root, enforce_root),
         }
     }
 
@@ -56,43 +37,26 @@ impl ConfinedFileSystem {
 
     /// Where `path` lands, if it may be named at all.
     fn resolve(&self, path: &Path) -> Result<PathBuf> {
-        if !self.enforce_root {
-            return Ok(path.to_path_buf());
-        }
-        let joined = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.root.join(path)
-        };
-        resolve_inside(&self.root, &joined).map_err(|reason| {
+        self.workspace.resolve(path).map_err(|reason| {
             Error::InvalidInput(format!("`{}` cannot be used: {reason}", path.display()))
         })
     }
 
-    /// Where `path` lands, if it may be read or written: the resolved path must
-    /// be a regular file, or one that does not exist yet.
+    /// Where `path` lands, if it may be read or written: a regular file, or one
+    /// that does not exist yet. The shared check is what words the refusal.
     async fn checked(&self, path: &Path) -> Result<PathBuf> {
         let path = self.resolve(path)?;
-        match self.inner.kind(&path).await? {
-            FileKind::File | FileKind::Missing => Ok(path),
-            FileKind::Directory => Err(Error::InvalidInput(format!(
-                "`{}` is a directory; this tool reads and writes files",
-                path.display()
-            ))),
-            FileKind::Other => Err(Error::InvalidInput(format!(
-                "`{}` is not a regular file; special files such as FIFOs, sockets and devices are \
-                 refused because they can block a tool indefinitely",
-                path.display()
-            ))),
+        if self.inner.kind(&path).await? != FileKind::Missing {
+            check_kind(&path, PathKind::File).map_err(Error::InvalidInput)?;
         }
+        Ok(path)
     }
 }
 
 impl std::fmt::Debug for ConfinedFileSystem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConfinedFileSystem")
-            .field("root", &self.root)
-            .field("enforce_root", &self.enforce_root)
+            .field("root", &self.workspace.root())
             .finish_non_exhaustive()
     }
 }

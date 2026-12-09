@@ -12,7 +12,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DEFAULT_MAX_RESULTS, MAX_GREP_FILE_BYTES, MAX_RESULTS, cap, clip_line, relative, walk,
+    DEFAULT_MAX_RESULTS, MAX_GREP_FILE_BYTES, MAX_RESULTS, PathKind, Workspace, cap, clip_line,
+    relative, walk,
 };
 
 /// Arguments for `grep`.
@@ -39,16 +40,25 @@ pub struct GrepArgs {
 }
 
 /// Search a project for a regular expression.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct GrepTool {
-    root: PathBuf,
+    workspace: Workspace,
 }
 
 impl GrepTool {
-    /// A grep tool rooted at `root`.
+    /// A grep tool rooted at `root`, which is enforced.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            workspace: Workspace::new(root, true),
+        }
+    }
+
+    /// Sets the confines a requested path meets.
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: Workspace) -> Self {
+        self.workspace = workspace;
+        self
     }
 
     /// Turns the tool into a declaration the core registry accepts.
@@ -82,7 +92,13 @@ impl FnExecutor<GrepArgs, ToolOutput> for GrepTool {
                 return Ok(ToolOutput::error(format!("invalid glob: {error}")));
             }
         };
-        let root = args.path.unwrap_or_else(|| self.root.clone());
+        let requested = args
+            .path
+            .unwrap_or_else(|| self.workspace.root().to_path_buf());
+        let root = match self.workspace.check(&requested, PathKind::Any) {
+            Ok(root) => root,
+            Err(reason) => return Ok(ToolOutput::error(reason)),
+        };
         let limit = cap(args.max_matches, DEFAULT_MAX_RESULTS, MAX_RESULTS);
         let offset = args.offset.unwrap_or(0);
         let mut matches = Vec::new();

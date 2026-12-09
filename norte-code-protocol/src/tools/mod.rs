@@ -13,9 +13,11 @@
 
 mod grep;
 mod todo;
+mod workspace;
 
 pub use grep::{GrepArgs, GrepTool};
 pub use todo::{TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
+pub use workspace::{PathKind, Workspace, check_kind, resolve_inside};
 
 use std::path::Path;
 
@@ -62,3 +64,7 @@ fn walk(root: &Path) -> Walk {
 #[cfg(test)]
 #[path = "../../tests/unit/tools/tools.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/tools/workspace.rs"]
+mod workspace_tests;
