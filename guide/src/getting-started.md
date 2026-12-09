@@ -7,7 +7,7 @@ cargo install --git https://github.com/JeanVydes/NorteCode --branch main norte-c
 ```
 
 `--force` reinstalls the binary, so the same command is how you update to the
-latest `main` build. You need Rust 1.88 or newer.
+latest `main` build. You need Rust 1.94 or newer.
 
 ## Start the service and name a model
 

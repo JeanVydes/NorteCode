@@ -18,6 +18,7 @@
 - [Configuration](reference/configuration.md)
 - [Protocol](reference/protocol.md)
 - [Runtime ownership](reference/runtime.md)
+- [Architecture checkpoint](reference/architecture-checkpoint.md)
 - [Events](reference/events.md)
 - [Glossary](reference/glossary.md)
 
