@@ -11,7 +11,7 @@ pub(super) type ReplayedPart = (norte_code_wire::ReplayedKind, String, Option<St
 
 /// The text of a message for the replay: each text, reasoning, tool call and
 /// tool result part on its own line, so a tool turn still reads.
-pub(super) fn replay_text(message: &Message) -> Vec<ReplayedPart> {
+pub(crate) fn replay_text(message: &Message) -> Vec<ReplayedPart> {
     use norte_code_wire::ReplayedKind;
     let mut out: Vec<ReplayedPart> = Vec::new();
     for part in &message.parts {
@@ -67,7 +67,7 @@ pub(super) fn replay_text(message: &Message) -> Vec<ReplayedPart> {
 /// The shell renders `code: detached` into the structured value it returns, so
 /// a host holding both the structured result and the event can tell a call that
 /// stopped waiting from one that failed.
-pub(super) fn is_detached(output: &norte::ToolOutput) -> bool {
+pub(crate) fn is_detached(output: &norte::ToolOutput) -> bool {
     output
         .structured
         .as_ref()
@@ -82,14 +82,14 @@ pub(super) fn is_detached(output: &norte::ToolOutput) -> bool {
 /// Returns the clipped text and whether anything was left out. The two
 /// reports that tell the model a background job ended used to clip at the
 /// same number and word the omission differently.
-pub(super) fn clip_report(text: &str, limit: usize) -> (String, bool) {
+pub(crate) fn clip_report(text: &str, limit: usize) -> (String, bool) {
     let clipped: String = text.chars().take(limit).collect();
     let truncated = text.chars().count() > limit;
     (clipped, truncated)
 }
 
 /// The wire name of a message's role.
-pub(super) fn role_name(role: Role) -> MessageRole {
+pub(crate) fn role_name(role: Role) -> MessageRole {
     match role {
         Role::System => MessageRole::System,
         Role::Developer => MessageRole::Developer,

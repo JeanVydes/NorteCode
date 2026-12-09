@@ -7,8 +7,8 @@ use norte::id::SessionId;
 use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::SessionKey;
 
-use super::Service;
-use super::mapping::reported_cost;
+use crate::service::Service;
+use crate::service::mapping::reported_cost;
 
 /// The metadata of a request row rebuilt from committed history.
 #[derive(serde::Serialize)]
@@ -19,7 +19,7 @@ struct ReconstructedMetadata {
 
 impl Service {
     /// Takes the requests the telemetry layer finished since the last look.
-    pub(super) fn telemetry_for(
+    pub(crate) fn telemetry_for(
         &self,
         key: &SessionKey,
         nid: SessionId,
@@ -32,7 +32,7 @@ impl Service {
         records
     }
 
-    pub(super) async fn record_request(
+    pub(crate) async fn record_request(
         &self,
         key: &SessionKey,
         record: &norte_code_core::request_record::RequestRecord,

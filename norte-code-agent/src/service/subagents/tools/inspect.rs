@@ -16,7 +16,7 @@ use super::super::{
 use crate::service::subagent_views::{
     ChildResult, ChildStatus, InspectView, JobView, ReplayEventView,
 };
-use crate::service::turn_history::{compaction_ancestors, replay_events};
+use crate::service::turn::history::{compaction_ancestors, replay_events};
 
 /// `inspect_agent` (RFC 8.2.7): look at a child the parent spawned.
 pub(crate) struct InspectAgent {

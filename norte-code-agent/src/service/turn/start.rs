@@ -11,18 +11,18 @@ use norte_code_wire::{
     Attachment, ErrorCode, Reasoning as ProtocolReasoning, ServerEvent, ServerEventKind, SessionKey,
 };
 
-use super::mapping::to_phase;
-use super::models::resolve_reasoning;
-use super::{EventStream, Service, ServiceError};
+use crate::service::mapping::to_phase;
+use crate::service::models::resolve_reasoning;
+use crate::service::{EventStream, Service, ServiceError};
 
-use super::turn_history::{compaction_ancestors, replay_events, restored_todos};
-use super::turn_media::unsupported_attachment;
+use super::history::{compaction_ancestors, replay_events, restored_todos};
+use super::media::unsupported_attachment;
 
 impl Service {
     /// The outer option distinguishes a new message (which replaces the
     /// message budget) from a resume (which keeps the one already in force).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub(super) async fn start_turn(
+    pub(crate) async fn start_turn(
         self: &Arc<Self>,
         request_id: u64,
         session: Option<SessionKey>,

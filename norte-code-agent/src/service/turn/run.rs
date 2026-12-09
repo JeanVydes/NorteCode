@@ -13,13 +13,13 @@ use norte::id::{SessionId, VendorExtensionKey, WireFamily};
 use norte::{Message, MessageStatus, ReasoningRequest};
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 
-use super::compaction_mechanism::{
+use super::context::TurnContext;
+use super::history::{compaction_ancestors, replay_events};
+use crate::service::compaction_mechanism::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
-use super::mapping::{ToolResultText, emit, error_code, retry_plan, to_phase};
-use super::turn_context::TurnContext;
-use super::turn_history::{compaction_ancestors, replay_events};
-use super::{Service, ServiceError, Stats};
+use crate::service::mapping::{ToolResultText, emit, error_code, retry_plan, to_phase};
+use crate::service::{Service, ServiceError, Stats};
 
 impl Service {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]

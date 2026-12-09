@@ -10,9 +10,9 @@ use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind, S
 use crate::provider::ModelSpec;
 use crate::runtime::Harness;
 
-use super::plugin_message_provenance;
-use super::turn_helpers::{replay_text, role_name};
-use super::{Service, ServiceError};
+use super::parts::{replay_text, role_name};
+use crate::service::plugin_message_provenance;
+use crate::service::{Service, ServiceError};
 /// The session's accumulated usage, as the event a resuming client reads.
 ///
 /// The counters and current context live in the session record. Compaction
@@ -27,7 +27,7 @@ impl Service {
         self.resume_stats(0, key, &spec)
     }
 
-    pub(super) fn resume_stats(
+    pub(crate) fn resume_stats(
         &self,
         request_id: u64,
         key: &SessionKey,
@@ -76,7 +76,7 @@ impl Service {
 /// A compaction replaces the live session and records only its immediate
 /// parent, so the older links are read back from the stored sessions: each one
 /// knows the parent it came from, and the directory keeps them all.
-pub(super) async fn compaction_ancestors(
+pub(crate) async fn compaction_ancestors(
     directory: &dyn SessionDirectory,
     current: SessionId,
 ) -> Vec<SessionId> {
@@ -114,7 +114,7 @@ impl Service {
     ///
     /// Returns an error when the session is unknown or its history cannot be
     /// read from the conversation store.
-    pub async fn session_history(
+    pub(crate) async fn session_history(
         &self,
         key: &SessionKey,
     ) -> Result<Vec<(MessageRole, ReplayedKind, String)>, ServiceError> {
@@ -315,7 +315,7 @@ const REPLAY_MESSAGES: usize = 100;
 /// back. The newest call wins: the model sends the complete list every time -
 /// and a call whose arguments do not parse is skipped rather than guessed at,
 /// which is what the tool would do.
-pub(super) fn restored_todos(history: &[Message]) -> Vec<norte_code_wire::TodoInfo> {
+pub(crate) fn restored_todos(history: &[Message]) -> Vec<norte_code_wire::TodoInfo> {
     use norte_code_wire::{TodoInfo, TodoStatus};
     let mut latest = Vec::new();
     for message in history {
@@ -370,7 +370,7 @@ pub(super) fn restored_todos(history: &[Message]) -> Vec<norte_code_wire::TodoIn
 /// A compaction boundary is never crossed, which is what the user asked for: a
 /// session compacted at message 50 replays from there, not from before the
 /// summary that replaced the earlier turns.
-pub(super) async fn replay_events(
+pub(crate) async fn replay_events(
     request_id: u64,
     key: &SessionKey,
     engine: &Harness,

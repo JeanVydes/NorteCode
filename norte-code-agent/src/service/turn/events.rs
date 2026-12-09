@@ -10,16 +10,16 @@ use norte_code_core::costs::CostRecord;
 use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ServerEvent, ServerEventKind};
 
-use super::compaction_mechanism::used_context;
-use super::mapping::{
+use super::context::TurnContext;
+use super::parts::is_detached;
+use crate::service::compaction_mechanism::used_context;
+use crate::service::mapping::{
     ToolResultText, call_arguments, emit, reported_cost, request_metrics, shorten_tool_output,
     stream_label, to_delta, to_usage, tool_result_index,
 };
-use super::tooling::output_text;
-use super::turn_context::TurnContext;
-use super::turn_helpers::is_detached;
+use crate::service::tooling::output_text;
 
-use super::{Service, Stats};
+use crate::service::{Service, Stats};
 
 impl Service {
     /// Maps one engine event and answers whether to keep going (the client is
@@ -78,7 +78,7 @@ impl Service {
                 index,
                 part: Part::Media(media),
                 ..
-            } => super::media_wire::media_part(media).map(|media| {
+            } => crate::service::media_wire::media_part(media).map(|media| {
                 ServerEventKind::MediaPartCompleted(norte_code_wire::MediaPartCompleted {
                     turn: stats.turn,
                     index: *index,
@@ -419,11 +419,11 @@ fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/service/turn_events.rs"]
+#[path = "../../../tests/unit/service/turn_events.rs"]
 mod tests;
 
 /// The provider phase one engine event proves, when it proves one.
-fn turn_phase(event: &EngineEvent) -> Option<norte_code_wire::TurnPhaseName> {
+pub(crate) fn turn_phase(event: &EngineEvent) -> Option<norte_code_wire::TurnPhaseName> {
     use norte_code_wire::TurnPhaseName;
     match event {
         EngineEvent::StreamDelta { delta, .. } => Some(match delta {

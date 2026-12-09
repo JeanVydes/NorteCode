@@ -42,7 +42,7 @@ use super::SharedService;
 use super::detach::DetachRegistry;
 use super::jobs::{JobRegistry, JobState, JobSummary, job_info};
 use super::steering::{Steered, Steering};
-use super::turn_helpers::clip_report;
+use super::turn::parts::clip_report;
 use norte_code_wire::{JobLimits, JobStateExt, ServerEvent, ServerEventKind, SessionKey};
 
 /// What a call hands back when it is detached before it has anything to show.

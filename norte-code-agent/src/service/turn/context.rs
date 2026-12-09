@@ -6,10 +6,10 @@ use crate::runtime::Harness;
 use norte::id::SessionId;
 use norte_code_wire::{ServerEvent, SessionKey};
 
-use super::Stats;
-use super::compaction_mechanism::CompactionGate;
+use crate::service::Stats;
+use crate::service::compaction_mechanism::CompactionGate;
 
-pub(super) struct TurnContext<'a> {
+pub(crate) struct TurnContext<'a> {
     pub(super) engine: &'a Harness,
     pub(super) request_id: u64,
     pub(super) key: &'a SessionKey,

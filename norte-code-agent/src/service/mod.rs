@@ -68,15 +68,8 @@ use tool_selection::ToolSelection;
 mod image_read;
 pub(crate) mod telemetry_overview;
 mod tooling;
-mod turn_context;
+mod turn;
 mod turn_coordinator;
-mod turn_events;
-mod turn_helpers;
-mod turn_history;
-mod turn_media;
-mod turn_run;
-mod turn_start;
-mod turn_telemetry;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -5,7 +5,7 @@ use norte::{MediaPart, MediaSource, Role};
 use norte_code_wire::{ArtifactId, ArtifactOrigin, SessionArtifact, SessionKey};
 
 use super::plugin_message_provenance;
-use super::turn_history::compaction_ancestors;
+use super::turn::history::compaction_ancestors;
 use super::{Service, ServiceError};
 
 impl Service {

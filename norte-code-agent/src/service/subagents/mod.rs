@@ -33,7 +33,7 @@ use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
 use super::steering::Steering;
 use super::subagent_views::ChildResult;
-use super::turn_helpers::clip_report;
+use super::turn::parts::clip_report;
 
 /// How much of a child's answer the parent reads at once.
 const REPORT_LIMIT: usize = 4000;

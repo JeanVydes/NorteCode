@@ -4,7 +4,7 @@ use norte::{MediaKind, MediaPart, MediaSource, MimeType};
 
 use norte_code_wire::{Attachment, ErrorCode};
 
-use super::Service;
+use crate::service::Service;
 impl Service {
     /// One attachment as the media part the model sees.
     ///
@@ -15,7 +15,7 @@ impl Service {
     ///
     /// A blob the store does not hold is refused rather than sent: a part nobody
     /// can resolve would reach the provider as an id it never heard of.
-    pub(super) async fn media_part(
+    pub(crate) async fn media_part(
         &self,
         attachment: &Attachment,
     ) -> std::result::Result<Option<MediaPart>, String> {
@@ -67,7 +67,7 @@ impl Service {
 /// that is sent. A single derivation is what makes those two the same answer -
 /// it was `Image` unconditionally on the way out while the check derived the
 /// kind, so a PDF was checked as a document and sent as an image.
-pub(super) fn kind_of_mime(mime: &str) -> MediaKind {
+pub(crate) fn kind_of_mime(mime: &str) -> MediaKind {
     let top = mime.split_once('/').map_or(mime, |(top, _)| top);
     match top {
         "image" => MediaKind::Image,
@@ -85,7 +85,7 @@ pub(super) fn kind_of_mime(mime: &str) -> MediaKind {
 /// things a person needs to act are what was refused and what refused it; the
 /// way out: declare it under the provider's `models` block or use an
 /// image-capable model: is in the message for the same reason.
-pub(super) fn unsupported_attachment(
+pub(crate) fn unsupported_attachment(
     capabilities: &norte::Capabilities,
     attachments: &[Attachment],
 ) -> Option<(ErrorCode, String)> {
@@ -108,5 +108,5 @@ pub(super) fn unsupported_attachment(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/service/turn_media.rs"]
+#[path = "../../../tests/unit/service/turn_media.rs"]
 mod tests;
