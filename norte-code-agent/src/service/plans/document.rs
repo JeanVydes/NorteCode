@@ -241,5 +241,5 @@ pub async fn read_plan_header(path: impl AsRef<Path>, id: &str) -> Result<Plan, 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/service/plans_document.rs"]
+#[path = "../../../tests/unit/service/plans_document.rs"]
 mod tests;

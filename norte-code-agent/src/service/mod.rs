@@ -33,7 +33,6 @@ mod media_wire;
 mod models;
 pub use crate::runtime::reasoning::ReasoningError;
 mod plans;
-mod plans_document;
 pub use plans::PlanError;
 pub mod pins;
 mod plugin_message_interceptor;

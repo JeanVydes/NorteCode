@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::plans_document::{Plan, parse_plan, read_plan_header};
+use super::document::{Plan, parse_plan, read_plan_header};
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{FnExecutor, Result, SessionId, ToolContext, ToolOutput};
@@ -14,8 +14,8 @@ use norte_code_wire::{ServerEventKind, SessionKey};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::mapping::single;
-use super::{EventStream, Service, ServiceError};
+use crate::service::mapping::single;
+use crate::service::{EventStream, Service, ServiceError};
 
 /// A failure reading or writing a session's plans.
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +42,7 @@ pub enum PlanError {
     Missing(String),
     /// A plan document could not be parsed.
     #[error(transparent)]
-    Document(#[from] super::plans_document::PlanError),
+    Document(#[from] super::document::PlanError),
     /// A filesystem operation failed.
     #[error("{action} {}: {source}", path.display())]
     Io {
@@ -68,7 +68,7 @@ impl PlanError {
 
 /// Filesystem access to plans. Session records remain in the database; plans
 /// live separately so they can be opened and edited as Markdown.
-pub(super) struct PlanRepository {
+pub(crate) struct PlanRepository {
     directory: Arc<dyn SessionDirectory>,
     root: Option<PathBuf>,
     writes: tokio::sync::Mutex<()>,
@@ -84,7 +84,7 @@ impl std::fmt::Debug for PlanRepository {
 
 impl Service {
     /// The session's plans, newest first.
-    pub(super) async fn list_plans_event(
+    pub(crate) async fn list_plans_event(
         &self,
         request_id: u64,
         session: SessionKey,
@@ -115,7 +115,7 @@ impl Service {
 }
 
 impl PlanRepository {
-    pub(super) fn new(directory: Arc<dyn SessionDirectory>) -> Self {
+    pub(crate) fn new(directory: Arc<dyn SessionDirectory>) -> Self {
         let root = std::env::var_os("HOME")
             .map(PathBuf::from)
             .map(|home| home.join(".local").join("norte-code"));
@@ -137,7 +137,7 @@ impl PlanRepository {
 
     /// Creates the session's local artifact directory, even when it has no
     /// plans yet. Other session-scoped files can share this directory.
-    pub(super) async fn ensure_session_folder(
+    pub(crate) async fn ensure_session_folder(
         &self,
         session: &SessionKey,
     ) -> std::result::Result<(), PlanError> {
@@ -174,7 +174,7 @@ impl PlanRepository {
         Ok(self.root()?.join(stored.key).join("plans"))
     }
 
-    pub(super) async fn list(
+    pub(crate) async fn list(
         &self,
         session: SessionId,
     ) -> std::result::Result<Vec<(Plan, PathBuf)>, PlanError> {
@@ -315,7 +315,7 @@ impl PlanRepository {
         }
     }
 
-    pub(super) async fn copy_session(
+    pub(crate) async fn copy_session(
         &self,
         from: SessionId,
         to: SessionId,
@@ -354,7 +354,7 @@ impl PlanRepository {
         Ok(())
     }
 
-    pub(super) async fn remove_session_folder(
+    pub(crate) async fn remove_session_folder(
         &self,
         session: &SessionKey,
     ) -> std::result::Result<(), PlanError> {
@@ -471,7 +471,7 @@ enum PlanAction {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlanArgs {
+pub(crate) struct PlanArgs {
     /// Operation to perform.
     action: PlanAction,
     /// Plan identifier for get, status changes, and delete.
@@ -485,7 +485,7 @@ pub(super) struct PlanArgs {
     status: Option<PlanStatus>,
 }
 
-pub(super) fn is_review_action(arguments: &serde_json::Value) -> bool {
+pub(crate) fn is_review_action(arguments: &serde_json::Value) -> bool {
     serde_json::from_value::<PlanArgs>(arguments.clone())
         .is_ok_and(|args| matches!(args.action, PlanAction::Propose | PlanAction::Revise))
 }
@@ -493,16 +493,16 @@ pub(super) fn is_review_action(arguments: &serde_json::Value) -> bool {
 const PLAN_SAVED: &str = "Plan saved as pending. Share it in chat if the user needs to review it.";
 
 /// The model tool for plans.
-pub(super) struct PlanTool {
+pub(crate) struct PlanTool {
     plans: Arc<PlanRepository>,
 }
 
 impl PlanTool {
-    pub(super) fn new(plans: Arc<PlanRepository>) -> Self {
+    pub(crate) fn new(plans: Arc<PlanRepository>) -> Self {
         Self { plans }
     }
 
-    pub(super) fn into_declaration(self) -> norte::ToolDeclaration<PlanArgs> {
+    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<PlanArgs> {
         norte::ToolDeclaration::new("plan", norte_code_prompts::TOOL_PLAN, Arc::new(self))
     }
 }
@@ -626,5 +626,5 @@ async fn plan_output(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/service/plans.rs"]
+#[path = "../../../tests/unit/service/plans.rs"]
 mod tests;
