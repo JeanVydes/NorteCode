@@ -281,7 +281,7 @@ fn emit_child_update(
         let awaiting_parent_answer = service
             .lock_sessions()
             .get(child)
-            .is_some_and(|record| record.pending_delegator_question_id.is_some());
+            .is_some_and(|record| record.live.pending_delegator_question_id.is_some());
         // The detail the parent reads in `reason`: the provider error kept by
         // the last run, when it failed. In memory only.
         if outcome.is_error {
@@ -372,7 +372,7 @@ fn child_end_state(
 
 fn persist_child_terminal(service: &Arc<Service>, child: &SessionKey, failed: bool) {
     if let Some(record) = service.lock_sessions().get_mut(child) {
-        record.child_terminal = Some(if failed {
+        record.durable.delegation.child_terminal = Some(if failed {
             super::session_record::ChildTerminalState::Failed
         } else {
             super::session_record::ChildTerminalState::Stopped

@@ -21,7 +21,7 @@ impl Service {
         session: &SessionKey,
         job_id: &str,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.lock_sessions().get(session)?.id();
         self.jobs
             .get_for_session(session_id, job_id)
             .map(|job| job_info(&job))
@@ -33,7 +33,7 @@ impl Service {
         session: &SessionKey,
         job_id: &str,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.lock_sessions().get(session)?.id();
         self.jobs
             .get_for_session_with_retention(session_id, job_id)
             .map(|job| job_info(&job))
@@ -57,7 +57,11 @@ impl Service {
     /// Sets the session's policy for turns caused by detached job results.
     #[must_use]
     pub fn set_job_turn_policy(&self, session: &SessionKey, policy: JobTurnPolicy) -> bool {
-        let Some(session_id) = self.lock_sessions().get(session).map(|record| record.id) else {
+        let Some(session_id) = self
+            .lock_sessions()
+            .get(session)
+            .map(super::session_record::SessionRecord::id)
+        else {
             return false;
         };
         self.job_turn_policies
@@ -121,7 +125,7 @@ impl Service {
         job_id: &str,
         grace: Option<Duration>,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.lock_sessions().get(session)?.id();
         let mut terminal = self.jobs.terminal_for_session(session_id, job_id)?;
         let _ = self
             .jobs

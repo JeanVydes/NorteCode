@@ -49,8 +49,8 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.last_interaction_at_ms = Some(Utc::now().timestamp_millis());
-            record.archived = false;
+            record.live.last_interaction_at_ms = Some(Utc::now().timestamp_millis());
+            record.durable.archived = false;
         }
         self.persist(key).await
     }
@@ -67,15 +67,15 @@ impl Service {
             let sessions = self.lock_sessions();
             let parents_with_children: std::collections::BTreeSet<_> = sessions
                 .values()
-                .filter_map(|record| record.parent_client.clone())
+                .filter_map(|record| record.durable.delegation.parent_client.clone())
                 .collect();
             sessions
                 .iter()
                 .filter_map(|(key, record)| {
-                    (record.parent_client.is_some()
+                    (record.durable.delegation.parent_client.is_some()
                         && archive_eligible(record, cutoff)
                         && !parents_with_children.contains(key))
-                    .then_some((key.clone(), record.id))
+                    .then_some((key.clone(), record.id()))
                 })
                 .collect::<Vec<_>>()
         };
@@ -90,7 +90,7 @@ impl Service {
                     if !archive_eligible(record, cutoff) {
                         return false;
                     }
-                    record.archived = true;
+                    record.durable.archived = true;
                     true
                 })
             };
@@ -101,7 +101,7 @@ impl Service {
                 Ok(()) => archived += 1,
                 Err(error) => {
                     if let Some(record) = self.lock_sessions().get_mut(&key) {
-                        record.archived = false;
+                        record.durable.archived = false;
                     }
                     return Err(error);
                 }
@@ -112,16 +112,17 @@ impl Service {
 }
 
 fn archive_eligible(record: &super::session_record::SessionRecord, cutoff: i64) -> bool {
-    !record.archived
-        && record.phase == Phase::Idle
-        && !record.compacting
-        && !record.delegator_suspended
-        && record.delegator_queue.is_empty()
-        && record.pending_delegator_messages.is_empty()
-        && record.pending_delegator_question_id.is_none()
-        && record.pending_steers.is_empty()
+    !record.durable.archived
+        && record.phase() == Phase::Idle
+        && !record.live.compacting
+        && !record.live.delegator_suspended
+        && record.live.delegator_queue.is_empty()
+        && record.live.pending_delegator_messages.is_empty()
+        && record.live.pending_delegator_question_id.is_none()
+        && record.live.pending_steers.is_empty()
         && record
+            .live
             .last_interaction_at_ms
-            .or(record.activity_at_ms)
+            .or(record.live.activity_at_ms)
             .is_some_and(|activity| activity <= cutoff)
 }

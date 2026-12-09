@@ -110,6 +110,7 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
             .lock_sessions()
             .get(&key)
             .expect("record")
+            .live
             .pending_steers
             .is_empty(),
         "the applied steer leaves no pending copy"
@@ -200,6 +201,7 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
             .lock_sessions()
             .get(&key)
             .expect("record")
+            .live
             .pending_steers
             .is_empty(),
         "the applied steer leaves no pending copy"
@@ -248,6 +250,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
             .lock_sessions()
             .get(&key)
             .expect("record")
+            .live
             .pending_steers
             .is_empty(),
         "nothing was queued"

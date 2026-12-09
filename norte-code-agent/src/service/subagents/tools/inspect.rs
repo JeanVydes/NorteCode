@@ -83,7 +83,7 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                 let title = service
                     .lock_sessions()
                     .get(&child)
-                    .and_then(|record| record.title.clone())
+                    .and_then(|record| record.durable.title.clone())
                     .unwrap_or_default();
                 Ok(ToolOutput::text(answer(&InspectView::Status {
                     child_session_id: child.as_str(),

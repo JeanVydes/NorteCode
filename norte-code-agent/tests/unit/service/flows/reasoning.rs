@@ -146,6 +146,7 @@ async fn reasoning_and_steering_survive_a_restart() {
         let mut sessions = first.lock_sessions();
         let record = sessions.get_mut(&key).expect("session record");
         record
+            .live
             .pending_steers
             .push(super::super::super::steering::Steered::new(
                 "t-steered".to_owned(),

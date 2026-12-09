@@ -731,6 +731,7 @@ async fn a_fork_copies_the_history_under_a_new_engine_session() {
             .lock_sessions()
             .get(&fork_key)
             .expect("fork record")
+            .durable
             .compacted_from,
         None
     );
@@ -803,6 +804,7 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
             .lock_sessions()
             .get(&included_key)
             .expect("included fork record")
+            .live
             .last_turn,
         1
     );
@@ -837,6 +839,7 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
             .lock_sessions()
             .get(&excluded_key)
             .expect("excluded fork record")
+            .live
             .last_turn,
         0
     );
@@ -1190,11 +1193,11 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_core::pending_model::PendingModel {
+        record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
             provider: "test".to_owned(),
             model: "other".to_owned(),
         });
-        record.reasoning = Some(ProtocolReasoning::Effort {
+        record.durable.reasoning = Some(ProtocolReasoning::Effort {
             effort: "high".to_owned(),
         });
     }
@@ -1235,6 +1238,7 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
             .lock_sessions()
             .get(&key)
             .expect("record")
+            .durable
             .pending_model
             .is_none(),
         "the switch that cannot be honoured is forgotten"
@@ -1644,8 +1648,11 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
     {
         let records = service.lock_sessions();
         let record = records.get(&key).expect("session");
-        assert_eq!(record.denied_tools, ["command"]);
-        assert!(record.allowed_tools.is_empty(), "only the deny is recorded");
+        assert_eq!(record.durable.denied_tools, ["command"]);
+        assert!(
+            record.durable.allowed_tools.is_empty(),
+            "only the deny is recorded"
+        );
     }
 
     service
@@ -1657,8 +1664,11 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
     {
         let records = service.lock_sessions();
         let record = records.get(&key).expect("session");
-        assert!(record.denied_tools.is_empty(), "only the allow is recorded");
-        assert_eq!(record.allowed_tools, ["command"]);
+        assert!(
+            record.durable.denied_tools.is_empty(),
+            "only the allow is recorded"
+        );
+        assert_eq!(record.durable.allowed_tools, ["command"]);
     }
 
     assert!(
@@ -1715,8 +1725,11 @@ async fn forgetting_a_session_rule_clears_memory_and_the_record() {
     {
         let records = service.lock_sessions();
         let record = records.get(&key).expect("session");
-        assert!(record.denied_tools.is_empty(), "and the record too");
-        assert!(record.allowed_tools.is_empty(), "and there is no allow");
+        assert!(record.durable.denied_tools.is_empty(), "and the record too");
+        assert!(
+            record.durable.allowed_tools.is_empty(),
+            "and there is no allow"
+        );
     }
 
     assert!(
@@ -2742,6 +2755,7 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
             .lock_sessions()
             .get(&child)
             .expect("child record")
+            .durable
             .denied_tools
             .contains(&"shell".to_owned())
     );
@@ -2833,7 +2847,7 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&key).expect("record");
-        record.rewound_history.push((
+        record.durable.rewound_history.push((
             1,
             norte_code_wire::MessageRole::Tool,
             norte_code_wire::ReplayedKind::ToolCall,

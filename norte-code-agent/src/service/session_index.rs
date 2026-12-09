@@ -19,6 +19,6 @@ pub fn key_in(
 ) -> Option<Identity> {
     sessions
         .iter()
-        .find(|(_, record)| record.id == id)
+        .find(|(_, record)| record.id() == id)
         .map(|(key, _)| key.clone())
 }

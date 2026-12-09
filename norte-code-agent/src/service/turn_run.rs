@@ -615,19 +615,19 @@ impl Service {
             return Ok(None);
         }
         if let Some(record) = self.lock_sessions().get(key) {
-            stats.billed = record.billed;
-            stats.requests = record.requests;
-            stats.cost = record.cost;
-            stats.unpriced = record.unpriced;
-            stats.input_tokens = record.input_tokens;
-            stats.output_tokens = record.output_tokens;
+            stats.billed = record.durable.accounting.billed;
+            stats.requests = record.durable.accounting.requests;
+            stats.cost = record.durable.accounting.cost;
+            stats.unpriced = record.durable.accounting.unpriced;
+            stats.input_tokens = record.durable.accounting.input_tokens;
+            stats.output_tokens = record.durable.accounting.output_tokens;
             // The cache counters come across too. A compaction replaces
             // the session behind the record and the counters are reloaded
             // from it, so leaving these two out reset the session's cache
             // share to zero at every compaction: and a turn that
             // compacted kept reporting it as zero afterwards.
-            stats.cache_read_tokens = record.cache_read_tokens;
-            stats.cache_write_tokens = record.cache_write_tokens;
+            stats.cache_read_tokens = record.durable.accounting.cache_read_tokens;
+            stats.cache_write_tokens = record.durable.accounting.cache_write_tokens;
         }
         *engine = self.engine_with_layers(&new_spec, Some(key), None, None)?;
         Ok(Some(new_nid))

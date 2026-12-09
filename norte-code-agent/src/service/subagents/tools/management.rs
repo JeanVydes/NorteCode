@@ -119,7 +119,7 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
             let title = service
                 .lock_sessions()
                 .get(&child.child)
-                .and_then(|record| record.title.clone())
+                .and_then(|record| record.durable.title.clone())
                 .unwrap_or_default();
             items.push(ListedChild {
                 child_session_id: child.child.as_str().to_owned(),
@@ -216,7 +216,7 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         let parent = service
             .lock_sessions()
             .get(&child)
-            .and_then(|record| record.parent_client.clone());
+            .and_then(|record| record.durable.delegation.parent_client.clone());
         let Some(parent) = parent else {
             return Ok(ToolOutput::error(
                 "ask_delegator can only be used by a child agent",
@@ -228,16 +228,16 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
             let Some(record) = sessions.get_mut(&child) else {
                 return Ok(ToolOutput::error("ask_delegator: child record disappeared"));
             };
-            if record.pending_delegator_question_id.is_some() {
+            if record.live.pending_delegator_question_id.is_some() {
                 return Ok(ToolOutput::error(
                     "DELEGATOR_QUESTION_PENDING: do not ask again; finish this turn while the original question is pending. The parent's correlated message will resume you.",
                 ));
             }
-            record.pending_delegator_question_id = Some(question_id.clone());
+            record.live.pending_delegator_question_id = Some(question_id.clone());
         }
         if let Err(error) = service.persist(&child).await {
             if let Some(record) = service.lock_sessions().get_mut(&child) {
-                record.pending_delegator_question_id = None;
+                record.live.pending_delegator_question_id = None;
             }
             return Ok(ToolOutput::error(format!(
                 "ask_delegator: could not persist question: {error}"
@@ -248,7 +248,10 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         // queued for the parent's steering, which appends it to the parent's
         // history as a user message at its next safe point. Appending never
         // moves the cached prefix, so the parent's prompt cache is kept.
-        let parent_nid = service.lock_sessions().get(&parent).map(|record| record.id);
+        let parent_nid = service
+            .lock_sessions()
+            .get(&parent)
+            .map(crate::service::session_record::SessionRecord::id);
         if let Some(parent_nid) = parent_nid {
             service.steering.push(
                 parent_nid,

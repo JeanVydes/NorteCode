@@ -84,7 +84,7 @@ impl Service {
             && let Some(key) = self
                 .lock_sessions()
                 .iter()
-                .find(|(_, record)| record.id.to_string() == session.as_str())
+                .find(|(_, record)| record.id().to_string() == session.as_str())
                 .map(|(key, _)| key.clone())
         {
             event.session = Some(key);
@@ -270,7 +270,7 @@ impl Service {
         if !self
             .lock_sessions()
             .get(&key)
-            .is_some_and(|record| record.phase == Phase::Idle)
+            .is_some_and(|record| record.phase() == Phase::Idle)
         {
             return None;
         }
@@ -301,7 +301,7 @@ impl Service {
             let sessions = self.lock_sessions();
             let is_idle = sessions
                 .get(&key)
-                .is_some_and(|record| record.phase == Phase::Idle);
+                .is_some_and(|record| record.phase() == Phase::Idle);
             if !is_idle {
                 return;
             }

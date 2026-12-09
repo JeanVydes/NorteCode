@@ -1339,6 +1339,7 @@ async fn asked_delegator_question() -> (
         .lock_sessions()
         .get(&child)
         .expect("child record")
+        .durable
         .id;
     let child_context = ToolContext::new()
         .with_session(child_session)
@@ -1366,7 +1367,7 @@ async fn asked_delegator_question() -> (
         service
             .lock_sessions()
             .get(&child)
-            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
         Some(question_id)
     );
     (service, parent, child, question_id.to_owned())

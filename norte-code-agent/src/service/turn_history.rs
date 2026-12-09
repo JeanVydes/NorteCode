@@ -45,13 +45,13 @@ impl Service {
             let sessions = self.lock_sessions();
             let record = sessions.get(key)?;
             (
-                record.input_tokens,
-                record.output_tokens,
-                record.cost,
-                record.requests,
-                record.cache_read_tokens,
-                record.cache_write_tokens,
-                record.context_used,
+                record.durable.accounting.input_tokens,
+                record.durable.accounting.output_tokens,
+                record.durable.accounting.cost,
+                record.durable.accounting.requests,
+                record.durable.accounting.cache_read_tokens,
+                record.durable.accounting.cache_write_tokens,
+                record.durable.accounting.context_used,
             )
         };
         Some(ServerEvent::new(
@@ -186,7 +186,7 @@ impl Service {
         let boundaries = self
             .lock_sessions()
             .get(key)
-            .map(|record| record.turn_boundaries.clone())
+            .map(|record| record.durable.turn_boundaries.clone())
             .unwrap_or_default();
         let mut replayed = Vec::new();
         for session_id in sessions {
@@ -291,6 +291,7 @@ impl Service {
             .get(key)
             .map(|record| {
                 record
+                    .durable
                     .rewound_history
                     .iter()
                     .cloned()

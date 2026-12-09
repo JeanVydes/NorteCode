@@ -36,7 +36,11 @@ impl Service {
             let record = sessions
                 .get(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            (record.id, record.phase, record.turn_boundaries.clone())
+            (
+                record.id(),
+                record.phase(),
+                record.durable.turn_boundaries.clone(),
+            )
         };
         if phase != ProtocolPhase::Idle {
             if !cancel_pending || !self.cancel_turn(key) {
@@ -165,7 +169,7 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.turn_boundaries = boundaries
+            record.durable.turn_boundaries = boundaries
                 .iter()
                 .filter(|boundary| boundary.turn <= kept_turn)
                 .filter_map(|boundary| {
@@ -180,8 +184,8 @@ impl Service {
                     })
                 })
                 .collect();
-            record.rewound_history.extend(archived);
-            record.compacted_from = None;
+            record.durable.rewound_history.extend(archived);
+            record.durable.compacted_from = None;
         }
         self.persist(key).await?;
         Ok(rewound_ids)
@@ -205,6 +209,7 @@ impl Service {
             return Vec::new();
         };
         record
+            .durable
             .rewound_history
             .iter()
             .filter(|(turn, _, kind, _, _, _)| {

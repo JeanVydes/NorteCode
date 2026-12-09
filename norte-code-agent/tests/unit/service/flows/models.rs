@@ -283,7 +283,7 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_core::pending_model::PendingModel {
+        record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
             provider: "test".to_owned(),
             model: "other".to_owned(),
         });
@@ -477,6 +477,7 @@ async fn a_steer_with_media_the_model_cannot_take_is_refused_before_it_waits() {
             .lock_sessions()
             .get(&key)
             .expect("record")
+            .live
             .pending_steers
             .is_empty(),
         "nothing was queued"

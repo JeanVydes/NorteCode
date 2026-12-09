@@ -54,12 +54,12 @@ impl Service {
             // session itself, and its `updated_at` is what the conversation
             // last touched — a real signal, not the pretense this used to
             // emit.
-            if record.activity_at_ms.is_none()
-                && let Ok(session) = self.store.load(record.id).await
+            if record.live.activity_at_ms.is_none()
+                && let Ok(session) = self.store.load(record.id()).await
             {
-                record.activity_at_ms = Some(session.updated_at.timestamp_millis());
-                if record.last_interaction_at_ms.is_none() {
-                    record.last_interaction_at_ms = record.activity_at_ms;
+                record.live.activity_at_ms = Some(session.updated_at.timestamp_millis());
+                if record.live.last_interaction_at_ms.is_none() {
+                    record.live.last_interaction_at_ms = record.live.activity_at_ms;
                 }
             }
             records.push((key.clone(), record));
@@ -229,27 +229,29 @@ impl Service {
     ) -> Result<StoredSession, ServiceError> {
         Ok(StoredSession {
             key: key.to_string(),
-            norte: record.id,
-            title: record.title.clone(),
-            title_source: record.title_source,
+            norte: record.id(),
+            title: record.durable.title.clone(),
+            title_source: record.durable.title_source,
             model: record
+                .durable
                 .spec
                 .as_ref()
                 .map(|s| s.model.clone())
                 .unwrap_or_default(),
             provider: record
+                .durable
                 .spec
                 .as_ref()
                 .map(|s| s.provider.clone())
                 .unwrap_or_default(),
-            created_at: record.created_at,
-            phase: record.phase,
+            created_at: record.durable.created_at,
+            phase: record.phase(),
             stats: StoredStats::from_record(record)
                 .value()
                 .map_err(|error| ServiceError::History(error.to_string()))?,
-            denied_tools: record.denied_tools.clone(),
-            allowed_tools: record.allowed_tools.clone(),
-            compacted_from: record.compacted_from,
+            denied_tools: record.durable.denied_tools.clone(),
+            allowed_tools: record.durable.allowed_tools.clone(),
+            compacted_from: record.durable.compacted_from,
             // Where the process is working, which is where the tools read and
             // write: a session is about a tree, and resuming it from another
             // directory would point every tool at the wrong one.
@@ -329,7 +331,7 @@ impl Service {
         let session_id = self
             .lock_sessions()
             .get(&key)
-            .map(|record| record.id)
+            .map(super::session_record::SessionRecord::id)
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         let current = self.store.load(session_id).await?;
         let (nodes, parent, boundaries, current_turn) =
@@ -361,18 +363,19 @@ impl Service {
             let record = sessions
                 .get_mut(&key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.turn_boundaries = boundaries;
-            record.last_turn = current_turn;
-            record.imported_from = Some(imported_from);
-            record.imported_suspended = true;
-            record.billed = billed;
+            record.durable.turn_boundaries = boundaries;
+            record.live.last_turn = current_turn;
+            record.durable.imported_from = Some(imported_from);
+            record.durable.imported_suspended = true;
+            record.durable.accounting.billed = billed;
             if let Some(usage) = usage_total {
-                record.input_tokens = usage.input_tokens.unwrap_or(0);
-                record.output_tokens = usage.output_tokens.unwrap_or(0);
-                record.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
-                record.cost = usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
-                record.requests = usage.extra.requests.unwrap_or(0);
-                record.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
+                record.durable.accounting.input_tokens = usage.input_tokens.unwrap_or(0);
+                record.durable.accounting.output_tokens = usage.output_tokens.unwrap_or(0);
+                record.durable.accounting.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
+                record.durable.accounting.cost =
+                    usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
+                record.durable.accounting.requests = usage.extra.requests.unwrap_or(0);
+                record.durable.accounting.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
             }
         }
         self.persist(&key).await?;

@@ -50,7 +50,7 @@ impl Service {
                 && self
                     .lock_sessions()
                     .get(ctx.key)
-                    .is_none_or(|record| record.phase != session_phase);
+                    .is_none_or(|record| record.phase() != session_phase);
             if let Some(turn) = turn
                 && changed
                 && ctx

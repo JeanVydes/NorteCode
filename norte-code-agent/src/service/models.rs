@@ -350,10 +350,11 @@ impl Service {
                     let record = sessions
                         .get_mut(&session)
                         .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-                    record.pending_model = Some(norte_code_core::pending_model::PendingModel {
-                        provider: provider.clone(),
-                        model: model.clone(),
-                    });
+                    record.durable.pending_model =
+                        Some(norte_code_core::pending_model::PendingModel {
+                            provider: provider.clone(),
+                            model: model.clone(),
+                        });
                 }
                 self.persist(&session).await?;
                 Ok(single(
@@ -396,7 +397,10 @@ impl Service {
             let record = sessions
                 .get(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            (record.reasoning.clone(), record.pending_reasoning.clone())
+            (
+                record.durable.reasoning.clone(),
+                record.durable.pending_reasoning.clone(),
+            )
         };
         for setting in [session_reasoning.as_ref(), pending_reasoning.as_ref()]
             .into_iter()
@@ -433,8 +437,8 @@ impl Service {
             let record = lock
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.spec = Some(spec);
-            record.pending_model = None;
+            record.durable.spec = Some(spec);
+            record.durable.pending_model = None;
         }
         self.persist(key).await
     }
@@ -450,7 +454,7 @@ impl Service {
         let Some(norte_code_core::pending_model::PendingModel { provider, model }) = self
             .lock_sessions()
             .get(key)
-            .and_then(|record| record.pending_model.clone())
+            .and_then(|record| record.durable.pending_model.clone())
         else {
             return Ok(None);
         };
@@ -490,7 +494,7 @@ impl Service {
             let Some(record) = sessions.get_mut(key) else {
                 return;
             };
-            record.pending_model = None;
+            record.durable.pending_model = None;
         }
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not store the dropped model switch");

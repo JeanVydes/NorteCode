@@ -23,7 +23,7 @@ impl Service {
     pub fn session_model(&self, session: &SessionKey) -> Option<String> {
         self.lock_sessions()
             .get(session)
-            .and_then(|record| record.spec.as_ref().map(ModelSpec::label))
+            .and_then(|record| record.durable.spec.as_ref().map(ModelSpec::label))
     }
     /// The model a session is on right now, with its capabilities.
     ///
@@ -34,7 +34,7 @@ impl Service {
     pub fn session_spec(&self, session: &SessionKey) -> Option<ModelSpec> {
         self.lock_sessions()
             .get(session)
-            .and_then(|record| record.spec.clone())
+            .and_then(|record| record.durable.spec.clone())
     }
     /// The turn currently running for a session, if one has started.
     #[must_use]
@@ -48,9 +48,10 @@ impl Service {
     /// The phase the session is in, as the host reports it.
     #[must_use]
     pub fn session_phase(&self, session: &SessionKey) -> norte_code_wire::Phase {
-        self.lock_sessions()
-            .get(session)
-            .map_or(norte_code_wire::Phase::Idle, |record| record.phase)
+        self.lock_sessions().get(session).map_or(
+            norte_code_wire::Phase::Idle,
+            super::session_record::SessionRecord::phase,
+        )
     }
     /// How much of its model's context a session is using.
     ///
@@ -63,8 +64,8 @@ impl Service {
         self.lock_sessions()
             .get(session)
             .map_or_else(ContextUsage::default, |record| ContextUsage {
-                used: record.context_used,
-                window: match &record.spec {
+                used: record.durable.accounting.context_used,
+                window: match &record.durable.spec {
                     Some(s) => s.capabilities.max_context,
                     None => None,
                 },
@@ -79,7 +80,7 @@ impl Service {
     pub fn session_reasoning(&self, session: &SessionKey) -> Option<Reasoning> {
         self.lock_sessions()
             .get(session)
-            .and_then(|record| record.reasoning.clone())
+            .and_then(|record| record.durable.reasoning.clone())
     }
     /// The agent profile selected when the session was created, when known.
     ///
@@ -88,7 +89,7 @@ impl Service {
     pub fn stored_agent_profile(&self, session: &SessionKey) -> Option<Option<String>> {
         self.lock_sessions()
             .get(session)
-            .map(|record| record.agent_profile.clone())
+            .map(|record| record.durable.agent_profile.clone())
     }
     /// The title a session has, if one was set.
     ///
@@ -98,7 +99,7 @@ impl Service {
     pub fn session_title(&self, session: &SessionKey) -> Option<String> {
         self.lock_sessions()
             .get(session)
-            .and_then(|record| record.title.clone())
+            .and_then(|record| record.durable.title.clone())
     }
     /// Whether the session has a background job still running.
     ///
@@ -109,7 +110,7 @@ impl Service {
     pub fn has_running_jobs(&self, session: &SessionKey) -> bool {
         self.lock_sessions()
             .get(session)
-            .is_some_and(|record| self.jobs.any_running(record.id))
+            .is_some_and(|record| self.jobs.any_running(record.id()))
     }
 
     /// Consumes the pending overrides this turn started with, without removing
@@ -126,12 +127,12 @@ impl Service {
             return;
         };
         if let Some(pending) = pending_reasoning
-            && record.pending_reasoning.as_ref() == Some(pending)
+            && record.durable.pending_reasoning.as_ref() == Some(pending)
         {
-            record.pending_reasoning = None;
+            record.durable.pending_reasoning = None;
         }
-        if !pending_steers.is_empty() && record.pending_steers.starts_with(pending_steers) {
-            record.pending_steers.drain(..pending_steers.len());
+        if !pending_steers.is_empty() && record.live.pending_steers.starts_with(pending_steers) {
+            record.live.pending_steers.drain(..pending_steers.len());
         }
     }
 
@@ -148,7 +149,7 @@ impl Service {
             let Some(record) = sessions.get_mut(key) else {
                 return;
             };
-            record.pending_steers.retain(|steered| {
+            record.live.pending_steers.retain(|steered| {
                 !applied
                     .iter()
                     .any(|done| done.id == steered.id && done.text == steered.text)
@@ -177,15 +178,15 @@ impl Service {
             },
             |record| Stats {
                 turn,
-                billed: record.billed,
-                requests: record.requests,
-                cost: record.cost,
-                unpriced: record.unpriced,
-                input_tokens: record.input_tokens,
-                output_tokens: record.output_tokens,
-                cache_read_tokens: record.cache_read_tokens,
-                cache_write_tokens: record.cache_write_tokens,
-                context_used: record.context_used,
+                billed: record.durable.accounting.billed,
+                requests: record.durable.accounting.requests,
+                cost: record.durable.accounting.cost,
+                unpriced: record.durable.accounting.unpriced,
+                input_tokens: record.durable.accounting.input_tokens,
+                output_tokens: record.durable.accounting.output_tokens,
+                cache_read_tokens: record.durable.accounting.cache_read_tokens,
+                cache_write_tokens: record.durable.accounting.cache_write_tokens,
+                context_used: record.durable.accounting.context_used,
                 pending: std::collections::VecDeque::new(),
             },
         )
@@ -194,22 +195,22 @@ impl Service {
     /// Writes the usage counters back.
     pub(super) async fn store_stats(&self, key: &SessionKey, stats: &Stats) {
         if let Some(record) = self.lock_sessions().get_mut(key) {
-            record.billed = stats.billed;
-            record.requests = stats.requests;
-            record.cost = stats.cost;
-            record.unpriced = stats.unpriced;
-            record.input_tokens = stats.input_tokens;
-            record.output_tokens = stats.output_tokens;
+            record.durable.accounting.billed = stats.billed;
+            record.durable.accounting.requests = stats.requests;
+            record.durable.accounting.cost = stats.cost;
+            record.durable.accounting.unpriced = stats.unpriced;
+            record.durable.accounting.input_tokens = stats.input_tokens;
+            record.durable.accounting.output_tokens = stats.output_tokens;
             // The cache counters are the session's, like the token totals, and
             // live in the same record. They were the two the record never took
             // back, so a resumed session reported a cache share over only the
             // requests it had made since the restart: the footer showed 2.5%
             // for a session whose prompts had almost all been served cached.
-            record.cache_read_tokens = stats.cache_read_tokens;
-            record.cache_write_tokens = stats.cache_write_tokens;
+            record.durable.accounting.cache_read_tokens = stats.cache_read_tokens;
+            record.durable.accounting.cache_write_tokens = stats.cache_write_tokens;
             // The context is what the last request carried, not what the
             // session spent: a long conversation is sent whole every time.
-            record.context_used = stats.context_used;
+            record.durable.accounting.context_used = stats.context_used;
         }
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session counters");
@@ -225,7 +226,7 @@ impl Service {
         let session_id = self
             .lock_sessions()
             .get(key)
-            .map(|record| record.id)
+            .map(super::session_record::SessionRecord::id)
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         let session = self.store.load(session_id).await?;
         {
@@ -234,18 +235,22 @@ impl Service {
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
             record
+                .durable
                 .turn_boundaries
                 .retain(|boundary| boundary.turn != turn);
-            record.turn_boundaries.push(TurnBoundary {
+            record.durable.turn_boundaries.push(TurnBoundary {
                 turn,
                 session: session_id,
                 head: session.head,
             });
-            record.turn_boundaries.sort_by_key(|boundary| boundary.turn);
-            record.last_turn = record.last_turn.max(turn);
+            record
+                .durable
+                .turn_boundaries
+                .sort_by_key(|boundary| boundary.turn);
+            record.live.last_turn = record.live.last_turn.max(turn);
             let now = chrono::Utc::now().timestamp_millis();
-            record.activity_at_ms = Some(now);
-            record.last_interaction_at_ms = Some(now);
+            record.live.activity_at_ms = Some(now);
+            record.live.last_interaction_at_ms = Some(now);
         }
         self.persist(key).await
     }
@@ -267,7 +272,7 @@ impl Service {
             active_turns.remove(key);
             match self.lock_sessions().get_mut(key) {
                 Some(record) => {
-                    record.phase = ProtocolPhase::Idle;
+                    record.live.phase = ProtocolPhase::Idle;
                     true
                 }
                 None => false,
@@ -292,9 +297,9 @@ impl Service {
         let changed = {
             let mut sessions = self.lock_sessions();
             sessions.get_mut(key).and_then(|record| {
-                (record.phase != phase).then(|| {
-                    record.phase = phase;
-                    record.parent_client.clone()
+                (record.phase() != phase).then(|| {
+                    record.live.phase = phase;
+                    record.durable.delegation.parent_client.clone()
                 })
             })
         };
@@ -374,8 +379,8 @@ impl Service {
                 .get_mut(&key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
             match scope {
-                ReasoningScope::Session => record.reasoning = Some(reasoning),
-                ReasoningScope::Message => record.pending_reasoning = Some(reasoning),
+                ReasoningScope::Session => record.durable.reasoning = Some(reasoning),
+                ReasoningScope::Message => record.durable.pending_reasoning = Some(reasoning),
             }
         }
         self.persist(&key).await?;

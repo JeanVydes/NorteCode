@@ -24,7 +24,9 @@ impl Service {
             pending.extend(
                 self.lock_sessions()
                     .iter()
-                    .filter(|(_, record)| record.parent_client.as_ref() == Some(&parent))
+                    .filter(|(_, record)| {
+                        record.durable.delegation.parent_client.as_ref() == Some(&parent)
+                    })
                     .map(|(key, _)| key.clone()),
             );
         }
@@ -65,7 +67,7 @@ impl Service {
         let parent = self
             .lock_sessions()
             .get(key)
-            .and_then(|record| record.parent_client.clone());
+            .and_then(|record| record.durable.delegation.parent_client.clone());
         self.cancel_turn(key);
         self.jobs.cancel_session(id);
         self.plans

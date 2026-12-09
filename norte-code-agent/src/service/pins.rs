@@ -39,9 +39,9 @@ impl Service {
             if pinned {
                 let fresh = turn_ids
                     .iter()
-                    .filter(|id| !record.pinned_turn_ids.contains(id.as_str()))
+                    .filter(|id| !record.durable.pinned_turn_ids.contains(id.as_str()))
                     .count();
-                if record.pinned_turn_ids.len() + fresh > MAX_PINNED_TURNS {
+                if record.durable.pinned_turn_ids.len() + fresh > MAX_PINNED_TURNS {
                     // All or nothing: pinning the new turns would grow the
                     // set past the cap, so none of them are pinned.
                     return Err(ServiceError::History(
@@ -49,11 +49,11 @@ impl Service {
                     ));
                 }
                 for id in turn_ids {
-                    record.pinned_turn_ids.insert(id.clone());
+                    record.durable.pinned_turn_ids.insert(id.clone());
                 }
             } else {
                 for id in turn_ids {
-                    record.pinned_turn_ids.remove(id);
+                    record.durable.pinned_turn_ids.remove(id);
                 }
             }
         }
@@ -66,7 +66,7 @@ impl Service {
     pub fn pinned_turns(&self, key: &SessionKey) -> Vec<String> {
         let sessions = self.lock_sessions();
         sessions.get(key).map_or_else(Vec::new, |record| {
-            let mut pins: Vec<String> = record.pinned_turn_ids.iter().cloned().collect();
+            let mut pins: Vec<String> = record.durable.pinned_turn_ids.iter().cloned().collect();
             pins.sort();
             pins
         })

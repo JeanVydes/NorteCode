@@ -71,7 +71,7 @@ impl Service {
             .and_then(|key| {
                 self.lock_sessions()
                     .get(key)
-                    .map(|record| record.tool_selection.clone())
+                    .map(|record| record.durable.tool_selection.clone())
             })
             .unwrap_or_else(|| self.configured_tool_selection())
     }
@@ -284,7 +284,7 @@ impl Service {
             .and_then(|key| {
                 self.lock_sessions()
                     .get(key)
-                    .and_then(|record| record.spec.as_ref())
+                    .and_then(|record| record.durable.spec.as_ref())
                     .map(|spec| spec.capabilities.clone())
             })
             .unwrap_or_default();
@@ -458,8 +458,11 @@ impl Service {
         // A session that is not open has no session rules, and asking for them
         // is not an error: the list is what the *next* call meets, and a session
         // that was never opened has none.
-        let session_id =
-            session.and_then(|key| self.lock_sessions().get(key).map(|record| record.id));
+        let session_id = session.and_then(|key| {
+            self.lock_sessions()
+                .get(key)
+                .map(super::session_record::SessionRecord::id)
+        });
         let session_id = session_id.unwrap_or_default();
         // The list a client is shown is the one the session it is on was made
         // with, so `/tools` and the gate agree about what the model can reach.
@@ -522,12 +525,15 @@ impl Service {
             let record = records
                 .get_mut(session)
                 .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-            record.denied_tools.retain(|denied| denied != tool);
-            record.allowed_tools.retain(|allowed| allowed != tool);
+            record.durable.denied_tools.retain(|denied| denied != tool);
+            record
+                .durable
+                .allowed_tools
+                .retain(|allowed| allowed != tool);
             if allow {
-                record.allowed_tools.push(tool.to_owned());
+                record.durable.allowed_tools.push(tool.to_owned());
             } else {
-                record.denied_tools.push(tool.to_owned());
+                record.durable.denied_tools.push(tool.to_owned());
             }
         }
         if allow {
@@ -575,8 +581,11 @@ impl Service {
             let record = records
                 .get_mut(session)
                 .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-            record.denied_tools.retain(|denied| denied != tool);
-            record.allowed_tools.retain(|allowed| allowed != tool);
+            record.durable.denied_tools.retain(|denied| denied != tool);
+            record
+                .durable
+                .allowed_tools
+                .retain(|allowed| allowed != tool);
         }
         self.approval_rules.forget_session(nid, tool);
         self.persist(session).await

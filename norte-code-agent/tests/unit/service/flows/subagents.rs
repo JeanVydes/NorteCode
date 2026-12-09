@@ -182,10 +182,10 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&child).expect("child record");
-        record.created_at =
+        record.durable.created_at =
             chrono::DateTime::from_timestamp_millis(now - 86_400_000).expect("yesterday");
-        record.activity_at_ms = Some(now - 86_400_000);
-        record.last_interaction_at_ms = Some(now);
+        record.live.activity_at_ms = Some(now - 86_400_000);
+        record.live.last_interaction_at_ms = Some(now);
     }
 
     assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 0);
@@ -202,6 +202,7 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
         .lock_sessions()
         .get_mut(&child)
         .expect("child record")
+        .live
         .last_interaction_at_ms = Some(now - 61_000);
     assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 1);
     assert!(
@@ -234,6 +235,7 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
         .lock_sessions()
         .get(&parent)
         .expect("parent record")
+        .durable
         .id;
     let runner = SubagentRunnerImpl::new(Some(Arc::clone(&service)));
     let request = || SubagentRequest {
@@ -277,6 +279,7 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
         .lock_sessions()
         .get(&parent)
         .expect("parent record")
+        .durable
         .id;
     let parent_context = ToolContext::new()
         .with_session(parent_session)
@@ -308,7 +311,7 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
         service
             .lock_sessions()
             .get(&child)
-            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
         Some(question_id.as_str()),
         "a rejected response leaves the question pending"
     );
@@ -335,7 +338,7 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
         service
             .lock_sessions()
             .get(&child)
-            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
         None,
         "an accepted response consumes the pending question"
     );
@@ -357,6 +360,7 @@ async fn inspect_agent_events_returns_bounded_replay_events() {
         .lock_sessions()
         .get(&parent)
         .expect("parent record")
+        .durable
         .id;
     let inspector = super::super::super::subagents::InspectAgent::new(
         Arc::clone(&service.children),
@@ -504,9 +508,10 @@ async fn list_agents_names_each_child_with_its_title_phase_and_result() {
         .lock_sessions()
         .get(&parent)
         .expect("parent record")
+        .durable
         .id;
     if let Some(record) = service.lock_sessions().get_mut(&child) {
-        record.title = Some("research the parser".to_owned());
+        record.durable.title = Some("research the parser".to_owned());
     }
     let output = service
         .tools(Some(&parent))
@@ -541,12 +546,17 @@ async fn wait_agent_stops_when_the_childs_registered_turn_is_cancelled() {
     use norte::ToolContext;
 
     let (service, parent, child) = service_with_child_session().await;
-    let parent_id = service.lock_sessions().get(&parent).expect("parent").id;
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent")
+        .durable
+        .id;
     // A turn of the child is running, and its token is registered.
     let token = tokio_util::sync::CancellationToken::new();
     service.register_cancel(child.clone(), token.clone());
     if let Some(record) = service.lock_sessions().get_mut(&child) {
-        record.phase = norte_code_wire::Phase::Running;
+        record.live.phase = norte_code_wire::Phase::Running;
     }
     let canceller = tokio::spawn({
         let token = token.clone();
@@ -582,7 +592,12 @@ async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
     use norte::ToolContext;
 
     let (service, parent, child) = service_with_child_session().await;
-    let parent_id = service.lock_sessions().get(&parent).expect("parent").id;
+    let parent_id = service
+        .lock_sessions()
+        .get(&parent)
+        .expect("parent")
+        .durable
+        .id;
     // No registered turn: the handle the child's record holds is the only one,
     // which is the case once the wait outlives the registration.
     let cancel = service
@@ -591,7 +606,7 @@ async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
         .and_then(|child| child.cancel)
         .expect("the child record holds its cancellation");
     if let Some(record) = service.lock_sessions().get_mut(&child) {
-        record.phase = norte_code_wire::Phase::Running;
+        record.live.phase = norte_code_wire::Phase::Running;
     }
     let canceller = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -695,7 +710,10 @@ async fn detaching_a_call_answers_nothing_and_keeps_the_turn() {
     // own finished event says it was let go of.
     assert!(events.is_empty(), "a detach ends no turn: {events:?}");
     assert_eq!(
-        service.lock_sessions().get(&key).map(|record| record.phase),
+        service
+            .lock_sessions()
+            .get(&key)
+            .map(|record| record.live.phase),
         Some(norte_code_wire::Phase::Idle),
         "the session's phase is untouched by a detach"
     );

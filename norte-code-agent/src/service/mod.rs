@@ -47,6 +47,7 @@ mod session_cleanup;
 mod session_export;
 mod session_index;
 mod session_lifecycle;
+mod session_parts;
 mod session_record;
 mod session_rewind;
 mod session_state;
@@ -252,7 +253,7 @@ impl Service {
         let profile_id = self
             .lock_sessions()
             .get(key)
-            .and_then(|record| record.agent_profile.clone());
+            .and_then(|record| record.durable.agent_profile.clone());
         profile_id
             .and_then(|id| {
                 self.agent_profiles

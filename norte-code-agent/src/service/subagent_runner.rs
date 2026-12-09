@@ -64,7 +64,7 @@ impl SubagentRunner for SubagentRunnerImpl {
             let existing = service
                 .lock_sessions()
                 .get(&existing_child)
-                .map(|record| (record.phase, record.child_terminal));
+                .map(|record| (record.phase(), record.durable.delegation.child_terminal));
             let Some((phase, terminal)) = existing else {
                 return SubagentOutcome {
                     text: format!(

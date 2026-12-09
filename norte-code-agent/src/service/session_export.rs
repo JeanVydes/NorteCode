@@ -6,6 +6,7 @@ use norte_code_wire::{Phase as ProtocolPhase, SessionKey, SessionTitleSource};
 
 use crate::provider::ModelSpec as ProviderModelSpec;
 
+use super::session_parts::{Accounting, DelegationLinks, DurableSession, EphemeralSession};
 use super::session_record::{SessionRecord, TurnBoundary};
 use super::{Service, ServiceError};
 
@@ -19,23 +20,25 @@ impl Service {
         let sessions = self.lock_sessions();
         let record = sessions.get(key)?;
         Some(norte_code_wire::usage::UsageTotal {
-            input_tokens: Some(record.input_tokens),
-            output_tokens: Some(record.output_tokens),
+            input_tokens: Some(record.durable.accounting.input_tokens),
+            output_tokens: Some(record.durable.accounting.output_tokens),
             cached_tokens: Some(
                 record
+                    .durable
+                    .accounting
                     .cache_read_tokens
-                    .saturating_add(record.cache_write_tokens),
+                    .saturating_add(record.durable.accounting.cache_write_tokens),
             ),
             reasoning_tokens: None,
             tool_calls: None,
             duration_ms: None,
             cost: Some(norte_code_wire::usage::UsageCost {
-                amount: record.cost.max(0.0),
+                amount: record.durable.accounting.cost.max(0.0),
                 currency: "USD".to_owned(),
             }),
             extra: norte_code_wire::usage::UsageExtra {
-                requests: Some(record.requests),
-                unpriced_requests: Some(record.unpriced),
+                requests: Some(record.durable.accounting.requests),
+                unpriced_requests: Some(record.durable.accounting.unpriced),
             },
         })
     }
@@ -45,7 +48,7 @@ impl Service {
     pub fn session_imported_from(&self, key: &SessionKey) -> Option<norte_code_wire::ImportedFrom> {
         self.lock_sessions()
             .get(key)
-            .and_then(|record| record.imported_from.clone())
+            .and_then(|record| record.durable.imported_from.clone())
     }
 
     /// Whether a portable session is waiting for its first controller attach.
@@ -53,7 +56,7 @@ impl Service {
     pub fn session_imported_suspended(&self, key: &SessionKey) -> bool {
         self.lock_sessions()
             .get(key)
-            .is_some_and(|record| record.imported_suspended)
+            .is_some_and(|record| record.durable.imported_suspended)
     }
 
     /// Activates an imported session when its first controller attaches.
@@ -72,8 +75,8 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            let was_suspended = record.imported_suspended;
-            record.imported_suspended = false;
+            let was_suspended = record.durable.imported_suspended;
+            record.durable.imported_suspended = false;
             was_suspended
         };
         if was_suspended {
@@ -122,53 +125,43 @@ impl Service {
         let key = SessionKey::new(uuid::Uuid::new_v4().to_string());
         let owner = agent_profile.unwrap_or_else(|| self.config().id.clone());
         let record = SessionRecord {
-            id: session.id,
-            title,
-            title_source: SessionTitleSource::User,
-            spec: stored_spec,
-            pending_model: None,
-            created_at: Utc::now(),
-            phase: ProtocolPhase::Idle,
-            billed: 0,
-            requests: 0,
-            cost: 0.0,
-            unpriced: 0,
-            input_tokens: 0,
-            context_used: 0,
-            last_turn: 0,
-            activity_at_ms: None,
-            last_interaction_at_ms: None,
-            archived: false,
-            turn_boundaries: Vec::new(),
-            rewound_history: Vec::new(),
-            imported_from: None,
-            imported_suspended: false,
-            output_tokens: 0,
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-            // Frozen here, at the one moment the prefix is not yet cached: the
-            // tool declarations are part of it, so the set a session starts
-            // with is the set it keeps.
-            tool_selection,
-            denied_tools: Vec::new(),
-            allowed_tools: Vec::new(),
-            compacted_from: None,
-            compacting: false,
-            compaction_baseline: 0,
-            reasoning: None,
-            pending_reasoning: None,
-            pinned_turn_ids: std::collections::HashSet::new(),
-            pending_steers: Vec::new(),
-            parent_client: None,
-            parent_tool_call_id: None,
-            child_terminal: None,
-            child_lifetime: None,
-            agent_profile: Some(owner),
-            depth: 0,
-            delegator_suspended: false,
-            delegator_queue: Vec::new(),
-            pending_delegator_messages: Vec::new(),
-            pending_delegator_question_id: None,
+            durable: DurableSession {
+                id: session.id,
+                title,
+                title_source: SessionTitleSource::User,
+                spec: stored_spec,
+                agent_profile: Some(owner),
+                pending_model: None,
+                created_at: Utc::now(),
+                reasoning: None,
+                pending_reasoning: None,
+                pinned_turn_ids: std::collections::HashSet::new(),
+                // Frozen here, at the one moment the prefix is not yet cached:
+                // the tool declarations are part of it, so the set a session
+                // starts with is the set it keeps.
+                tool_selection,
+                denied_tools: Vec::new(),
+                allowed_tools: Vec::new(),
+                compacted_from: None,
+                compaction_baseline: 0,
+                turn_boundaries: Vec::new(),
+                rewound_history: Vec::new(),
+                imported_from: None,
+                imported_suspended: false,
+                archived: false,
+                delegation: DelegationLinks {
+                    parent_client: None,
+                    parent_tool_call_id: None,
+                    child_lifetime: None,
+                    child_terminal: None,
+                    depth: 0,
+                },
+                accounting: Accounting::default(),
+            },
+            live: EphemeralSession {
+                phase: ProtocolPhase::Idle,
+                ..EphemeralSession::default()
+            },
         };
         self.lock_sessions().insert(key.clone(), record);
         self.persist(&key).await?;
@@ -200,23 +193,23 @@ impl Service {
                 .get(from)
                 .ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
             (
-                record.id,
-                record.spec.clone(),
-                record.agent_profile.clone(),
-                record.tool_selection.clone(),
-                record.last_turn,
-                record.turn_boundaries.clone(),
-                record.phase,
+                record.id(),
+                record.durable.spec.clone(),
+                record.durable.agent_profile.clone(),
+                record.durable.tool_selection.clone(),
+                record.live.last_turn,
+                record.durable.turn_boundaries.clone(),
+                record.phase(),
                 (
-                    record.billed,
-                    record.requests,
-                    record.cost,
-                    record.unpriced,
-                    record.input_tokens,
-                    record.context_used,
-                    record.output_tokens,
-                    record.cache_read_tokens,
-                    record.cache_write_tokens,
+                    record.durable.accounting.billed,
+                    record.durable.accounting.requests,
+                    record.durable.accounting.cost,
+                    record.durable.accounting.unpriced,
+                    record.durable.accounting.input_tokens,
+                    record.durable.accounting.context_used,
+                    record.durable.accounting.output_tokens,
+                    record.durable.accounting.cache_read_tokens,
+                    record.durable.accounting.cache_write_tokens,
                 ),
             )
         };
@@ -325,54 +318,55 @@ impl Service {
             (0, 0, 0.0, 0, 0, 0, 0, 0, 0)
         };
         let record = SessionRecord {
-            id: imported.id,
-            title,
-            title_source: SessionTitleSource::User,
-            spec: Some(spec),
-            agent_profile,
-            pending_model: None,
-            created_at: Utc::now(),
-            phase: ProtocolPhase::Idle,
-            billed,
-            requests,
-            cost,
-            unpriced,
-            input_tokens,
-            context_used,
-            last_turn: effective_turn,
-            activity_at_ms: None,
-            last_interaction_at_ms: None,
-            archived: false,
-            turn_boundaries,
-            rewound_history: Vec::new(),
-            imported_from: None,
-            imported_suspended: false,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            // A fork copies the conversation, so it copies the tool set the
-            // conversation was held in: a branch that quietly gained a tool the
-            // source did not have would answer the same history differently.
-            tool_selection,
-            denied_tools: Vec::new(),
-            allowed_tools: Vec::new(),
-            // A fork is a new branch, not a compaction of the source.
-            compacted_from: None,
-            compacting: false,
-            compaction_baseline: 0,
-            reasoning: None,
-            pending_reasoning: None,
-            pinned_turn_ids: std::collections::HashSet::new(),
-            pending_steers: Vec::new(),
-            parent_client: None,
-            parent_tool_call_id: None,
-            child_terminal: None,
-            child_lifetime: None,
-            depth: 0,
-            delegator_suspended: false,
-            delegator_queue: Vec::new(),
-            pending_delegator_messages: Vec::new(),
-            pending_delegator_question_id: None,
+            durable: DurableSession {
+                id: imported.id,
+                title,
+                title_source: SessionTitleSource::User,
+                spec: Some(spec),
+                agent_profile,
+                pending_model: None,
+                created_at: Utc::now(),
+                reasoning: None,
+                pending_reasoning: None,
+                pinned_turn_ids: std::collections::HashSet::new(),
+                // A fork copies the conversation, so it copies the tool set the
+                // conversation was held in: a branch that quietly gained a tool the
+                // source did not have would answer the same history differently.
+                tool_selection,
+                denied_tools: Vec::new(),
+                allowed_tools: Vec::new(),
+                // A fork is a new branch, not a compaction of the source.
+                compacted_from: None,
+                compaction_baseline: 0,
+                turn_boundaries,
+                rewound_history: Vec::new(),
+                imported_from: None,
+                imported_suspended: false,
+                archived: false,
+                delegation: DelegationLinks {
+                    parent_client: None,
+                    parent_tool_call_id: None,
+                    child_lifetime: None,
+                    child_terminal: None,
+                    depth: 0,
+                },
+                accounting: Accounting {
+                    billed,
+                    requests,
+                    cost,
+                    unpriced,
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    context_used,
+                },
+            },
+            live: EphemeralSession {
+                phase: ProtocolPhase::Idle,
+                last_turn: effective_turn,
+                ..EphemeralSession::default()
+            },
         };
         self.lock_sessions().insert(key.clone(), record);
         self.persist(&key).await?;

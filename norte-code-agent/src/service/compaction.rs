@@ -36,7 +36,7 @@ impl Service {
         if self
             .lock_sessions()
             .get(key)
-            .is_none_or(|record| record.compacting)
+            .is_none_or(|record| record.live.compacting)
         {
             return Ok(false);
         }
@@ -52,7 +52,7 @@ impl Service {
         let baseline = self
             .lock_sessions()
             .get(key)
-            .map_or(0, |record| record.compaction_baseline);
+            .map_or(0, |record| record.durable.compaction_baseline);
         if history.len() <= baseline
             || history.len() <= self.config().compaction.keep_recent.saturating_add(1)
         {
@@ -136,16 +136,16 @@ impl Service {
         let Some(record) = sessions.get_mut(key) else {
             return false;
         };
-        if record.compacting {
+        if record.live.compacting {
             return false;
         }
-        record.compacting = true;
+        record.live.compacting = true;
         true
     }
 
     fn end_compaction(&self, key: &SessionKey) {
         if let Some(record) = self.lock_sessions().get_mut(key) {
-            record.compacting = false;
+            record.live.compacting = false;
         }
     }
 }
@@ -269,8 +269,13 @@ impl Service {
                 || (Vec::new(), Vec::new()),
                 |record| {
                     (
-                        record.turn_boundaries.clone(),
-                        record.pinned_turn_ids.iter().cloned().collect::<Vec<_>>(),
+                        record.durable.turn_boundaries.clone(),
+                        record
+                            .durable
+                            .pinned_turn_ids
+                            .iter()
+                            .cloned()
+                            .collect::<Vec<_>>(),
                     )
                 },
             )
@@ -397,11 +402,11 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.id = fresh.id;
-            record.compacted_from = Some(old);
-            record.billed = seeded;
-            record.compaction_baseline = seeded;
-            record.context_used = context_used;
+            record.durable.id = fresh.id;
+            record.durable.compacted_from = Some(old);
+            record.durable.accounting.billed = seeded;
+            record.durable.compaction_baseline = seeded;
+            record.durable.accounting.context_used = context_used;
         }
         // The session it now is has a new engine id, so the phase is settled
         // through the one method that persists it and tells the client: a
@@ -411,9 +416,9 @@ impl Service {
             let mut sessions = self.lock_sessions();
             if let Some(record) = sessions.get_mut(key) {
                 self.approval_rules.load_session(
-                    record.id,
-                    &record.denied_tools,
-                    &record.allowed_tools,
+                    record.id(),
+                    &record.durable.denied_tools,
+                    &record.durable.allowed_tools,
                 );
             }
         }
@@ -445,20 +450,22 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.requests += 1;
-            record.cost += cost.unwrap_or(0.0);
+            record.durable.accounting.requests += 1;
+            record.durable.accounting.cost += cost.unwrap_or(0.0);
             if cost.is_none() {
-                record.unpriced += 1;
+                record.durable.accounting.unpriced += 1;
             }
-            record.input_tokens += origin.usage.input_tokens.unwrap_or(0);
-            record.output_tokens += origin.usage.output_tokens.unwrap_or(0);
+            record.durable.accounting.input_tokens += origin.usage.input_tokens.unwrap_or(0);
+            record.durable.accounting.output_tokens += origin.usage.output_tokens.unwrap_or(0);
             // The summary request is a request like any other, so its prompt
             // cache counts with the session's. It was the one counter this path
             // did not carry, and the two paths that write the record have to
             // agree or the session's cache share depends on which ran last.
-            record.cache_read_tokens += origin.usage.cache_read_tokens.unwrap_or(0);
-            record.cache_write_tokens += origin.usage.cache_write_tokens.unwrap_or(0);
-            record.requests
+            record.durable.accounting.cache_read_tokens +=
+                origin.usage.cache_read_tokens.unwrap_or(0);
+            record.durable.accounting.cache_write_tokens +=
+                origin.usage.cache_write_tokens.unwrap_or(0);
+            record.durable.accounting.requests
         };
         let ledger = CostRecord {
             session: key.to_string(),

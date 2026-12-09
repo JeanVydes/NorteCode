@@ -99,9 +99,9 @@ impl Service {
                     .get(&key)
                     .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
                 (
-                    record.reasoning.clone(),
-                    record.pending_reasoning.clone(),
-                    record.pending_steers.clone(),
+                    record.durable.reasoning.clone(),
+                    record.durable.pending_reasoning.clone(),
+                    record.live.pending_steers.clone(),
                 )
             };
             // Precedence: an explicit message setting, then a one-shot override,
@@ -121,7 +121,7 @@ impl Service {
             let last_turn = self
                 .lock_sessions()
                 .get(&key)
-                .map_or(0, |record| record.last_turn);
+                .map_or(0, |record| record.live.last_turn);
             let turn = state.turn.max(last_turn) + 1;
             // The steering messages belong to the turn boundary that is starting
             // now. The interceptor takes them before the turn's input, so they keep

@@ -18,10 +18,10 @@ impl Service {
     /// Where a child stands, as the protocol spells it: its recorded end
     /// first, then what its phase says.
     fn child_state(record: &SessionRecord) -> norte_code_wire::ChildState {
-        match record.child_terminal {
+        match record.durable.delegation.child_terminal {
             Some(ChildTerminalState::Failed) => norte_code_wire::ChildState::Failed,
             Some(ChildTerminalState::Stopped) => norte_code_wire::ChildState::Stopped,
-            None => match record.phase {
+            None => match record.phase() {
                 ProtocolPhase::Running => norte_code_wire::ChildState::Running,
                 ProtocolPhase::AwaitingTool => norte_code_wire::ChildState::AwaitingApproval,
                 _ => norte_code_wire::ChildState::Idle,
@@ -62,25 +62,25 @@ impl Service {
                 || (1, Vec::new(), Vec::new()),
                 |record| {
                     (
-                        record.depth.saturating_add(1),
-                        record.allowed_tools.clone(),
-                        record.denied_tools.clone(),
+                        record.durable.delegation.depth.saturating_add(1),
+                        record.durable.allowed_tools.clone(),
+                        record.durable.denied_tools.clone(),
                     )
                 },
             );
             if let Some(record) = sessions.get_mut(&key) {
-                record.parent_client = Some(parent.clone());
+                record.durable.delegation.parent_client = Some(parent.clone());
                 // Spawning the child with a task is its first interaction.
                 // Do not let an unstarted-but-created child remain forever
                 // without an idle timestamp.
-                record.last_interaction_at_ms = Some(chrono::Utc::now().timestamp_millis());
-                record.parent_tool_call_id = Some(tool_call_id.clone());
-                record.child_terminal = None;
-                record.child_lifetime = Some(lifetime);
-                record.agent_profile = Some(agent_profile.clone());
-                record.depth = depth;
-                record.allowed_tools.clone_from(&allowed_tools);
-                record.denied_tools.clone_from(&denied_tools);
+                record.live.last_interaction_at_ms = Some(chrono::Utc::now().timestamp_millis());
+                record.durable.delegation.parent_tool_call_id = Some(tool_call_id.clone());
+                record.durable.delegation.child_terminal = None;
+                record.durable.delegation.child_lifetime = Some(lifetime);
+                record.durable.agent_profile = Some(agent_profile.clone());
+                record.durable.delegation.depth = depth;
+                record.durable.allowed_tools.clone_from(&allowed_tools);
+                record.durable.denied_tools.clone_from(&denied_tools);
             }
             (allowed_tools, denied_tools)
         };
@@ -114,7 +114,7 @@ impl Service {
     pub(super) fn depth_of(&self, key: &SessionKey) -> u32 {
         self.lock_sessions()
             .get(key)
-            .map_or(0, |record| record.depth)
+            .map_or(0, |record| record.durable.delegation.depth)
     }
 
     pub(super) fn child_for_tool_call(
@@ -125,8 +125,9 @@ impl Service {
         self.lock_sessions()
             .iter()
             .find(|(_, record)| {
-                record.parent_client.as_ref() == Some(parent)
-                    && record.parent_tool_call_id.as_deref() == Some(tool_call_id)
+                record.durable.delegation.parent_client.as_ref() == Some(parent)
+                    && record.durable.delegation.parent_tool_call_id.as_deref()
+                        == Some(tool_call_id)
             })
             .map(|(key, _)| key.clone())
     }
@@ -135,7 +136,7 @@ impl Service {
     pub fn delegator_suspended(&self, key: &SessionKey) -> bool {
         self.lock_sessions()
             .get(key)
-            .is_some_and(|record| record.delegator_suspended)
+            .is_some_and(|record| record.live.delegator_suspended)
     }
 
     /// Suspends or releases `key`'s delegator (RFC 8.2.11), returning the
@@ -158,13 +159,17 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.delegator_suspended = suspended;
+            record.live.delegator_suspended = suspended;
             let held = if suspended {
                 Vec::new()
             } else {
-                std::mem::take(&mut record.delegator_queue)
+                std::mem::take(&mut record.live.delegator_queue)
             };
-            (record.parent_client.clone(), record.id, held)
+            (
+                record.durable.delegation.parent_client.clone(),
+                record.id(),
+                held,
+            )
         };
         let queued = held.len();
         if let Some(parent) = &parent {
@@ -183,7 +188,7 @@ impl Service {
                     .map_or_else(String::new, ToString::to_string),
             });
             if let Some(record) = service.lock_sessions().get_mut(key) {
-                record.pending_steers.push(message.clone());
+                record.live.pending_steers.push(message.clone());
             }
             service.steering.push(nid, message);
         }
@@ -198,7 +203,7 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let pending = self.children.pending_messages(parent, child);
         if let Some(record) = self.lock_sessions().get_mut(child) {
-            record.pending_delegator_messages = pending;
+            record.live.pending_delegator_messages = pending;
         } else {
             return Err(ServiceError::UnknownSession(child.to_string()));
         }
@@ -224,13 +229,16 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.delegator_queue.len() >= max_held {
+            if record.live.delegator_queue.len() >= max_held {
                 return Err(ServiceError::Delegation(format!(
                     "DELEGATOR_SUSPENDED: at most {max_held} messages may be queued"
                 )));
             }
-            record.delegator_queue.push(text.clone());
-            (record.parent_client.clone(), record.delegator_queue.len())
+            record.live.delegator_queue.push(text.clone());
+            (
+                record.durable.delegation.parent_client.clone(),
+                record.live.delegator_queue.len(),
+            )
         };
         if let Some(parent) = &parent {
             let _ = self.children.hold(parent, key, text.clone());
@@ -238,11 +246,12 @@ impl Service {
         if let Err(error) = self.persist(key).await {
             if let Some(record) = self.lock_sessions().get_mut(key)
                 && record
+                    .live
                     .delegator_queue
                     .last()
                     .is_some_and(|message| message == &text)
             {
-                record.delegator_queue.pop();
+                record.live.delegator_queue.pop();
             }
             if let Some(parent) = &parent {
                 self.children.unhold_last(parent, key, &text);
@@ -278,7 +287,7 @@ impl Service {
             let sessions = self.lock_sessions();
             sessions
                 .iter()
-                .map(|(key, record)| (key.clone(), record.id))
+                .map(|(key, record)| (key.clone(), record.id()))
                 .collect::<Vec<_>>()
         };
         let mut dead = Vec::new();
@@ -316,24 +325,24 @@ impl Service {
             .iter()
             .map(|(key, record)| SessionInfo {
                 session: key.clone(),
-                title: record.title.clone(),
-                title_source: record.title_source,
-                provider: record.spec.as_ref().map(|s| s.provider.clone()),
-                model: record.spec.as_ref().map(|s| s.model.clone()),
-                created_at: Some(record.created_at.to_rfc3339()),
-                updated_at: record.activity_at_ms.and_then(|milliseconds| {
+                title: record.durable.title.clone(),
+                title_source: record.durable.title_source,
+                provider: record.durable.spec.as_ref().map(|s| s.provider.clone()),
+                model: record.durable.spec.as_ref().map(|s| s.model.clone()),
+                created_at: Some(record.durable.created_at.to_rfc3339()),
+                updated_at: record.live.activity_at_ms.and_then(|milliseconds| {
                     chrono::DateTime::from_timestamp_millis(milliseconds)
                         .map(|moment| moment.to_rfc3339())
                 }),
-                last_activity_at: record.last_interaction_at_ms.and_then(|milliseconds| {
+                last_activity_at: record.live.last_interaction_at_ms.and_then(|milliseconds| {
                     chrono::DateTime::from_timestamp_millis(milliseconds)
                         .map(|moment| moment.to_rfc3339())
                 }),
-                turn_count: Some(record.last_turn),
-                phase: record.phase,
-                reasoning: record.reasoning.clone(),
-                parent: record.parent_client.clone(),
-                archived: record.archived,
+                turn_count: Some(record.live.last_turn),
+                phase: record.phase(),
+                reasoning: record.durable.reasoning.clone(),
+                parent: record.durable.delegation.parent_client.clone(),
+                archived: record.durable.archived,
             })
             .collect()
     }
@@ -349,8 +358,8 @@ impl Service {
             let record = lock
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.title = Some(title.to_owned());
-            record.title_source = norte_code_wire::SessionTitleSource::User;
+            record.durable.title = Some(title.to_owned());
+            record.durable.title_source = norte_code_wire::SessionTitleSource::User;
         }
         self.persist(key).await
     }
@@ -367,7 +376,7 @@ impl Service {
     ) -> Result<(norte::SessionId, Option<ProviderModelSpec>, ProtocolPhase), ServiceError> {
         self.lock_sessions()
             .get(key)
-            .map(|record| (record.id, record.spec.clone(), record.phase))
+            .map(|record| (record.id(), record.durable.spec.clone(), record.phase()))
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }
 
@@ -422,11 +431,11 @@ impl Service {
         let sessions = self.lock_sessions();
         let mut children: Vec<_> = sessions
             .iter()
-            .filter(|(_, record)| record.parent_client.as_ref() == Some(parent))
+            .filter(|(_, record)| record.durable.delegation.parent_client.as_ref() == Some(parent))
             .map(|(key, record)| norte_code_wire::ChildSessionSummary {
                 session_id: key.to_string(),
-                agent: record.agent_profile.clone(),
-                title: record.title.clone(),
+                agent: record.durable.agent_profile.clone(),
+                title: record.durable.title.clone(),
                 state: Self::child_state(record),
                 ..norte_code_wire::ChildSessionSummary::default()
             })
@@ -453,22 +462,33 @@ impl Service {
                 // running belongs to the process running it, and a second copy
                 // here would list it twice and answer for it.
                 .filter(|(_, record)| {
-                    record.child_terminal.is_some() || record.phase == ProtocolPhase::Idle
+                    record.durable.delegation.child_terminal.is_some()
+                        || record.phase() == ProtocolPhase::Idle
                 })
                 .filter_map(|(key, record)| {
-                    record.parent_client.as_ref().map(|parent| {
-                        (
-                            parent.clone(),
-                            key.clone(),
-                            record.parent_tool_call_id.clone().unwrap_or_default(),
-                            record.delegator_suspended,
-                            record.delegator_queue.clone(),
-                            record.pending_delegator_messages.clone(),
-                            matches!(record.phase, ProtocolPhase::Idle),
-                            record.child_terminal,
-                            record.child_lifetime,
-                        )
-                    })
+                    record
+                        .durable
+                        .delegation
+                        .parent_client
+                        .as_ref()
+                        .map(|parent| {
+                            (
+                                parent.clone(),
+                                key.clone(),
+                                record
+                                    .durable
+                                    .delegation
+                                    .parent_tool_call_id
+                                    .clone()
+                                    .unwrap_or_default(),
+                                record.live.delegator_suspended,
+                                record.live.delegator_queue.clone(),
+                                record.live.pending_delegator_messages.clone(),
+                                matches!(record.phase(), ProtocolPhase::Idle),
+                                record.durable.delegation.child_terminal,
+                                record.durable.delegation.child_lifetime,
+                            )
+                        })
                 })
                 .collect::<Vec<_>>()
         };

@@ -208,7 +208,7 @@ impl Service {
                 .lock_sessions()
                 .iter()
                 .filter_map(|(key, record)| {
-                    let spec = record.spec.as_ref()?;
+                    let spec = record.durable.spec.as_ref()?;
                     Some((key.clone(), spec.provider.clone(), spec.model.clone()))
                 })
                 .collect();
@@ -216,7 +216,7 @@ impl Service {
                 if let Ok(spec) = self.default_spec_for(&next, &catalog, &provider, &model)
                     && let Some(record) = self.lock_sessions().get_mut(&key)
                 {
-                    record.spec = Some(spec);
+                    record.durable.spec = Some(spec);
                 }
             }
         }

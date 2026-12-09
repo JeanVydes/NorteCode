@@ -168,7 +168,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
             let mut sessions = service.lock_sessions();
             sessions
                 .get_mut(&child)
-                .and_then(|record| record.pending_delegator_question_id.take())
+                .and_then(|record| record.live.pending_delegator_question_id.take())
                 .is_some()
         };
         if had_question {

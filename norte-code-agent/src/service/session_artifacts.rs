@@ -63,6 +63,7 @@ impl Service {
             .into_iter()
             .flat_map(|record| {
                 record
+                    .durable
                     .turn_boundaries
                     .iter()
                     .map(|boundary| boundary.session)

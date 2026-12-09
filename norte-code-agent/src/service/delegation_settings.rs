@@ -69,7 +69,7 @@ impl Service {
         let parent_profile = self
             .lock_sessions()
             .get(parent)
-            .and_then(|record| record.agent_profile.clone())
+            .and_then(|record| record.durable.agent_profile.clone())
             .unwrap_or_else(|| root_config.id.clone());
         let parent_config = profiles
             .get(&parent_profile)
@@ -132,7 +132,7 @@ impl Service {
         let parent_profile = self
             .lock_sessions()
             .get(parent)
-            .and_then(|record| record.agent_profile.clone())
+            .and_then(|record| record.durable.agent_profile.clone())
             .unwrap_or_else(|| root_config.id.clone());
         let parent_config = profiles
             .get(&parent_profile)

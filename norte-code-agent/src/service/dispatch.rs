@@ -299,8 +299,8 @@ impl Service {
                     let sessions = self.lock_sessions();
                     match sessions.get(&session) {
                         Some(record) => match id.as_deref() {
-                            Some(id) => usize::from(self.jobs.cancel_in_session(record.id, id)),
-                            None => self.jobs.cancel_session(record.id),
+                            Some(id) => usize::from(self.jobs.cancel_in_session(record.id(), id)),
+                            None => self.jobs.cancel_session(record.id()),
                         },
                         None => 0,
                     }
@@ -319,13 +319,13 @@ impl Service {
                 // that read it, so the answer is empty and the call's own
                 // `ToolFinished` (with `detached: true`) is what reports it.
                 if let Some(record) = self.lock_sessions().get(&session) {
-                    let _ = self.detaches.detach(record.id);
+                    let _ = self.detaches.detach(record.id());
                 }
                 Ok(Box::pin(futures_util::stream::empty()))
             }
             Kind::ListJobs { session } => {
                 let jobs = match self.lock_sessions().get(&session) {
-                    Some(record) => self.jobs.list(Some(record.id)),
+                    Some(record) => self.jobs.list(Some(record.id())),
                     None => Vec::new(),
                 };
                 Ok(single(
@@ -540,15 +540,19 @@ impl Service {
         let lock = self.lock_sessions();
         let (cost, requests, unpriced) = match session {
             Some(key) => lock.get(key).map_or((0.0, 0, 0), |record| {
-                (record.cost, record.requests, record.unpriced)
+                (
+                    record.durable.accounting.cost,
+                    record.durable.accounting.requests,
+                    record.durable.accounting.unpriced,
+                )
             }),
             None => lock
                 .values()
                 .fold((0.0, 0, 0), |(cost, requests, unpriced), record| {
                     (
-                        cost + record.cost,
-                        requests + record.requests,
-                        unpriced + record.unpriced,
+                        cost + record.durable.accounting.cost,
+                        requests + record.durable.accounting.requests,
+                        unpriced + record.durable.accounting.unpriced,
                     )
                 }),
         };
@@ -650,10 +654,10 @@ impl Service {
             let record = sessions
                 .get_mut(key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
+            if record.live.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
                 return Err(ServiceError::SessionBusy);
             }
-            record.pending_steers.push(steered.clone());
+            record.live.pending_steers.push(steered.clone());
         }
         self.persist(key).await?;
         self.steering.push(nid, steered.clone());
@@ -705,10 +709,10 @@ impl Service {
             let record = sessions
                 .get_mut(&key)
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
+            if record.live.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
                 false
             } else {
-                record.pending_steers.push(steered.clone());
+                record.live.pending_steers.push(steered.clone());
                 true
             }
         };

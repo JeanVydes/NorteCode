@@ -53,15 +53,15 @@ impl MessageAgent {
         let pending_question_id = service
             .lock_sessions()
             .get(&child)
-            .and_then(|record| record.pending_delegator_question_id.clone());
+            .and_then(|record| record.live.pending_delegator_question_id.clone());
         let (message, answered_question_id) = match (pending_question_id, reply_to_question_id) {
             (Some(expected), Some(actual)) if expected == actual => {
                 if let Some(record) = service.lock_sessions().get_mut(&child) {
-                    record.pending_delegator_question_id = None;
+                    record.live.pending_delegator_question_id = None;
                 }
                 if let Err(error) = service.persist(&child).await {
                     if let Some(record) = service.lock_sessions().get_mut(&child) {
-                        record.pending_delegator_question_id = Some(expected);
+                        record.live.pending_delegator_question_id = Some(expected);
                     }
                     return ToolOutput::error(format!(
                         "message_agent: could not persist question reply: {error}"
@@ -219,7 +219,7 @@ async fn restore_pending_question(
         return;
     };
     if let Some(record) = service.lock_sessions().get_mut(child) {
-        record.pending_delegator_question_id = Some(question_id.to_owned());
+        record.live.pending_delegator_question_id = Some(question_id.to_owned());
     }
     if let Err(error) = service.persist(child).await {
         tracing::error!(%error, child = %child, "could not restore a failed parent question reply");
