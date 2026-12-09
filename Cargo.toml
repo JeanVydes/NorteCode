@@ -46,7 +46,7 @@ globset = "0.4"
 ignore = "0.4"
 regex = "1"
 schemars = "1.1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 signal-hook = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
