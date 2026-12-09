@@ -378,9 +378,7 @@ impl Service {
     /// engine id is the public session key.
     #[must_use]
     pub fn session_key_for_engine_id(&self, id: norte::SessionId) -> Option<SessionKey> {
-        self.lock_sessions()
-            .iter()
-            .find_map(|(key, record)| (record.id == id).then(|| key.clone()))
+        super::session_index::key_in(&self.lock_sessions(), id)
     }
 
     /// The session a client named, which may be a prefix of its id.

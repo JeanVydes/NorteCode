@@ -165,11 +165,7 @@ impl Service {
         });
     }
     pub(crate) fn active_turn_id(&self, session: norte::SessionId) -> Option<u64> {
-        let key = self
-            .lock_sessions()
-            .iter()
-            .find(|(_, record)| record.id == session)
-            .map(|(key, _)| key.clone())?;
+        let key = session_index::key_in(&self.lock_sessions(), session)?;
         self.active_turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -199,12 +195,10 @@ impl Service {
         new_turn_id: Option<u64>,
         injected_into_turn_id: Option<u64>,
     ) {
-        let session = self
-            .lock_sessions()
-            .iter()
-            .find(|(_, record)| record.id == session_id)
-            .map(|(key, _)| key.clone())
-            .or_else(|| Some(SessionKey::new(session_id.to_string())));
+        let session = Some(
+            session_index::key_in(&self.lock_sessions(), session_id)
+                .unwrap_or_else(|| SessionKey::new(session_id.to_string())),
+        );
         self.emit_delegation(ServerEvent {
             request_id: 0,
             session,
@@ -272,11 +266,7 @@ impl Service {
             .remove(&key);
     }
     pub(crate) fn reserve_auto_turn(&self, session: norte::SessionId) -> Option<SessionKey> {
-        let key = self
-            .lock_sessions()
-            .iter()
-            .find(|(_, record)| record.id == session)
-            .map(|(key, _)| key.clone())?;
+        let key = session_index::key_in(&self.lock_sessions(), session)?;
         if !self
             .lock_sessions()
             .get(&key)
@@ -303,13 +293,7 @@ impl Service {
         if !self.config().tools.auto_turn_on_job_end {
             return;
         }
-        let key = {
-            let sessions = self.lock_sessions();
-            sessions
-                .iter()
-                .find(|(_, record)| record.id == session)
-                .map(|(key, _)| key.clone())
-        };
+        let key = session_index::key_in(&self.lock_sessions(), session);
         let Some(key) = key else {
             return;
         };

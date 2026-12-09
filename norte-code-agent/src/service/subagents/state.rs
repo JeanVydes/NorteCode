@@ -14,11 +14,7 @@ use futures_util::StreamExt;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
 
 pub(crate) fn parent_key(service: &Service, parent: SessionId) -> Option<SessionKey> {
-    let sessions = service.lock_sessions();
-    sessions
-        .iter()
-        .find(|(_, record)| record.id == parent)
-        .map(|(key, _)| key.clone())
+    super::super::session_index::key_in(&service.lock_sessions(), parent)
 }
 
 /// The child `id` as a `SessionKey`, or an error naming the bad id.

@@ -694,11 +694,7 @@ impl Service {
         session: norte::SessionId,
         steered: &steering::Steered,
     ) -> Result<(), ServiceError> {
-        let key = self
-            .lock_sessions()
-            .iter()
-            .find(|(_, record)| record.id == session)
-            .map(|(key, _)| key.clone())
+        let key = session_index::key_in(&self.lock_sessions(), session)
             .ok_or_else(|| ServiceError::UnknownSession(session.to_string()));
         let key = match key {
             Ok(key) => key,

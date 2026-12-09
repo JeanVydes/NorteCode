@@ -51,13 +51,7 @@ impl SubagentRunner for SubagentRunnerImpl {
         };
         // The parent's key lets the service resolve the configured child
         // model and tool policy. The session id is mapped back to that key.
-        let parent_key = {
-            let sessions = service.lock_sessions();
-            sessions
-                .iter()
-                .find(|(_, record)| record.id == parent)
-                .map(|(key, _)| key.clone())
-        };
+        let parent_key = super::session_index::key_in(&service.lock_sessions(), parent);
         let Some(parent_key) = parent_key else {
             return SubagentOutcome {
                 text: "subagent: parent session is unknown".to_owned(),
