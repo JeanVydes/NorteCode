@@ -281,3 +281,13 @@ pub(super) struct DelegatorQuestion {
     pub(super) parent_session_id: String,
     pub(super) instructions: &'static str,
 }
+
+/// Shortens text to at most `max` characters for a bounded summary.
+pub(super) fn clip_chars(text: &str, max: usize) -> String {
+    let mut chars = text.chars();
+    let mut clipped: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        clipped.push('…');
+    }
+    clipped
+}

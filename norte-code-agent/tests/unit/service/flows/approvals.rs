@@ -455,13 +455,9 @@ async fn named_profile_approval_edits_stay_with_that_profile_on_disk_and_in_live
     assert!(!write_allowed(&review));
     let persisted = norte_code_config::ServiceConfig::load(Some(&path), None).expect("load");
     std::fs::remove_file(&path).expect("remove temporary config");
-    assert!(
-        persisted
-            .default_agent()
-            .expect("default")
-            .approvals
-            .deny
-            .is_empty()
+    assert_eq!(
+        persisted.default_agent().expect("default").approvals.deny,
+        Vec::<String>::new()
     );
     assert!(
         persisted

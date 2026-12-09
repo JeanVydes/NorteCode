@@ -203,7 +203,7 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
     service
         .sessions
         .require_mut(&child, |r| {
-            r.live.last_interaction_at_ms = Some(now - 61_000)
+            r.live.last_interaction_at_ms = Some(now - 61_000);
         })
         .expect("child record");
     assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 1);

@@ -609,7 +609,7 @@ pub(super) use state::{
 pub(super) use tools::{
     AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
 };
-pub(super) use validation::{clip_chars, output_schema_is_supported, validate_output_schema};
+pub(super) use validation::{output_schema_is_supported, validate_output_schema};
 
 fn schedule_child_turn(
     service: Arc<Service>,

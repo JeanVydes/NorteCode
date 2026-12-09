@@ -121,24 +121,17 @@ impl Service {
         pending_reasoning: Option<&Reasoning>,
         pending_steers: &[Steered],
     ) {
-        if self
-            .sessions
-            .edit(key, |record| {
-                if let Some(pending) = pending_reasoning
-                    && record.durable.pending_reasoning.as_ref() == Some(pending)
-                {
-                    record.durable.pending_reasoning = None;
-                }
-                if !pending_steers.is_empty()
-                    && record.live.pending_steers.starts_with(pending_steers)
-                {
-                    record.live.pending_steers.drain(..pending_steers.len());
-                }
-            })
-            .is_none()
-        {
-            return;
-        }
+        self.sessions.edit(key, |record| {
+            if let Some(pending) = pending_reasoning
+                && record.durable.pending_reasoning.as_ref() == Some(pending)
+            {
+                record.durable.pending_reasoning = None;
+            }
+            if !pending_steers.is_empty() && record.live.pending_steers.starts_with(pending_steers)
+            {
+                record.live.pending_steers.drain(..pending_steers.len());
+            }
+        });
     }
 
     /// Drops the durable copy of the steering messages the engine applied.

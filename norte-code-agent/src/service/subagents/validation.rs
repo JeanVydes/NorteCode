@@ -339,13 +339,3 @@ fn count_in_range(count: usize, min: Option<&Value>, max: Option<&Value>) -> boo
     min.is_none_or(|value| value.as_u64().is_some_and(|min| count as u64 >= min))
         && max.is_none_or(|value| value.as_u64().is_some_and(|max| count as u64 <= max))
 }
-
-/// Shortens text to at most `max` characters for a bounded summary.
-pub(crate) fn clip_chars(text: &str, max: usize) -> String {
-    let clipped: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        format!("{clipped}…")
-    } else {
-        clipped
-    }
-}

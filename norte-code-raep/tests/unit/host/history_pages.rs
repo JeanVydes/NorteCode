@@ -40,7 +40,7 @@ fn mixed_turns_and_host_messages_survive_paging_without_gaps_or_duplicates() {
         loop {
             let result = page(rows.clone(), before, target, false).expect("page");
             let mut chunk: Vec<_> = result.items.iter().map(|row| row.timestamp).collect();
-            assert!(!chunk.is_empty());
+            assert_ne!(chunk, [] as [i64; 0]);
             chunk.append(&mut ids);
             ids = chunk;
             assert_eq!(result.has_more, result.next.is_some());

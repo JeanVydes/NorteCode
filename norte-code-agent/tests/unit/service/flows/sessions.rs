@@ -1648,7 +1648,7 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
                 record.durable.allowed_tools.is_empty(),
                 "only the deny is recorded"
             );
-        })
+        });
     }
 
     service
@@ -1665,7 +1665,7 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
                 "only the allow is recorded"
             );
             assert_eq!(record.durable.allowed_tools, ["command"]);
-        })
+        });
     }
 
     assert!(
@@ -1727,7 +1727,7 @@ async fn forgetting_a_session_rule_clears_memory_and_the_record() {
                 record.durable.allowed_tools.is_empty(),
                 "and there is no allow"
             );
-        })
+        });
     }
 
     assert!(

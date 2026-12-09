@@ -10,11 +10,11 @@ use super::super::CHILD_RESULT_LIMIT;
 
 use super::super::{
     InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, Service, SharedChildren,
-    SharedService, answer, child_key, child_not_found, child_state_reason, clip_chars, parent_key,
-    phase_of, registered_child_state, service_of,
+    SharedService, answer, child_key, child_not_found, child_state_reason, parent_key, phase_of,
+    registered_child_state, service_of,
 };
 use crate::service::subagent_views::{
-    ChildResult, ChildStatus, InspectView, JobView, ReplayEventView,
+    ChildResult, ChildStatus, InspectView, JobView, ReplayEventView, clip_chars,
 };
 use crate::service::turn::history::{compaction_ancestors, replay_events};
 

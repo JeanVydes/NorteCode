@@ -141,16 +141,8 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
                 )
                 .await;
         };
-        // No bound only means anything for a call nobody waits for. A request
-        // that asks for one and does not detach is asking to run forever while
-        // the turn is held, which is the one shape the host refuses: it gets the
-        // host's default instead, exactly as it did when the two shells had
-        // different limits.
-        if !request.detach && request.timeout_ms == Some(0) {
-            request.timeout_ms = None;
-        }
         let script = request.script.clone();
-        let job_limits = job_limits(self.limits, &request);
+        let job_limits = job_limits(self.limits, &mut request);
 
         // The call runs under a token that either the turn or the job can
         // signal: the turn's cancellation is what `Escape` reaches, and the
@@ -324,7 +316,16 @@ fn link_cancellation(
     (cancel, done_tx, detached_tx)
 }
 
-fn job_limits(limits: ShellLimits, request: &ShellRequest) -> JobLimits {
+fn job_limits(limits: ShellLimits, request: &mut ShellRequest) -> JobLimits {
+    // No bound only means anything for a call nobody waits for. A request
+    // that asks for one and does not detach is asking to run forever while
+    // the turn is held, which is the one shape the host refuses: it gets the
+    // host's default instead, exactly as it did when the two shells had
+    // different limits.
+    if !request.detach && request.timeout_ms == Some(0) {
+        request.timeout_ms = None;
+    }
+
     let timeout = match request.timeout_ms {
         Some(0) if limits.allow_indefinite => None,
         None | Some(0) => Some(limits.default_timeout),

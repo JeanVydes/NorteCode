@@ -7,10 +7,9 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::ChildState;
 
 use super::super::{
-    DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, ResolvedChild,
-    Service, SharedChildren, SharedService, StopArgs, StopMode, WaitArgs, WaitTarget, answer,
-    child_not_found, child_state_reason, emit_child_state, persist_child_terminal, phase_of,
-    registered_child_state, resolve_child,
+    DeleteArgs, ResolvedChild, Service, SharedChildren, SharedService, StopArgs, StopMode,
+    WaitArgs, WaitTarget, answer, child_not_found, child_state_reason, emit_child_state,
+    persist_child_terminal, phase_of, registered_child_state, resolve_child,
 };
 use crate::service::subagent_views::{ChildStateView, WaitView};
 
@@ -24,38 +23,8 @@ pub(crate) struct StopAgent {
     service: SharedService,
 }
 
-pub(super) fn validate_stop_args(args: &StopArgs) -> Option<String> {
-    if let Some(reason) = args.reason.as_deref() {
-        if reason.trim().is_empty() {
-            return Some("INVALID_REASON: reason must contain text or be omitted.".to_owned());
-        }
-        let chars = reason.chars().count();
-        if chars > MAX_STOP_REASON_CHARS {
-            return Some(format!(
-                "REASON_TOO_LONG: reason is {chars} characters; the limit is {MAX_STOP_REASON_CHARS}. Use a short explanation."
-            ));
-        }
-    }
-    if let Some(timeout) = args.timeout_s
-        && !(1..=MAX_STOP_TIMEOUT_SECS).contains(&timeout)
-    {
-        return Some(format!(
-            "INVALID_TIMEOUT: stop_agent.timeout_s must be between 1 and {MAX_STOP_TIMEOUT_SECS} seconds; received {timeout}. Omit it for the 30-second default."
-        ));
-    }
-    None
-}
-
-pub(super) fn validate_wait_args(args: &WaitArgs) -> Option<String> {
-    if let Some(timeout) = args.timeout_s
-        && timeout > MAX_WAIT_TIMEOUT_SECS
-    {
-        return Some(format!(
-            "INVALID_TIMEOUT: wait_agent.timeout_s must be between 0 and {MAX_WAIT_TIMEOUT_SECS} seconds; received {timeout}. Use 0 for an immediate status check or omit it for the 300-second default."
-        ));
-    }
-    None
-}
+mod arguments;
+pub(super) use arguments::{validate_stop_args, validate_wait_args};
 
 impl StopAgent {
     /// A stopper over the shared child registry.

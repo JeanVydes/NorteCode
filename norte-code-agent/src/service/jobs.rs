@@ -75,7 +75,6 @@ struct Job {
     cancel: Arc<Cancellation>,
     started: std::time::Instant,
     finished: Option<std::time::Instant>,
-    bytes: usize,
     terminal: bool,
     terminal_tx: tokio::sync::watch::Sender<bool>,
 }
@@ -178,7 +177,6 @@ impl JobRegistry {
                 cancel,
                 started: std::time::Instant::now(),
                 finished: None,
-                bytes: 0,
                 terminal: false,
                 terminal_tx,
             },
@@ -480,24 +478,19 @@ fn millis(duration: std::time::Duration) -> u64 {
 /// Appends output while keeping only the newest bounded tail.
 fn append_output(job: &mut Job, text: &str) {
     job.summary.output.push_str(text);
-    job.bytes = job.bytes.saturating_add(text.len());
     job.summary.output_bytes_total = job
         .summary
         .output_bytes_total
         .saturating_add(u64::try_from(text.len()).unwrap_or(u64::MAX));
-    if job.bytes <= JOB_BUFFER_BYTES {
+    let output = &job.summary.output;
+    if output.len() <= JOB_BUFFER_BYTES {
         return;
     }
-    let overflow = job.bytes.saturating_sub(JOB_BUFFER_BYTES);
-    let drop_to = job
-        .summary
-        .output
-        .char_indices()
-        .map(|(index, _)| index)
-        .find(|index| *index >= overflow)
-        .unwrap_or(0);
+    let overflow = output.len().saturating_sub(JOB_BUFFER_BYTES);
+    let drop_to = (overflow..=output.len())
+        .find(|at| output.is_char_boundary(*at))
+        .unwrap_or(output.len());
     job.summary.output.drain(..drop_to);
-    job.bytes = job.bytes.saturating_sub(drop_to);
     job.summary.dropped = true;
 }
 
@@ -509,7 +502,6 @@ fn expire_output(job: &mut Job, retention_s: u64, now: std::time::Instant) {
         && !job.summary.output.is_empty()
     {
         job.summary.output.clear();
-        job.bytes = 0;
         job.summary.dropped = true;
     }
 }
