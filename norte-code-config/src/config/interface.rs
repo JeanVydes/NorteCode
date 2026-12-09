@@ -63,7 +63,7 @@ impl CliConfig {
     /// Loads client settings from a user file and an optional
     /// project overlay. The project file wins for every key it sets.
     ///
-    /// Unlike [`Config::load`], this function never reads `service.json`.
+    /// Unlike [`crate::Config::load`], this function never reads `service.json`.
     ///
     /// # Errors
     ///
