@@ -595,17 +595,12 @@ pub(crate) fn server_event_from_frame(
     let session = (!frame.session_id.is_empty())
         .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
 
-    let decode_error = |message: String| {
-        Some(ServerEvent {
-            request_id: 0,
-            session: session.clone(),
-            kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
-                code: norte_code_wire::ErrorCode::Internal,
-                message,
-            }),
+    let unsupported = |message| {
+        norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
+            code: norte_code_wire::ErrorCode::Internal,
+            message,
         })
     };
-
     let decode_canonical = || -> Result<norte_code_wire::ServerEventKind, ClientError> {
         let canonical = CanonicalPayload::from_value(frame.payload.clone())?;
         let kind = match canonical.kind {
@@ -1169,11 +1164,10 @@ pub(crate) fn server_event_from_frame(
             | CanonicalEvent::ImportResult
             | CanonicalEvent::HistoryPage
             | CanonicalEvent::HistoryRewound
-            | CanonicalEvent::OutputPartStarted => {
-                return Err(ClientError::new(
-                    "RAEP canonical event is not supported by this client decoder",
-                ));
-            }
+            | CanonicalEvent::OutputPartStarted => unsupported(format!(
+                "RAEP canonical event {:?} is not supported by this client decoder",
+                canonical.kind
+            )),
         };
         Ok(kind)
     };
@@ -1193,21 +1187,18 @@ pub(crate) fn server_event_from_frame(
             kind,
         }));
     }
-    if let raep_types::FrameType::Extension(name) = &frame.kind
+    let kind = if let raep_types::FrameType::Extension(name) = &frame.kind
         && frame.payload.get("event").is_none()
     {
-        return Ok(decode_error(format!(
-            "unsupported RAEP extension event `{name}`"
-        )));
-    }
-    match decode_canonical() {
-        Ok(kind) => Ok(Some(ServerEvent {
-            request_id: 0,
-            session,
-            kind,
-        })),
-        Err(error) => Err(error),
-    }
+        unsupported(format!("unsupported RAEP extension event `{name}`"))
+    } else {
+        decode_canonical()?
+    };
+    Ok(Some(ServerEvent {
+        request_id: 0,
+        session,
+        kind,
+    }))
 }
 
 #[cfg(feature = "native")]
