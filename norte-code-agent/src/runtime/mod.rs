@@ -26,6 +26,8 @@ pub mod event;
 pub mod interceptor;
 /// Observers and transforms that watch a turn's events.
 pub mod observer;
+/// Parsing, validating and resolving reasoning settings.
+pub mod reasoning;
 /// Building and reconstructing one request.
 pub mod request;
 /// Reading and committing a session's durable state.

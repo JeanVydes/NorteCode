@@ -31,7 +31,7 @@ mod mcp;
 mod mcp_control;
 mod media_wire;
 mod models;
-pub use models::ReasoningError;
+pub use crate::runtime::reasoning::ReasoningError;
 mod plans;
 mod plans_document;
 pub use plans::PlanError;

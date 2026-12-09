@@ -3,7 +3,6 @@ use super::compaction::recent_start;
 use super::jobs::{JOB_BUFFER_BYTES, JobRegistry, JobState};
 use super::mapping::retry_plan;
 use super::mapping::token_rate;
-use super::models::parse_configured_reasoning;
 #[cfg(test)]
 use super::prompt::MAX_SKILLS_BLOCK_CHARS;
 use super::prompt::skills_block;
@@ -11,6 +10,7 @@ use super::prompt::{MAX_PROJECT_INSTRUCTIONS_BYTES, PROJECT_INSTRUCTIONS_FILE};
 use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::sandbox::{macos_profile, sandbox_command};
 use super::*;
+use crate::runtime::reasoning::parse_configured_reasoning;
 use norte::Model;
 use norte::{FinishReason, Role};
 use norte_code_core::directory::SessionDirectory;
