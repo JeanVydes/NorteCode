@@ -318,7 +318,8 @@ fn validate_number(schema: &serde_json::Map<String, Value>, value: &Value) -> bo
                 "maximum" => number <= limit,
                 "exclusiveMinimum" => number > limit,
                 "exclusiveMaximum" => number < limit,
-                _ => unreachable!(),
+                // Every other keyword was filtered before this match.
+                _ => false,
             };
             if !valid {
                 return false;

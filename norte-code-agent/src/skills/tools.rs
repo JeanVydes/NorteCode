@@ -444,7 +444,7 @@ where
         }
         if bytes.len() < limit {
             let take = (limit - bytes.len()).min(read);
-            bytes.extend_from_slice(&buffer[..take]);
+            bytes.extend_from_slice(buffer.get(..take).unwrap_or_default());
             if take < read {
                 truncated = true;
             }
@@ -456,7 +456,7 @@ where
 }
 
 fn render(bytes: &[u8], max_bytes: usize) -> String {
-    let shown = &bytes[..bytes.len().min(max_bytes)];
+    let shown = bytes.get(..bytes.len().min(max_bytes)).unwrap_or_default();
     let mut text = super::validation::escape(&String::from_utf8_lossy(shown));
     if bytes.len() > max_bytes {
         let _ = write!(

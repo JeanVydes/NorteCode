@@ -365,7 +365,7 @@ impl Service {
             ));
         }
         let start = recent_start(&conversation, self.config().compaction.keep_recent);
-        let recent = conversation[start..].to_vec();
+        let recent = conversation.get(start..).unwrap_or_default().to_vec();
         let fresh = engine.create().await?;
         let mut seed = vec![Message::system(self.system_prompt.clone())];
         seed.push(Message::user(format!(

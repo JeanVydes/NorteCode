@@ -32,12 +32,14 @@ use crate::provider::ModelSpec;
 const MAX_TELEMETRY_RECORDS: usize = 2_000;
 
 /// The vendor extension that names an upstream provider, when a host pins one.
-static ROUTE_EXTENSION: LazyLock<VendorExtensionKey> = LazyLock::new(|| {
-    VendorExtensionKey::new(
-        WireFamily::new("openai.chat").expect("valid wire family"),
-        "provider",
-    )
-    .expect("valid route extension key")
+///
+/// Both ids are checked where they are made rather than asserted: a constant
+/// that fails validation is a typo in this file, and it answers with nothing
+/// rather than ending the process.
+static ROUTE_EXTENSION: LazyLock<Option<VendorExtensionKey>> = LazyLock::new(|| {
+    WireFamily::new("openai.chat")
+        .ok()
+        .and_then(|family| VendorExtensionKey::new(family, "provider").ok())
 });
 
 /// The metadata a request row carries, beside the provider's own usage.
@@ -455,7 +457,10 @@ impl RequestMetadata {
                 // OpenRouter, `openai.chat:provider`. `served` is what the
                 // response named, and stays null until Norte exposes it.
                 route: RequestRoute {
-                    requested: request.extensions.get(&*ROUTE_EXTENSION).cloned(),
+                    requested: ROUTE_EXTENSION
+                        .as_ref()
+                        .and_then(|key| request.extensions.get(key))
+                        .cloned(),
                     served: Value::Null,
                 },
             })

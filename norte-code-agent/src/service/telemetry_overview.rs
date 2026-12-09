@@ -62,12 +62,15 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     }
     // The percentile is a position: a request past the last one reads the
     // last, instead of indexing out of bounds.
-    let k = (sorted.len() - 1) as f64 * p.clamp(0.0, 100.0) / 100.0;
+    #[allow(clippy::cast_precision_loss)]
+    let last = sorted.len().saturating_sub(1) as f64;
+    let k = last * p.clamp(0.0, 100.0) / 100.0;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let lo = k.floor() as usize;
-    if lo + 1 >= sorted.len() {
-        return sorted[lo];
-    }
-    sorted[lo] + (sorted[lo + 1] - sorted[lo]) * (k - lo as f64)
+    let (Some(low), Some(high)) = (sorted.get(lo), sorted.get(lo.saturating_add(1))) else {
+        return sorted.get(lo).copied().unwrap_or(0.0);
+    };
+    low + (high - low) * (k - lo as f64)
 }
 
 fn dist(values: &[f64]) -> Option<Dist> {
@@ -85,8 +88,8 @@ fn dist(values: &[f64]) -> Option<Dist> {
         median: percentile(&sorted, 50.0),
         p90: percentile(&sorted, 90.0),
         p99: percentile(&sorted, 99.0),
-        min: sorted[0],
-        max: sorted[sorted.len() - 1],
+        min: sorted.first().copied().unwrap_or(0.0),
+        max: sorted.last().copied().unwrap_or(0.0),
         sum,
     })
 }
@@ -636,7 +639,12 @@ pub fn compute(
                 .map(|(key, acc)| acc.into_bucket(key))
                 .collect(),
         ),
-        recent: rows[recent_start..].iter().map(summary_of).collect(),
+        recent: rows
+            .get(recent_start..)
+            .unwrap_or_default()
+            .iter()
+            .map(summary_of)
+            .collect(),
         recent_truncated: recent_start > 0,
     }
 }

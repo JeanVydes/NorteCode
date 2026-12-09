@@ -395,7 +395,7 @@ pub(crate) async fn replay_events(
     let start = history.len().saturating_sub(REPLAY_MESSAGES);
     let mut out: Vec<ServerEvent> = Vec::new();
     let mut index = 0_u64;
-    for message in &history[start..] {
+    for message in history.get(start..).unwrap_or_default() {
         let parts = replay_text(message);
         for (kind, text, call_id) in parts {
             index = index.saturating_add(1);

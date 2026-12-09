@@ -65,11 +65,12 @@ pub(super) fn load_project_instructions(root: &Path) -> Option<ProjectInstructio
     let truncated = bytes.len() > MAX_PROJECT_INSTRUCTIONS_BYTES;
     let mut end = bytes.len().min(MAX_PROJECT_INSTRUCTIONS_BYTES);
     if end < bytes.len() {
-        while end > 0 && (bytes[end] & 0xC0) == 0x80 {
-            end -= 1;
+        // Back off to a character boundary: a continuation byte is 0b10xx_xxxx.
+        while end > 0 && bytes.get(end).is_some_and(|byte| byte & 0xC0 == 0x80) {
+            end = end.saturating_sub(1);
         }
     }
-    let mut text = String::from_utf8_lossy(&bytes[..end]).into_owned();
+    let mut text = String::from_utf8_lossy(bytes.get(..end).unwrap_or_default()).into_owned();
     if truncated {
         text.push_str("\n\n[project instructions truncated at 64 KiB]");
     }
