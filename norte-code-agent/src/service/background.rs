@@ -27,7 +27,7 @@
 //! without touching the turn, and cancelling the turn still kills the call.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use norte::{
@@ -38,6 +38,7 @@ use norte_tools::{ShellLimits, ShellRequest};
 use serde::Serialize;
 
 use super::Service;
+use super::SharedService;
 use super::detach::DetachRegistry;
 use super::jobs::{JobRegistry, JobState, JobSummary, job_info};
 use super::steering::{Steered, Steering};
@@ -82,7 +83,7 @@ pub(super) struct ShellCalls {
     detaches: Arc<DetachRegistry>,
     /// The service, so a finished job can start a turn of its own when the
     /// flag is on. Set the same way the subagent runner is, at startup.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 impl ShellCalls {
@@ -93,7 +94,7 @@ impl ShellCalls {
         jobs: Arc<JobRegistry>,
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        service: SharedService,
     ) -> ToolDeclaration<ShellRequest> {
         Self::declaration_with_limits(
             declaration,
@@ -111,7 +112,7 @@ impl ShellCalls {
         jobs: Arc<JobRegistry>,
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        service: SharedService,
     ) -> ToolDeclaration<ShellRequest> {
         ToolDeclaration {
             name: declaration.name,
@@ -390,7 +391,7 @@ struct ShellProgress {
     steering: Arc<Steering>,
     /// The service, so a finished job can start a turn of its own when the
     /// flag is on. Read once per job end, not per chunk.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
     session: SessionId,
     call_id: CallId,
     script: String,
@@ -433,12 +434,7 @@ impl ShellProgress {
     }
 
     fn emit_service_event(&self, kind: ServerEventKind) {
-        let service = self
-            .service
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(service) = service {
+        if let Some(service) = Service::shared(&self.service) {
             service.emit_delegation(ServerEvent {
                 request_id: 0,
                 session: Some(SessionKey::new(self.session.to_string())),
@@ -617,11 +613,7 @@ impl ShellProgress {
         let Some(job) = self.jobs.get(&id) else {
             return;
         };
-        let service = self
-            .service
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let service = Service::shared(&self.service);
         let reserved_turn = service
             .as_ref()
             .and_then(|service| service.reserve_job_auto_turn(self.session, &job_info(&job)));

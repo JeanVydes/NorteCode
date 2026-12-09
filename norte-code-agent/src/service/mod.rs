@@ -192,7 +192,7 @@ pub struct Service {
     /// The service reference the shell calls hold, so a finished job can
     /// start a turn of its own when the flag is on. Set the same way the
     /// subagent runner is.
-    job_host: Arc<RwLock<Option<Arc<Service>>>>,
+    job_host: SharedService,
     /// Sessions with an auto-turn already running, so a second job end for the
     /// same session does not start a duplicate one at the same time.
     auto_turns: Mutex<BTreeSet<SessionKey>>,
@@ -217,6 +217,15 @@ pub struct Service {
     telemetry: Arc<Telemetry>,
 }
 
+/// A service handle shared by the components it owns.
+///
+/// It is weak on purpose: the service owns the tools, jobs and runners that
+/// hold it, so a strong handle would be a reference cycle that keeps the whole
+/// runtime alive after its last external user is gone. A holder that needs the
+/// service (to schedule a turn, to read a child) upgrades it for the duration of
+/// that operation and treats a failed upgrade as "the runtime is shutting down".
+pub(super) type SharedService = Arc<RwLock<Option<std::sync::Weak<Service>>>>;
+
 /// A child session spawned by a parent session.
 ///
 /// It is the wire's own shape, because the same list is what the host serves
@@ -230,6 +239,15 @@ pub use norte_code_wire::ChildSessionSummary;
 pub type ChildSessionState = norte_code_wire::ChildState;
 
 impl Service {
+    /// The service behind a shared weak handle, when it is still alive.
+    pub(super) fn shared(handle: &SharedService) -> Option<Arc<Self>> {
+        handle
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+    }
+
     pub(super) fn profile_for_session(&self, key: &SessionKey) -> Config {
         let profile_id = self
             .lock_sessions()

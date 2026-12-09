@@ -1,15 +1,15 @@
 //! Child listing and parent-question tools.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
 
 use super::super::{
     AskDelegatorArgs, ListArgs, MAX_CHILD_STATE_FILTERS, MAX_LIST_CHILDREN, MAX_OPTION_CHARS,
-    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, Service, SharedChildren, answer, child_state_reason,
-    parent_key, phase_of, registered_child_state, service_of,
+    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, SharedChildren, SharedService, answer,
+    child_state_reason, parent_key, phase_of, registered_child_state, service_of,
 };
 use crate::service::steering::Steered;
 use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
@@ -46,15 +46,12 @@ fn delegator_question_text(
 /// `list_agents` (RFC 8.2.7): the children a session has spawned.
 pub(crate) struct ListAgents {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 impl ListAgents {
     /// A lister over the shared child registry.
-    pub(crate) fn new(
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-    ) -> Self {
+    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
         Self { children, service }
     }
 
@@ -147,7 +144,7 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
 
 /// `ask_delegator` (RFC 8.2.9): return a question to the parent agent.
 pub(crate) struct AskDelegator {
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 pub(super) fn validate_ask_delegator_args(args: &AskDelegatorArgs) -> Option<String> {
@@ -180,7 +177,7 @@ pub(super) fn validate_ask_delegator_args(args: &AskDelegatorArgs) -> Option<Str
 
 impl AskDelegator {
     /// A question asker that writes the pending question to the child session.
-    pub(crate) fn new(service: Arc<RwLock<Option<Arc<Service>>>>) -> Self {
+    pub(crate) fn new(service: SharedService) -> Self {
         Self { service }
     }
 

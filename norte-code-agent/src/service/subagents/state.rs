@@ -1,12 +1,13 @@
 //! Reading a child's state from the session records.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 use norte::Cancellation;
 use norte::id::SessionId;
 use norte_code_wire::SessionKey;
 
 use crate::service::Service;
+use crate::service::SharedService;
 use crate::service::subagents::child_state_label;
 use crate::service::subagents::{MAX_CHILD_ID_CHARS, SubagentOutcome};
 use futures_util::StreamExt;
@@ -51,7 +52,7 @@ pub(crate) struct ResolvedChild {
 /// once and the tools differ only in what they do next.
 pub(crate) fn resolve_child(
     context: &norte::ToolContext,
-    slot: &Arc<RwLock<Option<Arc<Service>>>>,
+    slot: &SharedService,
     tool: &str,
     id: &SessionKey,
 ) -> Result<ResolvedChild, norte::ToolOutput> {
@@ -140,8 +141,8 @@ pub(crate) fn child_state_reason(
 }
 
 /// The service behind a delegating tool, when one is installed.
-pub(crate) fn service_of(slot: &Arc<RwLock<Option<Arc<Service>>>>) -> Option<Arc<Service>> {
-    slot.read().unwrap_or_else(PoisonError::into_inner).clone()
+pub(crate) fn service_of(slot: &SharedService) -> Option<Arc<Service>> {
+    Service::shared(slot)
 }
 
 pub(crate) async fn run_session_message(

@@ -761,7 +761,7 @@ async fn a_detached_call_answers_at_once_and_reports_when_the_process_ends() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(Some(Arc::clone(&service)))),
+        Arc::new(std::sync::RwLock::new(Some(Arc::downgrade(&service)))),
     );
 
     // The process writes, waits, then writes again and touches its marker: the
@@ -923,7 +923,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(Some(Arc::clone(&service)))),
+        Arc::new(std::sync::RwLock::new(Some(Arc::downgrade(&service)))),
     );
     let request: ShellRequest = serde_json::from_value(serde_json::json!({
         "script": format!("sleep 3; touch {}", marker.display()),

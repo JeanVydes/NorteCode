@@ -9,8 +9,8 @@ use norte_code_wire::{ChildState, JobStateExt, SessionKey};
 use super::super::CHILD_RESULT_LIMIT;
 
 use super::super::{
-    InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, RwLock, Service,
-    SharedChildren, answer, child_key, child_not_found, child_state_reason, clip_chars, parent_key,
+    InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, Service, SharedChildren,
+    SharedService, answer, child_key, child_not_found, child_state_reason, clip_chars, parent_key,
     phase_of, registered_child_state, service_of,
 };
 use crate::service::subagent_views::{
@@ -21,15 +21,12 @@ use crate::service::turn_history::{compaction_ancestors, replay_events};
 /// `inspect_agent` (RFC 8.2.7): look at a child the parent spawned.
 pub(crate) struct InspectAgent {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 impl InspectAgent {
     /// An inspector over the shared child registry.
-    pub(crate) fn new(
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-    ) -> Self {
+    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
         Self { children, service }
     }
 

@@ -8,7 +8,7 @@ use norte_code_wire::ChildState;
 
 use super::super::{
     DeleteArgs, MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, ResolvedChild,
-    RwLock, Service, SharedChildren, StopArgs, StopMode, WaitArgs, WaitTarget, answer,
+    Service, SharedChildren, SharedService, StopArgs, StopMode, WaitArgs, WaitTarget, answer,
     child_not_found, child_state_reason, emit_child_state, persist_child_terminal, phase_of,
     registered_child_state, resolve_child,
 };
@@ -21,7 +21,7 @@ use crate::service::subagent_views::{ChildStateView, WaitView};
 /// `DELEGATOR_SUSPENDED` (RFC 8.2.11): a human has taken the child over.
 pub(crate) struct StopAgent {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 pub(super) fn validate_stop_args(args: &StopArgs) -> Option<String> {
@@ -59,10 +59,7 @@ pub(super) fn validate_wait_args(args: &WaitArgs) -> Option<String> {
 
 impl StopAgent {
     /// A stopper over the shared child registry.
-    pub(crate) fn new(
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-    ) -> Self {
+    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
         Self { children, service }
     }
 
@@ -216,7 +213,7 @@ impl WaitUntil {
 /// (default 300). A child that already settled returns at once.
 pub(crate) struct WaitAgent {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
     /// Where this call publishes its detach token, so Ctrl-G can reach it.
     detaches: Arc<crate::service::detach::DetachRegistry>,
 }
@@ -225,7 +222,7 @@ impl WaitAgent {
     /// A waiter over the shared child registry.
     pub(crate) fn new(
         children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        service: SharedService,
         detaches: Arc<crate::service::detach::DetachRegistry>,
     ) -> Self {
         Self {
@@ -446,15 +443,12 @@ impl WaitAgent {
 /// is being written while it runs, and a delete would race that write.
 pub(crate) struct DeleteAgent {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 impl DeleteAgent {
     /// A deleter over the shared child registry.
-    pub(crate) fn new(
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-    ) -> Self {
+    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
         Self { children, service }
     }
 

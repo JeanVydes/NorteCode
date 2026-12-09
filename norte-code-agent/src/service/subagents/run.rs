@@ -3,16 +3,15 @@
 use async_trait::async_trait;
 use norte::{FnExecutor, ToolContext, ToolOutput};
 
-use crate::service::Service;
 use crate::service::steering::Steered;
 use norte::Cancellation;
 use norte::SessionId;
 use std::sync::Arc;
 
 use super::{
-    CallId, Gate, JobRegistry, SharedChildren, Steering, SubagentArgs, SubagentOutcome,
-    SubagentRequest, SubagentTool, emit_child_update, parent_key, report, service_of, started,
-    subagent_label,
+    CallId, Gate, JobRegistry, SharedChildren, SharedService, Steering, SubagentArgs,
+    SubagentOutcome, SubagentRequest, SubagentTool, emit_child_update, parent_key, report,
+    service_of, started, subagent_label,
 };
 
 /// How long a spawn waits for the child session id before answering without it.
@@ -108,7 +107,7 @@ fn finish_job(
     jobs: &JobRegistry,
     steering: &Steering,
     children: &SharedChildren,
-    service_slot: &Arc<std::sync::RwLock<Option<Arc<Service>>>>,
+    service_slot: &SharedService,
     gate: &Gate,
     job_id: &str,
     parent: SessionId,

@@ -8,8 +8,8 @@ use norte::{FnExecutor, ToolContext, ToolOutput};
 use norte_code_wire::{ChildState, SessionKey};
 
 use super::super::{
-    MessageArgs, MessageDelivery, QueueMessageError, RwLock, Service, SharedChildren, answer,
-    child_key, child_not_found, parent_key, phase_of, schedule_child_turn, service_of,
+    MessageArgs, MessageDelivery, QueueMessageError, Service, SharedChildren, SharedService,
+    answer, child_key, child_not_found, parent_key, phase_of, schedule_child_turn, service_of,
 };
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
 
@@ -24,15 +24,12 @@ const MAX_CHILD_MESSAGE_PARTS: usize = 128;
 /// and `held: true` says so.
 pub(crate) struct MessageAgent {
     children: SharedChildren,
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
 }
 
 impl MessageAgent {
     /// A messenger over the shared child registry.
-    pub(crate) fn new(
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-    ) -> Self {
+    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
         Self { children, service }
     }
 

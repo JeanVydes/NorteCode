@@ -16,8 +16,8 @@
 //! can find later, an end reported to a model that has no call left to answer
 //!: is the host's business, and the engine knows nothing about it.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use norte::{CallId, Cancellation, FnExecutor, SessionId, ToolContext, ToolOutput};
@@ -27,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::Service;
+use super::SharedService;
 use super::delegator::SharedChildren;
 use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
@@ -186,7 +187,7 @@ pub(super) struct SubagentTool {
     children: SharedChildren,
     /// The service, so a finished subagent can start a turn of its own when
     /// the flag is on.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    service: SharedService,
     gate: Arc<Gate>,
 }
 
@@ -198,7 +199,7 @@ impl SubagentTool {
         jobs: Arc<JobRegistry>,
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        service: SharedService,
         max_concurrent: usize,
     ) -> Self {
         Self::with_children(
@@ -224,7 +225,7 @@ impl SubagentTool {
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
         children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        service: SharedService,
         gate: Arc<Gate>,
     ) -> Self {
         Self {
@@ -263,7 +264,7 @@ impl SubagentTool {
 
 fn emit_child_update(
     children: &SharedChildren,
-    service_slot: &Arc<RwLock<Option<Arc<Service>>>>,
+    service_slot: &SharedService,
     parent: SessionId,
     outcome: &SubagentOutcome,
 ) {
@@ -387,7 +388,7 @@ fn persist_child_terminal(service: &Arc<Service>, child: &SessionKey, failed: bo
 }
 
 fn emit_child_state(
-    service_slot: &Arc<RwLock<Option<Arc<Service>>>>,
+    service_slot: &SharedService,
     parent_key: &SessionKey,
     child: &SessionKey,
     state: ChildState,
@@ -628,7 +629,7 @@ pub(super) use validation::{clip_chars, output_schema_is_supported, validate_out
 
 fn schedule_child_turn(
     service: Arc<Service>,
-    service_slot: Arc<RwLock<Option<Arc<Service>>>>,
+    service_slot: SharedService,
     children: SharedChildren,
     parent: SessionId,
     child: SessionKey,
