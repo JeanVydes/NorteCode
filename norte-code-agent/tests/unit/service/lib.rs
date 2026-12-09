@@ -1387,4 +1387,5 @@ async fn wait_for_title(service: &Arc<Service>, key: &SessionKey) -> Option<Stri
     None
 }
 
+mod confined_file_system;
 mod flows;

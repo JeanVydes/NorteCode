@@ -312,8 +312,17 @@ impl Service {
                     .map(|spec| spec.capabilities.clone())
             })
             .unwrap_or_default();
+        // One file system for the three file tools: the same confines decide
+        // where a path lands, whether the read is the host's text or image
+        // path, a write or an edit.
+        let files: Arc<dyn norte_tools::files::FileSystem> =
+            Arc::new(confined_files::ConfinedFileSystem::local(
+                self.workspace_root.clone(),
+                self.config().tools.confinement.workspace_only,
+            ));
         let read = image_read::ImageReadTool::new(
             &limits,
+            Arc::clone(&files),
             Arc::clone(&self.blobs),
             Arc::clone(&self.plugin_messages),
             capabilities,
@@ -324,8 +333,18 @@ impl Service {
                 .clone(),
         );
         self.register_tool(&mut tools, selection, read.into_declaration())?;
-        self.register_tool(&mut tools, selection, WriteTool::new().into_declaration())?;
-        self.register_tool(&mut tools, selection, EditTool::new().into_declaration())?;
+        self.register_tool(
+            &mut tools,
+            selection,
+            WriteTool::new()
+                .with_file_system(Arc::clone(&files))
+                .into_declaration(),
+        )?;
+        self.register_tool(
+            &mut tools,
+            selection,
+            EditTool::new().with_file_system(files).into_declaration(),
+        )?;
         self.register_tool(
             &mut tools,
             selection,

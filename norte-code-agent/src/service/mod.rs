@@ -11,6 +11,7 @@ mod background;
 mod cancellation;
 mod compaction;
 mod config_state;
+mod confined_files;
 mod construction;
 mod data_clear;
 mod delegation;

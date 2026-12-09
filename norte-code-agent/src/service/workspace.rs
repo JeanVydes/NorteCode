@@ -185,7 +185,7 @@ pub(super) fn transform_path(
 /// the OS follows it after the policy has approved the argument. Canonicalizing
 /// the deepest existing ancestor catches that, while leaving a not-yet-created
 /// file name for `write` to create.
-fn resolve_inside(root: &Path, path: &Path) -> std::result::Result<PathBuf, String> {
+pub(super) fn resolve_inside(root: &Path, path: &Path) -> std::result::Result<PathBuf, String> {
     let canonical =
         resolve_existing_prefix(path).map_err(|error| format!("`{}`: {error}", path.display()))?;
     if !canonical.starts_with(root) {
