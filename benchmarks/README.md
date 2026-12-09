@@ -38,6 +38,43 @@ The runner uses fixed prompts and a seeded schedule, not wall-clock seed. Build 
 
 Compare two matched runs: `python3 tools/benchmark-harness/compare.py BASELINE CANDIDATE`. It suppresses latency ratios for failed or unmatched workloads. A ratio below 1 indicates a lower observed median, not statistical significance.
 
+## SDK transport, model and client stream timing
+
+```sh
+cargo build --locked -p norte-code-cli --bin norte
+cargo build --locked -p norte-code-raep --example otel_bench_host --features otel
+python3 -B tools/benchmark-harness/otel_phases.py \
+  --binary "${CARGO_TARGET_DIR:-target}/debug/norte" \
+  --host "${CARGO_TARGET_DIR:-target}/debug/examples/otel_bench_host" \
+  --out benchmarks/runs/my-otel-phases
+```
+
+Each sample starts the production RAEP server in an isolated temporary home, with the
+host's `VendorModels.with_telemetry` injected at composition. The benchmark-only
+instrument provider captures **only** the three scalar SDK histograms; it exports
+neither traces nor attributes, payloads, prompts or credentials. The normal CLI
+and service have no exporter. The Responses fixture sends a lifecycle frame,
+nonempty synthetic reasoning, and delayed visible text over real loopback HTTP.
+It withholds visible text in the cancellation case. No external inference occurs.
+
+The three clocks are **not interchangeable**:
+
+* `sdk_transport_ms`: SDK `OtelTransport` times from its send to headers, first
+  nonempty body chunk (which may contain no output), and finalization of the body.
+* `model_ledger_ms`: integer milliseconds from the service's model call to its
+  first decoded output, first visible text and completion or cancellation.
+  An extra reconstructed history row, when present, is counted separately; it
+  is not another measured request.
+* `first_client_*_ms`: from issuing the RAEP input command to observing the
+  first nonempty decoded delta or visible text in the client. This includes
+  admission, buffering and delivery. The headless sample instead checks the
+  actual CLI's final answer. These clocks do not estimate tokens per second.
+
+One fixture POST, one measured ledger row and one observation of each transport
+metric are required. Cancellation after reasoning must report no visible model or
+client timestamp. Timings depend on the local machine, so CI checks the order
+and correctness of events, **not** a fixed latency budget.
+
 ## Recorded results
 
 **Latest:** [fixed SQLite 60/60 and JSONL 9/9](runs/sqlite-cancel-fix-20261209/README.md).

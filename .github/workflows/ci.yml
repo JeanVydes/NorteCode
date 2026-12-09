@@ -71,6 +71,11 @@ jobs:
       - name: Build the CLI
         run: cargo build --locked --bin norte
 
+      - name: Streaming milestones with SDK telemetry
+        run: |
+          cargo build --locked -p norte-code-raep --example otel_bench_host --features otel
+          python3 -B tools/benchmark-harness/otel_phases.py --binary target/debug/norte --host target/debug/examples/otel_bench_host --out "$RUNNER_TEMP/otel-phases" --iterations 1 --backends memory
+
       - name: Configuration tables
         run: python3 tools/config_docs.py --check
 

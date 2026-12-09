@@ -2406,6 +2406,7 @@ dependencies = [
  "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-testing",
+ "opentelemetry",
  "raep-types",
  "reqwest",
  "serde",

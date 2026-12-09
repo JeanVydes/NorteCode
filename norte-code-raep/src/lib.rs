@@ -55,7 +55,7 @@ use std::{
     sync::Arc,
 };
 
-use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, VendorModels};
 use norte_code_config::{
     Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
@@ -88,6 +88,7 @@ async fn build_runtime(
 ) -> Result<crate::runtime::AgentRuntime, Box<dyn std::error::Error>> {
     let runtime_parts::RuntimeParts {
         default_agent,
+        factory,
         profiles: agents,
         catalog,
         store: session_store,
@@ -134,7 +135,7 @@ async fn build_runtime(
             (default_agent, profiles),
             Arc::clone(&catalog),
             default_spec,
-            Arc::new(VendorModels),
+            factory,
             session_store,
             blobs,
             directory,
@@ -243,6 +244,20 @@ pub async fn run_server_at_with_data(
     backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    run_server_with_factory(bind, backend, data_dir, Arc::new(VendorModels)).await
+}
+
+/// Runs the same server with a host-supplied model factory (including observability).
+///
+/// # Errors
+///
+/// Returns startup, serving or storage errors just as [`run_server_at_with_data`] does.
+pub async fn run_server_with_factory(
+    bind: Option<SocketAddr>,
+    backend: storage::Backend,
+    data_dir: Option<&std::path::Path>,
+    factory: Arc<dyn ModelFactory>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -251,7 +266,7 @@ pub async fn run_server_at_with_data(
     };
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let actual_bind = listener.local_addr()?;
-    let (host, service) = prepare_host_with(backend, data_dir).await?;
+    let (host, service) = prepare_host_with(backend, factory, data_dir).await?;
     if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {
         std::fs::write(&path, actual_bind.to_string())?;
     }
@@ -260,6 +275,7 @@ pub async fn run_server_at_with_data(
 }
 async fn prepare_host_with(
     backend: storage::Backend,
+    factory: Arc<dyn ModelFactory>,
     data_dir: Option<&std::path::Path>,
 ) -> Result<(Arc<NorteCodeRaepHost>, Arc<Service>), Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
@@ -313,6 +329,7 @@ async fn prepare_host_with(
     let agent_count = service_config.agents.len();
     let runtime = build_runtime(runtime_parts::RuntimeParts {
         default_agent: agent,
+        factory,
         profiles: service_config.agents,
         catalog,
         store: session_store,

@@ -23,6 +23,8 @@ pub struct PluginCatalogue {
 
 /// The runtime's inputs: the service's dependencies and the profiles.
 pub struct RuntimeParts<'a> {
+    /// The host's model construction and observation policy.
+    pub factory: Arc<dyn norte_code_agent::ModelFactory>,
     /// The default agent: its configuration is the service's own.
     pub default_agent: Agent,
     /// Every profile, the default included.
