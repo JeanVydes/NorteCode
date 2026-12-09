@@ -11,8 +11,17 @@ use super::NorteCodeRaepHost;
 
 impl NorteCodeRaepHost {
     pub(crate) fn service_for_session(&self, session_id: &str) -> Result<Arc<Service>, HostError> {
-        let agent_id = self.agent_for_session(session_id);
-        self.service_for_agent(&agent_id)
+        let key = norte_code_wire::SessionKey::new(session_id);
+        let anchor = self
+            .runtime
+            .service
+            .stored_agent_profile(&key)
+            .ok_or(HostError::SessionNotFound)?;
+        self.service_for_agent(
+            anchor
+                .as_deref()
+                .unwrap_or_else(|| self.runtime.default_agent()),
+        )
     }
     pub(crate) fn agent_for_session(&self, session_id: &str) -> String {
         self.session_owner(session_id)
@@ -25,8 +34,7 @@ impl NorteCodeRaepHost {
         let key = norte_code_wire::SessionKey::new(session_id);
         self.runtime
             .service
-            .stored_agent_profile(&key)
-            .flatten()
+            .session_agent_identity(&key)
             .unwrap_or_else(|| self.runtime.default_agent().to_owned())
     }
 }

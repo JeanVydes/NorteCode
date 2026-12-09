@@ -11,9 +11,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentOverride {
-    /// Additional user instructions for a newly created session, never a profile.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ephemeral_agent: Option<EphemeralAgent>,
     /// The reasoning ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningOverride>,
@@ -65,52 +62,20 @@ pub struct ModelOverride {
     pub provider: Option<String>,
 }
 
-/// A transient persona; no policy, provider, or identity fields are accepted.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A typed request to bind a non-global agent to a new session. The caller
+/// supplies its canonical configuration types, keeping the I/O-free wire crate
+/// independent of the config loader and secret store.
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct EphemeralAgent {
-    #[serde(deserialize_with = "read_instructions")]
-    instructions: String,
-}
-
-fn read_instructions<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
-    let value = String::deserialize(decoder)?;
-    if value.trim().is_empty() || value.len() > 16 * 1024 {
-        return Err(serde::de::Error::custom(
-            "instructions must be nonblank and at most 16 KiB",
-        ));
-    }
-    Ok(value)
-}
-
-impl EphemeralAgent {
-    /// Additional user-level context included with requests for this session.
-    #[must_use]
-    pub fn instructions(&self) -> &str {
-        &self.instructions
-    }
-}
-
-impl std::fmt::Debug for EphemeralAgent {
-    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fmt.write_str("EphemeralAgent { instructions: <redacted> }")
-    }
-}
-
-#[cfg(test)]
-mod persona_tests {
-    use super::EphemeralAgent;
-    #[test]
-    fn persona_is_bounded_closed_and_redacted() {
-        let parse = |value| serde_json::from_value::<EphemeralAgent>(value);
-        let valid = parse(serde_json::json!({"instructions":"marker"})).unwrap();
-        assert!(!format!("{valid:?}").contains("marker"));
-        for invalid in [
-            serde_json::json!({"instructions":" "}),
-            serde_json::json!({"instructions":"x".repeat(16385)}),
-            serde_json::json!({"instructions":"marker","tools":[]}),
-        ] {
-            assert!(parse(invalid).is_err());
-        }
-    }
+pub struct DefinedSessionRequest<S> {
+    /// Registered authority profile, required for a patch; absent selects the host default for a full definition.
+    pub agent_id: Option<String>,
+    /// Full definition or explicit patch, as described by the shared config schema.
+    pub agent_selection: S,
+    /// Title of the new session, if any.
+    pub title: Option<String>,
+    /// Highest-precedence provider override, resolved by the host.
+    pub provider: Option<String>,
+    /// Highest-precedence model override, resolved by the host.
+    pub model: Option<String>,
 }

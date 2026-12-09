@@ -13,11 +13,6 @@ use super::HostError;
 pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
 pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, HostError> {
-    if decoded.ephemeral_agent.is_some() {
-        return Err(HostError::InvalidFrame(
-            "ephemeral_agent is accepted only when creating a session".into(),
-        ));
-    }
     let reasoning = decoded.reasoning.as_ref().map(decode_reasoning_override);
     let model = match (decoded.model.clone(), decoded.provider.clone()) {
         (Some(model), provider) => {
@@ -26,6 +21,7 @@ pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, 
         (None, Some(provider)) => Some((provider, String::new())),
         (None, None) => None,
     };
+    validate_override(reasoning.as_ref(), model.as_ref())?;
     Ok((reasoning, model))
 }
 

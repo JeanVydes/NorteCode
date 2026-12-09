@@ -1,6 +1,8 @@
 //! Listener admission and orderly shutdown of the domain and transport.
 use crate::{NorteCodeRaepHost, Service, router};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+
+const TRANSPORT_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) async fn serve(
     listener: tokio::net::TcpListener,
@@ -21,20 +23,25 @@ pub(super) async fn serve(
         () = shutdown_signal() => None,
     };
     let _ = stop.send(());
+    host.close_turn_admission();
     let drained = service.shutdown().await;
-    host.shutdown_turn_streams().await;
     delegation.abort();
     if let Err(error) = delegation.await
         && !error.is_cancelled()
     {
         tracing::warn!(%error, "delegation event drain failed");
     }
+    // A stalled store or service must never be reported as a successful drain.
+    // Timing out this wait does not abandon the host-owned shutdown task.
+    let forwarded =
+        tokio::time::timeout(TRANSPORT_DRAIN_TIMEOUT, host.shutdown_turn_streams()).await;
     drained?;
+    forwarded?;
     if let Some(result) = outcome {
         result?;
     } else {
         // A client holding a connection open must not indefinitely postpone process exit.
-        tokio::time::timeout(std::time::Duration::from_secs(10), server).await??;
+        tokio::time::timeout(TRANSPORT_DRAIN_TIMEOUT, server).await??;
     }
     Ok(())
 }

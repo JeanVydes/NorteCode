@@ -18,7 +18,7 @@ pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 300_000;
 ///
 /// This is not the turn-level `retry` block. Connection retries happen before
 /// a request reaches the provider. Turn retries happen after a provider fails.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ProviderHttpConfig {
     /// Attempts made while establishing a connection.

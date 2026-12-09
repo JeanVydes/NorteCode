@@ -75,6 +75,8 @@ pub struct McpServerStatus {
 /// A configuration that was re-read, with the keys it did not recognise.
 #[derive(Debug)]
 pub struct ReloadedConfig {
+    /// Process-local revision installed by this activation.
+    pub revision: u64,
     /// The configuration now in force.
     pub config: Config,
     /// Unknown keys, as dotted paths, for the caller to report.

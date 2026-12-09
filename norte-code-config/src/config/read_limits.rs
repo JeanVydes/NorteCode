@@ -17,7 +17,7 @@ pub const DEFAULT_READ_MAX_MATCHES: usize = 200;
 pub const DEFAULT_READ_MAX_LINE_WIDTH: usize = 500;
 
 /// Size and output bounds for the `read` tool.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ReadLimitsConfig {
     /// Largest file the tool opens.

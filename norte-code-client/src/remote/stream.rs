@@ -1,3 +1,10 @@
+#[path = "review.rs"]
+pub(super) mod review;
+use super::{RemoteClient, SessionCache};
+use crate::agent::EventStream;
+use crate::decode::{percent_encode, timestamp_millis};
+use crate::error::ClientError;
+use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 use futures_util::stream;
 use norte_code_wire::{ClientRequest, ServerEvent};
 use raep_types::{Ack, Envelope, FrameType, StandardFrameType, TurnId, UserInput};
@@ -6,14 +13,7 @@ use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
 use tokio::sync::{oneshot, watch};
-
-use super::{RemoteClient, SessionCache};
-use crate::agent::EventStream;
-use crate::decode::{percent_encode, timestamp_millis};
-use crate::error::ClientError;
-use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 
 type CommandOutcome = oneshot::Receiver<Result<(), ClientError>>;
 

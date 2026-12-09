@@ -1,7 +1,8 @@
 //! Loaded plugins and scoped widget invalidations.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use crate::lifecycle::{Inventory, Permit, PluginPublication, PluginReloadReport, View};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use norte_code_wire::plugin_widgets::{
@@ -11,8 +12,7 @@ use norte_code_wire::plugin_widgets::{
 use tokio::sync::watch;
 
 use crate::{
-    CommandExecutionError, CommandName, CommandOutput, CommandRegistry, PluginContext,
-    PluginInvocation, Plugins,
+    CommandExecutionError, CommandName, CommandOutput, PluginContext, PluginInvocation, Plugins,
 };
 
 const MAX_SUBSCRIBED_WIDGETS: usize = 64;
@@ -67,10 +67,18 @@ impl SessionAccess {
 }
 
 struct Registry {
-    plugins: Arc<Plugins>,
-    commands: CommandRegistry,
+    inventory: Inventory,
+    active: RwLock<Arc<View>>,
+    retired: Mutex<BTreeSet<String>>,
 }
-
+impl Registry {
+    fn current(&self) -> Arc<View> {
+        self.active
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
 #[derive(Default)]
 struct WidgetRevisions {
     current: u64,
@@ -99,6 +107,9 @@ impl WidgetRevisions {
 pub struct PluginHostAdapter {
     registry: OnceLock<Registry>,
     revisions: Arc<watch::Sender<WidgetRevisions>>,
+    startup: Mutex<BTreeMap<String, Arc<Permit>>>,
+    transition: Arc<RwLock<()>>,
+    admin: Arc<tokio::sync::Mutex<()>>,
     sessions: Arc<RwLock<Option<Arc<SessionAccess>>>>,
 }
 
@@ -108,6 +119,9 @@ impl PluginHostAdapter {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             registry: OnceLock::new(),
+            startup: Mutex::default(),
+            transition: Arc::default(),
+            admin: Arc::default(),
             revisions: Arc::new(watch::Sender::new(WidgetRevisions::default())),
             sessions: Arc::new(RwLock::default()),
         })
@@ -117,11 +131,31 @@ impl PluginHostAdapter {
     /// session, and read what a session is.
     #[must_use]
     pub fn context(&self, plugin: &str) -> PluginContext {
+        let permit = self.registry.get().map_or_else(
+            || {
+                self.startup
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .entry(plugin.to_owned())
+                    .or_insert_with(|| Permit::new(&self.transition))
+                    .clone()
+            },
+            |r| r.current().permits.get(plugin).cloned().unwrap_or_default(),
+        );
+        self.bound_context(plugin, &permit)
+    }
+    fn bound_context(&self, plugin: &str, permit: &Arc<Permit>) -> PluginContext {
+        let widget = Arc::downgrade(permit);
+        let resolve = widget.clone();
+        let steer = widget.clone();
         let revisions = Arc::clone(&self.revisions);
         let resolver = Arc::clone(&self.sessions);
         let steering = Arc::clone(&self.sessions);
         let plugin = plugin.to_owned();
         PluginContext::new(move |id| {
+            if !widget.upgrade().is_some_and(|p| p.active()) {
+                return;
+            }
             let key = WidgetKey {
                 plugin: plugin.clone(),
                 widget: id.clone(),
@@ -129,9 +163,16 @@ impl PluginHostAdapter {
             revisions.send_if_modified(|state| state.invalidate(&key));
         })
         .with_steering(
-            move |session| session_access(&resolver).and_then(|caps| (caps.resolve)(session)),
+            move |session| {
+                resolve
+                    .upgrade()
+                    .filter(|p| p.active())
+                    .and_then(|_| session_access(&resolver))
+                    .and_then(|caps| (caps.resolve)(session))
+            },
             move |session, text| {
-                session_access(&steering).is_some_and(|caps| (caps.steer)(session, text))
+                steer.upgrade().is_some_and(|p| p.active())
+                    && session_access(&steering).is_some_and(|caps| (caps.steer)(session, text))
             },
         )
     }
@@ -153,9 +194,25 @@ impl PluginHostAdapter {
             self.revisions.send_modify(|revisions| {
                 revisions.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
             });
+            let inventory = Inventory::new(plugins, widgets);
+            let mut pending = self.startup.lock().unwrap_or_else(PoisonError::into_inner);
+            let permits = inventory
+                .residents
+                .names()
+                .into_iter()
+                .map(|name| {
+                    let permit = pending
+                        .remove(name)
+                        .unwrap_or_else(|| Permit::new(&self.transition));
+                    permit.set(true);
+                    (name.to_owned(), permit)
+                })
+                .collect();
+            let active = RwLock::new(Arc::new(inventory.view(permits)));
             Registry {
-                commands: plugins.command_registry(),
-                plugins,
+                inventory,
+                active,
+                retired: Mutex::default(),
             }
         });
     }
@@ -173,13 +230,11 @@ impl PluginHostAdapter {
         }
         let revision = wait_for_revision(&mut revisions, &request).await;
         let updates = if let Some(registry) = self.registry.get() {
-            let plugins = Arc::clone(&registry.plugins);
+            let view = registry.current();
             let access = session_access(&self.sessions);
-            tokio::task::spawn_blocking(move || {
-                widget_updates(&plugins, request, access.as_deref())
-            })
-            .await
-            .unwrap_or_default()
+            tokio::task::spawn_blocking(move || widget_updates(&view, request, access.as_deref()))
+                .await
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -203,80 +258,30 @@ impl PluginHostAdapter {
         let registry = self
             .registry
             .get()
+            .ok_or(CommandExecutionError::UnknownCommand)?
+            .current();
+        let owner = registry
+            .commands
+            .get(&name)
             .ok_or(CommandExecutionError::UnknownCommand)?;
+        if !registry
+            .permits
+            .get(&owner.plugin)
+            .is_some_and(|permit| permit.active())
+        {
+            return Err(CommandExecutionError::UnknownCommand);
+        }
         registry
             .plugins
             .execute_command(&registry.commands, &name, arguments, invocation)
     }
 }
 
-async fn wait_for_revision(
-    revisions: &mut watch::Receiver<WidgetRevisions>,
-    request: &PluginWidgetRequest,
-) -> u64 {
-    let _ = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            if request.after != Some(revisions.borrow_and_update().latest(&request.widgets))
-                || revisions.changed().await.is_err()
-            {
-                break;
-            }
-        }
-    })
-    .await;
-    // Read the revision before asking the plugins. An update that races with
-    // evaluation will remain visible to the client's next request.
-    revisions.borrow().latest(&request.widgets)
-}
-
-/// What the plugin is told about the session it acts on.
-#[must_use]
-pub fn invocation(selection: PluginSelection, view: SessionView) -> PluginInvocation {
-    PluginInvocation {
-        selection,
-        title: view.title,
-        context_usage: view.context_usage,
-    }
-}
-
-fn session_access(sessions: &RwLock<Option<Arc<SessionAccess>>>) -> Option<Arc<SessionAccess>> {
-    sessions
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-fn widget_updates(
-    plugins: &Plugins,
-    request: PluginWidgetRequest,
-    access: Option<&SessionAccess>,
-) -> Vec<WidgetUpdate> {
-    let view = request
-        .selection
-        .session
-        .as_ref()
-        .zip(access)
-        .map(|(session, caps)| (caps.read)(session));
-    let invocation = invocation(request.selection, view.unwrap_or_default());
-    let mut bytes_left = MAX_WIDGET_RESPONSE_BYTES;
-    request
-        .widgets
-        .into_iter()
-        .filter_map(|key| {
-            let mut view = plugins.widget(&key, &invocation)?;
-            for widget in &mut view.content {
-                if let Widget::Sparkline { samples, .. } = widget {
-                    samples.retain(|value| value.is_finite());
-                }
-            }
-            let update = WidgetUpdate { key, view };
-            let bytes = serde_json::to_vec(&update).ok()?.len().saturating_add(1);
-            bytes_left = bytes_left.checked_sub(bytes)?;
-            Some(update)
-        })
-        .collect()
-}
-
+mod widgets;
+pub use widgets::invocation;
+use widgets::{session_access, wait_for_revision, widget_updates};
 #[cfg(test)]
 #[path = "../tests/unit/context.rs"]
 mod tests;
+
+mod publication;

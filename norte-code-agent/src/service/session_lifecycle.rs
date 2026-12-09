@@ -22,20 +22,23 @@ impl Service {
                 .ensure_session_folder(&key)
                 .await
                 .map_err(ServiceError::Plan)?;
-            let profile = entry
+            let binding = self
+                .load_agent_binding(entry.stats.as_ref().and_then(|stats| stats.agent_binding))
+                .await?;
+            let config = self.stored_profile(&entry, binding.as_ref());
+            let follows_default = entry
                 .stats
                 .as_ref()
-                .and_then(|stats| stats.agent_profile.as_deref());
-            let config = match profile {
-                Some(id) => self
-                    .configured_profile(id)
-                    .ok_or_else(|| ServiceError::UnknownProfile(id.to_owned())),
-                None => Ok(self.config()),
-            };
+                .is_some_and(|s| s.follows_profile_model);
             let spec = match config.and_then(|config| {
-                self.default_spec_for(&config, &catalog, &entry.provider, &entry.model)
+                if follows_default && config.default_model.is_some() {
+                    self.configured_profile_spec(&config)
+                } else {
+                    self.default_spec_for(&config, &catalog, &entry.provider, &entry.model)
+                        .map(Some)
+                }
             }) {
-                Ok(spec) => Some(spec),
+                Ok(spec) => spec,
                 Err(error) => {
                     tracing::warn!(
                         session = %entry.key,
@@ -53,7 +56,7 @@ impl Service {
                 &entry.denied_tools,
                 &entry.allowed_tools,
             );
-            let mut record = record_from(entry, spec, phase);
+            let mut record = record_from(entry, spec, phase, binding);
             // The stored stats never recorded a last-activity moment before
             // that existed, so `activity_at_ms` is None for every session
             // resumed from one of those rows. The Norte store keeps the
@@ -68,22 +71,23 @@ impl Service {
                     record.live.last_interaction_at_ms = record.live.activity_at_ms;
                 }
             }
+            let pending = record.durable.pending_terminal_turn.is_some();
             records.push((key.clone(), record));
-            if needs_repair {
+            if needs_repair || pending {
                 repaired.push(key);
             }
         }
-        {
-            for (key, record) in records {
-                self.sessions.register(key, record)?;
-            }
+        for (key, record) in records {
+            self.sessions.register(key, record)?;
         }
         for key in &repaired {
             tracing::warn!(
                 session = %key,
                 "a turn was interrupted by a host restart; the session is idle and can continue"
             );
-            self.persist(key).await?;
+            if !self.recover_pending_terminal(key).await? {
+                self.persist(key).await?;
+            }
             if self.require_record(key)?.2 == ProtocolPhase::Idle
                 && let Err(error) = self.apply_pending_model(0, key).await
             {
@@ -303,28 +307,11 @@ impl Service {
         profile: String,
         title: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
-        let config = self
-            .profiles
-            .named(&profile)
-            .ok_or_else(|| ServiceError::UnknownProfile(profile.clone()))?;
-        let default_profile = config.id == self.profiles.default(|p| p.id.clone());
-        let spec = self.configured_profile_spec(&config)?;
-        let system_prompt = config.system_prompt.as_deref().unwrap_or_else(|| {
-            if default_profile {
-                &self.system_prompt
-            } else {
-                crate::DEFAULT_SYSTEM_PROMPT
-            }
-        });
-        let key = self
-            .create_session_with_settings(
-                title,
-                system_prompt,
-                spec,
-                super::tool_selection::configured(&config.tools),
-                Some(profile),
-            )
-            .await?;
-        Ok(key)
+        let state = self.configuration.active();
+        let registered = state
+            .profile(&profile)
+            .ok_or(ServiceError::UnknownProfile(profile))?;
+        self.start_bound_session(&state, registered, None, title)
+            .await
     }
 }

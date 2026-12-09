@@ -2,7 +2,34 @@ use super::endpoint::{CreateSessionRequest, RenameSessionRequest};
 use super::types::{ChildSessionListResponse, SessionListResponse};
 use super::{ApiError, Endpoint, RestClient};
 
+use super::client::DEFAULT_REQUEST_TIMEOUT;
+use super::response::{decode, request_error};
+use serde::Serialize;
+
 impl RestClient {
+    /// Create a persistent-capable session bound to a typed full or patched agent,
+    /// without writing to the global catalogue.
+    ///
+    /// # Errors
+    /// Returns authentication, transport, validation or response-decoding errors.
+    pub async fn create_defined_session<S: Serialize>(
+        &self,
+        declaration: &norte_code_wire::overrides::DefinedSessionRequest<S>,
+    ) -> Result<norte_code_wire::SessionSummary, ApiError> {
+        let request = self
+            .http
+            .post(self.url(&Endpoint::Sessions))
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .json(declaration);
+        decode(
+            self.authorized(request)
+                .send()
+                .await
+                .map_err(|e| request_error(&e))?,
+        )
+        .await
+    }
+
     /// The sessions the principal can see.
     ///
     /// # Errors
@@ -54,27 +81,6 @@ impl RestClient {
             agent_id: agent_id.to_owned(),
             title: title.map(str::to_owned),
             agent_override,
-        }))
-        .await
-    }
-
-    /// Starts a session with user-level instructions held only by the running host.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the selected base profile or overlay is rejected.
-    pub async fn create_ephemeral_session(
-        &self,
-        agent_id: &str,
-        persona: norte_code_wire::overrides::EphemeralAgent,
-    ) -> Result<norte_code_wire::SessionSummary, ApiError> {
-        self.execute(Endpoint::CreateSession(CreateSessionRequest {
-            agent_id: agent_id.to_owned(),
-            title: None,
-            agent_override: Some(norte_code_wire::overrides::AgentOverride {
-                ephemeral_agent: Some(persona),
-                ..Default::default()
-            }),
         }))
         .await
     }

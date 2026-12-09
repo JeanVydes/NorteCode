@@ -5,7 +5,6 @@ use norte_code_wire::{
 };
 
 use super::EventStream;
-use super::session_record::TurnBoundary;
 use crate::provider::ModelSpec;
 
 #[allow(clippy::wildcard_imports)]
@@ -14,11 +13,7 @@ use super::*;
 impl Service {
     /// The current provider and model so clients can change either independently.
     pub fn session_model(&self, session: &SessionKey) -> Option<String> {
-        self.sessions
-            .read(session, |record| {
-                record.durable.spec.as_ref().map(ModelSpec::label)
-            })
-            .flatten()
+        self.session_spec(session).as_ref().map(ModelSpec::label)
     }
     /// The model a session is on right now, with its capabilities.
     ///
@@ -27,8 +22,8 @@ impl Service {
     /// not the ones the process started with.
     #[must_use]
     pub fn session_spec(&self, session: &SessionKey) -> Option<ModelSpec> {
-        self.sessions
-            .read(session, |record| record.durable.spec.clone())
+        self.effective_spec_at(session, &self.configuration.active())
+            .ok()
             .flatten()
     }
     /// The turn currently running for a session, if one has started.
@@ -54,17 +49,16 @@ impl Service {
     /// has used nothing.
     #[must_use]
     pub fn session_context(&self, session: &SessionKey) -> ContextUsage {
-        self.sessions.inspect(|records| {
-            records
-                .get(session)
-                .map_or_else(ContextUsage::default, |record| ContextUsage {
-                    used: record.durable.accounting.context_used,
-                    window: match &record.durable.spec {
-                        Some(s) => s.capabilities.max_context,
-                        None => None,
-                    },
-                })
-        })
+        let used = self
+            .sessions
+            .read(session, |r| r.durable.accounting.context_used)
+            .unwrap_or_default();
+        ContextUsage {
+            used,
+            window: self
+                .session_spec(session)
+                .and_then(|s| s.capabilities.max_context),
+        }
     }
     /// The reasoning override a session carries, if it has one.
     ///
@@ -193,6 +187,13 @@ impl Service {
 
     /// Writes the usage counters back.
     pub(super) async fn store_stats(&self, key: &SessionKey, stats: &Stats) {
+        self.update_turn_counters(key, stats);
+        if let Err(error) = self.persist(key).await {
+            tracing::warn!(session = %key, %error, "could not persist session counters");
+        }
+    }
+
+    pub(super) fn update_turn_counters(&self, key: &SessionKey, stats: &Stats) {
         self.sessions.edit(key, |record| {
             record.durable.accounting.billed = stats.billed;
             record.durable.accounting.requests = stats.requests;
@@ -211,44 +212,6 @@ impl Service {
             // session spent: a long conversation is sent whole every time.
             record.durable.accounting.context_used = stats.context_used;
         });
-        if let Err(error) = self.persist(key).await {
-            tracing::warn!(session = %key, %error, "could not persist session counters");
-        }
-    }
-
-    /// Persists the graph head reached by a terminal turn.
-    pub(super) async fn record_turn_boundary(
-        &self,
-        key: &SessionKey,
-        turn: u64,
-    ) -> Result<(), ServiceError> {
-        let session_id = self
-            .sessions
-            .read(key, super::session_index::SessionRecord::id)
-            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-        let session = self.store.load(session_id).await?;
-        {
-            self.sessions.require_mut(key, |record| {
-                record
-                    .durable
-                    .turn_boundaries
-                    .retain(|boundary| boundary.turn != turn);
-                record.durable.turn_boundaries.push(TurnBoundary {
-                    turn,
-                    session: session_id,
-                    head: session.head,
-                });
-                record
-                    .durable
-                    .turn_boundaries
-                    .sort_by_key(|boundary| boundary.turn);
-                record.live.last_turn = record.live.last_turn.max(turn);
-                let now = chrono::Utc::now().timestamp_millis();
-                record.live.activity_at_ms = Some(now);
-                record.live.last_interaction_at_ms = Some(now);
-            })?;
-        }
-        self.persist(key).await
     }
 
     /// Records the phase the session is in.
@@ -270,6 +233,15 @@ impl Service {
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
+        self.notify_phase_change(key, phase, changed);
+    }
+
+    pub(super) fn notify_phase_change(
+        &self,
+        key: &SessionKey,
+        phase: ProtocolPhase,
+        changed: Option<Option<SessionKey>>,
+    ) {
         if changed.is_some() {
             // The session's own phase goes to its own stream, with the turn it
             // belongs to, so a late frame is not painted over a later turn.

@@ -13,7 +13,6 @@ use norte_code_core::catalog::Catalog;
 use norte_code_core::directory::DirectoryBackend;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_store_memory::InMemoryStore;
-use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{CompactionWhen, ServerEvent, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -24,7 +23,7 @@ use crate::runtime::{
 use crate::telemetry::{Telemetry, TelemetryLayer, TelemetryObserver};
 use crate::{DEFAULT_SUBAGENT_SYSTEM_PROMPT, ServiceError};
 
-use super::approvals::{ApprovalRules, ToolRuleInterceptor};
+use super::approvals::{ApprovalRules, SessionPolicy};
 use super::compaction_mechanism::CompactionGate;
 use super::compaction_mechanism::CompactionLayer;
 use super::confined_files::ConfinedFileSystem;
@@ -36,7 +35,7 @@ use super::plans::PlanRepository;
 use super::plugin_message_interceptor::PluginMessageInterceptor;
 use super::plugin_messages::PluginMessages;
 use super::prompt::{compose_system_prompt, load_project_instructions};
-use super::skills::{collect_secrets, discover_skills};
+use super::skills::discover_skills;
 use super::steering::{Steering, SteeringInterceptor};
 use super::tooling::{EditSource, ToolActivity};
 use super::{Service, ServiceProfiles};
@@ -119,6 +118,10 @@ impl Service {
             directory,
             system_prompt,
         )?;
+        service.configuration.edit(|candidate| {
+            candidate.set_tool_policy(profiles.policy);
+            Ok(())
+        })?;
         let mut configured = profiles.others;
         let default = service.config();
         configured.insert(default.id.clone(), default);
@@ -191,7 +194,6 @@ impl Service {
         let project_chars = project
             .as_ref()
             .map_or(0, |project| project.text.chars().count());
-        let secrets = collect_secrets(&config, &catalog);
         let skills = Arc::new(discover_skills(&config, &workspace_root));
         let skill_index: Vec<String> = skills
             .skills_by_precedence()
@@ -199,35 +201,36 @@ impl Service {
             .map(|skill| skill.name.clone())
             .collect();
         let default_system_prompt = system_prompt.into();
-        let system_prompt_base = config
-            .system_prompt
-            .as_deref()
-            .unwrap_or(&default_system_prompt);
+        // This fallback is the host default, not the initially configured
+        // profile's override: removing that override later must not resurrect it.
         let system_prompt =
-            compose_system_prompt(system_prompt_base, project.as_ref(), &skill_index);
+            compose_system_prompt(&default_system_prompt, project.as_ref(), &skill_index);
         let subagent_base = DEFAULT_SUBAGENT_SYSTEM_PROMPT;
         let subagent_system_prompt =
             compose_system_prompt(subagent_base, project.as_ref(), &skill_index);
         let effects = Arc::new(EffectJournal::new(directory.clone()));
         let activity = Arc::new(ToolActivity::default());
         let plans = Arc::new(PlanRepository::new(directory.clone()));
-        let approval_rules = Arc::new(ApprovalRules::new(&config.approvals));
         let (delegation_sender, delegation_receiver) =
             tokio::sync::broadcast::channel::<ServerEvent>(256);
         let subagent_gate = Arc::new(super::subagents::Gate::new(
             config.delegation.max_concurrent,
         ));
+        let configuration = Arc::new(super::configuration::ConfigAuthority::new(
+            super::configuration::RuntimeConfiguration::initial(
+                config,
+                catalog,
+                default_spec,
+                skills,
+            ),
+        ));
+        let approval_rules = Arc::new(ApprovalRules::from_authority(configuration.clone()));
         let service = Self {
             max_queued_inputs: AtomicUsize::new(8),
             session_archiver_started: AtomicBool::new(false),
-            profiles: super::profiles::ProfileRegistry::new(config),
+            configuration,
             profile_edit: AsyncMutex::new(()),
-            catalog: RwLock::new(catalog),
-            plugin_catalogue: RwLock::new((Providers::default(), Models::default())),
-            plugin_tools: RwLock::new(Vec::new()),
-            plugin_tool_origins: RwLock::new(BTreeMap::new()),
             plugin_messages: Arc::new(PluginMessages::default()),
-            default_spec: RwLock::new(default_spec),
             store,
             blobs,
             factory,
@@ -237,11 +240,10 @@ impl Service {
             project_path,
             project_chars,
             workspace_root,
-            skills: RwLock::new(skills),
             todo: Arc::new(TodoState::default()),
             children: Arc::new(delegator::ChildRegistry::new()),
             subagent_gate,
-            secrets: RwLock::new(secrets),
+            observed_secrets: RwLock::new(Vec::new()),
             ledger: directory.clone(),
             directory,
             effects,
@@ -270,57 +272,13 @@ impl Service {
         // Fail at construction, not at the first message, when the model's
         // provider cannot be built. A run with no configured model carries an
         // empty spec and is validated later, when one is chosen.
-        let spec = service
-            .default_spec
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let spec = service.default_spec();
         if let Some(spec) = spec
             && !spec.model.trim().is_empty()
         {
             let _ = service.engine(&spec, None)?;
         }
         Ok(service)
-    }
-
-    /// Supplies catalogue entries contributed by server-loaded plugins.
-    ///
-    /// Plugin code belongs to the host process, so the service keeps only its
-    /// catalogue offer. A later catalogue refresh can then rebuild the same
-    /// merged view instead of silently dropping plugin providers and models.
-    pub fn set_plugin_catalogue(&self, providers: Providers, models: Models) {
-        *self.lock_plugin_catalogue_write() = (providers, models);
-    }
-
-    /// Supplies tools contributed by server-loaded plugins.
-    ///
-    /// The host builds and owns the plugin objects; the service only holds the
-    /// erased functions so each engine can register them beside the built-ins.
-    pub fn set_plugin_tools(&self, tools: Vec<Arc<dyn norte::AnyFunction>>) {
-        *self
-            .plugin_tools
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = tools;
-    }
-
-    /// Supplies which plugin declared each plugin tool, by tool name.
-    ///
-    /// The agent uses this to label a tool call with its origin, so a reader can
-    /// tell a plugin tool from a built-in one in the transcript.
-    pub fn set_plugin_tool_origins(&self, origins: BTreeMap<String, String>) {
-        *self
-            .plugin_tool_origins
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = origins;
-    }
-
-    /// The plugin that declared a tool, when it was a plugin tool.
-    pub(crate) fn plugin_tool_origin(&self, tool: &str) -> Option<String> {
-        self.plugin_tool_origins
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(tool)
-            .cloned()
     }
 
     /// Builds a service over an in-memory store.
@@ -382,9 +340,11 @@ impl Service {
         max_iterations: Option<usize>,
         model: Option<Arc<dyn Model>>,
     ) -> Result<Harness, ServiceError> {
+        let configuration = self.configuration.active();
+        let registered_revision = configuration.revision();
         let profile = match key {
-            Some(key) => self.profile_for_session(key)?,
-            None => self.config(),
+            Some(key) => self.profile_for_session_in(key, &configuration)?,
+            None => configuration.default_profile().clone(),
         };
         let model: Arc<dyn Model> = match model {
             Some(model) => model,
@@ -397,12 +357,22 @@ impl Service {
         // resolves it here, and always the same way, so a cached prefix does not
         // move (FR-RECON-4).
         let media: Arc<dyn MediaAdapter> = Arc::new(HttpMedia::new(Arc::new(HttpClient::new()?)));
+        let (tools, identities) =
+            self.registered_tools_in(&self.tool_selection_for(key), key, &profile, &configuration)?;
         let mut builder = HarnessBuilder::new()
             .store(Arc::clone(&self.store))
             .blobs(Arc::clone(&self.blobs))
             .media_adapter(media)
             .model(model)
-            .tools(self.tools(key)?)
+            .tools(tools)
+            .authorization(Arc::new(SessionPolicy::new(
+                Arc::clone(&self.approval_rules),
+                Arc::clone(&self.activity),
+                identities,
+                profile.id.clone(),
+                registered_revision,
+                self.session_approval_overlay(key)?,
+            )))
             .config(HarnessConfig {
                 max_iterations: max_iterations
                     .or(profile.max_iterations)
@@ -454,20 +424,10 @@ impl Service {
                     plugin_config,
                     &spec.capabilities,
                 )));
-                // A rule refuses the call before it runs, and the reason it
-                // gives is what the model reads.
-                interceptors.push(Arc::new(ToolRuleInterceptor::new(
-                    Arc::clone(&self.approval_rules),
-                    Arc::clone(&self.activity),
-                    self.approval_profile(&profile),
-                )));
                 interceptors.extend(self.interceptors.iter().cloned());
                 interceptors
             });
         let mut layers: Vec<Arc<dyn Layer>> = Vec::new();
-        if let Some(layer) = key.and_then(|key| self.persona_layer(key)) {
-            layers.push(layer);
-        }
         if let Some(gate) = compaction {
             layers.push(Arc::new(CompactionLayer { gate }));
         }

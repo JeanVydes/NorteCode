@@ -1717,3 +1717,6 @@ fn a_filter_splits_on_the_first_equals_that_is_not_a_comparison() {
     assert_eq!(super::split_filter("model=gpt=4"), Some(("model", "gpt=4")));
     assert_eq!(super::split_filter("nope"), None);
 }
+
+#[path = "http/approval_channel.rs"]
+mod approval_channel;

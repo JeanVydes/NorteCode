@@ -20,6 +20,20 @@ pub enum StatsVersion {
     V1,
 }
 
+/// Audit receipt for an explicitly activated prompt. The bytes remain in the
+/// host blob store and are never included in this receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PromptRevision {
+    /// Session-local, monotonically increasing transition number.
+    pub sequence: u32,
+    /// Host configuration revision reviewed by the caller.
+    pub config_revision: u64,
+    /// Last completed turn when the transition was made.
+    pub after_turn: u64,
+    /// Content-addressed prompt stored by this host.
+    pub content: norte::BlobId,
+}
+
 /// The counters and settings a session persists.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredStats {
@@ -59,6 +73,9 @@ pub struct StoredStats {
     /// Durable turn-to-conversation boundaries, including compacted ancestors.
     #[serde(default)]
     pub turn_boundaries: Vec<TurnBoundary>,
+    /// Logical turn admitted but not yet associated with a durable terminal graph head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_terminal_turn: Option<u64>,
     /// History items retained after their turns leave the active model context.
     #[serde(default)]
     pub rewound_history: Vec<RewoundItem>,
@@ -71,6 +88,9 @@ pub struct StoredStats {
     /// Agent profile selected when this session was created.
     #[serde(default)]
     pub agent_profile: Option<String>,
+    /// Optional non-global agent declaration; older sessions only have a registered profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_binding: Option<norte::BlobId>,
     /// The history length written by the last compaction.
     #[serde(default)]
     pub compaction_baseline: usize,
@@ -83,10 +103,16 @@ pub struct StoredStats {
     /// Messages queued for the next turn boundary, in arrival order.
     #[serde(default)]
     pub pending_steers: Vec<Steered>,
+    /// Explicit prompt transitions. Never inferred from a config reload.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_revisions: Vec<PromptRevision>,
+    /// Whether the model tracks this agent's configured default. Legacy records stay pinned.
+    #[serde(default)]
+    pub follows_profile_model: bool,
     /// A model switch accepted while the session was busy.
     #[serde(default)]
     pub pending_model: Option<crate::pending_model::PendingModel>,
-    /// The tool selection frozen when this session was created.
+    /// Persistent session ceiling; the host also checks live tool policy.
     #[serde(flatten)]
     pub tool_selection: ToolSelection,
     /// The parent session this one was spawned from.

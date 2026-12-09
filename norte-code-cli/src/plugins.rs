@@ -6,6 +6,30 @@ use clap::Subcommand;
 
 use norte_code_plugin_host as plugin_manager;
 
+mod live;
+#[derive(clap::Args)]
+pub(crate) struct Options {
+    /// Administer the configured running host instead of editing local installation files.
+    #[arg(long, global = true)]
+    live: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+pub(crate) fn dispatch(options: Options) -> std::process::ExitCode {
+    let result = if options.live {
+        live::run(options.command.unwrap_or(Command::List))
+    } else {
+        run(options.command)
+    };
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{} {error}", crate::output::red("✗"));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Show installed plugins.

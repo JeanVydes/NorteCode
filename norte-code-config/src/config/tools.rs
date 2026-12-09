@@ -26,7 +26,7 @@ pub const DEFAULT_PLUGIN_MESSAGES_PER_TURN: usize = 2;
 pub const DEFAULT_PLUGIN_MESSAGE_MAX_BYTES: usize = 1024 * 1024;
 
 /// Tool switches.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ToolsConfig {
     /// Bytes of each `command` stream and summary that reach the model.
@@ -98,7 +98,7 @@ impl Default for ToolsConfig {
 /// from one that is still working. A host that turns it on gets unbounded
 /// calls; the process remains cancellable and its process group is still
 /// killed on cancel or timeout.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ShellLimitsConfig {
     /// Whether a request of `0` runs without a bound.
@@ -123,7 +123,7 @@ impl Default for ShellLimitsConfig {
 ///
 /// Both this switch and the plugin's own permission must be on before a plugin
 /// effect is applied. A plugin cannot grant itself this ability.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct PluginMessagesConfig {
     /// Whether any plugin message effect is applied.
@@ -155,7 +155,7 @@ impl Default for PluginMessagesConfig {
 /// the tool. The sandbox is process-level and applies only to `command`: it
 /// wraps the child in the platform's isolation (bubblewrap on Linux,
 /// `sandbox-exec` on macOS).
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ConfinementConfig {
     /// Whether tool paths are confined to the workspace.
@@ -189,7 +189,7 @@ impl Default for ConfinementConfig {
 /// filesystem is read-only, and the network is unavailable unless explicitly
 /// allowed. If the platform sandbox binary is missing, the command fails rather
 /// than running unsandboxed.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SandboxConfig {
     /// Whether `command` runs inside the platform sandbox.
@@ -204,7 +204,7 @@ pub struct SandboxConfig {
 
 /// Agent Skills settings.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkillsConfig {
     /// Whether skills are discovered and their tools registered.

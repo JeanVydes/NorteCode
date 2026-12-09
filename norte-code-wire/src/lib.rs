@@ -10,6 +10,7 @@
 //! sets the protocol is made of. The server's own machinery (store, config,
 //! catalog files) stays in `norte-code-core`.
 
+pub mod approval;
 pub mod artifact;
 pub mod builtin;
 pub mod canonical_payloads;

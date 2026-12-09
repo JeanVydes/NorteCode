@@ -2465,13 +2465,8 @@ async fn a_resumed_session_sends_the_effort_it_was_left_on() {
 }
 #[tokio::test]
 
-async fn a_session_keeps_the_tools_it_was_made_with() {
-    // The decision this pins: the tool declarations are part of the prompt
-    // prefix, so a set that changed under a live session would invalidate the
-    // provider's cached prefix and re-bill the whole conversation. A tool
-    // disabled after a session exists does not reach back into it, and a tool
-    // enabled after it does not reach forward into it either. The configuration
-    // decides what the *next* session gets and nothing else.
+async fn an_open_session_recomputes_tools_from_the_current_profile() {
+    // Historic calls are immutable; current declarations come from the active profile.
     let mut config = config();
     config.tools.disabled = vec!["grep".to_owned()];
     let service = service_with(config);
@@ -2493,14 +2488,14 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
         "the tool was withheld when the session was made: {made_without:?}"
     );
 
-    // Re-enabling it does not reach the session that already exists.
+    // Re-enabling a tool affects the next declaration list on the same session.
     let mut next = service.config();
     next.tools.disabled.clear();
-    service.profiles.replace(next, service.profiles.snapshot());
-    let still_without = names(Some(&first));
+    service.replace_test_profile(next);
+    let available = names(Some(&first));
     assert!(
-        !still_without.iter().any(|name| name == "grep"),
-        "the session keeps the set it was made with: {still_without:?}"
+        available.iter().any(|name| name == "grep"),
+        "the existing session sees the current tool: {available:?}"
     );
 
     // A session made now does have it: the configuration decides what the next
@@ -2515,11 +2510,7 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
 #[tokio::test]
 
 async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
-    // The rule the configuration promises: the list bites when a session is
-    // *made*, and a session that already exists keeps working. Its history can
-    // hold calls to a tool that no longer exists anywhere: the conversation is
-    // messages the engine replays, not a lookup in the registry: so a turn
-    // after the change runs exactly as it did before it.
+    // A configuration change must not invalidate the committed conversation.
     let mut before = config();
     before.tools.disabled = vec!["todo".to_owned()];
     let service = service_with(before);
@@ -2534,10 +2525,10 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
         "the session was made without it"
     );
 
-    // The tool comes back in the configuration: the session keeps what it had.
+    // The tool returns; immutable history is independent of its availability.
     let mut after = service.config();
     after.tools.disabled.clear();
-    service.profiles.replace(after, service.profiles.snapshot());
+    service.replace_test_profile(after);
 
     // And a turn in that session still runs to a committed answer.
     let events = drain(

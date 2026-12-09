@@ -3,6 +3,7 @@
 //! host's [`Store`]. [`Harness`] drives
 //! tool calls, approvals and streaming over those ports.
 
+pub(crate) mod authorization;
 /// The events the harness emits while a turn runs.
 pub mod domain;
 #[allow(missing_docs)]
@@ -39,6 +40,7 @@ pub use crate::runtime::interceptor::{
     ConsultationPoint, Interception, InterceptionContext, InterceptorSet, TurnInterceptor,
 };
 pub use crate::runtime::observer::{Observer, ObserverSet, StreamTransform};
+mod activation;
 mod builder;
 pub use crate::runtime::builder::{HarnessBuilder, TurnBuilder};
 pub use crate::runtime::turn::Turn;
@@ -258,12 +260,15 @@ fn cache_boundaries(messages: &[Message]) -> Vec<u32> {
 /// one atomic commit.
 #[derive(Clone)]
 pub struct Harness {
+    activation: Option<activation::Activation>,
+    prompt_override: Option<norte::BlobId>,
     store: Arc<dyn Store>,
     blobs: Arc<dyn BlobStore>,
     model: Arc<dyn Model>,
     tools: Arc<ToolRegistry>,
     layers: Arc<LayerStack>,
     interceptors: Arc<InterceptorSet>,
+    authorization: Option<Arc<dyn authorization::ExecutionPolicy>>,
     observers: Arc<ObserverSet>,
     config: Arc<HarnessConfig>,
     media: Option<Arc<dyn MediaPreprocessor>>,
@@ -303,16 +308,6 @@ impl Harness {
     #[must_use]
     pub fn turn(&self, session: SessionId) -> TurnBuilder<'_> {
         TurnBuilder::new(self, session)
-    }
-
-    /// The engine-level defaults a turn inherits (FR-ENG-7).
-    fn default_turn_options(&self) -> TurnOptions {
-        TurnOptions {
-            params: self.config.params.clone(),
-            reasoning: Some(self.config.reasoning),
-            tools: None,
-            extensions: BTreeMap::new(),
-        }
     }
 
     /// The tool specs to expose for a turn: every registered tool when the turn
@@ -471,9 +466,8 @@ impl ProgressSink for CallProgress {
 /// free function keeps a short signature (FR-TOOL-1).
 struct PreparedCall {
     call: ToolCallPart,
-    tool: ToolName,
-    arguments: Value,
     metadata: BTreeMap<String, Value>,
+    claim: Option<authorization::Claim>,
 }
 
 /// Executes one prepared tool call and emits its lifecycle events (FR-TOOL-1).
@@ -486,11 +480,11 @@ async fn execute_call(
     cancellation: CancellationToken,
 ) -> ToolResultPart {
     let PreparedCall {
-        call,
-        tool,
-        arguments,
+        mut call,
         metadata,
+        claim,
     } = prepared;
+    let tool = call.name.clone();
     let started = EngineEvent::ToolCallStarted {
         session: site.session,
         turn: site.turn,
@@ -522,8 +516,13 @@ async fn execute_call(
     // The started event may have waited for channel capacity after approval.
     let output = if cancellation.is_cancelled() {
         Err(Error::Cancelled)
+    } else if let Some(reason) = claim.and_then(|claim| claim(site.session, site.turn, &call).err())
+    {
+        Err(Error::InvalidInput(reason))
     } else {
-        tools.execute(&context, &tool, arguments).await
+        tools
+            .execute(&context, &tool, std::mem::take(&mut call.arguments))
+            .await
     };
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (result, is_error) = match output {

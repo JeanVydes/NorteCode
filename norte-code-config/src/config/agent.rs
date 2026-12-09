@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use norte_code_wire::ProviderKeySource;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::keys::KeyStore;
@@ -17,40 +16,36 @@ use super::{
     PluginPolicies, ProviderHttpConfig, ReasoningConfig, RetryConfig, SkillsConfig, ToolsConfig,
 };
 
-/// One server-owned agent definition.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-#[schemars(rename = "Agent")]
-pub struct Agent {
+super::agent_fields::agent_fields!({
     /// Schema revision. Must be [`CONFIG_VERSION`].
-    pub version: u32,
+    version: u32,
     /// Stable identifier of this agent, written by hand in `service.json`.
     ///
     /// It is the only key anything refers to an agent by: `default_agent`,
     /// `delegates`, `default_subagent_delegation` and every session's stored
     /// profile. The name is a label for people and carries no meaning.
     #[schemars(length(min = 1))]
-    pub id: String,
+    id: String,
     /// The label a person reads: the rail of the terminal interface is the
     /// only place it is shown. Nothing refers to an agent by it.
-    pub name: String,
+    name: String,
     /// Human-readable description.
-    pub description: Option<String>,
+    description: Option<String>,
     /// Optional URL of a remote JSON definition for this agent.
-    pub origin_url: Option<String>,
+    origin_url: Option<String>,
     /// Person or organization that publishes the agent.
-    pub author: Option<String>,
+    author: Option<String>,
     /// Agent a delegation uses when the request names none.
     ///
     /// `None` keeps the parent session's profile. When set, the name must
     /// refer to another configured agent; that agent supplies the child
     /// defaults, and it must also appear in `delegates`.
-    pub default_subagent_delegation: Option<String>,
+    default_subagent_delegation: Option<String>,
     /// Agent ids this profile may delegate to.
     ///
     /// An empty list disables delegation. `default_subagent_delegation`, when
     /// set, is the default target and must also appear here.
-    pub delegates: Vec<String>,
+    delegates: Vec<String>,
     /// The provider a new session uses when none is named.
     ///
     /// It is separate from the model because a model name is a string and may
@@ -58,35 +53,50 @@ pub struct Agent {
     /// several OpenAI-compatible vendors do the same — so splitting a
     /// `provider/model` reference to find the two is wrong the moment a model
     /// name has one.
-    pub default_provider: Option<String>,
+    default_provider: Option<String>,
     /// The model a new session uses when none is named.
     ///
     /// It is the model id and nothing else, slashes and all.
-    pub default_model: Option<String>,
+    default_model: Option<String>,
     /// Automatic compaction.
-    pub compaction: CompactionConfig,
+    compaction: CompactionConfig,
     /// Automatic retries for transient provider failures.
-    pub retry: RetryConfig,
+    retry: RetryConfig,
     /// Transport policy for requests sent to provider adapters.
-    pub provider_http: ProviderHttpConfig,
+    provider_http: ProviderHttpConfig,
     /// Bounds on child sessions and their queued messages.
-    pub delegation: DelegationConfig,
+    delegation: DelegationConfig,
     /// Limits shared by every configured MCP server.
-    pub mcp_limits: McpLimitsConfig,
+    mcp_limits: McpLimitsConfig,
     /// The session's default reasoning setting.
-    pub reasoning: ReasoningConfig,
+    reasoning: ReasoningConfig,
     /// A system prompt override; `None` uses the built-in default.
-    pub system_prompt: Option<String>,
+    system_prompt: Option<String>,
     /// Tools always allowed or denied across sessions.
-    pub approvals: ApprovalsConfig,
+    approvals: ApprovalsConfig,
     /// How many model iterations one turn may run, or `None` for no limit.
-    pub max_iterations: Option<usize>,
+    max_iterations: Option<usize>,
     /// Vendor request extras, keyed `<wire-family>:<dotted.path>`.
     ///
     /// For example, `OpenRouter`'s upstream routing is
     /// `openai.chat:provider` with `{"order": ["deepinfra"]}`. Norte ignores a
     /// key whose family does not match the active wire.
-    pub extensions: BTreeMap<String, Value>,
+    extensions: BTreeMap<String, Value>,
+    /// Tool switches.
+    tools: ToolsConfig,
+    /// Plugin permissions, keyed by the name the plugin reports.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    plugins: PluginPolicies,
+    /// Agent Skills settings.
+    skills: SkillsConfig,
+    /// MCP servers whose tools the agent may call.
+    ///
+    /// The block keeps the name and the shape the rest of the ecosystem uses
+    /// (`mcpServers`, with `command`, `args` and `env` per entry), so a
+    /// configuration written for another client works here unchanged.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    mcp_servers: BTreeMap<String, McpServerConfig> => "mcpServers",
+} {
     /// Client-only interface settings.
     ///
     /// This field is kept in the in-memory aggregate for compatibility with
@@ -94,24 +104,6 @@ pub struct Agent {
     /// `service.json`. The CLI loads its settings from `cli.json` through [`CliConfig::load`].
     #[serde(skip)]
     pub ui: CliConfig,
-    /// Tool switches.
-    pub tools: ToolsConfig,
-    /// Plugin permissions, keyed by the name the plugin reports.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub plugins: PluginPolicies,
-    /// Agent Skills settings.
-    pub skills: SkillsConfig,
-    /// MCP servers whose tools the agent may call.
-    ///
-    /// The block keeps the name and the shape the rest of the ecosystem uses
-    /// (`mcpServers`, with `command`, `args` and `env` per entry), so a
-    /// configuration written for another client works here unchanged.
-    #[serde(
-        default,
-        rename = "mcpServers",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub mcp_servers: BTreeMap<String, McpServerConfig>,
     /// The host's provider-key source.
     ///
     /// It is installed after loading — the CLI installs the OS keyring and the
@@ -119,7 +111,7 @@ pub struct Agent {
     /// file through it. `None` resolves environment variables only.
     #[serde(skip)]
     pub keys: Option<Arc<dyn KeyStore>>,
-}
+});
 
 impl Default for Agent {
     fn default() -> Self {

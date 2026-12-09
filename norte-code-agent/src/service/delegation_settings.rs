@@ -1,7 +1,5 @@
 //! Resolving delegated agent settings and building bounded parent context.
 
-use std::sync::PoisonError;
-
 use norte_code_config::Config;
 use norte_code_wire::SessionKey;
 
@@ -33,25 +31,38 @@ impl Service {
         let (_, parent_spec, _) = self.require_record(parent)?;
         let parent_spec =
             parent_spec.ok_or_else(|| ServiceError::UnknownSession(parent.to_string()))?;
-        let (parent_profile, agent_id, target_config) =
-            self.delegation_profile(parent, requested_agent)?;
+        let state = self.configuration.active();
+        let parent_config = self.profile_for_session_in(parent, &state)?;
+        let parent_profile = &parent_config.id;
+        let (agent_id, target_config) =
+            self.delegation_profile(&parent_config, requested_agent, &state)?;
+        if &agent_id != parent_profile
+            && self
+                .sessions
+                .read(parent, |record| record.durable.agent_binding.is_some())
+                .unwrap_or(false)
+        {
+            // An independently reloadable profile could later widen a sandbox or approve an
+            // operation this definition forbids. Do not hand it the session's authority.
+            return Err(ServiceError::Delegation("an unregistered agent cannot delegate across independently changing policy profiles".into()));
+        }
         let spec = match (
             target_config.default_provider.as_deref(),
             target_config.default_model.as_deref(),
         ) {
-            (Some(provider), Some(model)) if agent_id != parent_profile => {
-                self.default_spec_for(&target_config, &self.lock_catalog(), provider, model)?
+            (Some(provider), Some(model)) if &agent_id != parent_profile => {
+                self.default_spec_for(&target_config, &state.catalog(), provider, model)?
             }
-            _ if agent_id == parent_profile => parent_spec,
+            _ if &agent_id == parent_profile => parent_spec,
             (None, None) => self.default_spec_for(
                 &target_config,
-                &self.lock_catalog(),
+                &state.catalog(),
                 &parent_spec.provider,
                 &parent_spec.model,
             )?,
             _ => return Err(ServiceError::NoModelConfigured),
         };
-        let tool_selection = self.child_tool_selection(parent, &target_config);
+        let tool_selection = self.child_tool_selection(parent, &parent_config, &target_config);
         let system_prompt = target_config
             .system_prompt
             .unwrap_or_else(|| self.subagent_system_prompt.clone());
@@ -65,10 +76,10 @@ impl Service {
 
     fn delegation_profile(
         &self,
-        parent: &SessionKey,
+        parent_config: &Config,
         requested_agent: Option<&str>,
-    ) -> Result<(String, String, Config), ServiceError> {
-        let parent_config = self.profile_for_session(parent)?;
+        state: &super::configuration::RuntimeConfiguration,
+    ) -> Result<(String, Config), ServiceError> {
         let parent_profile = parent_config.id.clone();
         let agent_id = requested_agent
             .or(parent_config.default_subagent_delegation.as_deref())
@@ -88,21 +99,29 @@ impl Service {
                 "DELEGATE_NOT_ALLOWED: agent `{agent_id}` is not in `{parent_profile}`'s delegates; allowed: {allowed}"
             )));
         }
-        let target_config = self.configured_profile(&agent_id).ok_or_else(|| {
-            ServiceError::Delegation(format!(
-                "AGENT_NOT_FOUND: configured child agent `{agent_id}` does not exist"
-            ))
-        })?;
-        Ok((parent_profile, agent_id, target_config))
+        let target_config = if agent_id == parent_profile {
+            parent_config.clone()
+        } else {
+            state.profile(&agent_id).cloned().ok_or_else(|| {
+                ServiceError::Delegation(format!(
+                    "AGENT_NOT_FOUND: configured child agent `{agent_id}` does not exist"
+                ))
+            })?
+        };
+        Ok((agent_id, target_config))
     }
 
     fn child_tool_selection(
         &self,
         parent: &SessionKey,
+        parent_config: &Config,
         target_config: &Config,
     ) -> super::ToolSelection {
         let mut selection = self.tool_selection_for(Some(parent));
+        selection.restrict(&parent_config.tools.enabled, &parent_config.tools.disabled);
         selection.restrict(&target_config.tools.enabled, &target_config.tools.disabled);
+        // A child can never recover a tool forbidden by its parent’s approval policy.
+        selection.restrict(&[], &parent_config.approvals.deny);
         // A child never sees the internal `subagent` name. `spawn_agent`
         // checks delegation depth itself; keep the existing registry limit too.
         selection.disable("subagent");
@@ -128,10 +147,22 @@ impl Service {
         let Ok(parent_config) = self.profile_for_session(parent) else {
             return Vec::new();
         };
+        let custom = self
+            .sessions
+            .read(parent, |record| record.durable.agent_binding.is_some())
+            .unwrap_or(false);
         let delegates: Vec<_> = parent_config
             .delegates
             .iter()
-            .filter_map(|name| self.configured_profile(name))
+            .filter_map(|name| {
+                if name == &parent_config.id {
+                    Some(parent_config.clone())
+                } else if custom {
+                    None
+                } else {
+                    self.configured_profile(name)
+                }
+            })
             .collect();
         delegates
             .into_iter()
@@ -218,11 +249,7 @@ impl Service {
         let (nid, spec, _) = self.require_record(parent)?;
         let spec = spec.ok_or_else(|| ServiceError::UnknownSession(parent.to_string()))?;
         let history = self.engine(&spec, Some(parent))?.history(nid).await?;
-        let secrets = self
-            .secrets
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let secrets = self.redactions();
         let mut lines = Vec::new();
         let mut chars = 0usize;
         for message in history.iter().rev() {

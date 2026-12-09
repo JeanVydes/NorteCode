@@ -64,6 +64,10 @@ impl Admission {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Running(turn);
     }
 
+    pub(super) fn is_running(&self, turn: u64) -> bool {
+        matches!(*self.state.lock().unwrap_or_else(PoisonError::into_inner),Execution::Running(id) if id==turn)
+    }
+
     fn active(&self) -> Option<u64> {
         match *self.state.lock().unwrap_or_else(PoisonError::into_inner) {
             Execution::Preparing | Execution::Finished => None,
@@ -263,6 +267,11 @@ impl TurnCoordinator {
         }
         owner.cancel.cancel();
         Some(Cancelled(Arc::downgrade(&owner)))
+    }
+
+    pub(super) fn active_lease(&self, session: &SessionKey, turn: u64) -> Option<Weak<Admission>> {
+        let owner = self.owner(session)?;
+        owner.is_running(turn).then(|| Arc::downgrade(&owner))
     }
 
     pub(super) fn active(&self, session: &SessionKey) -> Option<u64> {

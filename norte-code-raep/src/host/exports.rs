@@ -70,6 +70,11 @@ impl NorteCodeRaepHost {
             .into_iter()
             .find(|session| session.session.as_str() == session_id)
             .ok_or_else(|| HostError::SessionNotFound)?;
+        if service.has_bound_agent_definition(&key) {
+            return Err(HostError::InvalidFrame(
+                "SESSION_EXPORT cannot preserve a session-bound agent definition in a portable text bundle".to_owned(),
+            ));
+        }
         if session.phase != norte_code_wire::Phase::Idle || service.has_running_jobs(&key) {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: export requires an idle session with no running jobs".to_owned(),

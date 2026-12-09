@@ -1497,6 +1497,29 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
 }
 
 #[tokio::test]
+async fn text_bundle_refuses_to_silently_drop_a_bound_agent_policy() {
+    let (host, _) = vendor_host(HostConfig::default()).await;
+    let service = &host.runtime.service;
+    let session = service
+        .start_defined_session(
+            "norte-code",
+            norte_code_config::AgentSelection::Override(Box::default()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("bound agent");
+    let err = host
+        .build_text_bundle(service, session.as_str())
+        .await
+        .expect_err("not representable as a registered agent reference");
+    assert!(
+        matches!(err, HostError::InvalidFrame(message) if message.contains("session-bound agent"))
+    );
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one flow, read top to bottom.
 async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() {
     let service = Arc::new(

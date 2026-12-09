@@ -27,6 +27,10 @@ pub(super) struct DurableSession {
     pub(super) spec: Option<ModelSpec>,
     /// The agent profile it was created under.
     pub(super) agent_profile: Option<String>,
+    pub(super) binding_content: Option<norte::BlobId>,
+    pub(super) agent_binding: Option<norte_code_config::SessionAgentBinding>,
+    pub(super) prompt_revisions: Vec<norte_code_core::session_stats::PromptRevision>,
+    pub(super) follows_profile_model: bool,
     /// A model switch accepted while it was busy, applied at the next idle
     /// boundary.
     pub(super) pending_model: Option<norte_code_core::pending_model::PendingModel>,
@@ -36,8 +40,8 @@ pub(super) struct DurableSession {
     pub(super) pending_reasoning: Option<Reasoning>,
     /// Turn ids pinned through compaction.
     pub(super) pinned_turn_ids: HashSet<String>,
-    /// The tool selection frozen when the session was made: it is part of the
-    /// prompt prefix, so a configuration change does not reach it.
+    /// Explicit per-session ceiling (including delegation or a legacy frozen list).
+    /// Each request intersects it with the effective profile.
     pub(super) tool_selection: super::ToolSelection,
     /// The tools it refuses or allows without asking again.
     pub(super) denied_tools: Vec<String>,
@@ -48,6 +52,8 @@ pub(super) struct DurableSession {
     pub(super) compaction_baseline: usize,
     /// Durable turn-to-conversation boundaries.
     pub(super) turn_boundaries: Vec<TurnBoundary>,
+    /// Write-ahead intent, cleared only when the terminal boundary is saved.
+    pub(super) pending_terminal_turn: Option<u64>,
     /// History items retained after their turns leave the active context:
     /// turn, role, kind, text, timestamp and the call they belong to.
     pub(super) rewound_history: Vec<(
@@ -102,7 +108,6 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
-    pub(super) persona: Option<std::sync::Arc<norte_code_wire::overrides::EphemeralAgent>>,
     /// The phase a client observes.
     pub(super) phase: Phase,
     /// The RAEP turn id of the turn running or last run.
@@ -124,7 +129,6 @@ pub(super) struct EphemeralSession {
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
-            persona: None,
             phase: Phase::Idle,
             last_turn: 0,
             compacting: false,

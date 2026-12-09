@@ -29,6 +29,8 @@ pub struct RuntimeParts<'a> {
     pub default_agent: Agent,
     /// Every profile, the default included.
     pub profiles: Vec<Agent>,
+    /// Host and workspace ceilings from their verified configuration sources.
+    pub tool_policy: norte_code_config::ScopedToolPolicy,
     /// The catalogue the sessions resolve models against.
     pub catalog: Arc<Catalog>,
     /// The conversation graph's store.

@@ -43,6 +43,7 @@ pub fn edit_agent_approval(
             .map_err(|error| invalid("approvals", error.to_string()))?
             .unwrap_or_default();
         rules.allow.retain(|name| name != tool);
+        rules.ask.retain(|name| name != tool);
         rules.deny.retain(|name| name != tool);
         match edit {
             ApprovalEdit::Allow => rules.allow.push(tool.to_owned()),

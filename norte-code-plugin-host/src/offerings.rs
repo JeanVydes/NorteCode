@@ -44,21 +44,7 @@ pub fn capture(
         commands_by_plugin
             .entry(command.plugin.clone())
             .or_default()
-            .push(norte_code_wire::PluginCommandInfo {
-                name: command.spec.name.as_str().to_owned(),
-                description: command.spec.description.clone(),
-                arguments: command
-                    .spec
-                    .arguments
-                    .iter()
-                    .map(|argument| norte_code_wire::PluginCommandArgumentInfo {
-                        name: argument.name.clone(),
-                        description: argument.description.clone(),
-                        required: argument.required,
-                        choices: argument.choices.clone(),
-                    })
-                    .collect(),
-            });
+            .push(command_info(command));
     }
     let _ = OFFERINGS.set(PluginOfferings {
         widgets,
@@ -96,4 +82,24 @@ pub fn widgets_for(name: &str) -> Vec<norte_code_wire::plugin_widgets::WidgetReg
             .cloned()
             .collect()
     })
+}
+
+pub(crate) fn command_info(
+    command: &crate::RegisteredCommand,
+) -> norte_code_wire::PluginCommandInfo {
+    norte_code_wire::PluginCommandInfo {
+        name: command.spec.name.as_str().to_owned(),
+        description: command.spec.description.clone(),
+        arguments: command
+            .spec
+            .arguments
+            .iter()
+            .map(|argument| norte_code_wire::PluginCommandArgumentInfo {
+                name: argument.name.clone(),
+                description: argument.description.clone(),
+                required: argument.required,
+                choices: argument.choices.clone(),
+            })
+            .collect(),
+    }
 }

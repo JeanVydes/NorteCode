@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 
 mod commands;
 mod context;
+mod identity;
 mod installer;
+mod lifecycle;
 mod offerings;
 pub mod plugins;
 
@@ -24,6 +26,7 @@ pub use installer::{
     install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
     recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
 };
+pub use lifecycle::{PluginPublication, PluginReloadReport};
 pub use offerings::{PluginTools, capture, commands_for, tools_for, widgets_for};
 pub use plugins::{
     PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION, Plugin, PluginContext, PluginInvocation, Plugins,
@@ -32,20 +35,10 @@ pub use plugins::{
 
 static LIBRARIES: Mutex<Vec<(PathBuf, Arc<libloading::Library>)>> = Mutex::new(Vec::new());
 
-/// The plugin files that loaded in this process, by file name.
-///
-/// The host reports what is on disk and what is running separately: a library
-/// that failed to load is on disk and not here, and a plugin that answers a
-/// different name than its file still counts as loaded under that file.
-static LOADED_FILES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
-/// The file names of the plugin libraries that loaded in this process.
+/// The filenames of the resident native libraries, including disabled but pinned ones.
 #[must_use]
 pub fn loaded_files() -> Vec<String> {
-    LOADED_FILES
-        .lock()
-        .map(|files| files.iter().map(|(file, _)| file.clone()).collect())
-        .unwrap_or_default()
+    identity::files()
 }
 
 /// Whether a plugin file loaded in this process.
@@ -57,12 +50,7 @@ pub fn is_loaded(file_name: &str) -> bool {
 /// The name declared by the plugin loaded from a library file.
 #[must_use]
 pub fn loaded_plugin_name(file_name: &str) -> Option<String> {
-    LOADED_FILES.lock().ok().and_then(|files| {
-        files
-            .iter()
-            .find(|(file, _)| file == file_name)
-            .map(|(_, name)| name.clone())
-    })
+    identity::declared_name(file_name)
 }
 
 /// The plugin files that failed to load in this process, with the reason.
@@ -90,18 +78,6 @@ fn remember_failure(path: &Path, reason: &str) {
     }
 }
 
-/// Records a plugin file that loaded, once.
-fn remember_loaded(path: &Path, name: &str) {
-    let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
-        return;
-    };
-    if let Ok(mut files) = LOADED_FILES.lock()
-        && !files.iter().any(|(known, _)| known == file)
-    {
-        files.push((file.to_owned(), name.to_owned()));
-    }
-}
-
 /// Loads all enabled dynamic plugins from the configured plugin directory.
 ///
 /// Invalid or incompatible libraries are reported and skipped so one broken
@@ -119,6 +95,7 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
         if !matches!(ext, "so" | "dll" | "dylib") {
             continue;
         }
+        let startup_hash = identity::digest(&path);
         match load_one(&path) {
             Ok(mut plugin) => {
                 let name = plugin.name();
@@ -126,7 +103,7 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
                     remember_failure(&path, "a plugin with this name is already loaded");
                     continue;
                 }
-                remember_loaded(&path, name);
+                identity::remember(&path, name, startup_hash);
                 let ctx = context(name);
                 plugin.set_context(ctx);
                 plugins.add(plugin);

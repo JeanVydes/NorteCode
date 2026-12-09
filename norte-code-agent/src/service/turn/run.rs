@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::runtime::{EngineEvent, Harness};
 use norte::domain::part::Part;
-use norte::id::{SessionId, VendorExtensionKey, WireFamily};
-use norte::{Message, MessageStatus, ReasoningRequest};
+use norte::id::SessionId;
+use norte::{Message, MessageStatus};
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 
 use super::context::TurnContext;
@@ -33,8 +33,7 @@ impl Service {
         turn: u64,
         input: Option<String>,
         attachments: Vec<Attachment>,
-        reasoning: ReasoningRequest,
-        max_output: Option<u64>,
+        reasoning: Option<norte_code_wire::Reasoning>,
         retry: &norte_code_config::RetryConfig,
         tx: &mpsc::Sender<ServerEvent>,
         cancellation: &CancellationToken,
@@ -53,10 +52,7 @@ impl Service {
         let mut compacted_eagerly = false;
         let mut retries = 0u32;
         loop {
-            let mut turn_builder = engine.turn(current_nid).reasoning(reasoning);
-            if let Some(max_output) = max_output {
-                turn_builder = turn_builder.max_output_tokens(max_output);
-            }
+            let mut turn_builder = engine.turn(current_nid);
             if let Some(text) = input.take() {
                 // Text and media are one message, not two: the model reads the
                 // sentence and sees the image it is about in the same turn, which
@@ -80,16 +76,6 @@ impl Service {
                     }
                 }
                 turn_builder = turn_builder.input(message);
-            }
-            for (key, value) in &self.config().extensions {
-                let (family, path) = key.split_once(':').ok_or_else(|| {
-                    norte::Error::InvalidInput(format!(
-                        "invalid vendor extension key `{key}`; expected <wire-family>:<path>"
-                    ))
-                })?;
-                let extension =
-                    VendorExtensionKey::new(WireFamily::new(family.to_owned())?, path.to_owned())?;
-                turn_builder = turn_builder.extension(extension, value.clone());
             }
             let mut running_turn = turn_builder.cancellation(cancellation.clone()).start();
 
@@ -290,6 +276,7 @@ impl Service {
             if !cancelled && !interrupted && compaction_abort {
                 match self
                     .compact_and_rebuild(
+                        reasoning.clone(),
                         &mut engine,
                         request_id,
                         key,
@@ -459,22 +446,24 @@ impl Service {
                     } else {
                         to_phase(outcome.session.phase)
                     };
-                    self.finish_turn(
-                        &mut TurnContext {
-                            engine: &engine,
-                            request_id,
-                            key,
-                            nid: current_nid,
-                            stats: &mut stats,
-                            tx,
-                            gate: gate.as_deref(),
-                            output_schema_valid: None,
-                        },
-                        phase,
-                        outcome.message.is_some(),
-                    )
-                    .await;
-                    if !compacted_eagerly
+                    let published = self
+                        .finish_turn(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            phase,
+                            outcome.message.is_some(),
+                        )
+                        .await;
+                    if published
+                        && !compacted_eagerly
                         && !interrupted
                         && outcome.session.phase == crate::runtime::Phase::Idle
                         && let Ok((current, Some(spec), _)) = self.require_record(key)
@@ -485,6 +474,7 @@ impl Service {
                     {
                         match self
                             .compact_and_rebuild(
+                                reasoning.clone(),
                                 &mut engine,
                                 request_id,
                                 key,
@@ -591,7 +581,8 @@ impl Service {
     /// unchanged: the caller finishes the turn in that case.
     #[allow(clippy::too_many_arguments)]
     async fn compact_and_rebuild(
-        &self,
+        self: &Arc<Self>,
+        reasoning: Option<norte_code_wire::Reasoning>,
         engine: &mut Harness,
         request_id: u64,
         key: &SessionKey,
@@ -615,8 +606,7 @@ impl Service {
                 }
             }
         }
-        let (new_nid, new_spec, _) = self.require_record(key)?;
-        let new_spec = new_spec.ok_or(ServiceError::NoModelConfigured)?;
+        let (new_nid, _, _) = self.require_record(key)?;
         if new_nid == current_nid {
             return Ok(None);
         }
@@ -628,7 +618,7 @@ impl Service {
             (stats.cache_read_tokens, stats.cache_write_tokens) =
                 (usage.cache_read_tokens, usage.cache_write_tokens);
         });
-        *engine = self.engine_with_layers(&new_spec, Some(key), None, None)?;
+        *engine = self.live_engine(key, None, reasoning)?;
         Ok(Some(new_nid))
     }
 }

@@ -2207,7 +2207,7 @@ dependencies = [
 [[package]]
 name = "norte"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "norte-anthropic",
  "norte-bedrock",
@@ -2224,7 +2224,7 @@ dependencies = [
 [[package]]
 name = "norte-anthropic"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2238,7 +2238,7 @@ dependencies = [
 [[package]]
 name = "norte-bedrock"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2266,6 +2266,7 @@ dependencies = [
  "norte-code-core",
  "norte-code-plugin-api",
  "norte-code-prompts",
+ "norte-code-store-jsonl",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
@@ -2291,6 +2292,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "futures-util",
+ "libc",
  "norte-code-agent",
  "norte-code-client",
  "norte-code-config",
@@ -2377,6 +2379,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror",
  "tokio",
  "tracing",
@@ -2410,10 +2413,12 @@ dependencies = [
  "raep-types",
  "reqwest",
  "serde",
+ "serde_ignored",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",
@@ -2516,7 +2521,7 @@ dependencies = [
 [[package]]
 name = "norte-core"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2541,7 +2546,7 @@ dependencies = [
 [[package]]
 name = "norte-gemini"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2556,7 +2561,7 @@ dependencies = [
 [[package]]
 name = "norte-http"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2585,7 +2590,7 @@ dependencies = [
 [[package]]
 name = "norte-macros"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -2594,7 +2599,7 @@ dependencies = [
 [[package]]
 name = "norte-mcp"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2616,7 +2621,7 @@ dependencies = [
 [[package]]
 name = "norte-openai"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2631,7 +2636,7 @@ dependencies = [
 [[package]]
 name = "norte-otel"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2647,7 +2652,7 @@ dependencies = [
 [[package]]
 name = "norte-testing"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2660,7 +2665,7 @@ dependencies = [
 [[package]]
 name = "norte-tools"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2681,7 +2686,7 @@ dependencies = [
 [[package]]
 name = "norte-types"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=4a0707a2f9941d548705fe4fef2b8bc384a7e66d#4a0707a2f9941d548705fe4fef2b8bc384a7e66d"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "bytes",
  "futures-core",

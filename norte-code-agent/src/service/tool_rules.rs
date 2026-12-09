@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use crate::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
 use crate::tools::{GrepTool, TodoTool};
-use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
+use norte::{ToolArgs, ToolDeclaration, ToolRegistry};
 use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
 use norte_code_wire::{PluginId, SessionKey};
 
 use crate::ServiceError;
 
+use self::approvals::{ToolIdentities, ToolIdentity};
 use self::environment::ToolEnvironment;
 
 use self::subagents::SubagentTool;
@@ -29,7 +30,6 @@ use tooling::{RecordingFunction, recording_tool};
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
-pub use approvals::ToolStatus;
 
 impl Service {
     /// Registers one rich tool with the activity recorder attached.
@@ -56,8 +56,7 @@ impl Service {
         }
         // Two gates: whether a crash may already have run the call, then the
         // tool's own confine, which is on its file system or its runner.
-        // Approval rules are evaluated before calls run by the engine's
-        // `ToolRuleInterceptor`.
+        // SessionPolicy authorizes the registered identity at final dispatch.
         let declaration = journalled(declaration, Arc::clone(&self.effects));
         let recorded = recording_tool(declaration, Arc::clone(&self.activity));
         tools.register(Arc::new(recorded))?;
@@ -126,11 +125,7 @@ impl Service {
             max_timeout: Duration::from_millis(configured.max_timeout_ms),
             ..ShellLimits::default()
         };
-        let secrets = self
-            .secrets
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let secrets = self.redactions();
         // One builder for both, so nothing but the flag can drift apart.
         let build = |limits: ShellLimits| -> ToolDeclaration<ShellRequest> {
             let shell = ShellTool::new()
@@ -270,6 +265,31 @@ impl Service {
         session: Option<&SessionKey>,
         config: &Config,
     ) -> Result<ToolRegistry, ServiceError> {
+        self.registered_tools(selection, session, config)
+            .map(|(tools, _)| tools)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn registered_tools(
+        &self,
+        selection: &ToolSelection,
+        session: Option<&SessionKey>,
+        config: &Config,
+    ) -> Result<(ToolRegistry, ToolIdentities), ServiceError> {
+        self.registered_tools_in(selection, session, config, &self.configuration.active())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn registered_tools_in(
+        &self,
+        selection: &ToolSelection,
+        session: Option<&SessionKey>,
+        config: &Config,
+        snapshot: &super::configuration::RuntimeConfiguration,
+    ) -> Result<(ToolRegistry, ToolIdentities), ServiceError> {
+        let mut ceiling = selection.clone();
+        ceiling.restrict(&config.tools.enabled, &config.tools.disabled);
+        let selection = &ceiling;
         let mut tools = ToolRegistry::new();
         let read_limits = &config.tools.read_limits;
         let limits = ReadLimits {
@@ -282,17 +302,10 @@ impl Service {
         // The read is the host's own: text pages like Norte's tool, and an
         // image becomes a user message the model can see, or a failed call.
         let capabilities = session
-            .and_then(|key| {
-                self.sessions
-                    .read(key, |record| {
-                        record
-                            .durable
-                            .spec
-                            .as_ref()
-                            .map(|spec| spec.capabilities.clone())
-                    })
-                    .flatten()
-            })
+            .map(|key| self.effective_spec_at(key, snapshot))
+            .transpose()?
+            .flatten()
+            .map(|spec| spec.capabilities)
             .unwrap_or_default();
         // One file system for the three file tools: the same confines decide
         // where a path lands, whether the read is the host's text or image
@@ -309,10 +322,7 @@ impl Service {
             Arc::clone(&self.plugin_messages),
             capabilities,
             read_limits.max_file_bytes,
-            self.secrets
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            self.redactions(),
         );
         self.register_tool(&mut tools, selection, read.into_declaration())?;
         self.register_tool(
@@ -365,8 +375,8 @@ impl Service {
 
         if config.skills.enabled {
             let limits = config.skills.limits;
-            let skills = if config.id == self.profiles.default(|p| p.id.clone()) {
-                self.skills()
+            let skills = if config.skills == snapshot.default_profile().skills {
+                snapshot.skills.clone()
             } else {
                 Arc::new(super::skills::discover_skills(config, &self.workspace_root))
             };
@@ -395,38 +405,61 @@ impl Service {
 
         // The MCP tools were wrapped when the servers connected; registering
         // them here is what puts them in front of the model.
+        let mut identities: ToolIdentities = tools
+            .specs()
+            .into_iter()
+            .map(|spec| {
+                let id = ToolIdentity::builtin(spec.name.as_str());
+                (spec.name, id)
+            })
+            .collect();
         let mcp_tools = self
             .mcp_servers
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&config.id)
-            .map(mcp::McpServers::tools)
+            .map(|group| {
+                group
+                    .servers
+                    .iter()
+                    .filter(|s| {
+                        s.active
+                            && config.mcp_servers.get(&s.name).is_some_and(|desired| {
+                                desired.enabled
+                                    && s.matches(
+                                        desired,
+                                        Duration::from_millis(config.mcp_limits.request_timeout_ms),
+                                    )
+                            })
+                    })
+                    .flat_map(|s| {
+                        s.tools
+                            .iter()
+                            .map(|tool| (s.name.clone(), s.generation(), Arc::clone(tool)))
+                    })
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
-        for tool in mcp_tools {
+        for (owner, generation, tool) in mcp_tools {
             // An MCP tool is named by its server: `server__tool`: and the
             // configuration disables it by that same name, so one list covers
             // the host's tools and the servers' alike.
             if !selection.allows(tool.name()) {
                 continue;
             }
+            identities.insert(
+                norte::ToolName::new(tool.name())?,
+                ToolIdentity::mcp(&owner, generation, tool.as_ref())?,
+            );
             tools.register(tool)?;
         }
 
         // Plugin tools are declared by the plugin and registered here, on the
         // host side. They join the same registry as the built-ins, so the model
         // sees one tool list and a call follows the same approval and audit path.
-        let plugin_tools: Vec<Arc<dyn AnyFunction>> = self
-            .plugin_tools
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let origins = self
-            .plugin_tool_origins
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let origins = snapshot.plugin_origins();
         let policy = PluginMessagePolicy::new(config);
-        for tool in plugin_tools {
+        for tool in snapshot.plugin_tools().iter().cloned() {
             if !selection.allows(tool.name()) {
                 continue;
             }
@@ -435,6 +468,10 @@ impl Service {
                     .get(tool.name())
                     .cloned()
                     .unwrap_or_else(|| tool.name().to_owned()),
+            );
+            identities.insert(
+                norte::ToolName::new(tool.name())?,
+                ToolIdentity::plugin(plugin_id.as_str(), tool.as_ref())?,
             );
             tools.register(Arc::new(RecordingFunction::new(
                 tool,
@@ -445,165 +482,6 @@ impl Service {
                 Arc::clone(&self.blobs),
             )))?;
         }
-        Ok(tools)
-    }
-    /// Every tool the model can reach, with how a call to it is decided.
-    ///
-    /// The registry is the list, so a tool that failed to register is absent
-    /// and one from an MCP server is present, which is what makes this the
-    /// answer to "what can the model do right now". Each entry carries whether
-    /// a call to it runs and where that rule comes from: `deny` before `allow`,
-    /// which is the order the gate applies, and asking the service rather than
-    /// reading the rules in the client is what keeps the two from disagreeing.
-    ///
-    /// A tool named only by a session rule is in the list when the session is
-    /// the one it was set for, and a rule naming a tool the registry does not
-    /// have is left out: a list of tools is not a list of names somebody typed.
-    pub fn tool_rules(&self, session: Option<&SessionKey>) -> Vec<ToolStatus> {
-        // A session that is not open has no session rules, and asking for them
-        // is not an error: the list is what the *next* call meets, and a session
-        // that was never opened has none.
-        let session_id = session.and_then(|key| {
-            self.sessions
-                .read(key, super::session_index::SessionRecord::id)
-        });
-        let session_id = session_id.unwrap_or_default();
-        // The list a client is shown is the one the session it is on was made
-        // with, so `/tools` and the gate agree about what the model can reach.
-        let Ok(tools) = self.tools(session) else {
-            return Vec::new();
-        };
-        let profile = session
-            .and_then(|key| self.profile_for_session(key).ok())
-            .and_then(|config| self.approval_profile(&config));
-        let mut statuses: Vec<ToolStatus> = tools
-            .specs()
-            .into_iter()
-            .map(|spec| {
-                let name = spec.name.to_string();
-                let (allowed, scope) =
-                    self.approval_rules
-                        .status(session_id, &name, profile.as_deref());
-                ToolStatus {
-                    name,
-                    allowed,
-                    scope,
-                }
-            })
-            .collect();
-        statuses.sort_by(|left, right| left.name.cmp(&right.name));
-        statuses
-    }
-    /// Sets one rule for a session or the user config.
-    ///
-    /// A session rule is stored with the logical session, so it survives a
-    /// restart. A global rule is written to the user config and replaces the
-    /// opposite rule for the same tool. Setting an allow rule is also how a
-    /// previous deny is revoked.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the tool name is empty, the session is unknown, a
-    /// session rule is requested without a session, or the config cannot be
-    /// written.
-    pub async fn set_approval_rule(
-        &self,
-        session: Option<&SessionKey>,
-        tool: &str,
-        allow: bool,
-        global: bool,
-    ) -> Result<(), ServiceError> {
-        let tool = tool.trim();
-        if tool.is_empty() {
-            return Err(ServiceError::Approval(
-                "the approval rule needs a tool name".to_owned(),
-            ));
-        }
-        if global {
-            let profile = session
-                .map(|key| self.profile_for_session(key))
-                .transpose()?
-                .unwrap_or_else(|| self.config());
-            self.edit_profile_approval(&profile.id, tool, allow.into())
-                .await?;
-            return Ok(());
-        }
-        let session = session.ok_or_else(|| {
-            ServiceError::Approval(
-                "a session rule needs an open session; send a message first".to_owned(),
-            )
-        })?;
-        let (nid, _, _) = self.require_record(session)?;
-        {
-            self.sessions.require_mut(session, |record| {
-                record.durable.denied_tools.retain(|denied| denied != tool);
-                record
-                    .durable
-                    .allowed_tools
-                    .retain(|allowed| allowed != tool);
-                if allow {
-                    record.durable.allowed_tools.push(tool.to_owned());
-                } else {
-                    record.durable.denied_tools.push(tool.to_owned());
-                }
-            })?;
-        }
-        if allow {
-            self.approval_rules.allow_session(nid, tool);
-        } else {
-            self.approval_rules.deny_session(nid, tool);
-        }
-        self.persist(session).await
-    }
-    /// Forgets a tool's rule.
-    ///
-    /// It is the third state a rule panel offers: a tool is allowed or denied,
-    /// and "no rule" is what is left when neither is written down. The rule is
-    /// removed from both sides: the live registry and the session or the
-    /// config file: because a rule forgotten in memory and kept on disk comes
-    /// back at the next restart.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ServiceError::Approval`] when the tool is unnamed or no
-    /// session is open and the rule was a session's.
-    pub async fn forget_approval_rule(
-        &self,
-        session: Option<&SessionKey>,
-        tool: &str,
-        global: bool,
-    ) -> Result<(), ServiceError> {
-        let tool = tool.trim();
-        if tool.is_empty() {
-            return Err(ServiceError::Approval(
-                "the approval rule needs a tool name".to_owned(),
-            ));
-        }
-        if global {
-            let profile = session
-                .map(|key| self.profile_for_session(key))
-                .transpose()?
-                .unwrap_or_else(|| self.config());
-            return self
-                .edit_profile_approval(&profile.id, tool, norte_code_config::ApprovalEdit::Forget)
-                .await;
-        }
-        let session = session.ok_or_else(|| {
-            ServiceError::Approval(
-                "a session rule needs an open session; send a message first".to_owned(),
-            )
-        })?;
-        let (nid, _, _) = self.require_record(session)?;
-        {
-            self.sessions.require_mut(session, |record| {
-                record.durable.denied_tools.retain(|denied| denied != tool);
-                record
-                    .durable
-                    .allowed_tools
-                    .retain(|allowed| allowed != tool);
-            })?;
-        }
-        self.approval_rules.forget_session(nid, tool);
-        self.persist(session).await
+        Ok((tools, identities))
     }
 }

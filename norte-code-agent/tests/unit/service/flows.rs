@@ -35,3 +35,9 @@ mod telemetry;
 mod tools;
 
 mod workspace;
+
+mod terminal_checkpoint;
+
+mod transcript_scaling;
+
+mod activation;

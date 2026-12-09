@@ -106,15 +106,17 @@ impl NorteCodeRaepHost {
         session_id: &str,
         frame: Envelope<Value>,
     ) -> Result<Envelope<Value>, HostError> {
-        let writer = super::emission::Writer::of(&self.writers, session_id, |queue| {
+        let writer = super::emission::Writer::of(&self.writers, session_id, |queue, closing| {
             emission::start_writer(
                 session_id.to_owned(),
                 queue,
+                closing,
                 Arc::clone(&self.state),
                 Arc::clone(&self.replay),
                 self.events.clone(),
-            );
-        });
+            )
+        })
+        .map_err(HostError::InvalidFrame)?;
         writer.emit(frame).await.map_err(HostError::InvalidFrame)
     }
     pub(crate) fn require_attached(&self, session_id: &str) -> Result<(), HostError> {

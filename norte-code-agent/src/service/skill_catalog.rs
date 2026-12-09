@@ -18,7 +18,11 @@ impl Service {
     /// The next engine build registers the refreshed tools; a turn already in
     /// flight keeps the registry it started with.
     pub fn refresh_skills(&self) -> usize {
-        let registry = Arc::new(discover_skills(&self.config(), &self.workspace_root));
+        let base = self.configuration.active();
+        let registry = Arc::new(discover_skills(
+            base.default_profile(),
+            &self.workspace_root,
+        ));
         let count = registry.len();
         for warning in registry.warnings() {
             tracing::warn!(
@@ -27,12 +31,19 @@ impl Service {
                 warning.message
             );
         }
-        *self.lock_skills_write() = registry;
-        count
+        let mut candidate = base.as_ref().clone();
+        candidate.skills = registry;
+        match self.configuration.publish(&base, candidate) {
+            Ok(_) => count,
+            Err(error) => {
+                tracing::warn!(%error,"skill refresh discarded");
+                self.skills().len()
+            }
+        }
     }
     /// The skills registry in use.
     #[must_use]
     pub fn skills(&self) -> Arc<SkillRegistry> {
-        Arc::clone(&self.lock_skills())
+        self.configuration.active().skills.clone()
     }
 }

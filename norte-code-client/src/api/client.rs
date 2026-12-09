@@ -341,7 +341,7 @@ impl RestClient {
             .map_err(|error| request_error(&error))
     }
 
-    fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    pub(super) fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let request = match &self.bearer_token {
             Some(token) => request.bearer_auth(token),
             None => request,
@@ -350,4 +350,4 @@ impl RestClient {
     }
 }
 
-const DEFAULT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const DEFAULT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);

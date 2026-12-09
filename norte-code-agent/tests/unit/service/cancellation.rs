@@ -22,6 +22,10 @@ async fn a_watchdog_does_not_close_a_later_turn() {
     drop(first);
     // Turn 8 began in the meantime.
     let next = service.turns.admit(&key).await.expect("admission");
+    service
+        .begin_terminal_turn(&key, 8)
+        .await
+        .expect("journal the new runner");
     next.start(8);
     assert!(watchdog.claim().is_none());
     service
@@ -51,6 +55,20 @@ async fn a_watchdog_does_not_close_a_later_turn() {
     .await
     .expect("watchdog publishes");
     assert_eq!(service.active_turn(&key), None);
+    assert_eq!(
+        service.session_phase(&key),
+        norte_code_wire::Phase::Running,
+        "watchdog cancelled delivery, not the still-owned graph"
+    );
+    assert!(service.turns.try_admit(&key).is_err());
+    drop(next);
+    let _exclusive = service.turns.try_admit(&key).expect("runner released");
+    assert!(
+        service
+            .recover_pending_terminal(&key)
+            .await
+            .expect("reconcile")
+    );
     assert_eq!(service.session_phase(&key), norte_code_wire::Phase::Idle);
 }
 

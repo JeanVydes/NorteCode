@@ -21,6 +21,8 @@ pub struct ServiceConfig {
     pub agents: Vec<Agent>,
     /// Capacity and retention limits owned by the RAEP host.
     pub raep_limits: RaepLimitsConfig,
+    /// Mandatory host and workspace tool policy with separate origins.
+    pub tool_policy: super::ScopedToolPolicy,
 }
 
 impl Default for ServiceConfig {
@@ -30,6 +32,7 @@ impl Default for ServiceConfig {
             default_agent: "norte-code".to_owned(),
             agents: vec![Agent::default()],
             raep_limits: RaepLimitsConfig::default(),
+            tool_policy: super::ScopedToolPolicy::default(),
         }
     }
 }
@@ -82,12 +85,32 @@ impl ServiceConfig {
         if let Some(path) = user
             && path.exists()
         {
-            merge(&mut value, read_value(path)?);
+            let raw = read_value(path)?;
+            if raw
+                .get("tool_policy")
+                .and_then(|p| p.get("workspace"))
+                .is_some()
+            {
+                return Err(invalid(
+                    "tool_policy.workspace",
+                    "workspace policy belongs to the bound project's service file; use tool_policy.host for host restrictions",
+                ));
+            }
+            merge(&mut value, raw);
         }
         if let Some(path) = project
             && path.exists()
         {
-            merge(&mut value, read_value(path)?);
+            let raw = read_value(path)?;
+            if let Some(policy) = raw.get("tool_policy")
+                && (!policy.is_object() || policy.get("host").is_some())
+            {
+                return Err(invalid(
+                    "tool_policy.host",
+                    "the project may restrict its workspace, not replace the host policy",
+                ));
+            }
+            merge(&mut value, raw);
         }
         let service: ServiceConfig = if value.get("agents").is_none() {
             let raep_limits = value
@@ -100,9 +123,20 @@ impl ServiceConfig {
                 })
                 .transpose()?
                 .unwrap_or_default();
+            let tool_policy = value
+                .get("tool_policy")
+                .map(|raw| {
+                    serde_json::from_value(raw.clone()).map_err(|source| ConfigError::Parse {
+                        path: PathBuf::from("<service.json>"),
+                        source,
+                    })
+                })
+                .transpose()?
+                .unwrap_or_default();
             let mut agent_value = value;
             if let Some(object) = agent_value.as_object_mut() {
                 object.remove("raep_limits");
+                object.remove("tool_policy");
             }
             let agent: Agent =
                 serde_json::from_value(agent_value).map_err(|source| ConfigError::Parse {
@@ -114,6 +148,7 @@ impl ServiceConfig {
                 default_agent: agent.id.clone(),
                 agents: vec![agent],
                 raep_limits,
+                tool_policy,
             }
         } else {
             serde_json::from_value(value).map_err(|source| ConfigError::Parse {

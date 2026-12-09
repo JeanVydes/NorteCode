@@ -114,23 +114,9 @@ impl Service {
 
     /// The catalogue with its origin, for the editor.
     pub(super) fn catalog_detail_event(&self, request_id: u64) -> EventStream {
-        let catalog = self.catalog();
-        let config = self.config();
-        let (plugin_providers, plugin_models) = self.lock_plugin_catalogue().clone();
-        let file_providers: std::collections::BTreeSet<String> = load_catalog_raw()
-            .map(|(providers, _)| providers.providers.into_keys().collect())
-            .unwrap_or_default();
-        let file_models: std::collections::BTreeSet<(String, String)> = load_catalog_raw()
-            .map(|(_, models)| {
-                models
-                    .models
-                    .into_iter()
-                    .map(|model| (model.provider_id, model.id))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let _ = (&plugin_providers, &plugin_models);
-
+        let state = self.configuration.active();
+        let catalog = state.catalog();
+        let config = state.default_profile();
         let providers = catalog
             .provider_entries()
             .iter()
@@ -143,7 +129,7 @@ impl Service {
                         provider.name.clone()
                     },
                     api: provider.wires.first().map(|wire| wire.api.clone()),
-                    from_file: file_providers.contains(provider_id),
+                    from_file: state.file_catalog.provider(provider_id).is_some(),
                     model_count: catalog
                         .model_entries()
                         .iter()
@@ -161,7 +147,10 @@ impl Service {
                 provider: model.provider_id.clone(),
                 model: model.id.clone(),
                 name: model.name.clone(),
-                from_file: file_models.contains(&(model.provider_id.clone(), model.id.clone())),
+                from_file: state
+                    .file_catalog
+                    .find(&model.provider_id, &model.id)
+                    .is_some(),
             })
             .collect();
         single(
@@ -297,28 +286,17 @@ impl Service {
     /// The catalogue already in memory is left alone in that case: a file being
     /// edited is not a reason to lose the models the session can already use.
     pub(super) fn reload_catalog(&self, request_id: u64) -> Result<EventStream, ServiceError> {
-        // The files are the source, and the plugin catalogue is folded over
-        // them: a plugin's providers and models are as real as a person's
-        // and must survive a reload instead of dropping out of the picker.
-        let mut catalog = match load_catalog_files() {
-            Ok(catalog) => catalog,
-            Err(error) => {
-                let (providers, models) = self.lock_plugin_catalogue().clone();
-                if providers.providers.is_empty() && models.models.is_empty() {
-                    return Err(error.into());
-                }
-                Catalog::default()
-            }
-        };
-        let (providers, models) = self.lock_plugin_catalogue().clone();
-        for skipped in catalog.extend(providers.providers, models.models) {
-            tracing::warn!("skipping plugin catalogue entry during reload: {skipped}");
-        }
-        for warning in catalog.warnings() {
-            tracing::warn!("catalogue entry was adjusted: {warning}");
-        }
-        let models = catalog.model_count();
-        *self.lock_catalog_write() = Arc::new(catalog);
+        let base = self.configuration.active();
+        let mut candidate = base.as_ref().clone();
+        candidate.set_file_catalog(Arc::new(load_catalog_files()?));
+        candidate.file_backed = true;
+        self.prepare_routes(&mut candidate)?;
+        candidate.refresh_redactions();
+        let models = self
+            .configuration
+            .publish(&base, candidate)?
+            .catalog()
+            .model_count();
         Ok(single(
             request_id,
             None,
@@ -432,6 +410,7 @@ impl Service {
         {
             self.sessions.require_mut(key, |record| {
                 record.durable.spec = Some(spec);
+                record.durable.follows_profile_model = false;
                 record.durable.pending_model = None;
             })?;
         }

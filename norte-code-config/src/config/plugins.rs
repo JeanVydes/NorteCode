@@ -6,7 +6,7 @@ use norte_code_wire::PluginId;
 use serde::{Deserialize, Serialize};
 
 /// What one plugin is allowed to ask the host to do.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct PluginPolicyConfig {
     /// Whether this plugin may request user-role messages.
