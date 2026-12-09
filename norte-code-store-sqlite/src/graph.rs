@@ -254,9 +254,11 @@ async fn commit_session(
     // A parent is an older node, shared by a fork, or one this commit brings:
     // anything else is an id that never existed. The cycle among the commit's
     // own nodes is already refused by `validate`.
+    let new_ids: std::collections::BTreeSet<NodeId> =
+        commit.nodes.iter().map(|node| node.id).collect();
     for node in &commit.nodes {
         if let Some(parent) = node.parent
-            && !commit.nodes.iter().any(|new| new.id == parent)
+            && !new_ids.contains(&parent)
             && !stored(transaction, parent).await?
         {
             return Err(Fault::InvalidInput(format!(

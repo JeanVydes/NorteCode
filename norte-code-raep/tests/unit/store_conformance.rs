@@ -88,10 +88,44 @@ async fn accepts_a_valid_graph(store: &dyn Store, session: SessionId) -> u64 {
     committed.version
 }
 
+/// What the stored graph held before the refused commits.
+struct Snapshot {
+    head: Option<NodeId>,
+    nodes: Vec<NodeId>,
+    children: Vec<Vec<NodeId>>,
+}
+
+/// The chain from `head`, and the children of every node in it.
+async fn snapshot(store: &dyn Store, session: SessionId) -> Snapshot {
+    let loaded = store.load(session).await.expect("load");
+    let mut nodes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cursor = loaded.head;
+    while let Some(current) = cursor {
+        if !seen.insert(current) {
+            break;
+        }
+        let node = store.node(current).await.expect("node");
+        nodes.push(current);
+        cursor = node.parent;
+    }
+    let mut children = Vec::new();
+    for id in &nodes {
+        children.push(store.children(*id).await.expect("children"));
+    }
+    Snapshot {
+        head: loaded.head,
+        nodes,
+        children,
+    }
+}
+
 /// The commits a store must refuse, and the check that none of them changed
 /// anything.
 async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before: u64) {
-    let loaded = store.load(session).await.expect("load");
+    // A rejection may not add a node or a relation either, not only leave the
+    // session where it was.
+    let was = snapshot(store, session).await;
     let refused = |error: StoreError, what: &str| match error {
         StoreError::InvalidInput(_) => {}
         other => panic!("{what}: expected invalid input, got {other:?}"),
@@ -109,6 +143,10 @@ async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before
         .await
         .expect_err("an unknown parent is refused");
     refused(error, "unknown parent");
+    assert!(
+        store.node(orphan.id).await.is_err(),
+        "a refused commit stores no node"
+    );
 
     // A node that names itself.
     let mut itself = Node::message(Message::user("itself"), None);
@@ -164,11 +202,23 @@ async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before
         .expect_err("a stale version conflicts");
     assert!(matches!(error, StoreError::Conflict { .. }), "{error:?}");
 
-    // None of the refused commits changed anything.
+    // None of the refused commits changed anything: not the session, not the
+    // nodes, not the child lists.
     let loaded_after = store.load(session).await.expect("load");
     assert_eq!(
         loaded_after.version, before,
         "a refused commit changes nothing"
     );
-    assert_eq!(loaded_after.head, loaded.head);
+    assert_eq!(loaded_after.head, was.head);
+    assert!(
+        store.node(stale.id).await.is_err(),
+        "a conflicting commit stores no node"
+    );
+    for (id, children) in was.nodes.iter().zip(&was.children) {
+        assert_eq!(
+            &store.children(*id).await.expect("children"),
+            children,
+            "the children of {id} are unchanged"
+        );
+    }
 }
