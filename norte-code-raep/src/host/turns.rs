@@ -219,7 +219,7 @@ impl NorteCodeRaepHost {
             FrameType::Standard(StandardFrameType::Handoff) => Self::handoff(&frame),
             FrameType::Standard(StandardFrameType::AuthRefresh) => Self::auth_refresh(&frame),
             FrameType::Extension(ref name) if name == NorteCodeExtension::Command.as_str() => {
-                self.extension_command(frame, admission).await
+                self.extension_command(frame, principal, admission).await
             }
             kind => Err(HostError::UnknownType(format!("{kind:?}"))),
         }?;
@@ -312,10 +312,21 @@ impl NorteCodeRaepHost {
     pub(crate) async fn extension_command(
         &self,
         frame: Envelope<Value>,
+        principal: Option<&str>,
         admission: &mut TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let request: ClientRequest = serde_json::from_value(frame.payload)?;
         if is_plugin_request(&request.kind) {
+            // Installing, removing or enabling a plugin is host
+            // administration: the code it loads runs inside this process,
+            // outside every sandbox a tool runs under.
+            if !matches!(&request.kind, ClientRequestKind::ListPlugins)
+                && !self.is_administrator(principal.unwrap_or(""))
+            {
+                return Err(HostError::InvalidFrame(
+                    "FORBIDDEN: plugin administration needs the admin principal".to_owned(),
+                ));
+            }
             return self.plugin_command(&frame.session_id, request).await;
         }
         // Connection-scoped commands deliberately ignore the route's

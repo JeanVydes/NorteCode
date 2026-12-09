@@ -195,3 +195,61 @@ async fn a_refused_attach_leaves_no_controller_behind() {
     let attachments = state.attachments.get(&session).expect("attachments");
     assert!(attachments.controller().is_some());
 }
+
+#[tokio::test]
+async fn installing_a_plugin_needs_the_admin_principal() {
+    use norte_code_wire::{ClientRequest, ClientRequestKind};
+    use raep_types::{Envelope, FrameType};
+
+    let service = Arc::new(
+        Service::new(
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(norte_code_store_memory::InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    );
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig {
+            auth_principals: [
+                ("token-a".to_owned(), "alice".to_owned()),
+                ("token-admin".to_owned(), "admin".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            ..HostConfig::default()
+        },
+        Arc::new(norte_code_store_memory::MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
+    let request = ClientRequest {
+        request_id: 1,
+        kind: ClientRequestKind::RemovePlugin {
+            name: "anything".to_owned(),
+        },
+    };
+    let mut frame = Envelope::new(
+        FrameType::Extension("norte_code.command".to_owned()),
+        serde_json::to_value(request).expect("request"),
+        1,
+    );
+    frame.session_id = "session".to_owned();
+
+    let refused = host.handle_as(frame.clone(), Some("alice")).await;
+    assert!(
+        matches!(refused, Err(ref error) if error.to_string().contains("admin")),
+        "{refused:?}"
+    );
+    // The admin reaches the operation itself, which fails because the plugin
+    // does not exist - not because of authorization.
+    let allowed = host.handle_as(frame, Some("admin")).await;
+    assert!(
+        !matches!(allowed, Err(ref error) if error.to_string().contains("admin principal")),
+        "{allowed:?}"
+    );
+}
