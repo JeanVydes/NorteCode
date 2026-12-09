@@ -1,6 +1,6 @@
 use super::*;
 
-use norte_code_plugin_host::{Plugin, WidgetDefinition};
+use crate::plugins::{Plugin, WidgetDefinition};
 use norte_code_wire::{
     SessionKey,
     plugin_widgets::{Widget, WidgetId, WidgetView},
@@ -63,11 +63,11 @@ async fn updating_one_widget_preserves_every_clients_selection() {
     let host = PluginHostAdapter::new();
     let widgets = plugins.widget_registrations();
     host.install_plugins(Arc::new(plugins), &widgets);
-    let first = host.widgets(request("first", "codex", None), None).await;
-    let second = host.widgets(request("second", "openai", None), None).await;
+    let first = host.widgets(request("first", "codex", None)).await;
+    let second = host.widgets(request("second", "openai", None)).await;
     assert_eq!(second.updates, []);
 
-    let waiting = host.widgets(request("first", "codex", Some(first.revision)), None);
+    let waiting = host.widgets(request("first", "codex", Some(first.revision)));
     tokio::pin!(waiting);
     host.context(OWNER)
         .request_widget_update(&WidgetId::new(OTHER));

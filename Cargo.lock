@@ -2248,6 +2248,7 @@ dependencies = [
  "norte-code-agent",
  "norte-code-client",
  "norte-code-core",
+ "norte-code-plugin-host",
  "norte-code-raep",
  "norte-code-tui",
  "norte-code-wire",
@@ -2318,8 +2319,11 @@ dependencies = [
  "norte-code-wire",
  "schemars",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

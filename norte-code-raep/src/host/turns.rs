@@ -2,6 +2,7 @@
 
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
+use norte_code_plugin_host::{install_all_plugins, install_plugin, plugin_info, update_plugins};
 use norte_code_wire::plugin_widgets::PluginSelection;
 use norte_code_wire::{ClientRequest, ClientRequestKind, ServerEvent, ServerEventKind};
 use raep_types::{AttachMode, Envelope, FrameType, StandardFrameType, WIRE_VERSION};
@@ -346,7 +347,7 @@ impl NorteCodeRaepHost {
         let event = match request.kind {
             ClientRequestKind::ListPlugins => {
                 ServerEventKind::PluginList(norte_code_wire::PluginList {
-                    plugins: crate::plugin_manager::plugin_info(),
+                    plugins: plugin_info(),
                 })
             }
             ClientRequestKind::RunCommand {
@@ -394,10 +395,9 @@ impl NorteCodeRaepHost {
         };
         let work = tokio::task::spawn_blocking(move || {
             if all {
-                crate::plugin_manager::install_all_plugins(&url, &report)
-                    .map(|names| names.join(", "))
+                install_all_plugins(&url, &report).map(|names| names.join(", "))
             } else {
-                crate::plugin_manager::install_plugin(&url, package.as_deref(), &report)
+                install_plugin(&url, package.as_deref(), &report)
             }
         });
         while let Some((step, total, stage)) = progress.recv().await {
@@ -425,12 +425,10 @@ impl NorteCodeRaepHost {
     }
 
     async fn update_plugins(&self, name: Option<String>) -> Result<ServerEventKind, HostError> {
-        let result = tokio::task::spawn_blocking(move || {
-            crate::plugin_manager::update_plugins(name.as_deref())
-        })
-        .await
-        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-        .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+        let result = tokio::task::spawn_blocking(move || update_plugins(name.as_deref()))
+            .await
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
         let updated = summarize_plugin_updates(result)
             .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
         Ok(ServerEventKind::PluginChanged(
@@ -458,13 +456,17 @@ impl NorteCodeRaepHost {
         let service = self.service_for_session(session_id).ok();
         let invocation = service.as_ref().and_then(|service| {
             let spec = service.session_spec(&session)?;
-            Some(crate::plugin_host::invocation(
+            let view = norte_code_plugin_host::SessionView {
+                title: service.session_title(&session),
+                context_usage: service.session_context(&session),
+            };
+            Some(norte_code_plugin_host::invocation(
                 PluginSelection {
                     session: Some(session),
                     provider: Some(spec.provider),
                     model: Some(spec.model),
                 },
-                Some(service),
+                view,
             ))
         });
         let command_for_run = command.clone();
@@ -486,7 +488,7 @@ impl NorteCodeRaepHost {
 async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
     tokio::task::spawn_blocking({
         let name = name.clone();
-        move || crate::plugin_manager::remove_plugin(&name)
+        move || norte_code_plugin_host::remove_plugin(&name)
     })
     .await
     .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
@@ -502,7 +504,7 @@ async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
 async fn set_plugin_enabled(name: String, enabled: bool) -> Result<ServerEventKind, HostError> {
     tokio::task::spawn_blocking({
         let name = name.clone();
-        move || crate::plugin_manager::set_plugin_enabled(&name, enabled)
+        move || norte_code_plugin_host::set_plugin_enabled(&name, enabled)
     })
     .await
     .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?

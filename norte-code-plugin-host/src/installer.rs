@@ -125,7 +125,8 @@ pub(crate) fn list_plugins() -> Vec<String> {
 ///
 /// The paths and not the names: a name is what the file is called, and what a
 /// command needs is the file — to load it, or to say what it is called.
-pub(crate) fn installed_libraries() -> Vec<PathBuf> {
+#[must_use]
+pub fn installed_libraries() -> Vec<PathBuf> {
     let plugin_dir = plugin_dir();
     let mut paths = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&plugin_dir) {
@@ -273,9 +274,7 @@ pub fn install_all_plugins(
 /// Returns an error when nothing can be updated: no recorded sources, or a
 /// named plugin that is not installed.
 #[allow(clippy::type_complexity)]
-pub(crate) fn update_plugins(
-    only: Option<&str>,
-) -> Result<Vec<(String, Result<String, String>)>, String> {
+pub fn update_plugins(only: Option<&str>) -> Result<Vec<(String, Result<String, String>)>, String> {
     let sources = load_sources();
     if sources.is_empty() {
         return Err(
@@ -696,14 +695,13 @@ pub fn plugin_info() -> Vec<norte_code_wire::PluginInfo> {
             // remembers the name it loaded under: both spellings name the same
             // library, so a plugin disabled after it loaded still reads as
             // loaded until the process restarts.
-            let loaded_name = norte_code_plugin_host::loaded_plugin_name(
-                file.strip_suffix(DISABLED_SUFFIX).unwrap_or(&file),
-            );
+            let loaded_name =
+                crate::loaded_plugin_name(file.strip_suffix(DISABLED_SUFFIX).unwrap_or(&file));
             let loaded = loaded_name.is_some();
             // The reason is only meaningful for an enabled plugin that did not
             // load: a disabled library was never tried.
             let load_error = if !loaded && !disabled {
-                norte_code_plugin_host::failure_reason(&file)
+                crate::failure_reason(&file)
             } else {
                 None
             };
@@ -711,13 +709,13 @@ pub fn plugin_info() -> Vec<norte_code_wire::PluginInfo> {
             Some(norte_code_wire::PluginInfo {
                 widgets: loaded_name
                     .as_deref()
-                    .map_or_else(Vec::new, crate::plugin_metadata::widgets_for),
+                    .map_or_else(Vec::new, crate::offerings::widgets_for),
                 tools: loaded_name
                     .as_deref()
-                    .map_or_else(Vec::new, crate::plugin_metadata::tools_for),
+                    .map_or_else(Vec::new, crate::offerings::tools_for),
                 commands: loaded_name
                     .as_deref()
-                    .map_or_else(Vec::new, crate::plugin_metadata::commands_for),
+                    .map_or_else(Vec::new, crate::offerings::commands_for),
                 name,
                 enabled: !disabled,
                 loaded,
@@ -834,5 +832,5 @@ pub fn recorded_sources() -> std::collections::BTreeMap<String, (String, Option<
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/plugin_manager.rs"]
+#[path = "../tests/unit/installer.rs"]
 mod tests;

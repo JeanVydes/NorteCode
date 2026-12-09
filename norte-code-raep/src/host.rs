@@ -12,7 +12,7 @@ use serde_json::json;
 use tokio::sync::{Mutex, Semaphore, broadcast};
 
 use crate::payloads::payload;
-use crate::plugin_host::PluginHostAdapter;
+use norte_code_plugin_host::PluginHostAdapter;
 
 mod agents;
 mod artifact_error;
@@ -251,14 +251,27 @@ impl NorteCodeRaepHost {
             return;
         };
         let weak_resolver_host = Arc::downgrade(self);
+        let weak_reader_host = Arc::downgrade(self);
         let weak_steerer_host = Arc::downgrade(self);
         let runtime = tokio::runtime::Handle::current();
-        plugin_host.set_steering_handler(
+        plugin_host.set_session_access(
             move |engine_session| {
                 weak_resolver_host
                     .upgrade()?
                     .service_session_for_engine_id(engine_session)
                     .map(|(_, session)| session)
+            },
+            move |session| {
+                let Some(host) = weak_reader_host.upgrade() else {
+                    return norte_code_plugin_host::SessionView::default();
+                };
+                let Ok(service) = host.service_for_session(session.as_str()) else {
+                    return norte_code_plugin_host::SessionView::default();
+                };
+                norte_code_plugin_host::SessionView {
+                    title: service.session_title(session),
+                    context_usage: service.session_context(session),
+                }
             },
             move |session, text| {
                 let Some(host) = weak_steerer_host.upgrade() else {

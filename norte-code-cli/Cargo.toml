@@ -24,6 +24,7 @@ norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-agent = { path = "../norte-code-agent" }
 norte-code-raep = { path = "../norte-code-raep" }
+norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 clap = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }

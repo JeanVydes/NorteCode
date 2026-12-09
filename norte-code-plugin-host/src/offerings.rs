@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use norte_code_plugin_host::Plugins;
+use crate::Plugins;
 
 #[derive(Clone, Debug, Default)]
 struct PluginOfferings {
@@ -16,13 +16,15 @@ static OFFERINGS: OnceLock<PluginOfferings> = OnceLock::new();
 
 /// The tools the loaded plugins offered, with the name of each declaring plugin.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PluginTools {
-    pub(crate) functions: Vec<Arc<dyn norte::AnyFunction>>,
-    pub(crate) origins: BTreeMap<String, String>,
+pub struct PluginTools {
+    /// The tools themselves, as the registry takes them.
+    pub functions: Vec<Arc<dyn norte::AnyFunction>>,
+    /// Which plugin declared each tool, by tool name.
+    pub origins: BTreeMap<String, String>,
 }
 
 /// Captures everything the loaded plugins offer at startup.
-pub(crate) fn capture(
+pub fn capture(
     plugins: &Plugins,
     widgets: Vec<norte_code_wire::plugin_widgets::WidgetRegistration>,
 ) -> PluginTools {
@@ -67,7 +69,7 @@ pub(crate) fn capture(
 }
 
 /// The names of the tools a named plugin declared.
-pub(crate) fn tools_for(name: &str) -> Vec<String> {
+pub fn tools_for(name: &str) -> Vec<String> {
     OFFERINGS
         .get()
         .and_then(|offerings| offerings.tools_by_plugin.get(name))
@@ -76,7 +78,7 @@ pub(crate) fn tools_for(name: &str) -> Vec<String> {
 }
 
 /// The slash commands a named plugin registered.
-pub(crate) fn commands_for(name: &str) -> Vec<norte_code_wire::PluginCommandInfo> {
+pub fn commands_for(name: &str) -> Vec<norte_code_wire::PluginCommandInfo> {
     OFFERINGS
         .get()
         .and_then(|offerings| offerings.commands_by_plugin.get(name))
@@ -85,7 +87,7 @@ pub(crate) fn commands_for(name: &str) -> Vec<norte_code_wire::PluginCommandInfo
 }
 
 /// Widget declarations advertised by a loaded plugin.
-pub(crate) fn widgets_for(name: &str) -> Vec<norte_code_wire::plugin_widgets::WidgetRegistration> {
+pub fn widgets_for(name: &str) -> Vec<norte_code_wire::plugin_widgets::WidgetRegistration> {
     OFFERINGS.get().map_or_else(Vec::new, |offerings| {
         offerings
             .widgets

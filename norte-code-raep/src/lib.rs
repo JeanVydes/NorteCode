@@ -12,9 +12,6 @@ pub mod bundle;
 mod host;
 mod http;
 mod payloads;
-mod plugin_host;
-pub mod plugin_manager;
-mod plugin_metadata;
 mod query;
 
 pub use host::replay::FileReplayJournal;
@@ -63,8 +60,9 @@ use norte_code_core::{
     },
     directory::SessionDirectory,
 };
-use norte_code_plugin_host::load_plugins;
 use norte_code_plugin_host::plugins::{Catalogue, Plugins};
+use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
+use norte_code_plugin_host::{PluginTools, capture};
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -83,7 +81,7 @@ use norte_code_wire::catalog::{Models, Providers};
 ///
 struct ServicePluginData<'a> {
     catalogue: &'a Catalogue,
-    tools: &'a crate::plugin_metadata::PluginTools,
+    tools: &'a PluginTools,
 }
 
 async fn build_services(
@@ -185,18 +183,14 @@ fn load_catalog(offered: Catalogue) -> Result<Catalog, Box<dyn std::error::Error
     }
 }
 
-fn load_plugins_for_host() -> (
-    Arc<Plugins>,
-    crate::plugin_metadata::PluginTools,
-    Arc<crate::plugin_host::PluginHostAdapter>,
-) {
-    let plugin_host = crate::plugin_host::PluginHostAdapter::new();
+fn load_plugins_for_host() -> (Arc<Plugins>, PluginTools, Arc<PluginHostAdapter>) {
+    let plugin_host = PluginHostAdapter::new();
     let mut plugins = Plugins::new();
     load_plugins(&mut plugins, |name| plugin_host.context(name));
     let plugins = Arc::new(plugins);
     let widgets = plugins.widget_registrations();
     plugin_host.install_plugins(Arc::clone(&plugins), &widgets);
-    let plugin_tools = crate::plugin_metadata::capture(&plugins, widgets);
+    let plugin_tools = capture(&plugins, widgets);
     (plugins, plugin_tools, plugin_host)
 }
 

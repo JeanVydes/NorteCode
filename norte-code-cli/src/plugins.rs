@@ -4,7 +4,7 @@
 
 use clap::Subcommand;
 
-use norte_code_raep::plugin_manager;
+use norte_code_plugin_host as plugin_manager;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {

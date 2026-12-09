@@ -4,22 +4,37 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use norte_code_plugin_host::{
-    CommandExecutionError, CommandName, CommandOutput, CommandRegistry, PluginContext,
-    PluginInvocation, Plugins,
-};
 use norte_code_wire::plugin_widgets::{
     PluginSelection, PluginWidgetRequest, PluginWidgetSnapshot, Widget, WidgetKey,
     WidgetRegistration, WidgetUpdate,
 };
 use tokio::sync::watch;
 
+use crate::{
+    CommandExecutionError, CommandName, CommandOutput, CommandRegistry, PluginContext,
+    PluginInvocation, Plugins,
+};
+
 const MAX_SUBSCRIBED_WIDGETS: usize = 64;
 const MAX_WIDGET_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// What a widget may read about the session it is drawn for.
+///
+/// The plugin host owns no session state: a host that can answer these
+/// questions installs the answers at startup, and a host that cannot leaves
+/// them empty.
+#[derive(Clone, Debug, Default)]
+pub struct SessionView {
+    /// The session's title, when one is set.
+    pub title: Option<String>,
+    /// How much of its model's context the session is using.
+    pub context_usage: norte_code_wire::ContextUsage,
+}
 
 type SessionResolver =
     dyn Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey> + Send + Sync;
 type SessionSteerer = dyn Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync;
+type SessionReader = dyn Fn(&norte_code_wire::SessionKey) -> SessionView + Send + Sync;
 
 struct Registry {
     plugins: Arc<Plugins>,
@@ -50,24 +65,32 @@ impl WidgetRevisions {
     }
 }
 
-pub(crate) struct PluginHostAdapter {
+/// The adapter between the plugin ABI and the running host.
+pub struct PluginHostAdapter {
     registry: OnceLock<Registry>,
     revisions: Arc<watch::Sender<WidgetRevisions>>,
     session_resolver: Arc<std::sync::RwLock<Option<Arc<SessionResolver>>>>,
     steering: Arc<std::sync::RwLock<Option<Arc<SessionSteerer>>>>,
+    session_reader: Arc<std::sync::RwLock<Option<Arc<SessionReader>>>>,
 }
 
 impl PluginHostAdapter {
-    pub(crate) fn new() -> Arc<Self> {
+    /// An adapter with no plugins installed yet.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
         Arc::new(Self {
             registry: OnceLock::new(),
             revisions: Arc::new(watch::Sender::new(WidgetRevisions::default())),
             session_resolver: Arc::new(std::sync::RwLock::new(None)),
             steering: Arc::new(std::sync::RwLock::new(None)),
+            session_reader: Arc::new(std::sync::RwLock::new(None)),
         })
     }
 
-    pub(crate) fn context(&self, plugin: &str) -> PluginContext {
+    /// The context one plugin gets: how to invalidate its widgets, steer a
+    /// session, and read what a session is.
+    #[must_use]
+    pub fn context(&self, plugin: &str) -> PluginContext {
         let revisions = Arc::clone(&self.revisions);
         let session_resolver = Arc::clone(&self.session_resolver);
         let steering = Arc::clone(&self.steering);
@@ -97,25 +120,35 @@ impl PluginHostAdapter {
         )
     }
 
-    pub(crate) fn set_steering_handler(
+    /// The session operations the plugin context is given, if any.
+    ///
+    /// The closures are what the host can do; the plugin host knows nothing
+    /// about the service that provides them.
+    pub fn set_session_access(
         &self,
         resolver: impl Fn(norte::SessionId) -> Option<norte_code_wire::SessionKey>
         + Send
         + Sync
         + 'static,
-        handler: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
+        reader: impl Fn(&norte_code_wire::SessionKey) -> SessionView + Send + Sync + 'static,
+        steering: impl Fn(norte_code_wire::SessionKey, String) -> bool + Send + Sync + 'static,
     ) {
         *self
             .session_resolver
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(resolver));
         *self
+            .session_reader
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(reader));
+        *self
             .steering
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(handler));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(steering));
     }
 
-    pub(crate) fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {
+    /// Installs the loaded plugins and the widgets they declare.
+    pub fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {
         self.revisions.send_modify(|revisions| {
             revisions.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
         });
@@ -125,11 +158,8 @@ impl PluginHostAdapter {
         });
     }
 
-    pub(crate) async fn widgets(
-        &self,
-        mut request: PluginWidgetRequest,
-        session_service: Option<Arc<norte_code_agent::Service>>,
-    ) -> PluginWidgetSnapshot {
+    /// The widget values a client asked for, after waiting for a change.
+    pub async fn widgets(&self, mut request: PluginWidgetRequest) -> PluginWidgetSnapshot {
         request.widgets.truncate(MAX_SUBSCRIBED_WIDGETS);
         let mut revisions = self.revisions.subscribe();
         {
@@ -142,18 +172,23 @@ impl PluginHostAdapter {
         let revision = wait_for_revision(&mut revisions, &request).await;
         let updates = if let Some(registry) = self.registry.get() {
             let plugins = Arc::clone(&registry.plugins);
-            tokio::task::spawn_blocking(move || {
-                widget_updates(&plugins, request, session_service.as_deref())
-            })
-            .await
-            .unwrap_or_default()
+            let session_reader = Arc::clone(&self.session_reader);
+            tokio::task::spawn_blocking(move || widget_updates(&plugins, request, &session_reader))
+                .await
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
         PluginWidgetSnapshot { revision, updates }
     }
 
-    pub(crate) fn execute_command(
+    /// Runs one plugin command.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandExecutionError`] when no plugin declares the command
+    /// or the plugin itself fails.
+    pub fn execute_command(
         &self,
         name: &str,
         arguments: &[String],
@@ -190,29 +225,29 @@ async fn wait_for_revision(
     revisions.borrow().latest(&request.widgets)
 }
 
-pub(crate) fn invocation(
-    selection: PluginSelection,
-    service: Option<&norte_code_agent::Service>,
-) -> PluginInvocation {
-    let current = service.zip(selection.session.as_ref());
-    let title = current.and_then(|(service, session)| service.session_title(session));
-    let context_usage = current.map_or_else(
-        norte_code_wire::ContextUsage::default,
-        |(service, session)| service.session_context(session),
-    );
+/// What the plugin is told about the session it acts on.
+#[must_use]
+pub fn invocation(selection: PluginSelection, view: SessionView) -> PluginInvocation {
     PluginInvocation {
         selection,
-        title,
-        context_usage,
+        title: view.title,
+        context_usage: view.context_usage,
     }
 }
 
 fn widget_updates(
     plugins: &Plugins,
     request: PluginWidgetRequest,
-    service: Option<&norte_code_agent::Service>,
+    session_reader: &std::sync::RwLock<Option<Arc<SessionReader>>>,
 ) -> Vec<WidgetUpdate> {
-    let invocation = invocation(request.selection, service);
+    let view = request.selection.session.as_ref().and_then(|session| {
+        let reader = session_reader
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        Some(reader(session))
+    });
+    let invocation = invocation(request.selection, view.unwrap_or_default());
     let mut bytes_left = MAX_WIDGET_RESPONSE_BYTES;
     request
         .widgets
@@ -233,5 +268,5 @@ fn widget_updates(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/plugin_host.rs"]
+#[path = "../tests/unit/context.rs"]
 mod tests;

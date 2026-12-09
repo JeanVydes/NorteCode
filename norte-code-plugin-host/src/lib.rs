@@ -10,12 +10,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 mod commands;
+mod context;
+mod installer;
+mod offerings;
 pub mod plugins;
 
 pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
+pub use context::{PluginHostAdapter, SessionView, invocation};
+pub use installer::{
+    install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
+    recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
+};
+pub use offerings::{PluginTools, capture, commands_for, tools_for, widgets_for};
 pub use plugins::{
     PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION, Plugin, PluginContext, PluginInvocation, Plugins,
     WidgetDefinition,
@@ -98,7 +107,7 @@ fn remember_loaded(path: &Path, name: &str) {
 /// Invalid or incompatible libraries are reported and skipped so one broken
 /// optional plugin cannot prevent the server from starting.
 pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginContext) {
-    let plugin_dir = plugin_dir();
+    let plugin_dir = installer::plugin_dir();
     let Ok(entries) = std::fs::read_dir(&plugin_dir) else {
         return;
     };
@@ -174,17 +183,6 @@ fn validate_abi(plugin_version: u32) -> Result<(), String> {
             "was built against plugin interface {plugin_version}, host speaks {PLUGIN_ABI_VERSION}"
         ))
     }
-}
-
-fn plugin_dir() -> PathBuf {
-    if let Ok(value) = std::env::var("NORTE_CODE_PLUGINS")
-        && !value.trim().is_empty()
-    {
-        return PathBuf::from(value);
-    }
-    std::env::var_os("HOME").map_or_else(PathBuf::new, |home| {
-        PathBuf::from(home).join(".config/norte-code/plugins")
-    })
 }
 
 #[cfg(test)]

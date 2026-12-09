@@ -1558,7 +1558,7 @@ async fn plugin_widgets_are_returned_to_an_authenticated_client() {
     let mut plugins = Plugins::new();
     plugins.add(Box::new(Example));
     let registrations = plugins.widget_registrations();
-    let plug = crate::plugin_host::PluginHostAdapter::new();
+    let plug = norte_code_plugin_host::PluginHostAdapter::new();
     plug.install_plugins(Arc::new(plugins), &registrations);
     let host = NorteCodeRaepHost::new(
         test_service(),
