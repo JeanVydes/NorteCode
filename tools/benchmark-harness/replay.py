@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Replay(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, read_path='fixture.txt'):
+        self.read_path = read_path
         super().__init__(('127.0.0.1', 0), Handler)
         self.waiting = threading.Event()
         self.release = threading.Event()
@@ -40,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
         elif 'BENCH_REPAIR' in user:
             delta = {'content': 'patch-applied'}
         elif 'BENCH_READ' in user and last['role'] != 'tool':
-            delta = {'tool_calls': [{'index': 0, 'id': 'bench-read', 'type': 'function', 'function': {'name': 'read', 'arguments': json.dumps({'path': 'fixture.txt'})}}]}
+            delta = {'tool_calls': [{'index': 0, 'id': 'bench-read', 'type': 'function', 'function': {'name': 'read', 'arguments': json.dumps({'path': self.server.read_path})}}]}
             finish = 'tool_calls'
         elif last['role'] == 'tool':
             import re
