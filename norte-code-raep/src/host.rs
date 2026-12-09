@@ -1,7 +1,7 @@
 //! Runtime-independent RAEP host adapter.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use norte_code_agent::Service;
 use norte_code_wire::{ClientRequestKind, SessionKey};
@@ -24,6 +24,7 @@ mod bundle_validation;
 pub(crate) mod capabilities;
 mod config_accessors;
 mod configuration;
+mod emission;
 mod emit;
 mod event_mapping;
 mod exports;
@@ -112,10 +113,10 @@ pub struct NorteCodeRaepHost {
     service: Arc<Service>,
     services: HashMap<String, Arc<Service>>,
     config: HostConfig,
-    state: Mutex<HostState>,
+    state: Arc<Mutex<HostState>>,
     events: broadcast::Sender<Envelope<Value>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
-    emission_locks: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    writers: emission::Writers,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
     upload_index: Option<Arc<dyn UploadIndex>>,
     connections: Arc<Semaphore>,
@@ -198,10 +199,10 @@ impl NorteCodeRaepHost {
             services: HashMap::from([(config.agent_id.clone(), Arc::clone(&service))]),
             service,
             config,
-            state: Mutex::new(HostState::default()),
+            state: Arc::new(Mutex::new(HostState::default())),
             events,
             replay,
-            emission_locks: std::sync::Mutex::new(HashMap::new()),
+            writers: emission::Writers::default(),
             artifact_store: None,
             upload_index: None,
             connections: Arc::new(Semaphore::new(max_connections)),

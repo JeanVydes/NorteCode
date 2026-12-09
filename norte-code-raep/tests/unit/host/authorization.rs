@@ -253,3 +253,62 @@ async fn installing_a_plugin_needs_the_admin_principal() {
         "{allowed:?}"
     );
 }
+
+#[tokio::test]
+async fn frames_of_one_session_are_numbered_in_the_order_they_were_emitted() {
+    use raep_types::{Envelope, FrameType};
+
+    let service = Arc::new(
+        Service::new(
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(norte_code_store_memory::InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    );
+    let host = Arc::new(
+        NorteCodeRaepHost::new(
+            service,
+            HostConfig::default(),
+            Arc::new(norte_code_store_memory::MemoryReplayJournal::new(
+                1024 * 1024,
+            )),
+        )
+        .expect("host"),
+    );
+    // Twenty emitters race for one session's sequence.
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let host = Arc::clone(&host);
+        tasks.push(tokio::spawn(async move {
+            let frame = Envelope::new(
+                FrameType::Extension("test".to_owned()),
+                serde_json::json!({}),
+                0,
+            );
+            host.emit_frame("session", frame).await.expect("emit")
+        }));
+    }
+    let mut seqs = Vec::new();
+    for task in tasks {
+        seqs.push(task.await.expect("task").seq.expect("a sequence"));
+    }
+    seqs.sort_unstable();
+    assert_eq!(
+        seqs,
+        (1..=20).collect::<Vec<_>>(),
+        "no number repeats or is skipped"
+    );
+    // And the journal holds them in that order.
+    let window = host.replay_after("session", 0).await.expect("window");
+    let stored: Vec<u64> = window
+        .frames
+        .iter()
+        .filter_map(|frame| frame.envelope.seq)
+        .collect();
+    assert_eq!(stored, (1..=20).collect::<Vec<_>>());
+}
