@@ -116,6 +116,62 @@ impl Store for SqliteStore {
             .map(|value| value.parse().map_err(StoreError::from))
             .collect()
     }
+
+    /// The messages from the root down to `head`, in one query.
+    ///
+    /// The port's default walks the chain and then reads each node, which is
+    /// two round trips per message. A recursive CTE walks it in the database
+    /// and joins the payload as it goes, so a 10 000-node history is one
+    /// statement instead of 20 000. The walk carries a path of visited ids:
+    /// a cycle written by an older build ends it with an error instead of
+    /// running forever, exactly as [`Store::ancestors`] does.
+    async fn history(&self, head: Option<NodeId>) -> StoreResult<Vec<norte::Message>> {
+        use sea_orm::{ConnectionTrait, Statement};
+
+        let Some(head) = head else {
+            return Ok(Vec::new());
+        };
+        let statement = Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Sqlite,
+            "WITH RECURSIVE chain(id, parent, data, depth, path) AS (\
+                 SELECT id, parent, data, 0, id FROM nodes WHERE id = ?1 \
+                 UNION ALL \
+                 SELECT n.id, n.parent, n.data, chain.depth + 1, chain.path || ',' || n.id \
+                 FROM nodes n JOIN chain ON n.id = chain.parent \
+                 WHERE instr(',' || chain.path || ',', ',' || n.id || ',') = 0\
+             ) \
+             SELECT id, parent, data, depth FROM chain ORDER BY depth DESC",
+            [head.to_string().into()],
+        );
+        let rows = self
+            .db
+            .query_all_raw(statement)
+            .await
+            .map_err(Fault::from)?;
+        if rows.is_empty() {
+            return Err(StoreError::NodeNotFound(head));
+        }
+        let mut messages = Vec::new();
+        for row in &rows {
+            let data: String = row.try_get("", "data").map_err(Fault::from)?;
+            let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
+            if length > MAX_NODE_JSON_BYTES {
+                return Err(StoreError::from(oversized_node(length)));
+            }
+            let node: Node = decode(&data, "node").map_err(StoreError::from)?;
+            messages.push(node.message);
+        }
+        // The rows run from the oldest to the newest, so the first is the root
+        // and the last is `head`. A chain that stops short of the root has a
+        // parent that is not stored, which is a broken chain and not a root.
+        let missing_parent = rows
+            .first()
+            .and_then(|row| row.try_get::<Option<String>>("", "parent").ok().flatten());
+        if let Some(parent) = missing_parent {
+            return Err(StoreError::NodeNotFound(parent.parse().unwrap_or(head)));
+        }
+        Ok(messages)
+    }
 }
 
 /// One commit: the compare-and-swap, the new nodes and the session row, in one

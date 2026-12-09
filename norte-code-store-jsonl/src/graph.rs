@@ -24,19 +24,35 @@ use serde::{Deserialize, Serialize};
 
 /// One recorded change to the graph.
 ///
+/// A commit is one line, not one line per node and one more for the session:
+/// the unit the store persists has to be the unit it promises, or a process
+/// that dies between two lines leaves a valid file with half a commit in it.
 /// The tag is not `kind`: a node carries its own `kind` field, and two of them
 /// on one line is a file that cannot be read back.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "record", rename_all = "snake_case")]
 enum Record {
-    /// A session as it stood after a commit.
-    Session(Box<Session>),
-    /// One node.
-    Node(Box<Node>),
+    /// A whole commit: the nodes it added and the session after it.
+    Commit {
+        /// The session as the commit left it.
+        session: Box<Session>,
+        /// The nodes it appended, in the order it appended them.
+        nodes: Vec<Node>,
+    },
+}
+
+/// A commit checked against the graph, and the work it leaves to do.
+///
+/// Nothing in the graph has changed yet: the caller writes the record and only
+/// then applies this. That is what keeps a failed write from being visible, and
+/// what keeps the store from copying the whole graph to get it.
+struct Prepared {
+    session: Session,
+    nodes: Vec<Node>,
 }
 
 /// The graph as the file has it.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Graph {
     sessions: BTreeMap<SessionId, Session>,
     nodes: BTreeMap<NodeId, Node>,
@@ -49,14 +65,8 @@ impl Graph {
         self.sessions.insert(session.id, session);
     }
 
-    /// Adds a node the first time it is seen.
-    ///
-    /// A replayed file may hold the same node twice if a crash happened
-    /// between the write and the answer; the second line is the same node.
-    fn put_node(&mut self, node: Node) {
-        if self.nodes.contains_key(&node.id) {
-            return;
-        }
+    /// Applies a node the prepared commit already validated.
+    fn apply_node(&mut self, node: Node) {
         self.children.entry(node.id).or_default();
         if let Some(parent) = node.parent {
             self.children.entry(parent).or_default().push(node.id);
@@ -126,8 +136,17 @@ impl JsonlStore {
             .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             match serde_json::from_str::<Record>(line) {
-                Ok(Record::Session(session)) => graph.put_session(*session),
-                Ok(Record::Node(node)) => graph.put_node(*node),
+                Ok(Record::Commit { session, nodes }) => {
+                    for node in nodes {
+                        // A replayed file may hold the same node twice if a
+                        // crash landed between the write and the answer; the
+                        // second line is the same node.
+                        if !graph.nodes.contains_key(&node.id) {
+                            graph.apply_node(node);
+                        }
+                    }
+                    graph.put_session(*session);
+                }
                 Err(error) => {
                     return Err(Error::Other(format!("jsonl graph is corrupt: {error}")));
                 }
@@ -136,21 +155,13 @@ impl JsonlStore {
         Ok(())
     }
 
-    /// Appends records, one line each.
-    fn append(&self, records: &[Record]) -> Result<()> {
+    /// Appends one record as one line.
+    fn append(&self, record: &Record) -> Result<()> {
         use std::io::Write as _;
 
-        if records.is_empty() {
-            return Ok(());
-        }
-        let mut text = String::new();
-        for record in records {
-            text.push_str(
-                &serde_json::to_string(record)
-                    .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?,
-            );
-            text.push('\n');
-        }
+        let mut text = serde_json::to_string(record)
+            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+        text.push('\n');
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
@@ -161,16 +172,18 @@ impl JsonlStore {
             .open(&self.path)
             .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
         file.write_all(text.as_bytes())
+            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+        // The line is the commit: an answer before the bytes are with the
+        // kernel would let a crash lose a commit the caller was told about.
+        file.sync_data()
             .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
     }
 
-    /// Applies one commit to `graph`, returning the session and the records to
-    /// write.
+    /// Checks one commit against `graph`, returning what it would change.
     ///
-    /// Nothing is changed when it returns an error: the caller works on a copy
-    /// and publishes it only after the records are on disk.
-    fn stage(graph: &mut Graph, commit: Commit) -> StoreResult<(Session, Vec<Record>)> {
-        let mut records = Vec::new();
+    /// Nothing is changed when it returns an error, and nothing is changed at
+    /// all: the caller writes the record and only then applies it.
+    fn prepare(graph: &Graph, commit: Commit) -> StoreResult<Prepared> {
         let session_id = commit.session_id;
         let mut session = match commit.expected_version {
             None => {
@@ -211,13 +224,15 @@ impl JsonlStore {
         }
         let nodes = commit.nodes.clone();
         commit.apply(&mut session);
-        for node in nodes {
-            graph.put_node(node.clone());
-            records.push(Record::Node(Box::new(node)));
+        Ok(Prepared { session, nodes })
+    }
+
+    /// The graph after `prepared`, in one step.
+    fn apply(graph: &mut Graph, prepared: Prepared) {
+        for node in prepared.nodes {
+            graph.apply_node(node);
         }
-        graph.put_session(session.clone());
-        records.push(Record::Session(Box::new(session.clone())));
-        Ok((session, records))
+        graph.put_session(prepared.session);
     }
 
     /// Runs `work` on the graph with it locked.
@@ -234,17 +249,24 @@ impl JsonlStore {
 impl Store for JsonlStore {
     async fn commit(&self, commit: Commit) -> StoreResult<Session> {
         commit.validate().map_err(StoreError::from)?;
-        // The whole step holds the lock: validate on a copy, write, publish. A
-        // lock released before the write would let a later commit reach the
-        // file first, and a replay keeps the last line for an id, so the older
-        // version would win after a restart.
+        // The whole step holds the lock: check, write, publish. A lock released
+        // before the write would let a later commit reach the file first, and a
+        // replay keeps the last line for an id, so the older version would win
+        // after a restart. Only the commit's own nodes are touched, never a
+        // copy of the graph.
         let mut graph = self.graph.lock().map_err(|_| {
             StoreError::from(Error::Other("jsonl graph lock is poisoned".to_owned()))
         })?;
-        let mut next = graph.clone();
-        let (session, records) = Self::stage(&mut next, commit)?;
-        self.append(&records).map_err(StoreError::from)?;
-        *graph = next;
+        let prepared = Self::prepare(&graph, commit)?;
+        let session_id = prepared.session.id;
+        self.append(&Record::Commit {
+            session: Box::new(prepared.session.clone()),
+            nodes: prepared.nodes.clone(),
+        })
+        .map_err(StoreError::from)?;
+        let session = prepared.session.clone();
+        Self::apply(&mut graph, prepared);
+        debug_assert_eq!(graph.sessions.get(&session_id), Some(&session));
         Ok(session)
     }
 
