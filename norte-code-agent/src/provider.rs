@@ -91,7 +91,18 @@ impl ModelSpec {
         schema: Option<WireSchema>,
     ) -> Result<Self, ServiceError> {
         let wire = select_wire(provider, model, schema)?;
-        let api_key = config.resolve_api_key(&model.provider_id, &provider.environment_keys)?;
+        // The credential depends on the scheme: a Bedrock wire signs with AWS
+        // credentials and has no API key, and a wire that needs none must not
+        // be asked for one either.
+        let auth = wire
+            .auth
+            .unwrap_or_else(|| AuthKind::for_schema(wire.schema));
+        let api_key = match auth {
+            AuthKind::AwsSigV4 | AuthKind::Disabled => ApiKey::new(String::new()),
+            AuthKind::Bearer | AuthKind::XApiKey | AuthKind::XGoogApiKey => {
+                config.resolve_api_key(&model.provider_id, &provider.environment_keys)?
+            }
+        };
         // The wire and the model each declare quirks for this wire, and a set
         // cannot hold two values of one variant: the second would be dropped
         // without a word, and which one survived would be enum order. The

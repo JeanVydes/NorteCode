@@ -290,6 +290,38 @@ fn the_label_is_the_reference_a_person_writes() {
 }
 
 #[test]
+fn the_credential_a_spec_asks_for_follows_its_scheme() {
+    // The provider names a variable that is not set, so only a wire whose
+    // scheme does not ask for a key may build a spec: Bearer, x-api-key and
+    // x-goog-api-key need one, Bedrock signs with AWS credentials and a
+    // disabled wire needs nothing.
+    const UNSET: &str = "NORTE_PROVIDER_SCHEME_TEST_KEY";
+    for (schema, needs_key) in [
+        (WireSchema::OpenAI, true),
+        (WireSchema::Anthropic, true),
+        (WireSchema::Google, true),
+        (WireSchema::Responses, true),
+        (WireSchema::Bedrock, false),
+    ] {
+        let mut provider = provider("p", &[schema]);
+        provider.environment_keys = vec![UNSET.to_owned()];
+        let model = model("m", "p");
+        let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None);
+        assert_eq!(
+            spec.is_err(),
+            needs_key,
+            "{schema:?}: a key is required only of the header schemes"
+        );
+    }
+    let mut open = provider("open", &[WireSchema::OpenAI]);
+    open.environment_keys = vec![UNSET.to_owned()];
+    open.wires[0].auth = Some(AuthKind::Disabled);
+    let model = model("m", "open");
+    let spec = ModelSpec::from_entry(&Config::default(), &open, &model, None).expect("no key");
+    assert_eq!(spec.api_key.expose(), "", "a disabled wire sends nothing");
+}
+
+#[test]
 fn the_region_of_a_bedrock_endpoint_is_read_from_it() {
     assert_eq!(
         aws_region("https://bedrock-runtime.us-east-1.amazonaws.com").expect("region"),
