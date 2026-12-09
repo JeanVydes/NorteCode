@@ -29,3 +29,7 @@ mod uploads_tests;
 #[cfg(test)]
 #[path = "../tests/unit/replay.rs"]
 mod replay_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/blobs.rs"]
+mod blobs_tests;

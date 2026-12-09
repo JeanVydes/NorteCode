@@ -19,8 +19,8 @@
 //! The lock is this process's. Two processes on one file would still race.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use norte::{Error, Message, NodeId, Result, SessionId};
@@ -104,14 +104,39 @@ impl Graph {
     }
 }
 
+/// Appends one record as one line, syncing it before the caller publishes.
+fn append(path: &Path, record: &Record) -> Result<()> {
+    use std::io::Write as _;
+
+    let mut text = serde_json::to_string(record)
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+    text.push('\n');
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
+    // The line is the commit: an answer before the bytes are with the kernel
+    // would let a crash lose a commit the caller was told about.
+    file.sync_data()
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
+}
+
 /// The conversation graph, backed by one JSON Lines file.
 #[derive(Debug)]
 pub struct JsonlStore {
     path: PathBuf,
-    graph: Mutex<Graph>,
+    graph: Arc<Mutex<Graph>>,
     /// Set when a write may have reached the file without being published: the
-    /// store then refuses every later write until it is reopened.
-    poisoned: std::sync::atomic::AtomicBool,
+    /// store then refuses every later write until it is reopened. Shared with
+    /// the blocking task that performs the write.
+    poisoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl JsonlStore {
@@ -125,22 +150,11 @@ impl JsonlStore {
         let path = path.into();
         let store = Self {
             path,
-            graph: Mutex::new(Graph::default()),
-            poisoned: std::sync::atomic::AtomicBool::new(false),
+            graph: Arc::new(Mutex::new(Graph::default())),
+            poisoned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         store.replay()?;
         Ok(store)
-    }
-
-    /// Whether an earlier write may have reached the file unapplied.
-    fn is_poisoned(&self) -> bool {
-        self.poisoned.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Refuses every later write: the file's tail is no longer known here.
-    fn poison(&self) {
-        self.poisoned
-            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Loads the file into the graph.
@@ -188,29 +202,6 @@ impl JsonlStore {
     }
 
     /// Appends one record as one line.
-    fn append(&self, record: &Record) -> Result<()> {
-        use std::io::Write as _;
-
-        let mut text = serde_json::to_string(record)
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        text.push('\n');
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        file.write_all(text.as_bytes())
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        // The line is the commit: an answer before the bytes are with the
-        // kernel would let a crash lose a commit the caller was told about.
-        file.sync_data()
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
-    }
-
     /// Checks one commit against `graph`, returning what it would change.
     ///
     /// Nothing is changed when it returns an error, and nothing is changed at
@@ -287,38 +278,45 @@ impl JsonlStore {
 impl Store for JsonlStore {
     async fn commit(&self, commit: Commit) -> StoreResult<Session> {
         commit.validate().map_err(StoreError::from)?;
-        // The whole step holds the lock: check, write, publish. A lock released
-        // before the write would let a later commit reach the file first, and a
-        // replay keeps the last line for an id, so the older version would win
-        // after a restart. Only the commit's own nodes are touched, never a
-        // copy of the graph.
-        let mut graph = self.graph.lock().map_err(|_| {
-            StoreError::from(Error::Other("jsonl graph lock is poisoned".to_owned()))
-        })?;
-        let prepared = Self::prepare(&graph, commit)?;
-        let session_id = prepared.session.id;
-        if self.is_poisoned() {
-            return Err(StoreError::from(Error::Other(format!(
-                "jsonl graph: a previous write to {} may have reached the file without being \
-                 applied, so it is read-only until it is reopened",
-                self.path.display()
-            ))));
-        }
-        let record = Record::Commit {
-            session: Box::new(prepared.session.clone()),
-            nodes: prepared.nodes.clone(),
-        };
-        if let Err(error) = self.append(&record) {
-            // Past the open, a failure may have written part of the line: the
-            // file and memory would disagree from here on, and the next write
-            // would append to a tail this process does not know.
-            self.poison();
-            return Err(StoreError::from(error));
-        }
-        let session = prepared.session.clone();
-        Self::apply(&mut graph, prepared);
-        debug_assert_eq!(graph.sessions.get(&session_id), Some(&session));
-        Ok(session)
+        // The whole step - check, write, publish - is one blocking task that
+        // holds the lock throughout. Released before the write, a later commit
+        // could reach the file first and a replay (which keeps the last line)
+        // would then restore the older version. On the blocking pool, the
+        // executor thread is free while the line is written and synced.
+        let graph = Arc::clone(&self.graph);
+        let path = self.path.clone();
+        let poisoned = Arc::clone(&self.poisoned);
+        norte_code_core::offload::offload(move || {
+            let mut graph = graph.lock().map_err(|_| {
+                StoreError::from(Error::Other("jsonl graph lock is poisoned".to_owned()))
+            })?;
+            let prepared = Self::prepare(&graph, commit)?;
+            let session_id = prepared.session.id;
+            if poisoned.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(StoreError::from(Error::Other(format!(
+                    "jsonl graph: a previous write to {} may have reached the file without being \
+                     applied, so it is read-only until it is reopened",
+                    path.display()
+                ))));
+            }
+            let record = Record::Commit {
+                session: Box::new(prepared.session.clone()),
+                nodes: prepared.nodes.clone(),
+            };
+            if let Err(error) = append(&path, &record) {
+                // Past the open, a failure may have written part of the line:
+                // the file and memory would disagree from here on, and the next
+                // write would append to a tail this process does not know.
+                poisoned.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Err(StoreError::from(error));
+            }
+            let session = prepared.session.clone();
+            Self::apply(&mut graph, prepared);
+            debug_assert_eq!(graph.sessions.get(&session_id), Some(&session));
+            Ok(session)
+        })
+        .await
+        .map_err(|error| StoreError::from(Error::Other(format!("jsonl graph: {error}"))))?
     }
 
     async fn load(&self, session: SessionId) -> StoreResult<Session> {
