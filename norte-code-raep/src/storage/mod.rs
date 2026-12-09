@@ -90,3 +90,11 @@ impl std::error::Error for UnknownBackend {}
 #[cfg(test)]
 #[path = "../../tests/unit/storage.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store_conformance.rs"]
+mod conformance;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store_conformance_runs.rs"]
+mod conformance_runs;

@@ -74,6 +74,11 @@ impl Store for InMemoryStore {
                 )));
             }
         }
+        // A parent is an older node, shared by a fork, or one this commit
+        // brings: anything else is an id that never existed.
+        commit
+            .check_parents(|parent| tables.nodes.contains_key(&parent))
+            .map_err(StoreError::from)?;
         for node in &commit.nodes {
             tables.children.entry(node.id).or_default();
             if let Some(parent) = node.parent {

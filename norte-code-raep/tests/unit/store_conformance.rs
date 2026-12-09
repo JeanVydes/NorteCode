@@ -1,0 +1,174 @@
+//! The invariants every `Store` adapter must share.
+//!
+//! Included by each store crate's test module, so the same commit is run
+//! against memory, JSON Lines and SQLite: a rule fixed in two adapters and
+//! forgotten in the third fails here.
+
+use std::sync::Arc;
+
+use norte::{Message, NodeId, SessionId};
+use norte_code_protocol::store::{Commit, Node, Store, StoreError};
+use norte_code_wire::Phase;
+
+fn create(session: SessionId) -> Commit {
+    Commit {
+        session_id: session,
+        expected_version: None,
+        nodes: Vec::new(),
+        head: None,
+        phase: Phase::Idle,
+        turn: 0,
+        metadata: None,
+    }
+}
+
+fn append(session: SessionId, version: u64, nodes: Vec<Node>, head: Option<NodeId>) -> Commit {
+    Commit {
+        session_id: session,
+        expected_version: Some(version),
+        nodes,
+        head,
+        phase: Phase::Idle,
+        turn: 0,
+        metadata: None,
+    }
+}
+
+/// Runs the suite against one adapter.
+pub async fn conformance(store: Arc<dyn Store>) {
+    let session = SessionId::new();
+    store.commit(create(session)).await.expect("create");
+    let before = accepts_a_valid_graph(&*store, session).await;
+    refuses_an_invalid_commit(&*store, session, before).await;
+}
+
+/// The commits a store must accept, and the version the last one left.
+async fn accepts_a_valid_graph(store: &dyn Store, session: SessionId) -> u64 {
+    // A root node, then a child of it: a parent inside the store.
+    let root = Node::message(Message::user("root"), None);
+    let committed = store
+        .commit(append(session, 1, vec![root.clone()], Some(root.id)))
+        .await
+        .expect("a root is accepted");
+    let child = Node::message(Message::user("child"), Some(root.id));
+    let committed = store
+        .commit(append(
+            session,
+            committed.version,
+            vec![child.clone()],
+            Some(child.id),
+        ))
+        .await
+        .expect("an existing parent is accepted");
+
+    // Two nodes in one commit, the second under the first.
+    let first = Node::message(Message::user("first"), Some(child.id));
+    let second = Node::message(Message::user("second"), Some(first.id));
+    let committed = store
+        .commit(append(
+            session,
+            committed.version,
+            vec![first, second.clone()],
+            Some(second.id),
+        ))
+        .await
+        .expect("a parent inside the commit is accepted");
+
+    // A fork: a second child of a node that already has one.
+    let fork = Node::message(Message::user("fork"), Some(root.id));
+    let committed = store
+        .commit(append(
+            session,
+            committed.version,
+            vec![fork.clone()],
+            Some(fork.id),
+        ))
+        .await
+        .expect("a fork shares its parent");
+    committed.version
+}
+
+/// The commits a store must refuse, and the check that none of them changed
+/// anything.
+async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before: u64) {
+    let loaded = store.load(session).await.expect("load");
+    let refused = |error: StoreError, what: &str| match error {
+        StoreError::InvalidInput(_) => {}
+        other => panic!("{what}: expected invalid input, got {other:?}"),
+    };
+
+    // A parent that never existed.
+    let orphan = Node::message(Message::user("orphan"), Some(NodeId::new()));
+    let error = store
+        .commit(append(
+            session,
+            before,
+            vec![orphan.clone()],
+            Some(orphan.id),
+        ))
+        .await
+        .expect_err("an unknown parent is refused");
+    refused(error, "unknown parent");
+
+    // A node that names itself.
+    let mut itself = Node::message(Message::user("itself"), None);
+    itself.parent = Some(itself.id);
+    let error = store
+        .commit(append(
+            session,
+            before,
+            vec![itself.clone()],
+            Some(itself.id),
+        ))
+        .await
+        .expect_err("a self parent is refused");
+    refused(error, "self parent");
+
+    // A cycle of two, and one of three.
+    let mut a = Node::message(Message::user("a"), None);
+    let b = Node::message(Message::user("b"), Some(a.id));
+    a.parent = Some(b.id);
+    let error = store
+        .commit(append(session, before, vec![a, b], None))
+        .await
+        .expect_err("a two-node cycle is refused");
+    refused(error, "two-node cycle");
+    let mut a = Node::message(Message::user("a"), None);
+    let b = Node::message(Message::user("b"), Some(a.id));
+    let c = Node::message(Message::user("c"), Some(b.id));
+    a.parent = Some(c.id);
+    let error = store
+        .commit(append(session, before, vec![a, b, c], None))
+        .await
+        .expect_err("a three-node cycle is refused");
+    refused(error, "three-node cycle");
+
+    // The same id twice in one commit.
+    let duplicate = Node::message(Message::user("twice"), None);
+    let error = store
+        .commit(append(
+            session,
+            before,
+            vec![duplicate.clone(), duplicate],
+            None,
+        ))
+        .await
+        .expect_err("a duplicate id is refused");
+    refused(error, "duplicate id");
+
+    // A version that is no longer the stored one.
+    let stale = Node::message(Message::user("stale"), None);
+    let error = store
+        .commit(append(session, 1, vec![stale.clone()], Some(stale.id)))
+        .await
+        .expect_err("a stale version conflicts");
+    assert!(matches!(error, StoreError::Conflict { .. }), "{error:?}");
+
+    // None of the refused commits changed anything.
+    let loaded_after = store.load(session).await.expect("load");
+    assert_eq!(
+        loaded_after.version, before,
+        "a refused commit changes nothing"
+    );
+    assert_eq!(loaded_after.head, loaded.head);
+}

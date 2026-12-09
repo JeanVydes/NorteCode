@@ -144,12 +144,24 @@ impl JsonlStore {
     }
 
     /// Loads the file into the graph.
+    ///
+    /// The file must end with a newline: a last record without one is a write
+    /// that did not finish, and appending after it would glue two records into
+    /// a line that is not JSON. It is refused rather than repaired, because a
+    /// process that died there cannot say whether the record was meant.
     fn replay(&self) -> Result<()> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(Error::Other(format!("jsonl graph: {error}"))),
         };
+        if !text.is_empty() && !text.ends_with('\n') {
+            return Err(Error::Other(format!(
+                "jsonl graph {} is corrupt: its last record has no newline, so the write that made \
+                 it did not finish",
+                self.path.display()
+            )));
+        }
         let mut graph = self
             .graph
             .lock()
@@ -242,26 +254,12 @@ impl JsonlStore {
                 )));
             }
         }
-        // A cycle among the new nodes: each parent is followed through the
-        // commit's own nodes, and meeting a node twice is a loop. A parent
-        // outside the commit is an older node, which is what a fork is.
-        let parents: BTreeMap<NodeId, Option<NodeId>> = commit
-            .nodes
-            .iter()
-            .map(|node| (node.id, node.parent))
-            .collect();
-        for node in &commit.nodes {
-            let mut seen = std::collections::BTreeSet::new();
-            let mut cursor = Some(node.id);
-            while let Some(current) = cursor {
-                if !seen.insert(current) {
-                    return Err(StoreError::InvalidInput(format!(
-                        "the commit has a cycle at node {current}"
-                    )));
-                }
-                cursor = parents.get(&current).copied().flatten();
-            }
-        }
+        // A parent is an older node, shared by a fork, or one this commit
+        // brings: anything else is an id that never existed. The cycle among
+        // the commit's own nodes is already refused by `validate`.
+        commit
+            .check_parents(|parent| graph.nodes.contains_key(&parent))
+            .map_err(StoreError::from)?;
         let nodes = commit.nodes.clone();
         commit.apply(&mut session);
         Ok(Prepared { session, nodes })
