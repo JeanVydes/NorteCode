@@ -112,8 +112,7 @@ pub(crate) struct QueuedTurnStatePayload {
 
 /// A Norte Code service exposed through the RAEP wire.
 pub struct NorteCodeRaepHost {
-    service: Arc<Service>,
-    services: HashMap<String, Arc<Service>>,
+    runtime: crate::runtime::AgentRuntime,
     config: HostConfig,
     state: Arc<Mutex<HostState>>,
     events: broadcast::Sender<Envelope<Value>>,
@@ -165,7 +164,7 @@ impl NorteCodeRaepHost {
     /// Returns an error when the configured agent identifier is empty or the
     /// replay capacity is zero.
     pub fn new(
-        service: Arc<Service>,
+        runtime: crate::runtime::AgentRuntime,
         config: HostConfig,
         replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     ) -> Result<Self, HostError> {
@@ -194,12 +193,13 @@ impl NorteCodeRaepHost {
                 "export size and TTL limits must be positive".to_owned(),
             ));
         }
-        service.configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
+        runtime
+            .service
+            .configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
         Ok(Self {
-            services: HashMap::from([(config.agent_id.clone(), Arc::clone(&service))]),
-            service,
+            runtime,
             config,
             state: Arc::new(Mutex::new(HostState::default())),
             events,
@@ -211,36 +211,6 @@ impl NorteCodeRaepHost {
             turn_handles: Arc::new(turn_handles::TurnHandles::default()),
             plugin_host: None,
         })
-    }
-
-    /// Creates a host exposing several named agent services.
-    ///
-    /// The entry named by `config.agent_id` is the default used by
-    /// connection-scoped requests and by clients that do not name an agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the configured default agent is not present.
-    pub fn with_agents(
-        services: HashMap<String, Arc<Service>>,
-        config: HostConfig,
-        replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
-    ) -> Result<Self, HostError> {
-        let service = services.get(&config.agent_id).cloned().ok_or_else(|| {
-            HostError::InvalidFrame(format!(
-                "no service configured for agent `{}`",
-                config.agent_id
-            ))
-        })?;
-        let mut host = Self::new(service, config, replay)?;
-        for service in services.values() {
-            service.configure_job_limits(
-                host.config.max_concurrent_jobs,
-                host.config.job_output_retention_s,
-            );
-        }
-        host.services = services;
-        Ok(host)
     }
 
     /// Gives plugins a way to ask this host about the current session.
@@ -318,17 +288,10 @@ impl NorteCodeRaepHost {
         &self,
         engine_session: norte::SessionId,
     ) -> Option<(Arc<Service>, norte_code_wire::SessionKey)> {
-        let mut fallback = None;
-        for (agent_id, service) in &self.services {
-            let Some(session) = service.session_key_for_engine_id(engine_session) else {
-                continue;
-            };
-            if service.stored_agent_profile(&session).flatten().as_deref() == Some(agent_id) {
-                return Some((Arc::clone(service), session));
-            }
-            fallback.get_or_insert_with(|| (Arc::clone(service), session));
-        }
-        fallback
+        let service = Arc::clone(&self.runtime.service);
+        service
+            .session_key_for_engine_id(engine_session)
+            .map(|session| (service, session))
     }
 
     /// Enables durable storage for client-uploaded artifacts.
@@ -387,7 +350,7 @@ impl NorteCodeRaepHost {
     /// Returns an error when the delegation receiver has already been taken:
     /// the host takes it exactly once, at startup.
     pub fn spawn_delegation_drain(self: &Arc<Self>) -> Result<(), HostError> {
-        let receiver = self.service.delegation_rx_take().ok_or_else(|| {
+        let receiver = self.runtime.service.delegation_rx_take().ok_or_else(|| {
             HostError::InvalidFrame("delegation receiver already taken".to_owned())
         })?;
         let host = Arc::clone(self);

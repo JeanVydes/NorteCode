@@ -21,7 +21,7 @@ pub enum HostError {
     #[error("turn is not active")]
     TurnNotActive,
     /// The Norte Code service rejected a request before streaming it.
-    #[error("service request failed")]
+    #[error("service request failed: {0}")]
     Service(#[source] ServiceFailure),
     /// Replay is unavailable for the requested sequence.
     #[error("replay unavailable: {0}")]

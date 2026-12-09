@@ -15,7 +15,7 @@ impl NorteCodeRaepHost {
     /// Returns the server-owned agent service.
     #[must_use]
     pub fn service(&self) -> &Arc<Service> {
-        &self.service
+        &self.runtime.service
     }
     /// Returns the configured agent identifier.
     #[must_use]

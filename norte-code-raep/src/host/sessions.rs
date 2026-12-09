@@ -23,28 +23,25 @@ impl NorteCodeRaepHost {
     /// store cannot be cleared.
     pub async fn clear_data(&self) -> Result<usize, HostError> {
         self.turn_handles.abort_all().await;
-        let mut sessions = std::collections::BTreeSet::new();
-        for service in self.services.values() {
-            sessions.extend(
-                service
-                    .list_live_sessions()
-                    .await
-                    .into_iter()
-                    .map(|info| info.session.as_str().to_owned()),
-            );
-        }
+        let sessions: std::collections::BTreeSet<String> = self
+            .runtime
+            .service
+            .list_live_sessions()
+            .await
+            .into_iter()
+            .map(|info| info.session.as_str().to_owned())
+            .collect();
         let owners = self.state.lock().await.session_owners.clone();
         let count = sessions.len();
         for session in sessions {
             let owner = owners.get(&session).map_or("", String::as_str);
             self.delete_session(&session, owner).await?;
         }
-        for service in self.services.values() {
-            service
-                .clear_data()
-                .await
-                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-        }
+        self.runtime
+            .service
+            .clear_data()
+            .await
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         if let Some(index) = &self.upload_index {
             index.clear().await?;
         }
@@ -91,15 +88,10 @@ impl NorteCodeRaepHost {
     ///
     /// Returns an error when no configured agent has that id.
     pub(crate) fn service_for_agent(&self, agent_id: &str) -> Result<Arc<Service>, HostError> {
-        let requested = if agent_id.is_empty() {
-            &self.config.agent_id
-        } else {
-            agent_id
-        };
-        self.services
-            .get(requested)
-            .cloned()
-            .ok_or_else(|| HostError::InvalidFrame(format!("unknown agent `{requested}`")))
+        self.runtime
+            .profile(agent_id)
+            .map_err(HostError::InvalidFrame)?;
+        Ok(Arc::clone(&self.runtime.service))
     }
 
     /// The RAEP `session_summary` for every session `principal` may see,
@@ -111,17 +103,9 @@ impl NorteCodeRaepHost {
             state.session_owners.clone()
         };
         let now = now_millis();
-        // Services restore from the same directory, but only the session's
-        // owner receives subsequent mutations. Ignore other services' copies.
-        let mut live = Vec::new();
-        for (agent_id, service) in &self.services {
-            live.extend(
-                service
-                    .list_sessions()
-                    .into_iter()
-                    .filter(|info| self.session_owner(info.session.as_str()) == *agent_id),
-            );
-        }
+        // One service holds every session once; there are no copies to
+        // reconcile between runtimes any more.
+        let mut live = self.runtime.service.list_sessions();
         by_recent_first(&mut live);
         live.into_iter()
             .filter(|info| {
@@ -196,9 +180,9 @@ impl NorteCodeRaepHost {
             pinned: false,
             archived: info.archived,
             status: if self
-                .services
-                .values()
-                .any(|service| service.session_imported_suspended(&info.session))
+                .runtime
+                .service
+                .session_imported_suspended(&info.session)
             {
                 norte_code_wire::SessionStatus::Suspended
             } else {
@@ -238,9 +222,16 @@ impl NorteCodeRaepHost {
         agent_override: Option<&norte_code_wire::overrides::AgentOverride>,
         principal: &str,
     ) -> Result<String, HostError> {
+        let profile = self
+            .runtime
+            .profile(agent_id)
+            .map_err(HostError::InvalidFrame)?
+            .id
+            .clone();
         let key = self
-            .service_for_agent(agent_id)?
-            .start_session(title)
+            .runtime
+            .service
+            .start_session_for(profile, title)
             .await
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         self.claim_session(key.as_str(), principal).await?;

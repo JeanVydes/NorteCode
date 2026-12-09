@@ -38,20 +38,16 @@ impl NorteCodeRaepHost {
     /// configuration restricts to another principal is not advertised.
     #[must_use]
     pub fn agents(&self, principal: &str) -> Vec<Value> {
-        let mut ids = self
-            .services
-            .iter()
-            .filter(|(id, _)| self.principal_may_use_agent(principal, id))
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        ids.sort();
-        ids.into_iter()
+        let service = &self.runtime.service;
+        self.runtime
+            .agent_ids()
+            .into_iter()
+            .filter(|id| self.principal_may_use_agent(principal, id))
             .map(|id| {
-                let service = &self.services[&id];
                 let (provider, model) = configured_agent_model_refs(service);
                 let spec = service.default_spec();
                 payload(norte_code_wire::AgentSummary {
-                    id: id.clone(),
+                    id,
                     version: self.config.server_version.clone(),
                     capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
                     provider,
@@ -68,7 +64,7 @@ impl NorteCodeRaepHost {
     /// restriction would be added, so callers never assume it is open.
     #[must_use]
     pub fn principal_may_use_agent(&self, _principal: &str, agent_id: &str) -> bool {
-        self.services.contains_key(agent_id)
+        self.runtime.profile(agent_id).is_ok()
     }
     /// Returns one `agent_summary` and its latest version, or `None` when the
     /// agent is unknown.
@@ -77,7 +73,8 @@ impl NorteCodeRaepHost {
         if !self.principal_may_use_agent(principal, agent_id) {
             return None;
         }
-        let service = self.services.get(agent_id)?;
+        self.runtime.profile(agent_id).ok()?;
+        let service = &self.runtime.service;
         let spec = service.default_spec();
         let (provider, model) = configured_agent_model_refs(service);
         Some(payload(AgentDetail {
@@ -194,9 +191,10 @@ impl NorteCodeRaepHost {
     #[must_use]
     pub fn info(&self) -> Value {
         let default_model = match self
-            .services
-            .get(&self.config.agent_id)
-            .and_then(|service| service.default_spec())
+            .runtime
+            .profile(&self.config.agent_id)
+            .ok()
+            .and_then(|_| self.runtime.service.default_spec())
         {
             Some(spec) => payload(ModelRef {
                 provider: &spec.provider,
@@ -228,7 +226,7 @@ impl NorteCodeRaepHost {
                 max_export_bytes: self.config.max_export_bytes,
                 export_ttl_s: self.config.export_ttl_s,
             },
-            agents: self.services.keys().cloned().collect::<Vec<_>>(),
+            agents: self.runtime.agent_ids(),
             default_agent: &self.config.agent_id,
             default_model,
         })
@@ -239,7 +237,7 @@ impl NorteCodeRaepHost {
         payload(ReadinessPayload {
             status: ReadinessStatus::Ready,
             agent_id: &self.config.agent_id,
-            agents: self.services.len(),
+            agents: self.runtime.agent_ids().len(),
             replay: true,
             artifacts: self.artifact_store.is_some(),
             limits: norte_code_wire::ReadinessLimits {

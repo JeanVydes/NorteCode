@@ -13,6 +13,8 @@ mod host;
 mod http;
 mod payloads;
 mod query;
+pub mod runtime;
+mod runtime_parts;
 
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
@@ -55,10 +57,7 @@ use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
 use norte_code_config::{
     Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
-use norte_code_core::{
-    catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files},
-    directory::SessionDirectory,
-};
+use norte_code_core::catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files};
 use norte_code_plugin_host::plugins::{Catalogue, Plugins};
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
 use norte_code_plugin_host::{PluginTools, capture};
@@ -76,87 +75,86 @@ fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
 }
 use norte_code_wire::catalog::{Models, Providers};
 
-/// Moves pins written by the file-based pin store into the session stats.
+/// Builds the one runtime a host serves, from the configured agent profiles.
 ///
-struct ServicePluginData<'a> {
-    catalogue: &'a Catalogue,
-    tools: &'a PluginTools,
-}
-
-async fn build_services(
-    agents: Vec<Agent>,
-    catalog: Arc<Catalog>,
-    session_store: Arc<dyn norte_code_core::Store>,
-    blobs: Arc<dyn norte::BlobStore>,
-    directory: Arc<dyn SessionDirectory>,
-    plugins: &ServicePluginData<'_>,
-    max_queued_inputs: usize,
-) -> Result<HashMap<String, Arc<Service>>, Box<dyn std::error::Error>> {
-    let mut services = HashMap::new();
+/// The default profile is the service's own configuration and its model is
+/// what a new session opens on; every profile is registered so a session can
+/// name it. One service serves them all: sessions, turns and jobs are shared,
+/// and a profile is only the configuration a session runs under.
+async fn build_runtime(
+    parts: runtime_parts::RuntimeParts<'_>,
+) -> Result<crate::runtime::AgentRuntime, Box<dyn std::error::Error>> {
+    let runtime_parts::RuntimeParts {
+        default_agent,
+        profiles: agents,
+        catalog,
+        store: session_store,
+        blobs,
+        directory,
+        plugin_catalogue,
+        plugin_tools,
+        max_queued_inputs,
+    } = parts;
+    let default_spec = match (
+        default_agent.default_provider.as_deref(),
+        default_agent.default_model.as_deref(),
+    ) {
+        (Some(provider), Some(model)) => {
+            match ModelSpec::from_catalog(&default_agent, &catalog, provider, model, None) {
+                Ok(spec) => Some(spec),
+                // A configured default that the catalogue no longer carries must
+                // not abort startup; config reload already treats it as a warning.
+                Err(error) => {
+                    eprintln!(
+                        "norte-code: default provider/model not in catalogue for agent `{}`: {error}",
+                        default_agent.id
+                    );
+                    None
+                }
+            }
+        }
+        (None, None) => None,
+        _ => {
+            return Err(format!(
+                "agent `{}` must set both default_provider and default_model",
+                default_agent.id
+            )
+            .into());
+        }
+    };
     let profiles: BTreeMap<String, Agent> = agents
         .iter()
         .cloned()
         .map(|agent| (agent.id.clone(), agent))
         .collect();
-    for agent in agents {
-        let default_spec = match (
-            agent.default_provider.as_deref(),
-            agent.default_model.as_deref(),
-        ) {
-            (Some(provider), Some(model)) => {
-                match ModelSpec::from_catalog(&agent, &catalog, provider, model, None) {
-                    Ok(spec) => Some(spec),
-                    // A configured default that the catalogue no longer carries must
-                    // not abort startup; config reload already treats it as a warning.
-                    Err(error) => {
-                        eprintln!(
-                            "norte-code: default provider/model not in catalogue for agent `{}`: {error}",
-                            agent.id
-                        );
-                        None
-                    }
-                }
-            }
-            (None, None) => None,
-            _ => {
-                return Err(format!(
-                    "agent `{}` must set both default_provider and default_model",
-                    agent.id
-                )
-                .into());
-            }
-        };
-        let service = Arc::new(
-            Service::with_directory(
-                agent.clone(),
-                Arc::clone(&catalog),
-                default_spec,
-                Arc::new(VendorModels),
-                Arc::clone(&session_store),
-                Arc::clone(&blobs),
-                Arc::clone(&directory),
-                DEFAULT_SYSTEM_PROMPT,
-            )
-            .await?,
+    let default = default_agent.id.clone();
+    let service = Arc::new(
+        Service::with_directory(
+            default_agent,
+            Arc::clone(&catalog),
+            default_spec,
+            Arc::new(VendorModels),
+            session_store,
+            blobs,
+            directory,
+            DEFAULT_SYSTEM_PROMPT,
         )
-        .with_agent_profiles(profiles.clone());
-        service.set_plugin_catalogue(
-            Providers {
-                providers: plugins.catalogue.providers.clone(),
-            },
-            Models {
-                models: plugins.catalogue.models.clone(),
-            },
-        );
-        service.set_plugin_tools(plugins.tools.functions.clone());
-        service.set_plugin_tool_origins(plugins.tools.origins.clone());
-        service.install_subagent_runner();
-        if max_queued_inputs > 0 {
-            service.configure_input_limit(max_queued_inputs);
-        }
-        services.insert(agent.id, service);
+        .await?,
+    )
+    .with_agent_profiles(profiles.clone());
+    service.set_plugin_catalogue(
+        plugin_catalogue.providers.clone(),
+        plugin_catalogue.models.clone(),
+    );
+    service.set_plugin_tools(plugin_tools.functions.clone());
+    service.set_plugin_tool_origins(plugin_tools.origins.clone());
+    service.install_subagent_runner();
+    if max_queued_inputs > 0 {
+        service.configure_input_limit(max_queued_inputs);
     }
-    Ok(services)
+    Ok(crate::runtime::AgentRuntime::new(
+        service, profiles, default,
+    )?)
 }
 
 fn load_catalog(offered: Catalogue) -> Result<Catalog, Box<dyn std::error::Error>> {
@@ -305,21 +303,28 @@ async fn prepare_router_with(
     let session_store = Arc::clone(&storage.store);
     let blobs = Arc::clone(&storage.blobs);
     let directory = Arc::clone(&storage.directory);
-    let plugin_data = ServicePluginData {
-        catalogue: &offered,
-        tools: &plugin_tools,
+    let plugin_catalogue = runtime_parts::PluginCatalogue {
+        providers: Providers {
+            providers: offered.providers.clone(),
+        },
+        models: Models {
+            models: offered.models.clone(),
+        },
     };
-    let services = build_services(
-        install_file_key_store(service_config.agents),
+    let agent_count = service_config.agents.len();
+    let runtime = build_runtime(runtime_parts::RuntimeParts {
+        default_agent: agent,
+        profiles: install_file_key_store(service_config.agents),
         catalog,
-        session_store,
-        Arc::clone(&blobs),
+        store: session_store,
+        blobs: Arc::clone(&blobs),
         directory,
-        &plugin_data,
-        raep_limits.max_queued_inputs,
-    )
+        plugin_catalogue: &plugin_catalogue,
+        plugin_tools: &plugin_tools,
+        max_queued_inputs: raep_limits.max_queued_inputs,
+    })
     .await?;
-    tracing::info!(agents = services.len(), "agent services initialized");
+    tracing::info!(agents = agent_count, "agent runtime initialized");
     let auth_principals = std::env::var("NORTE_CODE_AUTH_USERS")
         .ok()
         .map(|users| {
@@ -344,7 +349,7 @@ async fn prepare_router_with(
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
     let host = Arc::new(
-        NorteCodeRaepHost::with_agents(services, host_config, storage.replay)?
+        NorteCodeRaepHost::new(runtime, host_config, storage.replay)?
             .with_plugin_host(plugin_host)
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),

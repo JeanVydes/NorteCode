@@ -2,8 +2,18 @@
 
 use super::HostConfig;
 use crate::NorteCodeRaepHost;
+use crate::runtime::AgentRuntime;
 use norte_code_agent::Service;
 use std::sync::Arc;
+
+/// A profile with the given id: the default agent carries `norte-code`, so a
+/// map of defaults would be one agent under several names.
+fn named_profile(id: &str) -> norte_code_config::Agent {
+    norte_code_config::Agent {
+        id: id.to_owned(),
+        ..norte_code_config::Agent::default()
+    }
+}
 
 fn host(auth_principals: &[(&str, &str)]) -> NorteCodeRaepHost {
     let service = Arc::new(
@@ -19,7 +29,15 @@ fn host(auth_principals: &[(&str, &str)]) -> NorteCodeRaepHost {
         .expect("service"),
     );
     NorteCodeRaepHost::new(
-        service,
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             auth_principals: auth_principals
                 .iter()
@@ -162,7 +180,15 @@ async fn a_refused_attach_leaves_no_controller_behind() {
         .expect("service"),
     );
     let host = NorteCodeRaepHost::new(
-        service,
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig::default(),
         Arc::new(norte_code_store_memory::MemoryReplayJournal::new(64 * 1024)),
     )
@@ -214,7 +240,15 @@ async fn installing_a_plugin_needs_the_admin_principal() {
         .expect("service"),
     );
     let host = NorteCodeRaepHost::new(
-        service,
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             auth_principals: [
                 ("token-a".to_owned(), "alice".to_owned()),
@@ -272,7 +306,15 @@ async fn frames_of_one_session_are_numbered_in_the_order_they_were_emitted() {
     );
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            service,
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig::default(),
             Arc::new(norte_code_store_memory::MemoryReplayJournal::new(
                 1024 * 1024,
@@ -331,7 +373,15 @@ async fn one_frame_id_runs_once_even_when_two_copies_arrive_together() {
     );
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            service,
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig::default(),
             Arc::new(norte_code_store_memory::MemoryReplayJournal::new(
                 1024 * 1024,

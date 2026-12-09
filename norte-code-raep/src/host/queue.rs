@@ -35,6 +35,7 @@ impl NorteCodeRaepHost {
         // there is nothing left to rewind. The queued turn simply carries the
         // response format the client asked for.
         let stream = self
+            .runtime
             .service
             .submit(ClientRequest {
                 request_id: 0,

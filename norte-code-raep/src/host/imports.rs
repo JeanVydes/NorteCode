@@ -72,7 +72,7 @@ impl NorteCodeRaepHost {
         }
         let agent_id = session.agent.id.as_str();
         let version = session.agent.version.as_deref().unwrap_or_default();
-        let available = self.services.contains_key(agent_id)
+        let available = self.runtime.profile(agent_id).is_ok()
             && (version.is_empty() || version == self.config.server_version);
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
         let import_id = format!("imp_{}", uuid::Uuid::new_v4().simple());

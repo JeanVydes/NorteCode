@@ -280,7 +280,7 @@ impl NorteCodeRaepHost {
         kind: ClientRequestKind,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let service = if session_id.is_empty() {
-            Arc::clone(&self.service)
+            Arc::clone(&self.runtime.service)
         } else {
             self.service_for_session(session_id)?
         };
@@ -302,11 +302,13 @@ impl NorteCodeRaepHost {
             .map_err(|error| HostError::InvalidFrame(format!("DELEGATOR_CONTROL: {error}")))?;
         let (suspended, queued) = match request.action {
             DelegatorControlAction::Suspend => self
+                .runtime
                 .service
                 .set_delegator_suspended(&request.child_session_id, true)
                 .await
                 .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?,
             DelegatorControlAction::Release => self
+                .runtime
                 .service
                 .set_delegator_suspended(&request.child_session_id, false)
                 .await
@@ -362,7 +364,7 @@ impl NorteCodeRaepHost {
             self.require_attached(&session_id).await?;
         }
         let service = if session_id.is_empty() {
-            Arc::clone(&self.service)
+            Arc::clone(&self.runtime.service)
         } else {
             self.service_for_session(&session_id)?
         };

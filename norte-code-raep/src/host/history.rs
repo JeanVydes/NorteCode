@@ -23,6 +23,7 @@ impl NorteCodeRaepHost {
             .map_err(|_| HostError::InvalidFrame("before_turn_id must name a turn".to_owned()))?;
         let limit = history_limit(request.limit)?;
         let active = self
+            .runtime
             .service
             .session_history_with_provenance(&SessionKey::new(frame.session_id.clone()))
             .await
@@ -54,6 +55,7 @@ impl NorteCodeRaepHost {
             .collect();
         if request.include_rewound {
             let rewound = self
+                .runtime
                 .service
                 .session_rewound_history_with_turns(&SessionKey::new(frame.session_id.clone()))
                 .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
@@ -123,6 +125,7 @@ impl NorteCodeRaepHost {
         let restore_workspace =
             request.workspace == Some(norte_code_wire::RewindWorkspace::Restore);
         let rewound_turn_ids = self
+            .runtime
             .service
             .rewind_session(
                 &SessionKey::new(frame.session_id.clone()),
@@ -134,6 +137,7 @@ impl NorteCodeRaepHost {
             .await
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         let side_effects = self
+            .runtime
             .service
             .rewound_tool_calls(
                 &SessionKey::new(frame.session_id.clone()),
@@ -237,6 +241,7 @@ impl NorteCodeRaepHost {
         }
         let key = SessionKey::new(frame.session_id.clone());
         let pinned_turn_ids = self
+            .runtime
             .service
             .pin_turns(&key, &turn_ids, pinned)
             .await

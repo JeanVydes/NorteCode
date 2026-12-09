@@ -347,9 +347,10 @@ impl NorteCodeRaepHost {
             .get(&format!("{agent_id}@{version}"))
             .or_else(|| request.agent_map.get(agent_id))
             .map_or(agent_id, String::as_str);
-        let service = self.services.get(mapped).cloned().ok_or_else(|| {
+        self.runtime.profile(mapped).map_err(|_| {
             HostError::InvalidFrame(format!("AGENT_NOT_FOUND: `{mapped}` is unavailable"))
         })?;
+        let service = Arc::clone(&self.runtime.service);
         {
             let mut state = self.state.lock().await;
             let can_consume = state.imports.get(import_id).is_some_and(|import| {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::http::artifacts::parse_byte_range;
+use crate::runtime::AgentRuntime;
 use crate::{BlobArtifactStore, HostConfig};
 use axum::body::Body;
 use axum::http::Request;
@@ -28,10 +29,27 @@ fn test_service() -> Arc<Service> {
     )
 }
 
+/// A profile with the given id: the default agent carries `norte-code`, so a
+/// map of defaults would be one agent under several names.
+fn named_profile(id: &str) -> norte_code_config::Agent {
+    norte_code_config::Agent {
+        id: id.to_owned(),
+        ..norte_code_config::Agent::default()
+    }
+}
+
 fn test_host(token: Option<&str>) -> Arc<NorteCodeRaepHost> {
     Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_token: token.map(str::to_owned),
                 ..HostConfig::default()
@@ -55,7 +73,15 @@ fn byte_ranges_handle_closed_open_and_suffix_forms() {
 async fn export_download_is_authenticated_range_capable_bundle() {
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: std::collections::HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -187,7 +213,15 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
         .expect("seed source history");
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            service.clone(),
+            AgentRuntime::new(
+                service.clone(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: std::collections::HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -475,7 +509,15 @@ async fn session_uploads_are_authenticated_and_scoped() {
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: std::collections::HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -618,7 +660,15 @@ async fn assert_upload_inventory(app: &axum::Router, session_id: &str) {
 async fn browser_origin_must_be_on_the_allow_list() {
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 allowed_origins: vec!["https://app.example".to_owned()],
                 ..HostConfig::default()
@@ -879,11 +929,16 @@ async fn events_stream_can_allocate_a_session() {
 #[tokio::test]
 async fn session_creation_uses_the_requested_agent() {
     let host = Arc::new(
-        NorteCodeRaepHost::with_agents(
-            std::collections::HashMap::from([
-                ("norte-code".to_owned(), test_service()),
-                ("alternate".to_owned(), test_service()),
-            ]),
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([
+                    ("norte-code".to_owned(), named_profile("norte-code")),
+                    ("alternate".to_owned(), named_profile("alternate")),
+                ]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 agent_id: "norte-code".to_owned(),
                 ..HostConfig::default()
@@ -910,10 +965,16 @@ async fn session_creation_uses_the_requested_agent() {
         )
         .await
         .expect("create response");
-    assert_eq!(response.status(), StatusCode::CREATED);
+    let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
         .await
         .expect("response body");
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
     let session: Value = serde_json::from_slice(&body).expect("session response");
     assert_eq!(session["agent"]["id"], "alternate");
     assert_eq!(session["title"], "Agent-specific session");
@@ -1140,7 +1201,15 @@ async fn session_resource_lists_reads_updates_and_deletes() {
 async fn a_session_is_hidden_from_another_principal() {
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: std::collections::HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -1214,7 +1283,15 @@ async fn a_session_is_hidden_from_another_principal() {
 async fn child_session_list_is_scoped_to_parent_owner() {
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            test_service(),
+            AgentRuntime::new(
+                test_service(),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: std::collections::HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -1569,7 +1646,15 @@ async fn plugin_widgets_are_returned_to_an_authenticated_client() {
     let plug = norte_code_plugin_host::PluginHostAdapter::new();
     plug.install_plugins(Arc::new(plugins), &registrations);
     let host = NorteCodeRaepHost::new(
-        test_service(),
+        AgentRuntime::new(
+            test_service(),
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             auth_token: Some("test-token".to_owned()),
             ..HostConfig::default()

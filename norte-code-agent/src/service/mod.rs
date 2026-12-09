@@ -282,8 +282,21 @@ impl Service {
 
     /// Replaces the configuration.
     ///
-    /// The caller rebuilds what was derived from it; this only swaps the value.
+    /// The profile that carries the same id is replaced with it in the same
+    /// step: a session opened afterwards resolves its tools and prompts from
+    /// the profile, so a profile left behind would freeze the old settings
+    /// under the new configuration.
     pub(super) fn replace_config(&self, next: Config) {
+        let id = next.id.clone();
+        {
+            let mut profiles = self
+                .agent_profiles
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(profile) = profiles.get_mut(&id) {
+                *profile = next.clone();
+            }
+        }
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 

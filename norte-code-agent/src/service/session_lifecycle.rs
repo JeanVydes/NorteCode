@@ -284,19 +284,67 @@ impl Service {
         &self,
         title: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
-        let spec = self
-            .default_spec
+        self.start_session_for(self.config().id, title).await
+    }
+
+    /// Starts a new session under one agent profile.
+    ///
+    /// The profile decides the model a new session opens on, its tool
+    /// selection and its prompts; the session is otherwise the same session,
+    /// served by the same runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::UnknownSession`] when the profile is not
+    /// configured, or the error of resolving its model or recording the
+    /// session.
+    pub async fn start_session_for(
+        &self,
+        profile: String,
+        title: Option<String>,
+    ) -> Result<SessionKey, ServiceError> {
+        let config = self
+            .agent_profiles
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        self.create_session_with_settings(
-            title,
-            &self.system_prompt,
-            spec,
-            self.configured_tool_selection(),
-            Some(self.config().id),
-        )
-        .await
+            .get(&profile)
+            .cloned()
+            .ok_or_else(|| {
+                ServiceError::UnknownSession(format!("unknown agent profile `{profile}`"))
+            })?;
+        let spec = match (&config.default_provider, &config.default_model) {
+            (Some(provider), Some(model)) => {
+                Some(self.default_spec_for(&config, &self.catalog(), provider, model)?)
+            }
+            _ => self
+                .default_spec
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        };
+        let system_prompt = config
+            .system_prompt
+            .clone()
+            .unwrap_or_else(|| self.system_prompt.clone());
+        let key = self
+            .create_session_with_settings(
+                title,
+                &system_prompt,
+                spec,
+                super::ToolSelection::from(&config.tools),
+                Some(profile),
+            )
+            .await?;
+        // The profile is the session's own agent from the start: a summary or
+        // a child lookup that reads it before the first turn must see the
+        // agent that made it, not the runtime's default.
+        debug_assert_eq!(
+            self.stored_agent_profile(&key).flatten().as_deref(),
+            self.lock_sessions()
+                .get(&key)
+                .and_then(|record| record.durable.agent_profile.as_deref())
+        );
+        Ok(key)
     }
 
     /// Creates a new, suspended session containing imported plain-text
