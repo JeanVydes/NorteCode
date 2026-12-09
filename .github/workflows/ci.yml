@@ -94,9 +94,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: rustsec/audit-check@v2
+      - uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+
+      # cargo audit itself: the action that published its result as a check
+      # run needed a write permission this repository does not grant.
+      - run: cargo audit
 
   coverage:
     name: coverage

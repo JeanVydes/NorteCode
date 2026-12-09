@@ -5,6 +5,7 @@ use norte::{
     ToolContext, ToolOutput,
 };
 use norte_tools::ReadLimits;
+use norte_tools::files::LocalFileSystem;
 
 use super::{ImageReadTool, image_format};
 use crate::service::plugin_messages::PluginMessages;
@@ -20,6 +21,7 @@ fn tool_with_secrets(
 ) -> ImageReadTool {
     ImageReadTool::new(
         &ReadLimits::default(),
+        Arc::new(LocalFileSystem),
         Arc::new(InMemoryBlobStore::new()) as Arc<dyn BlobStore>,
         messages,
         capabilities,

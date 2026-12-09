@@ -2,14 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Read;
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use norte::{AnyFunction, CallId, FnExecutor, ToolArgs, ToolContext, ToolDeclaration, ToolOutput};
 use norte_code_plugin_api::HostEffects;
 use norte_code_wire::{PluginId, PluginMessageRejection};
+use norte_tools::files::{FileKind, FileSystem};
 
 use super::plugin_messages::{PluginMessagePolicy, PluginMessages};
 
@@ -73,42 +72,37 @@ impl ToolActivity {
     }
 }
 
-/// Captures the text an `edit` is about to change, before the executor runs.
+/// What the preview of an `edit` needs from the file it changes.
 ///
-/// The client renders `ToolStarted` asynchronously, so reading the file then
-/// can race with a fast edit. The host snapshots it at the metadata callback
-/// instead, which Norte invokes immediately before execution. Only a regular
-/// file inside the workspace and under the preview limit is read; anything
-/// else is left without a preview rather than reading an arbitrary path.
-pub(super) fn edit_source(root: &Path, arguments: &serde_json::Value) -> Option<String> {
-    let path = arguments.get("path")?.as_str()?;
-    let root = root.canonicalize().ok()?;
-    let candidate = Path::new(path);
-    let candidate = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        root.join(candidate)
-    };
-    let candidate = candidate.canonicalize().ok()?;
-    if !candidate.starts_with(&root) {
-        return None;
+/// The path has already been resolved and checked by the tool's file system:
+/// this runs at the metadata callback, right before the executor, over the
+/// arguments the confine produced.
+pub(super) struct EditSource {
+    path: std::path::PathBuf,
+}
+
+impl EditSource {
+    /// The file an `edit` call names, if it names one.
+    pub(super) fn from_arguments(arguments: &serde_json::Value) -> Option<Self> {
+        let path = arguments.get("path")?.as_str()?;
+        Some(Self {
+            path: std::path::PathBuf::from(path),
+        })
     }
-    // Check before opening: opening a FIFO can block, and the edit tool would
-    // reject it anyway.
-    let metadata = std::fs::metadata(&candidate).ok()?;
-    if !metadata.is_file() || metadata.len() > EDIT_MAX_FILE_BYTES {
-        return None;
+
+    /// The text to preview, read through `files` so the same port decides where
+    /// it may be read. Anything but a regular file under the preview limit is
+    /// left without a preview rather than read.
+    pub(super) async fn read(&self, files: &dyn FileSystem) -> Option<String> {
+        if files.kind(&self.path).await.ok()? != FileKind::File {
+            return None;
+        }
+        let bytes = files
+            .read(&self.path, usize::try_from(EDIT_MAX_FILE_BYTES).ok()?)
+            .await
+            .ok()?;
+        String::from_utf8(bytes).ok()
     }
-    let file = std::fs::File::open(candidate).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > EDIT_MAX_FILE_BYTES {
-        return None;
-    }
-    let mut text = String::new();
-    file.take(EDIT_MAX_FILE_BYTES)
-        .read_to_string(&mut text)
-        .ok()?;
-    Some(text)
 }
 
 /// A tool executor that keeps the output for the renderer.

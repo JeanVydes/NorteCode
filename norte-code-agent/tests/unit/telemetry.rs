@@ -160,6 +160,8 @@ async fn records_first_output_and_first_visible_text_separately() {
             http_status: Some(200),
             retry_count: Some(1),
             resolved_model: Some("test-served".to_owned()),
+            provider_request_id: None,
+            provider_response_id: None,
         },
         StreamEvent::Finish(norte::FinishReason::Stop),
     ];

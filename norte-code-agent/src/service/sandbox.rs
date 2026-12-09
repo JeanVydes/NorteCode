@@ -1,176 +1,111 @@
 //! The optional OS sandbox for the `shell` tool.
 //!
-//! The wrapper sits inside the tool executor, after the rules and the
-//! effect journal. A human approves and the audit records the original command;
-//! only the process invocation is rewritten.
+//! The sandbox is a [`CommandRunner`] decorator: the tool owns the policy of a
+//! call (limits, redaction, audit) and the runner owns where the process runs.
+//! Wrapping the runner rather than the executor keeps the audit and the approval
+//! on the original command: only the process invocation gains the sandbox.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", test))]
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
-use norte::{FnExecutor, ToolContext, ToolDeclaration, ToolOutput};
 use norte_code_protocol::config::SandboxConfig;
-use norte_tools::ShellRequest;
+use norte_tools::{CommandRunner, LocalRunner, ShellRequest, Spawned};
+use tokio::process::Command;
 
-/// Wraps the command tool's executor so the OS sandbox runs the same call.
+/// Runs a command inside the platform sandbox.
 ///
-/// The wrapper is deliberately inside the executor, after the rules
-/// and the effect journal: the human approves and the audit records the
-/// original command, while only the process invocation gains the sandbox.
-pub(super) fn sandboxed_command(
-    declaration: ToolDeclaration<ShellRequest>,
-    workspace: &Path,
-    config: &SandboxConfig,
-) -> ToolDeclaration<ShellRequest> {
-    let writable = config
-        .writable
-        .iter()
-        .filter_map(|path| {
-            let path = if path.is_absolute() {
-                path.clone()
-            } else {
-                workspace.join(path)
-            };
-            std::fs::canonicalize(path).ok()
-        })
-        .collect();
-    ToolDeclaration {
-        name: declaration.name,
-        description: declaration.description,
-        parameters: declaration.parameters,
-        executor: Arc::new(SandboxExecutor {
-            inner: declaration.executor,
-            workspace: workspace.to_path_buf(),
-            network: config.network,
-            writable,
-        }),
-    }
-}
-
-/// Runs the command tool's request through the platform sandbox.
-struct SandboxExecutor {
-    inner: Arc<dyn FnExecutor<ShellRequest, ToolOutput>>,
+/// The inner runner is the local one: a sandboxed command is still a process on
+/// this host, it is just started through the sandbox launcher. The terminator is
+/// the inner one's, so the process group is ended the same way whether the call
+/// was sandboxed or not.
+pub(super) struct SandboxRunner {
+    inner: LocalRunner,
     workspace: PathBuf,
     network: bool,
     writable: Vec<PathBuf>,
 }
 
-#[async_trait]
-impl FnExecutor<ShellRequest, ToolOutput> for SandboxExecutor {
-    async fn call(&self, args: ShellRequest) -> norte::Result<ToolOutput> {
-        let args = sandbox_request(&args, &self.workspace, self.network, &self.writable)
-            .map_err(norte::Error::InvalidInput)?;
-        self.inner.call(args).await
-    }
-
-    async fn call_with_context(
-        &self,
-        context: &ToolContext,
-        args: ShellRequest,
-    ) -> norte::Result<ToolOutput> {
-        let args = sandbox_request(&args, &self.workspace, self.network, &self.writable)
-            .map_err(norte::Error::InvalidInput)?;
-        self.inner.call_with_context(context, args).await
+impl SandboxRunner {
+    /// A runner that sandboxes every command under `workspace`.
+    pub(super) fn new(workspace: &Path, config: &SandboxConfig) -> Self {
+        let writable = config
+            .writable
+            .iter()
+            .filter_map(|path| {
+                let path = if path.is_absolute() {
+                    path.clone()
+                } else {
+                    workspace.join(path)
+                };
+                std::fs::canonicalize(path).ok()
+            })
+            .collect();
+        Self {
+            inner: LocalRunner,
+            workspace: workspace.to_path_buf(),
+            network: config.network,
+            writable,
+        }
     }
 }
 
-/// Rewrites one command request to run under the platform sandbox.
-pub(super) fn sandbox_request(
-    request: &ShellRequest,
+#[async_trait]
+impl CommandRunner for SandboxRunner {
+    async fn spawn(&self, request: &ShellRequest, command: Command) -> norte::Result<Spawned> {
+        // The sandbox is applied to the command the tool built, not rebuilt from
+        // the request: the interpreter, the script, the environment and the
+        // working directory are the ones the policy already decided on, so the
+        // process the sandbox starts is the process an unsandboxed call would
+        // have started.
+        let sandboxed = sandbox_command(&command, &self.workspace, self.network, &self.writable)
+            .map_err(norte::Error::InvalidInput)?;
+        self.inner.spawn(request, sandboxed).await
+    }
+}
+
+/// Rewrites one command so the sandbox launcher runs it.
+///
+/// The command's program and arguments become the launcher's own arguments, so
+/// what runs inside the sandbox is exactly what would have run outside it. The
+/// environment and the working directory are the command's too.
+pub(super) fn sandbox_command(
+    command: &Command,
     workspace: &Path,
     network: bool,
     writable: &[PathBuf],
-) -> std::result::Result<ShellRequest, String> {
-    let cwd = request.cwd.as_deref();
-    let (program, args) = wrap_command(
-        request.shell.clone(),
-        vec!["-c".to_owned(), request.script.clone()],
-        cwd,
+) -> std::result::Result<Command, String> {
+    let original = command.as_std();
+    let program = original.get_program().to_string_lossy().into_owned();
+    let args = original
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let (launcher, launcher_args) = wrap_command(
+        program,
+        args,
+        original.get_current_dir(),
         workspace,
         network,
         writable,
     )?;
-    let mut script = shell_quote(&program);
-    for argument in &args {
-        script.push(' ');
-        script.push_str(&shell_quote(argument));
+    let mut sandboxed = Command::new(launcher);
+    sandboxed.args(launcher_args);
+    sandboxed.env_clear();
+    for (key, value) in original.get_envs() {
+        if let Some(value) = value {
+            sandboxed.env(key, value);
+        }
     }
-    let mut sandboxed = request.clone();
-    sandboxed.script = script;
-    "sh".clone_into(&mut sandboxed.shell);
+    if let Some(directory) = original.get_current_dir() {
+        sandboxed.current_dir(directory);
+    }
     Ok(sandboxed)
 }
 
-/// Replaces the request's command with the sandbox launcher and the original
-/// command. Every other field (cwd, env, stdin, limits) is kept.
-#[cfg(test)]
-pub(super) fn sandboxed_arguments(
-    arguments: &serde_json::Value,
-    workspace: &Path,
-    network: bool,
-    writable: &[PathBuf],
-) -> std::result::Result<serde_json::Value, String> {
-    let mut request = arguments
-        .as_object()
-        .cloned()
-        .ok_or_else(|| "tool arguments must be a JSON object".to_owned())?;
-    let (program, args, cwd) = {
-        // The schema is flat: `script` and an optional `shell`, beside `cwd`.
-        let script = request
-            .get("script")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| "missing `script`".to_owned())?;
-        let shell = request
-            .get("shell")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("sh");
-        let (program, args) = (shell.to_owned(), vec!["-c".to_owned(), script.to_owned()]);
-        let cwd = match request.get("cwd") {
-            None => None,
-            Some(serde_json::Value::String(path)) => Some(PathBuf::from(path)),
-            Some(_) => return Err("`cwd` must be a string path".to_owned()),
-        };
-        (program, args, cwd)
-    };
-    let (program, args) =
-        wrap_command(program, args, cwd.as_deref(), workspace, network, writable)?;
-    // The sandbox is a wrapper program now, so the request becomes a shell
-    // script that runs it. Every argument is quoted, so the script the sandbox
-    // wraps reaches the shell as one word exactly as it arrived: joining on a
-    // space would split `echo hi` into two arguments.
-    let mut line = shell_quote(&program);
-    for argument in &args {
-        line.push(' ');
-        line.push_str(&shell_quote(argument));
-    }
-    request.insert("script".to_owned(), serde_json::Value::String(line));
-    request.insert(
-        "shell".to_owned(),
-        serde_json::Value::String("sh".to_owned()),
-    );
-    Ok(serde_json::Value::Object(request))
-}
-
-/// The display name of the platform sandbox.
-#[cfg(test)]
-pub(super) fn sandbox_name() -> &'static str {
-    #[cfg(target_os = "linux")]
-    {
-        "bwrap"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "seatbelt"
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        "sandbox"
-    }
-}
-
+/// Wraps a command in the launcher of the platform's sandbox.
 fn wrap_command(
     program: String,
     args: Vec<String>,
@@ -302,21 +237,4 @@ fn macos_wrap(
     ];
     wrapped.extend(args);
     Ok(("sandbox-exec".to_owned(), wrapped))
-}
-
-/// One argument as a single word a shell will not re-split.
-///
-/// The sandbox wraps the invocation as a script, so the original command has to
-/// survive the round trip through a shell. Wrapping in single quotes does that;
-/// an embedded single quote is closed, escaped and reopened, which is the only
-/// way a POSIX shell spells one.
-fn shell_quote(argument: &str) -> String {
-    if !argument.is_empty()
-        && argument
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:=@,+%".contains(&byte))
-    {
-        return argument.to_owned();
-    }
-    format!("'{}'", argument.replace('\'', "'\\''"))
 }
