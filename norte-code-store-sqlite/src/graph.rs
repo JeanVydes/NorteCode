@@ -69,8 +69,16 @@ impl Store for SqliteStore {
 
     async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
         let mut chain = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         let mut cursor = Some(id.to_string());
         while let Some(current) = cursor {
+            // The rows are data: a cycle written by an older build or by hand
+            // would otherwise query forever.
+            if !seen.insert(current.clone()) {
+                return Err(StoreError::InvalidInput(format!(
+                    "the stored graph has a cycle at node {current}"
+                )));
+            }
             let row = nodes::Entity::find()
                 .filter(nodes::Column::Id.eq(current.clone()))
                 .select_only()
@@ -162,10 +170,17 @@ async fn commit_session(
                 node.id
             )));
         }
+        let data = encode(node, "node")?;
+        let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
+        if length > MAX_NODE_JSON_BYTES {
+            // A node this size could never be read back: refusing it here is
+            // the same error a later read would give, before it is stored.
+            return Err(oversized_node(length));
+        }
         nodes::ActiveModel {
             id: Set(node.id.to_string()),
             parent: Set(node.parent.map(|parent| parent.to_string())),
-            data: Set(encode(node, "node")?),
+            data: Set(data),
             ..Default::default()
         }
         .insert(transaction)

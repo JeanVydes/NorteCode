@@ -116,6 +116,11 @@ pub enum AuthKind {
     XApiKey,
     /// `x-goog-api-key: <key>`.
     XGoogApiKey,
+    /// `SigV4` over AWS credentials, which the host resolves.
+    ///
+    /// The signature covers the whole request, so it is not one header the
+    /// transport sets: Norte signs it once everything else is final.
+    AwsSigV4,
     /// Send no credential, for a local or otherwise open endpoint.
     Disabled,
 }
@@ -131,7 +136,7 @@ impl AuthKind {
             Self::Bearer => Some("Authorization"),
             Self::XApiKey => Some("x-api-key"),
             Self::XGoogApiKey => Some("x-goog-api-key"),
-            Self::Disabled => None,
+            Self::AwsSigV4 | Self::Disabled => None,
         }
     }
 
@@ -142,6 +147,7 @@ impl AuthKind {
             WireSchema::OpenAI | WireSchema::Responses => Self::Bearer,
             WireSchema::Anthropic => Self::XApiKey,
             WireSchema::Google => Self::XGoogApiKey,
+            WireSchema::Bedrock => Self::AwsSigV4,
         }
     }
 }
@@ -175,6 +181,12 @@ pub enum WireSchema {
     /// `OpenAI` Responses (`@ai-sdk/openai`, Codex).
     #[serde(rename = "responses")]
     Responses,
+    /// Amazon Bedrock `Converse`.
+    ///
+    /// One wire serves many models: what a model can do is its capability
+    /// declaration, and where it lives is the endpoint.
+    #[serde(rename = "bedrock")]
+    Bedrock,
 }
 
 impl WireSchema {
@@ -182,8 +194,8 @@ impl WireSchema {
     ///
     /// `OpenAI` first, because it is the surface the largest number of
     /// providers serve and the dialect the others borrow; then Anthropic, then
-    /// Google, then Responses. A person who cares which is used names it with
-    /// `--wire`, and this is only what happens when nobody said.
+    /// Google, then Responses, then Bedrock. A person who cares which is used
+    /// names it with `--wire`, and this is only what happens when nobody said.
     #[must_use]
     fn rank(self) -> u8 {
         match self {
@@ -191,6 +203,7 @@ impl WireSchema {
             Self::Anthropic => 1,
             Self::Google => 2,
             Self::Responses => 3,
+            Self::Bedrock => 4,
         }
     }
 
@@ -202,11 +215,18 @@ impl WireSchema {
             Self::Anthropic => "anthropic",
             Self::Google => "google",
             Self::Responses => "responses",
+            Self::Bedrock => "bedrock",
         }
     }
 
     /// Every schema, in preference order.
-    pub const ALL: [Self; 4] = [Self::OpenAI, Self::Anthropic, Self::Google, Self::Responses];
+    pub const ALL: [Self; 5] = [
+        Self::OpenAI,
+        Self::Anthropic,
+        Self::Google,
+        Self::Responses,
+        Self::Bedrock,
+    ];
 }
 
 impl std::fmt::Display for WireSchema {

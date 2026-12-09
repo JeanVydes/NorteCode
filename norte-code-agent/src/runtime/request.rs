@@ -328,8 +328,10 @@ impl Harness {
                     .continuity()
                     .merge(continuity.get(index).cloned(), fragment.clone())?;
                 continuity.insert(*index, merged.clone());
-                // The accumulator enforces its own limits; refusing here would
-                // drop a continuity token the model may need to replay.
+                // The accumulator enforces its own limits, and its stored token
+                // is the one a finished part carries: the merge above needs the
+                // previous value, so this map is the merge's own state, not a
+                // second copy of the answer.
                 if let Err(error) = accumulator.attach_continuity(*index, merged) {
                     self.emit(
                         sender,

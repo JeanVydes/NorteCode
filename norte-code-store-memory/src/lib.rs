@@ -6,6 +6,8 @@
 
 mod directory;
 mod replay;
+mod store;
 
 pub use directory::InMemoryDirectory;
 pub use replay::MemoryReplayJournal;
+pub use store::InMemoryStore;

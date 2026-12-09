@@ -2155,6 +2155,7 @@ version = "0.0.2"
 source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "norte-anthropic",
+ "norte-bedrock",
  "norte-core",
  "norte-gemini",
  "norte-http",
@@ -2171,6 +2172,24 @@ source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fe
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "chrono",
+ "futures-core",
+ "futures-util",
+ "norte-core",
+ "norte-http",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "norte-bedrock"
+version = "0.0.2"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
  "chrono",
  "futures-core",
  "futures-util",
@@ -2341,6 +2360,7 @@ dependencies = [
  "norte",
  "norte-code-protocol",
  "norte-code-wire",
+ "raep-types",
  "serde",
  "serde_json",
  "tokio",

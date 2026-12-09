@@ -2,9 +2,18 @@
 //!
 //! Every row is one line of JSON in a file a person can read: one file per
 //! session, and one ledger per kind of row that is not about one session. A
-//! write goes through a temporary file and a rename, so a reader never sees a
-//! half-written file.
+//! write is an append under a lock, and a read replays the file, so the last
+//! line for an id is the one that counts and two writers never lose each
+//! other's rows.
 
+mod blobs;
 mod directory;
+mod graph;
+mod replay;
+mod uploads;
 
+pub use blobs::JsonlBlobStore;
 pub use directory::JsonlDirectory;
+pub use graph::JsonlStore;
+pub use replay::JsonlReplayJournal;
+pub use uploads::JsonlUploadIndex;

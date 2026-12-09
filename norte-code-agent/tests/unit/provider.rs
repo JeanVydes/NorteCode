@@ -109,6 +109,61 @@ fn model_and_endpoint_quirks_are_merged_only_for_the_selected_wire() {
 }
 
 #[test]
+fn a_quirk_of_the_model_and_the_wire_that_share_a_variant_is_refused() {
+    use norte::http::Quirk::NoPromptCacheKey;
+
+    // The model's declaration is the more specific one, but a set cannot hold
+    // two values of one variant: the merge would silently keep one of them.
+    let mut provider = provider("gateway", &[WireSchema::OpenAI]);
+    provider.wires[0].quirks.insert(NoPromptCacheKey);
+    let mut model = model("m", "gateway");
+    model
+        .quirks
+        .insert(WireSchema::OpenAI, [NoPromptCacheKey].into());
+    let error = ModelSpec::from_entry(
+        &Config::default(),
+        &provider,
+        &model,
+        Some(WireSchema::OpenAI),
+    )
+    .expect_err("a repeated variant must be refused");
+    assert!(
+        matches!(error, ServiceError::Catalog(_)),
+        "the catalogue refuses it before the adapter: {error:?}"
+    );
+}
+
+#[test]
+fn a_parameterized_quirk_the_wire_cannot_apply_is_refused() {
+    use norte::http::MaxTokensField as Field;
+    use norte::http::Quirk::{MaxTokensField, ReasoningEffortMap};
+
+    // Gemini has no output-limit rename and no effort map: the predicate is the
+    // adapter's, so a quirk it does not implement is refused when the adapter
+    // is built, not silently ignored.
+    let capabilities = Capabilities::default();
+    let mut provider = provider("gemini", &[WireSchema::Google]);
+    provider.wires[0]
+        .quirks
+        .insert(MaxTokensField(Field::MaxCompletionTokens));
+    let model = model("m", "gemini");
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert!(
+        VendorModels.build(&spec, &capabilities).is_err(),
+        "an unsupported quirk is refused"
+    );
+    provider.wires[0].quirks.clear();
+    provider.wires[0].quirks.insert(ReasoningEffortMap(
+        [("high".to_owned(), "heavy".to_owned())].into(),
+    ));
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert!(
+        VendorModels.build(&spec, &capabilities).is_err(),
+        "a parameterized quirk is judged by its value"
+    );
+}
+
+#[test]
 fn every_wire_builds_from_its_endpoint() {
     // One path for all three: the endpoint is the provider's own, and what
     // the adapter speaks is the schema it declared.
@@ -232,6 +287,69 @@ fn the_label_is_the_reference_a_person_writes() {
     let model = model("m", "p");
     let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
     assert_eq!(spec.label(), "p/m");
+}
+
+#[test]
+fn the_region_of_a_bedrock_endpoint_is_read_from_it() {
+    assert_eq!(
+        aws_region("https://bedrock-runtime.us-east-1.amazonaws.com").expect("region"),
+        "us-east-1"
+    );
+    assert_eq!(
+        aws_region("https://bedrock-runtime.eu-west-1.amazonaws.com/model/x/converse")
+            .expect("region"),
+        "eu-west-1"
+    );
+    // A gateway under its own name has no region to sign for, and says so
+    // instead of signing for a guess.
+    assert!(aws_region("https://gateway.invalid/v1").is_err());
+}
+
+#[test]
+fn bedrock_credentials_come_from_the_host() {
+    // The host resolves the credentials and Norte signs: a missing variable is
+    // an error that names it, and a session token travels with the pair.
+    let environment = |name: &str| match name {
+        "AWS_ACCESS_KEY_ID" => Some("AKIA-example".to_owned()),
+        "AWS_SECRET_ACCESS_KEY" => Some("secret".to_owned()),
+        "AWS_SESSION_TOKEN" => Some("token".to_owned()),
+        _ => None,
+    };
+    let credentials = aws_credentials(&environment).expect("credentials");
+    assert_eq!(credentials.access_key_id(), "AKIA-example");
+    assert_eq!(credentials.secret_access_key(), "secret");
+    assert_eq!(credentials.session_token(), Some("token"));
+    // The Debug a log would hold names the key and never the secret.
+    let shown = format!("{credentials:?}");
+    assert!(!shown.contains("\"secret\""), "{shown}");
+    assert!(!shown.contains("\"token\""), "{shown}");
+
+    let error = aws_credentials(&|_| None).expect_err("nothing is set");
+    assert!(error.to_string().contains("AWS_ACCESS_KEY_ID"), "{error}");
+}
+
+#[test]
+fn bedrock_signs_with_the_credentials_of_the_environment() {
+    // The host resolves the credentials; Norte signs. The region comes from the
+    // endpoint, so a gateway under its own name cannot be signed for a guess.
+    assert_eq!(
+        AuthKind::for_schema(WireSchema::Bedrock),
+        AuthKind::AwsSigV4
+    );
+    assert_eq!(
+        AuthKind::AwsSigV4.header(),
+        None,
+        "the signature is not one header"
+    );
+    let mut provider = provider("bedrock", &[WireSchema::Bedrock]);
+    provider.wires[0].api = "https://bedrock-runtime.us-east-1.amazonaws.com".to_owned();
+    let model = model("m", "bedrock");
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert_eq!(
+        aws_region(&spec.endpoint).expect("region"),
+        "us-east-1",
+        "the endpoint is where the region comes from"
+    );
 }
 
 #[test]

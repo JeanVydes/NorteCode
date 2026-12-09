@@ -224,6 +224,13 @@ fn the_preferred_wire_is_the_openai_one() {
     entry.wires = vec![
         Wire {
             quirks: std::collections::BTreeSet::new(),
+            api: "https://example.invalid/bedrock".to_owned(),
+            schema: WireSchema::Bedrock,
+            auth: None,
+            headers: std::collections::BTreeMap::new(),
+        },
+        Wire {
+            quirks: std::collections::BTreeSet::new(),
             api: "https://example.invalid/google".to_owned(),
             schema: WireSchema::Google,
             auth: None,
@@ -253,7 +260,7 @@ fn the_preferred_wire_is_the_openai_one() {
         "https://example.invalid/google"
     );
     assert!(entry.wire(WireSchema::Anthropic).is_some());
-    assert_eq!(entry.offered(), "google, anthropic, openai");
+    assert_eq!(entry.offered(), "bedrock, google, anthropic, openai");
 }
 
 #[test]
