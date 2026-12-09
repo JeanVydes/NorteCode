@@ -87,7 +87,6 @@ fn host_config_from_limits_applies_service_and_env_limits() {
         config.replay_capacity,
         super::env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity)
     );
-    assert_eq!(config.replay_bytes, limits.replay_bytes);
     assert_eq!(config.max_concurrent_jobs, limits.max_concurrent_jobs);
     assert_eq!(config.job_output_retention_s, limits.job_output_retention_s);
     assert_eq!(config.idempotency_capacity, limits.idempotency_capacity);

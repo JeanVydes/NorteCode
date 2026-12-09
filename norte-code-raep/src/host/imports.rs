@@ -77,7 +77,7 @@ impl NorteCodeRaepHost {
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
         let import_id = format!("imp_{}", uuid::Uuid::new_v4().simple());
         let path = bundle_store::write_json(
-            &self.config.replay_dir.join("imports"),
+            &self.config.data_dir.join("imports"),
             &StoredImportPayload {
                 manifest: manifest.clone(),
                 usage_total: session.usage_total.clone(),

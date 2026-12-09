@@ -31,10 +31,6 @@ pub struct HostConfig {
     pub server_version: String,
     /// Broadcast channel capacity for live frames.
     pub replay_capacity: usize,
-    /// Directory holding one replay file per session.
-    pub replay_dir: std::path::PathBuf,
-    /// Maximum bytes retained per session's replay file.
-    pub replay_bytes: u64,
     /// Maximum number of concurrently running jobs per session.
     pub max_concurrent_jobs: usize,
     /// Duration for which terminal job output remains queryable.
@@ -64,6 +60,11 @@ pub struct HostConfig {
     pub max_connections: usize,
     /// Maximum time spent handling one command, in milliseconds.
     pub command_timeout_ms: u64,
+    /// Where exported bundles, imports and replay files are written.
+    ///
+    /// It is the durable data directory the composition root chose, so the
+    /// adapter never decides a storage location of its own.
+    pub data_dir: std::path::PathBuf,
 }
 
 impl std::fmt::Debug for HostConfig {
@@ -73,8 +74,6 @@ impl std::fmt::Debug for HostConfig {
             .field("agent_id", &self.agent_id)
             .field("server_version", &self.server_version)
             .field("replay_capacity", &self.replay_capacity)
-            .field("replay_dir", &self.replay_dir)
-            .field("replay_bytes", &self.replay_bytes)
             .field("max_concurrent_jobs", &self.max_concurrent_jobs)
             .field("job_output_retention_s", &self.job_output_retention_s)
             .field("idempotency_capacity", &self.idempotency_capacity)
@@ -94,6 +93,7 @@ impl std::fmt::Debug for HostConfig {
             .field("export_ttl_s", &self.export_ttl_s)
             .field("max_connections", &self.max_connections)
             .field("command_timeout_ms", &self.command_timeout_ms)
+            .field("data_dir", &self.data_dir)
             .finish()
     }
 }
@@ -104,8 +104,6 @@ impl Clone for HostConfig {
             agent_id: self.agent_id.clone(),
             server_version: self.server_version.clone(),
             replay_capacity: self.replay_capacity,
-            replay_dir: self.replay_dir.clone(),
-            replay_bytes: self.replay_bytes,
             max_concurrent_jobs: self.max_concurrent_jobs,
             job_output_retention_s: self.job_output_retention_s,
             idempotency_capacity: self.idempotency_capacity,
@@ -119,6 +117,7 @@ impl Clone for HostConfig {
             export_ttl_s: self.export_ttl_s,
             max_connections: self.max_connections,
             command_timeout_ms: self.command_timeout_ms,
+            data_dir: self.data_dir.clone(),
         }
     }
 }
@@ -129,11 +128,6 @@ impl Default for HostConfig {
             agent_id: "norte-code".to_owned(),
             server_version: env!("CARGO_PKG_VERSION").to_owned(),
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", DEFAULT_REPLAY_CAPACITY),
-            // A host embedded without a database (tests, tooling) must not
-            // write into the source tree. The server binary points this at
-            // the database's directory.
-            replay_dir: std::env::temp_dir().join("norte-code-replay"),
-            replay_bytes: 8 * 1024 * 1024,
             max_concurrent_jobs: 8,
             job_output_retention_s: 86_400,
             idempotency_capacity: 4_096,
@@ -150,6 +144,9 @@ impl Default for HostConfig {
             export_ttl_s: 3600,
             max_connections: env_limit("NORTE_CODE_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
             command_timeout_ms: 120_000,
+            // An embedded host without a database (tests, tooling) must not
+            // write into the source tree; the server sets its own on startup.
+            data_dir: std::env::temp_dir().join("norte-code"),
         }
     }
 }
@@ -165,7 +162,6 @@ impl HostConfig {
         Self {
             agent_id,
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity),
-            replay_bytes: limits.replay_bytes,
             max_concurrent_jobs: limits.max_concurrent_jobs,
             job_output_retention_s: limits.job_output_retention_s,
             idempotency_capacity: limits.idempotency_capacity,

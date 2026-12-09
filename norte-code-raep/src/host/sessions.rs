@@ -55,7 +55,7 @@ impl NorteCodeRaepHost {
     }
 
     async fn clear_bundle_artifacts(&self) -> Result<(), HostError> {
-        let root = self.config.replay_dir.clone();
+        let root = self.config.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             for name in ["imports", "exports"] {
                 let path = root.join(name);

@@ -156,7 +156,7 @@ impl NorteCodeRaepHost {
         let expires_at = now_millis().saturating_add(
             i64::try_from(self.config.export_ttl_s.saturating_mul(1000)).unwrap_or(i64::MAX),
         );
-        let path = bundle_store::write_bytes(&self.config.replay_dir.join("exports"), &bytes)?;
+        let path = bundle_store::write_bytes(&self.config.data_dir.join("exports"), &bytes)?;
         {
             let mut state = self.state.lock().await;
             purge_expired_exports(&mut state);
