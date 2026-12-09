@@ -6,10 +6,14 @@ use crate::decode::{DecodedEvent, decode_frame};
 pub(crate) const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
 /// Drop whole completed blocks before letting a stalled stream grow without end.
-pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) {
+///
+/// Returns whether bytes were dropped from the middle of a block, which is a
+/// frame the reader will never see whole: the caller reports it instead of
+/// treating the stream as if nothing had been there.
+pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) -> bool {
     let overflow = buffer.len().saturating_sub(MAX_SSE_BUFFER_BYTES);
     if overflow == 0 {
-        return;
+        return false;
     }
     let boundary = buffer[..overflow]
         .windows(2)
@@ -19,7 +23,9 @@ pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) {
     if buffer.len() > MAX_SSE_BUFFER_BYTES {
         let excess = buffer.len() - MAX_SSE_BUFFER_BYTES;
         buffer.drain(..excess);
+        return true;
     }
+    false
 }
 
 #[cfg(feature = "native")]
@@ -124,10 +130,26 @@ pub fn take_sse_events(buffer: &mut Vec<u8>) -> Vec<DecodedEvent> {
 
 pub(crate) struct SseFrame {
     pub(crate) event: Option<DecodedEvent>,
+    /// Why a frame was dropped, when one was.
+    pub(crate) lost: Option<String>,
     #[cfg(feature = "native")]
     pub(crate) seq: Option<u64>,
     #[cfg(feature = "native")]
     pub(crate) attached: bool,
+}
+
+impl SseFrame {
+    /// A frame the reader could not decode, kept so the loss is reported.
+    fn lost(reason: &str) -> Self {
+        Self {
+            event: None,
+            lost: Some(reason.to_owned()),
+            #[cfg(feature = "native")]
+            seq: None,
+            #[cfg(feature = "native")]
+            attached: false,
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -138,9 +160,13 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         let block = &buffer[consumed..consumed + end];
         consumed += end + delimiter;
         if block.len() > MAX_SSE_BUFFER_BYTES {
+            events.push(SseFrame::lost(
+                "the frame is larger than the stream's buffer",
+            ));
             continue;
         }
         let Ok(block) = std::str::from_utf8(block) else {
+            events.push(SseFrame::lost("the frame is not valid UTF-8"));
             continue;
         };
         let data = block
@@ -153,6 +179,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
             continue;
         }
         let Ok(frame) = serde_json::from_str::<FrameIn>(&data) else {
+            events.push(SseFrame::lost("the frame is not the JSON envelope"));
             continue;
         };
         let frame = frame.into_envelope();
@@ -210,6 +237,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         };
         events.push(SseFrame {
             event,
+            lost: None,
             #[cfg(feature = "native")]
             seq,
             #[cfg(feature = "native")]
@@ -217,6 +245,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         });
         if let Some(attached) = attached_payload {
             events.push(SseFrame {
+                lost: None,
                 event: Some(DecodedEvent {
                     event: ServerEvent {
                         request_id: 0,
@@ -247,7 +276,11 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         }
     }
     buffer.drain(..consumed);
-    cap_sse_buffer(buffer);
+    if cap_sse_buffer(buffer) {
+        events.push(SseFrame::lost(
+            "the stream outgrew its buffer and a partial frame was dropped",
+        ));
+    }
     events
 }
 

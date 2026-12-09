@@ -51,9 +51,17 @@ pub enum ApiError {
     /// The host refused the request and said why.
     #[error("The host refused the request: {0}")]
     Host(HostError),
-    /// The answer did not match the shape the endpoint declares.
+    /// The answer did not match the shape the endpoint declares, or was
+    /// larger than this client accepts.
     #[error("Invalid response: {0}")]
     InvalidResponse(String),
+    /// The server sent an SSE frame this client could not read.
+    ///
+    /// A dropped frame is not the same as one that never arrived: the stream
+    /// carries sequences, so the caller learns which one was lost and can
+    /// recover by replay instead of showing a silent gap.
+    #[error("Stream frame lost: {0}")]
+    LostFrame(String),
 }
 
 impl ApiError {

@@ -319,6 +319,17 @@ impl ReaderState {
     async fn next_event(&mut self) -> Option<ServerEvent> {
         while !self.finished {
             if let Some(mut frame) = self.pending.pop_front() {
+                if let Some(reason) = frame.lost.take() {
+                    // A frame the reader could not decode is not a frame that
+                    // never arrived: say so, and say that a replay closes the
+                    // hole, instead of continuing as if the stream were whole.
+                    return Some(self.error_event(
+                        norte_code_wire::ErrorCode::ReplayUnavailable,
+                        format!(
+                            "A stream frame was lost ({reason}); the session history needs to be reloaded."
+                        ),
+                    ));
+                }
                 if frame.attached && frame.seq.is_some_and(|seq| self.reset_if_restarted(seq)) {
                     frame.attached = false;
                     self.pending.push_front(frame);

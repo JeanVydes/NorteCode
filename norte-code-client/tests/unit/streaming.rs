@@ -94,7 +94,10 @@ fn an_oversized_sse_buffer_is_capped_without_losing_the_tail() {
     let tail = "data: {\"n\":299999}\n\n".to_owned();
     assert!(buffer.len() > MAX_SSE_BUFFER_BYTES);
 
-    cap_sse_buffer(&mut buffer);
+    assert!(
+        cap_sse_buffer(&mut buffer),
+        "a cut inside a block is reported"
+    );
 
     assert!(buffer.len() <= MAX_SSE_BUFFER_BYTES);
     assert!(buffer.ends_with(tail.as_bytes()));
@@ -117,4 +120,19 @@ fn counts_unrecognized_raep_frames_before_checking_known_event_sequences() {
     assert_eq!(drained[1].2, Some(2));
     assert!(drained[2].0.is_some());
     assert_eq!(drained[2].2, Some(3));
+}
+
+#[test]
+fn an_undecodable_frame_is_reported_not_dropped() {
+    let mut buffer = Vec::from(
+        "data: {not json}\n\ndata: {\"version\":\"1.0\",\"id\":\"f\",\"seq\":4,\"session_id\":\"s\",\"timestamp\":0,\"type\":\"SESSION_STATE\",\"payload\":{}}\n\n"
+            .as_bytes(),
+    );
+
+    let frames = take_sse_frames(&mut buffer);
+
+    assert_eq!(frames.len(), 2, "the unreadable frame keeps its place");
+    assert!(frames[0].lost.is_some(), "it is reported as lost");
+    assert!(frames[0].event.is_none());
+    assert_eq!(frames[1].seq, Some(4), "the next frame still decodes");
 }
