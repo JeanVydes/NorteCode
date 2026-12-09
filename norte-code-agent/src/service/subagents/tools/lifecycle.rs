@@ -400,10 +400,7 @@ impl WaitAgent {
                 .children
                 .get(parent_key, child)
                 .and_then(|child| child.cancel);
-            let registered_cancel = service
-                .lock_cancels()
-                .get(child)
-                .map(|registration| registration.token.clone());
+            let registered_cancel = service.turns.cancellation(child);
             let child_cancelled = async {
                 match (record_cancel, registered_cancel) {
                     (Some(record), Some(registered)) => {

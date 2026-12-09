@@ -166,26 +166,13 @@ impl Service {
     }
     pub(crate) fn active_turn_id(&self, session: norte::SessionId) -> Option<u64> {
         let key = session_index::key_in(&self.lock_sessions(), session)?;
-        self.active_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-            .copied()
+        self.turns.active(&key)
     }
     pub(crate) fn set_active_turn(&self, key: SessionKey, turn: u64) {
-        self.active_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key, turn);
+        self.turns.set_active(key, turn);
     }
     pub(crate) fn clear_active_turn(&self, key: &SessionKey, turn: u64) {
-        let mut active_turns = self
-            .active_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if active_turns.get(key) == Some(&turn) {
-            active_turns.remove(key);
-        }
+        self.turns.take_active(key, turn);
     }
     pub(crate) fn emit_job_finished(
         &self,

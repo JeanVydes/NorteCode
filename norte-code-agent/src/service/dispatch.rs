@@ -601,7 +601,7 @@ impl Service {
         attachments: Vec<norte_code_wire::Attachment>,
     ) -> Result<SteerOutcome, ServiceError> {
         let (nid, spec, _) = self.require_record(key)?;
-        let busy = self.turn_gate(key).try_acquire().is_err();
+        let busy = self.turns.gate(key).try_acquire().is_err();
         if !busy {
             let stream = self
                 .submit(norte_code_wire::ClientRequest {
@@ -667,7 +667,7 @@ impl Service {
         // so a turn starting later has nothing to re-queue, and one that took
         // the message already reports it as applied. The guard is dropped
         // before the submit: the new turn takes the lock itself.
-        let free = self.turn_gate(key).try_acquire().is_ok();
+        let free = self.turns.gate(key).try_acquire().is_ok();
         if free {
             self.clear_applied_steers(key, std::slice::from_ref(&steered))
                 .await;

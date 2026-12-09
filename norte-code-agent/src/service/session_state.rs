@@ -1,7 +1,5 @@
 //! The reads and writes of one session's state.
 
-use std::sync::PoisonError;
-
 use norte_code_wire::{
     ContextUsage, Phase as ProtocolPhase, Reasoning, ReasoningScope, SessionKey,
 };
@@ -39,11 +37,7 @@ impl Service {
     /// The turn currently running for a session, if one has started.
     #[must_use]
     pub fn session_active_turn_id(&self, session: &SessionKey) -> Option<u64> {
-        self.active_turns
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(session)
-            .copied()
+        self.turns.active(session)
     }
     /// The phase the session is in, as the host reports it.
     #[must_use]
@@ -262,14 +256,9 @@ impl Service {
     /// nothing is changed: the phase belongs to that turn now.
     pub(super) async fn close_turn_if_current(&self, key: &SessionKey, turn: u64) -> bool {
         let settled = {
-            let mut active_turns = self
-                .active_turns
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if active_turns.get(key) != Some(&turn) {
+            if !self.turns.take_active(key, turn) {
                 return false;
             }
-            active_turns.remove(key);
             match self.lock_sessions().get_mut(key) {
                 Some(record) => {
                     record.live.phase = ProtocolPhase::Idle;

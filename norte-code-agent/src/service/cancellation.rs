@@ -8,38 +8,17 @@
 use super::*;
 
 impl Service {
-    pub(super) fn lock_cancels(&self) -> MutexGuard<'_, BTreeMap<SessionKey, CancelRegistration>> {
-        self.cancels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
     pub(super) fn register_cancel(&self, key: SessionKey, token: CancellationToken) -> u64 {
-        let generation = self.next_cancel_generation.fetch_add(1, Ordering::Relaxed);
-        self.lock_cancels()
-            .insert(key, CancelRegistration { generation, token });
-        generation
+        self.turns.register(key, token)
     }
     pub(super) fn remove_cancel(&self, key: &SessionKey, generation: u64) {
-        let mut cancels = self.lock_cancels();
-        if cancels
-            .get(key)
-            .is_some_and(|registration| registration.generation == generation)
-        {
-            cancels.remove(key);
-        }
+        self.turns.remove(key, generation);
     }
     /// Cancels the turn for `session`, if one is running. Returns whether a
     /// token was found and signalled.
     ///
     pub fn cancel_turn(&self, session: &SessionKey) -> bool {
-        let cancels = self.lock_cancels();
-        match cancels.get(session) {
-            Some(registration) => {
-                registration.token.cancel();
-                true
-            }
-            None => false,
-        }
+        self.turns.cancel(session)
     }
     /// Cancels a turn and closes it if the engine does not.
     pub fn cancel_turn_and_watch(self: &Arc<Self>, session: &SessionKey) -> bool {
@@ -87,10 +66,6 @@ impl Service {
         ));
     }
     pub(crate) fn active_turn(&self, key: &SessionKey) -> Option<u64> {
-        self.active_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(key)
-            .copied()
+        self.turns.active(key)
     }
 }

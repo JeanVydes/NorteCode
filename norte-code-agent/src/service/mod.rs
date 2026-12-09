@@ -66,6 +66,7 @@ mod image_read;
 pub(crate) mod telemetry_overview;
 mod tooling;
 mod turn_context;
+mod turn_coordinator;
 mod turn_events;
 mod turn_helpers;
 mod turn_history;
@@ -78,7 +79,7 @@ mod types;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
@@ -89,7 +90,6 @@ use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
 use norte_code_core::directory::{SessionDirectory, StoredSession};
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use norte_code_config::Config;
@@ -123,7 +123,7 @@ pub use models::{effective_reasoning, model_list};
 #[cfg(test)]
 use norte_code_wire::Reasoning;
 pub use prompt::PromptSize;
-use types::{CANCEL_CLOSE_GRACE, CancelRegistration, Stats};
+use types::{CANCEL_CLOSE_GRACE, Stats};
 pub use types::{EventStream, ImportedHistoryItem, McpServerStatus, ReloadedConfig, SteerOutcome};
 
 /// The Norte Code service.
@@ -169,8 +169,6 @@ pub struct Service {
     activity: Arc<ToolActivity>,
     plans: Arc<PlanRepository>,
     sessions: Mutex<BTreeMap<SessionKey, SessionRecord>>,
-    cancels: Mutex<BTreeMap<SessionKey, CancelRegistration>>,
-    next_cancel_generation: AtomicU64,
     /// The steering messages the running turns have not reached.
     steering: Arc<Steering>,
     /// The shell calls running in the background, by job id.
@@ -197,17 +195,13 @@ pub struct Service {
     /// Sessions with an auto-turn already running, so a second job end for the
     /// same session does not start a duplicate one at the same time.
     auto_turns: Mutex<BTreeSet<SessionKey>>,
-    /// The turn currently running for each session, when one has started.
-    active_turns: Mutex<BTreeMap<SessionKey, u64>>,
+    /// The one authority over the turn running in each session.
+    turns: turn_coordinator::TurnCoordinator,
     /// Jobs whose terminal result reserved a new turn.
     job_auto_turns: Mutex<HashMap<String, Option<u64>>>,
     job_auto_turn_changed: tokio::sync::Notify,
     /// Per-session job turn policies. Unset sessions use the configured default.
     job_turn_policies: Mutex<HashMap<norte::SessionId, JobTurnPolicy>>,
-    /// Serializes durable turn boundaries for each session. A turn holds one
-    /// permit for as long as it runs; steering does not take one, and is
-    /// deliberately allowed to reach the turn in flight.
-    turn_gates: Mutex<BTreeMap<SessionKey, Arc<Semaphore>>>,
     /// Serializes child creation against recursive deletion of a session tree.
     session_tree_lock: AsyncMutex<()>,
     /// The request ids handed to auto-turns, so their events are not mistaken
@@ -267,19 +261,6 @@ impl Service {
 
     /// Returns the gate that admits one turn at a time for one session.
     ///
-    /// A semaphore rather than a mutex: a turn owns one permit for its whole
-    /// run, and ownership is what the permit models - a guard borrowed from a
-    /// lock would tie the turn's lifetime to a borrow. Every reader of the
-    /// session's turn state reads the same permit count.
-    pub(super) fn turn_gate(&self, key: &SessionKey) -> Arc<Semaphore> {
-        self.turn_gates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_insert_with(|| Arc::new(Semaphore::new(1)))
-            .clone()
-    }
-
     /// Measures the static prompt material: the system prompt and the tool
     /// declarations.
     ///

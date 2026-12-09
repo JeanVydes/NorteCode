@@ -51,7 +51,7 @@ impl Service {
         // be queued while the owner is running. The permit is an owned token of
         // admission, not a borrow of a lock: it moves into the turn's task and is
         // released when the turn really ends.
-        let turn_gate = self.turn_gate(&key);
+        let turn_gate = self.turns.gate(&key);
         let turn_permit = turn_gate
             .acquire_owned()
             .await
