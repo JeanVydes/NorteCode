@@ -318,7 +318,13 @@ fn profile(
         provider,
         WireFamily::new(norte_code_core::catalog::map::WireSchemaExt::family(schema))?,
         &spec.endpoint,
-    )?;
+    )?
+    .with_endpoints(match schema {
+        WireSchema::OpenAI | WireSchema::Responses => norte::openai::presets::openai_endpoints(),
+        WireSchema::Anthropic => norte::anthropic::presets::anthropic_endpoints(),
+        WireSchema::Google => norte::gemini::presets::gemini_endpoints(),
+        WireSchema::Bedrock => norte::bedrock::presets::bedrock_endpoints(),
+    });
     profile.quirks.clone_from(&spec.quirks);
     let profile = match spec.auth.unwrap_or_else(|| AuthKind::for_schema(schema)) {
         AuthKind::Bearer => profile.with_auth(AuthScheme::bearer(key)),

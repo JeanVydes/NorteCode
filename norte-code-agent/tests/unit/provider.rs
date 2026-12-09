@@ -185,6 +185,39 @@ fn every_wire_builds_from_its_endpoint() {
 }
 
 #[test]
+fn every_catalogue_profile_declares_its_real_inference_route() {
+    use norte::http::Endpoint;
+    for (schema, endpoint, path) in [
+        (WireSchema::OpenAI, Endpoint::Inference, "chat/completions"),
+        (WireSchema::Responses, Endpoint::Responses, "responses"),
+        (WireSchema::Anthropic, Endpoint::Inference, "messages"),
+        (
+            WireSchema::Google,
+            Endpoint::Inference,
+            "models/m:streamGenerateContent?alt=sse",
+        ),
+        (
+            WireSchema::Bedrock,
+            Endpoint::Inference,
+            "model/m/converse-stream",
+        ),
+    ] {
+        let mut catalogue = provider("fixture", &[schema]);
+        catalogue.wires.first_mut().expect("one wire").auth = Some(AuthKind::Disabled);
+        let spec =
+            ModelSpec::from_entry(&Config::default(), &catalogue, &model("m", "fixture"), None)
+                .expect("fixture spec");
+        let id = ProviderId::new("fixture").expect("id");
+        let reference = ModelRef::new(id.clone(), norte::ModelId::new("m").expect("model"));
+        let actual = profile(&spec, id, String::new())
+            .expect("profile")
+            .endpoint_for(&reference, endpoint)
+            .expect("declared inference route");
+        assert_eq!(actual, path, "{schema:?}");
+    }
+}
+
+#[test]
 fn a_named_schema_is_honoured_and_an_absent_one_is_refused() {
     // A provider may serve several surfaces; naming one picks it, and
     // naming one it does not serve is an error that says what it has.
