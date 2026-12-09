@@ -53,19 +53,16 @@ impl NorteCodeRaepHost {
         // The execution's stream publishes the terminal result after cancellation actually completes.
         Ok(Vec::new())
     }
-    pub(crate) async fn detach(
-        &self,
-        frame: Envelope<Value>,
-    ) -> Result<Vec<Envelope<Value>>, HostError> {
-        let mut state = self.state.lock().await;
-        state.attachments.remove(&frame.session_id);
-        Ok(Vec::new())
+    pub(crate) fn detach(&self, frame: &Envelope<Value>) -> Vec<Envelope<Value>> {
+        let caller = super::client_id_from_frame(frame);
+        self.leases.detach(&frame.session_id, caller.as_deref());
+        Vec::new()
     }
     pub(crate) async fn close(
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: CloseSessionRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("SESSION_CLOSE: {error}")))?;
         let purge = request.purge;
@@ -92,10 +89,7 @@ impl NorteCodeRaepHost {
             )
             .await?,
         );
-        {
-            let mut state = self.state.lock().await;
-            state.attachments.remove(&frame.session_id);
-        }
+        self.leases.remove(&frame.session_id);
         self.remove_replay(&frame.session_id).await?;
         Ok(output)
     }
@@ -103,7 +97,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: AckRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("ACK: {error}")))?;
         let last_seq = request.last_seq;

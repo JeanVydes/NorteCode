@@ -3,7 +3,7 @@
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
 use norte_code_wire::{ClientRequest, ClientRequestKind};
-use raep_types::{AttachMode, Envelope, FrameType, StandardFrameType, WIRE_VERSION};
+use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -135,29 +135,11 @@ impl NorteCodeRaepHost {
         ) && !observer_read_only_frame(&frame.kind)
             && !read_only;
         let client_id = super::client_id_from_frame(&frame);
-        let lacks_control = if requires_controller {
-            let state = self.state.lock().await;
-            // A session with no attachment is not this check's business: the
-            // paths that need one say so themselves (`require_attached`).
-            state
-                .attachments
-                .get(&frame.session_id)
-                .is_some_and(|attachments| {
-                    let controller = attachments.controller();
-                    let attachment = match client_id.as_deref() {
-                        Some(id) => attachments.for_client(id),
-                        None => attachments.current(),
-                    };
-                    // An attachment that is not the controller is an observer,
-                    // and an unnamed one cannot prove it is the controller.
-                    attachment.is_none_or(|attachment| {
-                        attachment.mode == AttachMode::Observer
-                            || controller.is_none_or(|controller| controller.id != attachment.id)
-                    })
-                })
-        } else {
-            false
-        };
+        let lacks_control = requires_controller
+            && self
+                .leases
+                .controls(&frame.session_id, client_id.as_deref())
+                == Some(false);
         if lacks_control {
             return Err(HostError::InvalidFrame(
                 "FORBIDDEN: observer attachments are read-only".to_owned(),
@@ -213,7 +195,7 @@ impl NorteCodeRaepHost {
                 self.user_input(frame, principal, admission).await
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
-            FrameType::Standard(StandardFrameType::SessionDetach) => self.detach(frame).await,
+            FrameType::Standard(StandardFrameType::SessionDetach) => Ok(self.detach(&frame)),
             FrameType::Standard(StandardFrameType::SessionClose) => self.close(frame).await,
             FrameType::Standard(StandardFrameType::Ack) => self.ack(frame).await,
             FrameType::Standard(StandardFrameType::SessionConfigure) => {
@@ -310,7 +292,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: DelegatorControlRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("DELEGATOR_CONTROL: {error}")))?;
         let (suspended, queued) = match request.action {
@@ -363,7 +345,7 @@ impl NorteCodeRaepHost {
         // would otherwise have to attach — and displace the stream a
         // conversation page is already holding.
         if !session_id.is_empty() && !is_read_only_request(&request.kind) {
-            self.require_attached(&session_id).await?;
+            self.require_attached(&session_id)?;
         }
         let service = if session_id.is_empty() {
             Arc::clone(&self.runtime.service)

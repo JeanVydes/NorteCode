@@ -31,7 +31,7 @@ impl NorteCodeRaepHost {
             .into_iter()
             .map(|info| info.session.as_str().to_owned())
             .collect();
-        let owners = self.state.lock().await.session_owners.clone();
+        let owners = self.principals.lock().await.session_owners.clone();
         let count = sessions.len();
         for session in sessions {
             let owner = owners.get(&session).map_or("", String::as_str);
@@ -50,7 +50,10 @@ impl NorteCodeRaepHost {
             .clear()
             .await
             .map_err(|error| HostError::Replay(format!("replay cleanup task: {error}")))?;
-        *self.state.lock().await = HostState::default();
+        self.leases.clear();
+        *self.principals.lock().await = PrincipalDirectory::default();
+        *self.transfers.lock().await = BundleTransfers::default();
+        *self.state.lock().await = ProtocolJournal::default();
         Ok(count)
     }
 
@@ -98,10 +101,7 @@ impl NorteCodeRaepHost {
     /// newest first: what was last worked on is what was last updated, so
     /// the list reads in the order you worked.
     pub async fn session_summaries(&self, principal: &str) -> Vec<norte_code_wire::SessionSummary> {
-        let owners = {
-            let state = self.state.lock().await;
-            state.session_owners.clone()
-        };
+        let owners = self.principals.lock().await.session_owners.clone();
         let now = now_millis();
         // One service holds every session once; there are no copies to
         // reconcile between runtimes any more.
@@ -126,7 +126,7 @@ impl NorteCodeRaepHost {
         principal: &str,
     ) -> Option<norte_code_wire::SessionSummary> {
         let owner = self
-            .state
+            .principals
             .lock()
             .await
             .session_owners
@@ -348,11 +348,11 @@ impl NorteCodeRaepHost {
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         self.collect_service_events(session_id, events).await?;
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.principals.lock().await;
             for session in &session_ids {
                 let id = session.as_str();
                 state.session_owners.remove(id);
-                state.attachments.remove(id);
+                self.leases.remove(id);
             }
             state
                 .session_create_keys

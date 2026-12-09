@@ -10,7 +10,7 @@ use payloads::{ImportAgentAvailability, ImportPreviewPayload, ImportSignatureSta
 
 use super::NorteCodeRaepHost;
 
-pub(super) fn purge_expired_imports(state: &mut super::stores::HostState) {
+pub(super) fn purge_expired_imports(state: &mut super::stores::BundleTransfers) {
     let now = now_millis();
     let expired: Vec<_> = state
         .imports
@@ -91,7 +91,7 @@ impl NorteCodeRaepHost {
             },
         )?;
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_imports(&mut state);
             if state.imports.len() >= 4 {
                 bundle_store::remove(&path);

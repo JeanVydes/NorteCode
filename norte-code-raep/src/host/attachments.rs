@@ -45,11 +45,11 @@ pub(super) struct Opened {
 }
 
 impl Attachments {
+    #[cfg(test)]
     pub(super) fn new(attachment: Attachment) -> Self {
-        Self {
-            controller: Some(attachment),
-            observers: BTreeMap::new(),
-        }
+        let mut leases = Self::default();
+        leases.open(attachment);
+        leases
     }
 
     /// Adds one connection, taking control if it asks for it.
@@ -59,9 +59,16 @@ impl Attachments {
     /// session it lost.
     pub(super) fn open(&mut self, attachment: Attachment) -> Opened {
         let mut opened = Opened::default();
+        // An explicit attach replaces a previous standalone observation; live
+        // stream records belong to their connections until disconnect.
+        self.observers.retain(|_, held| {
+            held.lifetime == AttachmentLifetime::Stream || held.client() != attachment.client()
+        });
         if attachment.mode == AttachMode::Controller {
             if let Some(previous) = self.controller.replace(attachment.clone()) {
-                if let Some(client) = previous.client() {
+                if let Some(client) = previous.client()
+                    && Some(client) != attachment.client()
+                {
                     opened.revoked.push(client.to_owned());
                 }
                 if previous.lifetime == AttachmentLifetime::Stream {
@@ -77,9 +84,6 @@ impl Attachments {
         } else {
             self.observers.insert(attachment.id.clone(), attachment);
         }
-        // Only a live connection can resume control after a takeover.
-        self.observers
-            .retain(|_, held| held.lifetime == AttachmentLifetime::Stream);
         opened
     }
 
@@ -115,6 +119,15 @@ impl Attachments {
                     .rev()
                     .find(|held| held.client() == Some(client_id))
             })
+    }
+
+    /// Resolve only a lease owned by this caller. An unnamed legacy client
+    /// can use an unnamed lease, never another client's named controller.
+    pub(super) fn owned_by(&self, client: Option<&str>) -> Option<&Attachment> {
+        match client {
+            Some(client) => self.for_client(client),
+            None => self.current().filter(|held| held.client().is_none()),
+        }
     }
 
     /// Closes one connection by its attachment id.

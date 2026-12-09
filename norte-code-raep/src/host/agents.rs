@@ -113,7 +113,7 @@ impl NorteCodeRaepHost {
     #[must_use]
     pub async fn quota(&self, principal: &str) -> Value {
         let sessions = {
-            let state = self.state.lock().await;
+            let state = self.principals.lock().await;
             state
                 .session_owners
                 .values()

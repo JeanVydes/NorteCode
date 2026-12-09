@@ -17,6 +17,7 @@ use norte_code_plugin_host::PluginHostAdapter;
 mod agents;
 mod artifact_error;
 mod artifacts;
+mod attachment_registry;
 pub(crate) mod attachments;
 mod bounded_map;
 mod bundle_store;
@@ -114,7 +115,10 @@ pub(crate) struct QueuedTurnStatePayload {
 pub struct NorteCodeRaepHost {
     runtime: Arc<crate::runtime::AgentRuntime>,
     config: Arc<HostConfig>,
-    state: Arc<Mutex<HostState>>,
+    principals: Arc<Mutex<PrincipalDirectory>>,
+    transfers: Arc<Mutex<BundleTransfers>>,
+    leases: Arc<attachment_registry::AttachmentRegistry>,
+    state: Arc<Mutex<ProtocolJournal>>,
     events: broadcast::Sender<Envelope<Value>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     writers: Arc<emission::Writers>,
@@ -201,7 +205,10 @@ impl NorteCodeRaepHost {
         Ok(Self {
             runtime: Arc::new(runtime),
             config: Arc::new(config),
-            state: Arc::new(Mutex::new(HostState::default())),
+            principals: Arc::default(),
+            transfers: Arc::default(),
+            leases: Arc::default(),
+            state: Arc::new(Mutex::new(ProtocolJournal::default())),
             events,
             replay,
             writers: Arc::default(),
@@ -326,14 +333,8 @@ impl NorteCodeRaepHost {
         self.turn_handles.spawn(work);
     }
 
-    pub(crate) async fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
-        let mut state = self.state.lock().await;
-        if let Some(attachments) = state.attachments.get_mut(session) {
-            attachments.close(attachment);
-            if attachments.is_empty() {
-                state.attachments.remove(session);
-            }
-        }
+    pub(crate) fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
+        self.leases.release(session, attachment);
     }
 
     async fn current_seq(&self, session_id: &str) -> u64 {

@@ -71,7 +71,7 @@ impl NorteCodeRaepHost {
             .put(mime_type, bytes)
             .await?;
         if let Some(principal) = principal {
-            self.state
+            self.principals
                 .lock()
                 .await
                 .artifact_owners
@@ -252,7 +252,7 @@ impl NorteCodeRaepHost {
     ) -> Result<Vec<u8>, HostError> {
         if let Some(principal) = principal {
             let in_memory = self
-                .state
+                .principals
                 .lock()
                 .await
                 .artifact_owners
@@ -285,7 +285,7 @@ impl NorteCodeRaepHost {
         principal: &str,
     ) -> Result<(Vec<u8>, i64), HostError> {
         let (path, expires_at) = {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_exports(&mut state);
             let export = state
                 .exports
@@ -322,7 +322,7 @@ impl NorteCodeRaepHost {
             ));
         }
         let path = {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             super::imports::purge_expired_imports(&mut state);
             let import = state
                 .imports
@@ -352,7 +352,7 @@ impl NorteCodeRaepHost {
         })?;
         let service = Arc::clone(&self.runtime.service);
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             let can_consume = state.imports.get(import_id).is_some_and(|import| {
                 import.owner == principal && import.expires_at > now_millis()
             });
@@ -390,7 +390,7 @@ impl NorteCodeRaepHost {
     }
     /// Removes an import preview owned by `principal`.
     pub async fn delete_import_as(&self, import_id: &str, principal: &str) -> bool {
-        let mut state = self.state.lock().await;
+        let mut state = self.transfers.lock().await;
         if state
             .imports
             .get(import_id)
@@ -472,7 +472,7 @@ impl NorteCodeRaepHost {
         let stored = artifact_store.put(&mime_type, &bytes).await?;
         let sha256 = crate::bundle::sha256(&bytes);
         let owner = self
-            .state
+            .principals
             .lock()
             .await
             .session_owners

@@ -295,6 +295,19 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
         Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
+    let created = host
+        .handle(Envelope::new(
+            standard(StandardFrameType::SessionAttach),
+            json!({"agent_id":"norte-code-subagent","create_if_missing":true}),
+            3,
+        ))
+        .await
+        .expect("create named attachment");
+    let created_session = &created.first().expect("attached").session_id;
+    assert_eq!(
+        host.agent_for_session(created_session),
+        "norte-code-subagent"
+    );
     let summary = host
         .session_summary(&session_id, "alice")
         .await

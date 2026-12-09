@@ -11,7 +11,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let configure: SessionConfigurePayload = serde_json::from_value(frame.payload)?;
         let job_turn_policy = parse_job_turn_policy(configure.options.as_ref())?;
         if job_turn_policy.is_some()

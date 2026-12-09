@@ -23,7 +23,7 @@ impl NorteCodeRaepHost {
         principal: Option<&str>,
         admission: &mut super::turn_admission::TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let turn_id = frame.turn_id.clone().ok_or_else(|| {
             HostError::InvalidFrame("USER_INPUT requires envelope.turn_id".to_owned())
         })?;
@@ -72,7 +72,7 @@ impl NorteCodeRaepHost {
         let owner = if let Some(principal) = principal {
             Some(principal.to_owned())
         } else {
-            self.state
+            self.principals
                 .lock()
                 .await
                 .session_owners
@@ -82,15 +82,7 @@ impl NorteCodeRaepHost {
         let owner = owner.as_deref();
         let session_spec = service.session_spec(&session);
         let supported = supported_input_modalities(&service, &session);
-        let client_capabilities = self
-            .state
-            .lock()
-            .await
-            .attachments
-            .get(&frame.session_id)
-            .and_then(super::attachments::Attachments::current)
-            .map(|attachment| attachment.capabilities.clone())
-            .unwrap_or_default();
+        let client_capabilities = self.leases.capabilities(&frame.session_id);
         let requested_output = input
             .output
             .clone()

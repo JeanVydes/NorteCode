@@ -36,6 +36,8 @@ impl NorteCodeRaepHost {
         self.replay
             .remove(session_id)
             .await
-            .map_err(|error| failure(&error))
+            .map_err(|error| failure(&error))?;
+        self.state.lock().await.sequences.remove(session_id);
+        Ok(())
     }
 }

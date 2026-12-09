@@ -13,7 +13,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: HistoryGetRequest = serde_json::from_value(frame.payload.clone())?;
         let before_turn = request
             .before_turn_id
@@ -65,7 +65,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: RewindRequest = serde_json::from_value(frame.payload.clone())?;
         let restore_workspace =
             request.workspace == Some(norte_code_wire::RewindWorkspace::Restore);
@@ -121,7 +121,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: ForkRequest = serde_json::from_value(frame.payload.clone())?;
         self.submit_service(
             &frame.session_id,
@@ -143,7 +143,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         self.submit_service(
             &frame.session_id,
             ClientRequestKind::Compact {
@@ -163,7 +163,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let pinned = frame
             .payload
             .get("pinned")

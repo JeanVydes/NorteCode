@@ -12,7 +12,7 @@ impl NorteCodeRaepHost {
     /// The key is scoped by the principal that sent it: two users that happen to
     /// choose the same word are two requests, not one.
     pub async fn session_for_create_key(&self, principal: &str, key: &str) -> Option<String> {
-        self.state
+        self.principals
             .lock()
             .await
             .session_create_keys
@@ -26,7 +26,7 @@ impl NorteCodeRaepHost {
     /// limit.
     pub async fn remember_create_key(&self, principal: &str, key: &str, session_id: &str) {
         let key = create_key(principal, key);
-        let mut state = self.state.lock().await;
+        let mut state = self.principals.lock().await;
         state
             .session_create_keys
             .insert(key.clone(), session_id.to_owned());
@@ -45,7 +45,7 @@ impl NorteCodeRaepHost {
     /// each other, which a host-wide lock made them do.
     pub(crate) async fn admit_create(&self, principal: &str, key: &str) -> CreateAdmission {
         let key = create_key(principal, key);
-        let state = self.state.lock().await;
+        let state = self.principals.lock().await;
         if let Some(session) = state.session_create_keys.get(&key) {
             return CreateAdmission::Known(session.clone());
         }
@@ -59,7 +59,7 @@ impl NorteCodeRaepHost {
         &self,
         owners: std::collections::HashMap<String, String>,
     ) {
-        self.state.lock().await.session_owners = owners;
+        self.principals.lock().await.session_owners = owners;
     }
     pub(crate) async fn claim_session(
         &self,
@@ -67,7 +67,7 @@ impl NorteCodeRaepHost {
         principal: &str,
     ) -> Result<(), HostError> {
         let _claim = loop {
-            let state = self.state.lock().await;
+            let state = self.principals.lock().await;
             match state.session_owners.get(session_id) {
                 Some(owner) if owner != principal => {
                     return Err(norte_code_core::uploads::UploadError::ClaimRejected.into());
@@ -87,7 +87,7 @@ impl NorteCodeRaepHost {
         if let Some(index) = &self.upload_index {
             index.claim_session(session_id, principal).await?;
         }
-        self.state
+        self.principals
             .lock()
             .await
             .session_owners

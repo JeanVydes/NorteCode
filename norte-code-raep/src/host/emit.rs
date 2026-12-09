@@ -117,8 +117,8 @@ impl NorteCodeRaepHost {
         });
         writer.emit(frame).await.map_err(HostError::InvalidFrame)
     }
-    pub(crate) async fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
-        if self.state.lock().await.attachments.contains_key(session_id) {
+    pub(crate) fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
+        if self.leases.contains(session_id) {
             Ok(())
         } else {
             Err(HostError::InvalidFrame(

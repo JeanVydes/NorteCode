@@ -218,9 +218,7 @@ async fn a_refused_attach_leaves_no_controller_behind() {
     );
     // And the session is still controlled by the first only: a command from
     // the unnamed connection is an observer's, not a controller's.
-    let state = host.state.lock().await;
-    let attachments = state.attachments.get(&session).expect("attachments");
-    assert!(attachments.controller().is_some());
+    assert_eq!(host.leases.controls(&session, None), Some(true));
 }
 
 #[tokio::test]

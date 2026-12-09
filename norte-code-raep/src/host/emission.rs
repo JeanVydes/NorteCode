@@ -14,7 +14,7 @@ use raep_types::Envelope;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use super::stores::HostState;
+use super::stores::ProtocolJournal;
 
 /// How many frames may wait for one session's writer.
 ///
@@ -123,7 +123,7 @@ impl Writer {
 pub(super) fn start_writer(
     session_id: String,
     mut queue: mpsc::Receiver<Emission>,
-    state: Arc<AsyncMutex<HostState>>,
+    state: Arc<AsyncMutex<ProtocolJournal>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     events: broadcast::Sender<Envelope<Value>>,
 ) {
@@ -141,7 +141,7 @@ pub(super) fn start_writer(
 async fn write_frame(
     session_id: &str,
     mut frame: Envelope<Value>,
-    state: &AsyncMutex<HostState>,
+    state: &AsyncMutex<ProtocolJournal>,
     replay: &Arc<dyn norte_code_core::replay::ReplayJournal>,
     events: &broadcast::Sender<Envelope<Value>>,
 ) -> Result<Envelope<Value>, String> {

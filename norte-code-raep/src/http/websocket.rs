@@ -96,7 +96,7 @@ async fn websocket_session(
                                             if let Some(previous) = attached_sessions.insert(frame.session_id.clone(), request_id.clone())
                                                 && previous != request_id
                                             {
-                                                host.detach_stream(&frame.session_id, &previous).await;
+                                                host.detach_stream(&frame.session_id, &previous);
                                             }
                                             session_hint.clone_from(&frame.session_id);
                                         }
@@ -210,7 +210,7 @@ async fn websocket_session(
         }
     }
     for (session_id, attachment) in attached_sessions {
-        host.detach_stream(&session_id, &attachment).await;
+        host.detach_stream(&session_id, &attachment);
     }
 }
 

@@ -45,14 +45,7 @@ struct StreamAttachmentGuard {
 
 impl Drop for StreamAttachmentGuard {
     fn drop(&mut self) {
-        let host = Arc::clone(&self.host);
-        let session_id = self.session_id.clone();
-        let attachment = self.attachment.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                host.detach_stream(&session_id, &attachment).await;
-            });
-        }
+        self.host.detach_stream(&self.session_id, &self.attachment);
     }
 }
 

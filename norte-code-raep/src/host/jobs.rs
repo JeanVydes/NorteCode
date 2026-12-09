@@ -10,7 +10,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: CancelJobRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("CANCEL_JOB: {error}")))?;
         let job_id = frame
@@ -69,7 +69,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: JobListRequest =
             serde_json::from_value(frame.payload.clone()).map_err(|error| {
                 HostError::InvalidFrame(format!("JOB_LIST payload is invalid: {error}"))
@@ -120,7 +120,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: JobGetRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("JOB_GET: {error}")))?;
         let job_id = frame

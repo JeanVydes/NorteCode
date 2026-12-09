@@ -14,7 +14,7 @@ use payloads::{BundleAgent, ExportReadyPayload, HistoryExportItem, PortableSessi
 
 use super::NorteCodeRaepHost;
 
-pub(super) fn purge_expired_exports(state: &mut super::stores::HostState) {
+pub(super) fn purge_expired_exports(state: &mut super::stores::BundleTransfers) {
     let now = now_millis();
     let expired: Vec<_> = state
         .exports
@@ -34,7 +34,7 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
         principal: Option<&str>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: ExportRequest = serde_json::from_value(frame.payload)?;
         validate_export_request(&request)?;
         let service = self.service_for_session(&frame.session_id)?;
@@ -158,7 +158,7 @@ impl NorteCodeRaepHost {
         );
         let path = bundle_store::write_bytes(&self.config.data_dir.join("exports"), &bytes)?;
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_exports(&mut state);
             if state.exports.len() >= 4 {
                 bundle_store::remove(&path);

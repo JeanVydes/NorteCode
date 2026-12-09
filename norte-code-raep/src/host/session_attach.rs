@@ -31,10 +31,11 @@ impl NorteCodeRaepHost {
         let client_capabilities = attach.capabilities.clone().unwrap_or_default();
         let job_turn_policy = parse_job_turn_policy(attach.options.as_ref())?;
         let mode = attach.mode.unwrap_or(AttachMode::Controller);
-        let is_controller = mode == AttachMode::Controller;
-        if mode == AttachMode::Observer && job_turn_policy.is_some() {
+        if mode == AttachMode::Observer
+            && (job_turn_policy.is_some() || attach.agent_override.is_some())
+        {
             return Err(HostError::InvalidFrame(
-                "FORBIDDEN: observer attachments cannot configure job_turn_policy".to_owned(),
+                "FORBIDDEN: observer attachments cannot configure agent settings or job_turn_policy".to_owned(),
             ));
         }
         let agent_id = if attach.agent_id.is_empty() {
@@ -45,7 +46,7 @@ impl NorteCodeRaepHost {
         let service = self.service_for_agent(&agent_id)?;
         let (session_id, created) = if frame.session_id.is_empty() {
             let key = service
-                .start_session(None)
+                .start_session_for(agent_id.clone(), None)
                 .await
                 .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
             (key.to_string(), true)
@@ -53,21 +54,9 @@ impl NorteCodeRaepHost {
             (frame.session_id.clone(), false)
         };
         let exists = created
-            || self
-                .service_for_session(&session_id)
-                .ok()
-                .and_then(|service| service.session_title(&SessionKey::new(session_id.clone())))
-                .is_some()
             || service
-                .session_title(&SessionKey::new(session_id.clone()))
-                .is_some()
-            || service
-                .session_spec(&SessionKey::new(session_id.clone()))
-                .is_some()
-            || service
-                .sessions()
-                .iter()
-                .any(|session| session.session.as_str() == session_id);
+                .stored_agent_profile(&SessionKey::new(&session_id))
+                .is_some();
         // A session this host cannot find is not created here, whatever
         // `create_if_missing` says: the id was chosen by the client, and
         // binding a fresh engine session to it would resurrect a deleted
@@ -77,51 +66,27 @@ impl NorteCodeRaepHost {
         if !exists {
             return Err(HostError::SessionNotFound);
         }
-        if is_controller
-            && attach.takeover == Some(false)
-            && self
-                .state
-                .lock()
-                .await
-                .attachments
-                .get(&session_id)
-                .is_some_and(|attachments| {
-                    attachments.has_controller_other_than(client_id.as_deref())
-                })
-        {
-            return Err(HostError::Busy(
-                "another client currently controls this session".to_owned(),
-            ));
-        }
-        // Control is reserved before anything is changed: the takeover below
-        // touches the session, so a request that will be refused for lacking
-        // control must be refused first, not after half of its effects landed.
-        // The reservation is this attachment's entry, so a concurrent attach
-        // sees it exactly as it would see an open one - and it is given back
-        // below when the rest of the attach fails.
-        let reservation = self
-            .reserve_attachment(
-                &session_id,
-                &frame.id,
-                client_id.clone(),
-                mode.clone(),
-                client_capabilities.clone(),
-                lifetime,
-                is_controller,
-                attach.takeover,
-            )
-            .await?;
-        let outcome: Result<Vec<Envelope<Value>>, HostError> = async {
-            // `agent_mismatch` (RFC 6): for an existing session, the requested
-            // agent must equal the session's current agent.
-            if exists && !created {
-                let current_agent = self.agent_for_session(&session_id);
-                if current_agent != agent_id {
-                    return Err(HostError::InvalidFrame(format!(
-                        "agent_mismatch: session runs agent `{current_agent}`"
-                    )));
-                }
+        // `agent_mismatch` (RFC 6): for an existing session, the requested
+        // agent must equal the session's current agent.
+        if !created {
+            let current_agent = self.agent_for_session(&session_id);
+            if current_agent != agent_id {
+                return Err(HostError::InvalidFrame(format!(
+                    "agent_mismatch: session runs agent `{current_agent}`"
+                )));
             }
+        }
+        let attachment = super::attachments::Attachment {
+            id: frame.id.clone(),
+            client_id: client_id.clone(),
+            mode: mode.clone(),
+            capabilities: client_capabilities.clone(),
+            lifetime,
+        };
+        let reservation = self
+            .leases
+            .reserve(&session_id, &attachment, attach.takeover)?;
+        {
             service
                 .touch_session(&SessionKey::new(session_id.clone()))
                 .await
@@ -218,17 +183,16 @@ impl NorteCodeRaepHost {
                 )
                 .await?;
             let imported_from = service.session_imported_from(&session_key);
-            service
-                .activate_imported_session(&session_key)
-                .await
-                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-            if !service.set_job_turn_policy(
-                &session_key,
-                job_turn_policy.unwrap_or(norte_code_wire::JobTurnPolicy::Always),
-            ) {
-                return Err(HostError::InvalidFrame(
-                    "session not found while applying job_turn_policy".to_owned(),
-                ));
+            if mode == AttachMode::Controller {
+                service
+                    .activate_imported_session(&session_key)
+                    .await
+                    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
+                if let Some(policy) = job_turn_policy
+                    && !service.set_job_turn_policy(&session_key, policy)
+                {
+                    return Err(HostError::SessionNotFound);
+                }
             }
             let title = service.session_title(&SessionKey::new(session_id.clone()));
             let history_summary = service
@@ -259,7 +223,7 @@ impl NorteCodeRaepHost {
             if let Some(stats) = service.resume_session_stats(&session_key) {
                 output.push(self.emit_event(&session_id, stats).await?);
             }
-            for revoked_client_id in reservation {
+            for revoked_client_id in reservation.grant(attachment)? {
                 self.emit_event(
                     &session_id,
                     norte_code_wire::ServerEvent {
@@ -278,67 +242,6 @@ impl NorteCodeRaepHost {
                 .await?;
             }
             Ok(output)
-        }
-        .await;
-        if outcome.is_err() {
-            self.release_attachment(&session_id, &frame.id).await;
-        }
-        outcome
-    }
-
-    /// Reserves this attachment in the session's registry, or says why not.
-    ///
-    /// The parameters are the request's own fields: grouping them into a
-    /// struct here would only rename the same list.
-    #[allow(clippy::too_many_arguments)]
-    async fn reserve_attachment(
-        &self,
-        session_id: &str,
-        id: &raep_types::FrameId,
-        client_id: Option<String>,
-        mode: AttachMode,
-        capabilities: raep_types::ClientCapabilities,
-        lifetime: super::attachments::AttachmentLifetime,
-        is_controller: bool,
-        takeover: Option<bool>,
-    ) -> Result<Vec<String>, HostError> {
-        let attachment = super::attachments::Attachment {
-            id: id.clone(),
-            client_id,
-            mode,
-            capabilities,
-            lifetime,
-        };
-        let mut state = self.state.lock().await;
-        match state.attachments.get_mut(session_id) {
-            Some(attachments)
-                if is_controller
-                    && takeover == Some(false)
-                    && attachments.has_controller_other_than(attachment.client_id.as_deref()) =>
-            {
-                Err(HostError::Busy(
-                    "another client currently controls this session".to_owned(),
-                ))
-            }
-            Some(attachments) => Ok(attachments.open(attachment).revoked),
-            None => {
-                state.attachments.insert(
-                    session_id.to_owned(),
-                    super::attachments::Attachments::new(attachment),
-                );
-                Ok(Vec::new())
-            }
-        }
-    }
-
-    /// Gives back a reservation whose request did not complete.
-    async fn release_attachment(&self, session_id: &str, id: &raep_types::FrameId) {
-        let mut state = self.state.lock().await;
-        if let Some(attachments) = state.attachments.get_mut(session_id) {
-            attachments.close(id);
-            if attachments.is_empty() {
-                state.attachments.remove(session_id);
-            }
         }
     }
 }
