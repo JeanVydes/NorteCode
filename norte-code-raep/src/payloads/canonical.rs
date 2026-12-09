@@ -240,7 +240,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::TurnStopped(stopped) => event_payload(
             CanonicalEvent::TurnStateChanged,
             norte_code_wire::CanonicalTurnStateChanged {
-                turn: None,
+                turn: stopped.turn,
                 state: norte_code_wire::CanonicalTurnStateDetail {
                     state: norte_code_wire::CanonicalTurnState::Stopped,
                     phase: None,
@@ -602,13 +602,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 media: completed.media.clone(),
             },
         ),
-        ServerEventKind::HistoryPage(page) => event_payload(
-            CanonicalEvent::HistoryPage,
-            norte_code_wire::HistoryPage {
-                items: page.items.clone(),
-                has_more: page.has_more,
-            },
-        ),
+        ServerEventKind::HistoryPage(page) => event_payload(CanonicalEvent::HistoryPage, page),
         ServerEventKind::HistoryRewound(rewound) => event_payload(
             CanonicalEvent::HistoryRewound,
             norte_code_wire::CanonicalHistoryRewound {

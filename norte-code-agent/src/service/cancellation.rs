@@ -80,6 +80,7 @@ impl Service {
             0,
             Some(key.clone()),
             ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
+                turn: Some(turn),
                 reason: norte_code_wire::TURN_CANCELLED_REASON.to_owned(),
             }),
         ));

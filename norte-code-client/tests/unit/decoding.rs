@@ -630,3 +630,36 @@ fn unhandled_and_malformed_payloads_have_different_replay_contracts() {
         "a malformed payload cannot advance replay"
     );
 }
+
+#[test]
+fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
+    for (id, expected) in [
+        ("17", Some(17)),
+        ("turn_17", Some(17)),
+        ("client-request-a", None),
+    ] {
+        let mut stop = frame(
+            FrameType::Standard(StandardFrameType::TurnStateChanged),
+            "s",
+            serde_json::json!({"state":"CANCELLED", "stop_reason":"cancelled"}),
+        );
+        stop.turn_id = raep_types::TurnId::new(id).ok();
+        let event = server_event_from_frame(&stop)
+            .expect("standard stop")
+            .expect("event");
+        assert!(
+            matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == expected)
+        );
+    }
+    let stopped = frame(
+        FrameType::Extension("norte_code.turn_state_changed".to_owned()),
+        "s",
+        serde_json::json!({"event":"turn_state_changed","turn":21,"state":{"state":"stopped","reason":"cancelled"}}),
+    );
+    let event = server_event_from_frame(&stopped)
+        .expect("canonical stop")
+        .expect("event");
+    assert!(
+        matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == Some(21))
+    );
+}

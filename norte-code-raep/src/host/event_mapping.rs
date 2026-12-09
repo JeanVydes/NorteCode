@@ -14,6 +14,7 @@ pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
         ServerEventKind::ToolFinished(finished) => Some(finished.turn),
         ServerEventKind::RequestReconstructed(request) => Some(request.turn),
         ServerEventKind::TurnFinished(finished) => Some(finished.turn),
+        ServerEventKind::TurnStopped(stopped) => stopped.turn,
         ServerEventKind::RetryScheduled(retry) => Some(retry.turn),
         ServerEventKind::RetryStarted(retry) => Some(retry.turn),
         _ => None,

@@ -329,6 +329,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
         json!({"state": "STARTED"})
     );
     let failed = standard_event_payload(&ServerEventKind::TurnStopped(TurnStopped {
+        turn: Some(2),
         reason: "provider_failure".to_owned(),
     }))
     .expect("failed turn");

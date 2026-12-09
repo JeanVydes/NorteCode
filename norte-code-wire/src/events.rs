@@ -11,8 +11,8 @@ use crate::types::{
 };
 use crate::wire::SideEffect;
 use crate::{
-    ActiveTurnInfo, CompactionReason, HistoryItem, MediaPart, Modality, OutputStream, PlanSummary,
-    PluginId, PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
+    ActiveTurnInfo, CompactionReason, MediaPart, Modality, OutputStream, PlanSummary, PluginId,
+    PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
     TelemetryRecord, TodoInfo, ToolInfo, TurnPhaseName, Usage,
 };
 
@@ -553,6 +553,9 @@ impl std::fmt::Display for PluginChangeOperation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnStopped {
+    /// Numeric execution identity when the sender can attest it. Legacy stops omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
     /// Why the turn ended.
     pub reason: String,
 }
@@ -800,15 +803,7 @@ pub struct ImportResult {
     pub id_map: serde_json::Value,
 }
 
-/// One page of a session's history, answering [`ClientRequestKind::HistoryGet`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryPage {
-    /// The page's items, oldest first.
-    pub items: Vec<HistoryItem>,
-    /// Whether an earlier page remains.
-    pub has_more: bool,
-}
+pub use crate::wire::HistoryPage;
 
 /// History was rewound to a turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]

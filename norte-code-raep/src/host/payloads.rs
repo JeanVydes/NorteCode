@@ -83,42 +83,43 @@ pub(crate) struct HistoryItemView {
     pub(crate) timestamp: i64,
     pub(crate) rewound: bool,
     pub(crate) origin: Option<Value>,
-    pub(crate) max_content_bytes: Option<usize>,
     pub(crate) call_id: Option<String>,
 }
 
 pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::HistoryItemPayload {
-    let kind = match item.kind {
-        norte_code_wire::ReplayedKind::Text => item.role.history_item(),
-        norte_code_wire::ReplayedKind::Reasoning => norte_code_wire::HistoryItemKind::Reasoning,
-        norte_code_wire::ReplayedKind::ToolCall => norte_code_wire::HistoryItemKind::ToolCall,
-        norte_code_wire::ReplayedKind::ToolResult => norte_code_wire::HistoryItemKind::ToolResult,
-        norte_code_wire::ReplayedKind::Refusal => norte_code_wire::HistoryItemKind::Refusal,
-    };
-    let (content, truncated) = if let Some(max) = item.max_content_bytes {
-        let mut content = item.text;
-        let mut end = max.min(content.len());
-        while !content.is_char_boundary(end) {
-            end = end.saturating_sub(1);
-        }
-        let truncated = end < content.len();
-        content.truncate(end);
-        (content, truncated)
-    } else {
-        (item.text, false)
-    };
+    let kind = item.kind.history_item(item.role);
     norte_code_wire::HistoryItemPayload {
         id: None,
         turn_id: item.turn.map(|turn| format!("turn_{turn}")),
         role: Some(item.role),
         kind: Some(kind),
-        content: norte_code_wire::HistoryContentPayload::Text(content),
+        content: norte_code_wire::HistoryContentPayload::Text(item.text),
         timestamp: item.timestamp,
         origin: item.origin,
         rewound: item.rewound,
-        truncated: truncated.then_some(true),
+        truncated: None,
         call_id: item.call_id,
     }
+}
+
+/// Bound an attach preview without changing the complete fetched transcript.
+pub(crate) fn truncate_preview(
+    mut item: norte_code_wire::HistoryItemPayload,
+    max: usize,
+) -> norte_code_wire::HistoryItemPayload {
+    let text = match &mut item.content {
+        norte_code_wire::HistoryContentPayload::Text(text) => text,
+        norte_code_wire::HistoryContentPayload::Structured(details) => &mut details.content,
+    };
+    if text.len() > max {
+        let end = (0..=max)
+            .rev()
+            .find(|at| text.is_char_boundary(*at))
+            .unwrap_or(0);
+        text.truncate(end);
+        item.truncated = Some(true);
+    }
+    item
 }
 
 #[derive(Debug, serde::Serialize)]

@@ -79,7 +79,7 @@ pub(crate) struct FrameView {
     pub(crate) frame_type: Option<FrameKind>,
     pub(crate) payload: Option<Value>,
     pub(crate) session: Option<norte_code_wire::SessionKey>,
-    pub(crate) turn: u64,
+    pub(crate) turn: Option<u64>,
     pub(crate) job_id: Option<String>,
 }
 
@@ -91,11 +91,13 @@ impl FrameView {
         };
         let session = (!frame.session_id.is_empty())
             .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
-        let turn = frame
-            .turn_id
-            .as_ref()
-            .and_then(|id| id.as_str().parse::<u64>().ok())
-            .unwrap_or(0);
+        let turn = frame.turn_id.as_ref().and_then(|id| {
+            id.as_str()
+                .strip_prefix("turn_")
+                .unwrap_or(id.as_str())
+                .parse::<u64>()
+                .ok()
+        });
         Self {
             frame_type,
             payload: Some(frame.payload.clone()),

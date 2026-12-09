@@ -11,7 +11,7 @@ use crate::provider::ModelSpec;
 use crate::runtime::Harness;
 
 use super::parts::{replay_text, role_name};
-use crate::service::plugin_message_provenance;
+mod window;
 use crate::service::{Service, ServiceError};
 /// The session's accumulated usage, as the event a resuming client reads.
 ///
@@ -179,55 +179,9 @@ impl Service {
         )>,
         ServiceError,
     > {
-        let (nid, _, _) = self.require_record(key)?;
-        let mut sessions = compaction_ancestors(self.directory.as_ref(), nid).await;
-        sessions.reverse();
-        sessions.push(nid);
-        let boundaries = self
-            .sessions
-            .read(key, |record| record.durable.turn_boundaries.clone())
-            .unwrap_or_default();
         let mut replayed = Vec::new();
-        for session_id in sessions {
-            let session = self.store.load(session_id).await?;
-            let ids = if let Some(head) = session.head {
-                self.store.ancestors(head).await?
-            } else {
-                Vec::new()
-            };
-            let turn_ends: Vec<(usize, u64)> = boundaries
-                .iter()
-                .filter(|boundary| boundary.session == session_id)
-                .filter_map(|boundary| {
-                    let head = boundary.head?;
-                    ids.iter()
-                        .position(|id| *id == head)
-                        .map(|index| (index, boundary.turn))
-                })
-                .collect();
-            for (index, id) in ids.into_iter().enumerate() {
-                let node = self.store.node(id).await?;
-                let turn = turn_ends
-                    .iter()
-                    .filter(|(end, _)| *end >= index)
-                    .min_by_key(|(end, _)| *end)
-                    .map(|(_, turn)| *turn);
-                let provenance = node.metadata.get("provenance").cloned().or_else(|| {
-                    plugin_message_provenance::from_message(&node.message)
-                        .and_then(|origin| serde_json::to_value(origin).ok())
-                });
-                for (kind, text, call_id) in replay_text(&node.message) {
-                    replayed.push((
-                        turn,
-                        role_name(node.message.role),
-                        kind,
-                        text,
-                        node.created_at.timestamp_millis(),
-                        provenance.clone(),
-                        call_id,
-                    ));
-                }
-            }
+        for row in self.transcript_index(key).await? {
+            replayed.extend(self.history_node(row.id, row.turn).await?);
         }
         Ok(replayed)
     }

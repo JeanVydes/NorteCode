@@ -43,10 +43,8 @@ pub(crate) use host_config::env_limit;
 pub use host_error::{HostError, ServiceFailure};
 mod input;
 mod input_validation;
-mod modalities;
-#[cfg(test)]
-pub(crate) use history::order_history;
 mod jobs;
+mod modalities;
 mod overrides;
 pub(crate) mod payloads;
 mod plugin_commands;

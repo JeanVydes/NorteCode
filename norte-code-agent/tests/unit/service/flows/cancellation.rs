@@ -269,7 +269,7 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
     .await;
 
     let stopped = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::TurnStopped(TurnStopped { reason }) => Some(reason.clone()),
+        ServerEventKind::TurnStopped(TurnStopped { reason, .. }) => Some(reason.clone()),
         _ => None,
     });
     assert_eq!(

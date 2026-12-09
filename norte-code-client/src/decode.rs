@@ -62,12 +62,7 @@ pub struct DecodedEvent {
 pub fn history_items(payload: &Value) -> Result<Vec<norte_code_wire::HistoryItem>, ClientError> {
     let page: norte_code_wire::HistoryPagePayload = serde_json::from_value(payload.clone())
         .map_err(|error| ClientError::new(format!("invalid history page: {error}")))?;
-    Ok(page
-        .items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| item.into_wire(index))
-        .collect())
+    Ok(page.into_page().items)
 }
 
 /// Decodes one RAEP frame into the protocol event plus envelope metadata.
@@ -119,7 +114,8 @@ pub(crate) fn standard_event_from_frame(
     let envelope_turn_id = frame.turn_id.as_ref().map(ToString::to_string);
     let frame = FrameView::from_envelope(frame);
     let frame_type = frame.frame_type;
-    let turn = frame.turn;
+    let numeric_turn = frame.turn;
+    let turn = numeric_turn.unwrap_or(0);
     let job_id = frame.job_id;
     let payload = frame.payload;
     let session = frame.session;
@@ -224,7 +220,10 @@ pub(crate) fn standard_event_from_frame(
                                     .to_owned()
                                 });
                             event(norte_code_wire::ServerEventKind::TurnStopped(
-                                norte_code_wire::TurnStopped { reason },
+                                norte_code_wire::TurnStopped {
+                                    reason,
+                                    turn: numeric_turn,
+                                },
                             ))
                         }
                         // Between the boundaries the turn is doing something the
@@ -360,15 +359,8 @@ pub(crate) fn standard_event_from_frame(
                 }
                 FrameKind::HistoryPage => {
                     let decoded: norte_code_wire::HistoryPagePayload = from_payload(payload)?;
-                    let has_more = decoded.has_more || decoded.next.is_some();
-                    let items = decoded
-                        .items
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, item)| item.into_wire(index))
-                        .collect();
                     event(norte_code_wire::ServerEventKind::HistoryPage(
-                        norte_code_wire::HistoryPage { items, has_more },
+                        decoded.into_page(),
                     ))
                 }
                 FrameKind::SessionForked => {
@@ -1004,6 +996,7 @@ pub(crate) fn server_event_from_frame(
                     ),
                     CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped(
                         norte_code_wire::TurnStopped {
+                            turn,
                             reason: state.reason.unwrap_or_default(),
                         },
                     ),

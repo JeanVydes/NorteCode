@@ -1,5 +1,8 @@
 //! The REST client: one base URL, one token, one HTTP client.
 
+#[cfg(feature = "native")]
+mod companion;
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;

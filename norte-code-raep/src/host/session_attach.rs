@@ -8,7 +8,7 @@ use serde_json::Value;
 #[allow(unused_imports)]
 use super::*;
 use capabilities::{negotiated_capabilities, session_agent_summary};
-use payloads::{HistoryItemView, SessionStatePayload, SessionStateStatus, history_item_value};
+use payloads::{SessionStatePayload, SessionStateStatus, truncate_preview};
 
 use super::NorteCodeRaepHost;
 
@@ -231,27 +231,12 @@ impl NorteCodeRaepHost {
                 ));
             }
             let title = service.session_title(&SessionKey::new(session_id.clone()));
-            let history = service
-                .session_history_with_provenance(&SessionKey::new(session_id.clone()))
+            let history_summary = service
+                .transcript_preview(&session_key, 20)
                 .await
-                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-            let history_start = history.len().saturating_sub(20);
-            let history_summary = history
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
                 .into_iter()
-                .skip(history_start)
-                .map(|(turn, role, kind, text, timestamp, origin, call_id)| {
-                    history_item_value(HistoryItemView {
-                        turn,
-                        role,
-                        kind,
-                        text,
-                        timestamp,
-                        rewound: false,
-                        origin,
-                        max_content_bytes: Some(2 * 1024),
-                        call_id,
-                    })
-                })
+                .map(|item| truncate_preview(item, 2 * 1024))
                 .collect();
             let state = self
                 .emit(

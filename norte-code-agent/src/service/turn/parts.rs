@@ -99,3 +99,38 @@ pub(crate) fn role_name(role: Role) -> MessageRole {
         _ => MessageRole::Unknown,
     }
 }
+
+use crate::runtime::EngineEvent;
+
+/// The provider phase one engine event proves, when it proves one.
+pub(crate) fn turn_phase(event: &EngineEvent) -> Option<norte_code_wire::TurnPhaseName> {
+    use norte_code_wire::TurnPhaseName;
+    match event {
+        EngineEvent::StreamDelta { delta, .. } => Some(match delta {
+            crate::runtime::StreamDelta::Reasoning { .. } => TurnPhaseName::Reasoning,
+            crate::runtime::StreamDelta::ToolArguments { .. } => TurnPhaseName::PreparingTool,
+            crate::runtime::StreamDelta::Text { .. } => TurnPhaseName::Responding,
+            _ => return None,
+        }),
+        EngineEvent::ToolCallStarted { .. } => Some(TurnPhaseName::ExecutingTool),
+        EngineEvent::ToolCallFinished { .. } => Some(TurnPhaseName::CallingProvider),
+        _ => None,
+    }
+}
+
+/// The session phase the provider's phase implies.
+pub(super) fn session_phase(phase: norte_code_wire::TurnPhaseName) -> norte_code_wire::Phase {
+    use norte_code_wire::TurnPhaseName;
+    match phase {
+        TurnPhaseName::ExecutingTool
+        | TurnPhaseName::PreparingTool
+        | TurnPhaseName::AwaitingApproval => norte_code_wire::Phase::AwaitingTool,
+        TurnPhaseName::Queued => norte_code_wire::Phase::Idle,
+        TurnPhaseName::Started
+        | TurnPhaseName::CallingProvider
+        | TurnPhaseName::Reasoning
+        | TurnPhaseName::Responding
+        | TurnPhaseName::Compacting
+        | TurnPhaseName::Retrying => norte_code_wire::Phase::Running,
+    }
+}

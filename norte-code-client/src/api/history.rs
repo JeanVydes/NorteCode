@@ -44,8 +44,8 @@ impl RestClient {
 
     /// One page of a session's history, ending before `before_turn_id`.
     ///
-    /// `has_more` says whether an older page remains, and the first item's turn
-    /// is the cursor for it.
+    /// `has_more` says whether an older page remains, and `next` supplies its exclusive
+    /// turn cursor. Older servers may only supply the first numbered item's turn.
     ///
     /// # Errors
     ///
@@ -73,14 +73,9 @@ impl RestClient {
             .ok_or_else(|| {
                 ApiError::InvalidResponse("History page was not returned.".to_owned())
             })?;
-        let items = crate::history_items(&page.payload)
-            .map_err(|error| ApiError::InvalidResponse(error.to_string()))?;
-        let has_more = page
-            .payload
-            .get("has_more")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        Ok(norte_code_wire::HistoryPage { items, has_more })
+        serde_json::from_value::<norte_code_wire::HistoryPagePayload>(page.payload.clone())
+            .map(norte_code_wire::HistoryPagePayload::into_page)
+            .map_err(|error| ApiError::InvalidResponse(error.to_string()))
     }
 
     /// The session's background jobs.

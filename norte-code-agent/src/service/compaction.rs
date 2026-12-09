@@ -11,7 +11,9 @@ use norte::Role;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
-use super::compaction_mechanism::{estimate_context, recent_start, used_context};
+use super::compaction_mechanism::{
+    estimate_context, pinned_turn_indices, recent_start, used_context,
+};
 use super::mapping::{emit, reported_cost, single};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
@@ -493,6 +495,7 @@ fn empty_history_page(request_id: u64, key: SessionKey) -> super::EventStream {
         ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
             items: Vec::new(),
             has_more: false,
+            next: None,
         }),
     )
 }
@@ -511,42 +514,6 @@ pub(super) struct Compaction {
     pub(super) fresh: norte::SessionId,
     /// The summary the model produced.
     pub(super) summary: String,
-}
-
-/// The positions in `chain` (root first) of the messages of the pinned turns.
-///
-/// Every boundary names the last message of its turn; the messages of a
-/// pinned turn are everything after the previous boundary of the same
-/// session, up to that turn's own boundary. A boundary from another session
-/// (a compaction ancestor) is skipped, as is one whose head is not in the
-/// chain.
-fn pinned_turn_indices(
-    chain: &[norte::NodeId],
-    boundaries: &[super::session_record::TurnBoundary],
-    pinned: &[u64],
-    session: norte::SessionId,
-) -> Vec<usize> {
-    let mut marks: Vec<(usize, u64)> = boundaries
-        .iter()
-        .filter(|boundary| boundary.session == session)
-        .filter_map(|boundary| {
-            let head = boundary.head?;
-            chain
-                .iter()
-                .position(|id| *id == head)
-                .map(|position| (position, boundary.turn))
-        })
-        .collect();
-    marks.sort_by_key(|(position, _)| *position);
-    let mut indices = Vec::new();
-    let mut start = 0_usize;
-    for (end, turn) in marks {
-        if pinned.contains(&turn) {
-            indices.extend(start..=end);
-        }
-        start = end.saturating_add(1);
-    }
-    indices
 }
 
 #[cfg(test)]

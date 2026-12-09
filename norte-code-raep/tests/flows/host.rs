@@ -5,7 +5,7 @@ use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use norte_code_core::uploads::{MemoryUploadIndex, UploadRecord};
 use norte_code_store_memory::{InMemoryStore, MemoryReplayJournal};
 use norte_code_wire::events::*;
-use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
+use norte_code_wire::{ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
 
 use raep_types::FrameId;
@@ -488,7 +488,6 @@ fn history_items_keep_rewound_turn_identity() {
         timestamp: 1,
         rewound: true,
         origin: None,
-        max_content_bytes: None,
         call_id: None,
     });
     assert_eq!(item.turn_id.as_deref(), Some("turn_3"));
@@ -695,6 +694,7 @@ fn client_turn_events() -> Vec<ServerEvent> {
             request_id: 0,
             session: Some(session),
             kind: ServerEventKind::TurnStopped(TurnStopped {
+                turn: None,
                 reason: "cancelled".to_owned(),
             }),
         },
@@ -1496,44 +1496,6 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
     ));
 }
 
-#[test]
-fn history_keeps_a_message_without_a_turn_after_the_turn_it_follows() {
-    let entry = |turn: Option<u64>, role: MessageRole, text: &str, timestamp: i64| {
-        let mut item = norte_code_wire::HistoryItemPayload {
-            turn_id: turn.map(|turn| format!("turn_{turn}")),
-            role: Some(role),
-            kind: Some(norte_code_wire::HistoryItemKind::User),
-            content: norte_code_wire::HistoryContentPayload::Text(text.to_owned()),
-            timestamp,
-            ..Default::default()
-        };
-        if role == MessageRole::Assistant {
-            item.kind = Some(norte_code_wire::HistoryItemKind::Assistant);
-        }
-        (item, false)
-    };
-    let entries: Vec<_> = vec![
-        entry(Some(1), MessageRole::User, "primero", 10),
-        entry(Some(1), MessageRole::Assistant, "respuesta", 20),
-        entry(None, MessageRole::User, "un job termino", 30),
-    ];
-
-    let ordered = order_history(entries);
-
-    assert_eq!(
-        ordered
-            .iter()
-            .map(|(item, _)| match &item.content {
-                norte_code_wire::HistoryContentPayload::Text(text) => text.as_str(),
-                norte_code_wire::HistoryContentPayload::Structured(details) => {
-                    details.content.as_str()
-                }
-            })
-            .collect::<Vec<_>>(),
-        vec!["primero", "respuesta", "un job termino"]
-    );
-}
-
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one flow, read top to bottom.
 async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() {
@@ -2034,4 +1996,82 @@ async fn a_plugin_tool_is_listed_sent_to_the_model_and_returns_output() {
             && frame.payload["tool_name"] == "plugin_echo"
             && frame.payload["result_summary"] == "plugin says hi"
     }));
+}
+
+#[tokio::test]
+async fn persisted_turns_page_end_to_end_with_stable_items_and_bounded_attach_preview() {
+    use norte_code_agent::service::ImportedHistoryItem;
+    use norte_code_wire::{HistoryContentPayload, HistoryPagePayload, ImportedFrom, TextRole};
+    let (host, _) = vendor_host(HostConfig::default()).await;
+    let items = (0..32)
+        .map(|n| ImportedHistoryItem {
+            role: TextRole::User,
+            content: format!("message-{n}"),
+            turn_id: Some(if n < 4 { "first" } else { "second" }.to_owned()),
+            timestamp: Some(n),
+            origin: None,
+        })
+        .collect();
+    let session = host
+        .runtime
+        .service
+        .import_plain_history(
+            "norte-code".to_owned(),
+            None,
+            items,
+            ImportedFrom {
+                exporter: None,
+                session_id: "fixture".to_owned(),
+                exported_at: 0,
+            },
+            None,
+        )
+        .await
+        .expect("store history");
+    let mut attach = Envelope::new(
+        standard(StandardFrameType::SessionAttach),
+        json!({"agent_id":"norte-code"}),
+        1,
+    );
+    attach.session_id = session.to_string();
+    let attached = host.handle(attach).await.expect("attach existing session");
+    let summary = attached
+        .iter()
+        .find_map(|event| event.payload.get("history_summary"))
+        .and_then(Value::as_array)
+        .expect("bounded preview");
+    assert_eq!(summary.len(), 20);
+    assert_eq!(
+        summary
+            .first()
+            .and_then(|row| row.get("content"))
+            .and_then(Value::as_str),
+        Some("message-12")
+    );
+    let mut ids = HashSet::new();
+    let mut cursor = None;
+    for (start, end, more) in [(4, 32, true), (0, 4, false)] {
+        let mut get = Envelope::new(
+            standard(StandardFrameType::HistoryGet),
+            json!({"before_turn_id":cursor, "limit":3}),
+            2,
+        );
+        get.session_id = session.to_string();
+        let response = host.handle(get).await.expect("history");
+        let page = serde_json::from_value::<HistoryPagePayload>(
+            response.first().expect("page").payload.clone(),
+        )
+        .expect("wire page");
+        assert_eq!(page.has_more, more);
+        assert_eq!(page.next.is_some(), more);
+        assert_eq!(page.items.len(), end - start);
+        for (n, item) in (start..end).zip(page.items) {
+            assert!(ids.insert(item.id.expect("persisted part identity")));
+            assert!(
+                matches!(item.content, HistoryContentPayload::Text(text) if text == format!("message-{n}"))
+            );
+        }
+        cursor = page.next;
+    }
+    assert_eq!(ids.len(), 32);
 }

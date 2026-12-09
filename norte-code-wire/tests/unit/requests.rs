@@ -313,6 +313,7 @@ fn a_history_page_event_round_trips() {
                 call_id: None,
             }],
             has_more: true,
+            next: Some("turn_1".into()),
         }),
     );
     let json = serde_json::to_string(&event).expect("serialize a history page");
@@ -320,7 +321,12 @@ fn a_history_page_event_round_trips() {
     assert!(json.contains(r#""role":"user""#));
     let back: ServerEvent = serde_json::from_str(&json).expect("a history page reads back");
     match back.kind {
-        ServerEventKind::HistoryPage(HistoryPage { items, has_more }) => {
+        ServerEventKind::HistoryPage(HistoryPage {
+            items,
+            has_more,
+            next,
+        }) => {
+            assert_eq!(next.as_deref(), Some("turn_1"));
             assert!(has_more);
             assert_eq!(items.len(), 1);
             let item = &items[0];

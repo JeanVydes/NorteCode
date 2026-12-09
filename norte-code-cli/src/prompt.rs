@@ -7,7 +7,7 @@ use std::io::Write as _;
 
 use futures_util::StreamExt as _;
 
-use norte_code_client::{AgentClient as _, RemoteClient, RestClient};
+use norte_code_client::{AgentClient as _, RestClient};
 use norte_code_wire::{ServerEventKind, SessionKey};
 
 use crate::service;
@@ -195,8 +195,6 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         .unwrap_or_else(service::agent_id);
     let outcome = converse(
         &api,
-        &url,
-        &token,
         &agent,
         &session,
         summary.provider.as_deref(),
@@ -231,8 +229,6 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
 
 async fn converse(
     api: &RestClient,
-    url: &str,
-    token: &str,
     agent: &str,
     session: &str,
     provider: Option<&str>,
@@ -248,18 +244,9 @@ async fn converse(
         )
     })?;
     configure(api, session, provider, model, options).await?;
-    let client = RemoteClient::new(url, Some(token), Some(agent.to_owned()))
+    let client = api
+        .streaming_companion(session, agent)
         .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
-    // The stream addresses the session by the agent that owns it, so the
-    // client has to know it before the first connection.
-    client.remember_session_agent(&norte_code_wire::SessionSummary {
-        session_id: session.to_owned(),
-        agent: Some(norte_code_wire::AgentRef {
-            id: agent.to_owned(),
-            version: String::new(),
-        }),
-        ..norte_code_wire::SessionSummary::default()
-    });
     let mut stream = client.open_events(session).await.map_err(|error| {
         Failure::new(
             FailureKind::Stream,

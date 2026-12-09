@@ -11,7 +11,7 @@ use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ServerEvent, ServerEventKind};
 
 use super::context::TurnContext;
-use super::parts::is_detached;
+use super::parts::{is_detached, session_phase, turn_phase};
 use crate::service::compaction_mechanism::used_context;
 use crate::service::mapping::{
     ToolResultText, call_arguments, emit, reported_cost, request_metrics, shorten_tool_output,
@@ -234,6 +234,7 @@ impl Service {
             }
             EngineEvent::TurnStopped { reason, .. } => {
                 Some(ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
+                    turn: Some(stats.turn),
                     reason: reason.clone(),
                 }))
             }
@@ -432,36 +433,3 @@ fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {
 #[cfg(test)]
 #[path = "../../../tests/unit/service/turn_events.rs"]
 mod tests;
-
-/// The provider phase one engine event proves, when it proves one.
-pub(crate) fn turn_phase(event: &EngineEvent) -> Option<norte_code_wire::TurnPhaseName> {
-    use norte_code_wire::TurnPhaseName;
-    match event {
-        EngineEvent::StreamDelta { delta, .. } => Some(match delta {
-            crate::runtime::StreamDelta::Reasoning { .. } => TurnPhaseName::Reasoning,
-            crate::runtime::StreamDelta::ToolArguments { .. } => TurnPhaseName::PreparingTool,
-            crate::runtime::StreamDelta::Text { .. } => TurnPhaseName::Responding,
-            _ => return None,
-        }),
-        EngineEvent::ToolCallStarted { .. } => Some(TurnPhaseName::ExecutingTool),
-        EngineEvent::ToolCallFinished { .. } => Some(TurnPhaseName::CallingProvider),
-        _ => None,
-    }
-}
-
-/// The session phase the provider's phase implies.
-fn session_phase(phase: norte_code_wire::TurnPhaseName) -> norte_code_wire::Phase {
-    use norte_code_wire::TurnPhaseName;
-    match phase {
-        TurnPhaseName::ExecutingTool
-        | TurnPhaseName::PreparingTool
-        | TurnPhaseName::AwaitingApproval => norte_code_wire::Phase::AwaitingTool,
-        TurnPhaseName::Queued => norte_code_wire::Phase::Idle,
-        TurnPhaseName::Started
-        | TurnPhaseName::CallingProvider
-        | TurnPhaseName::Reasoning
-        | TurnPhaseName::Responding
-        | TurnPhaseName::Compacting
-        | TurnPhaseName::Retrying => norte_code_wire::Phase::Running,
-    }
-}

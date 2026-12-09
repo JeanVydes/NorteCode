@@ -39,7 +39,7 @@ pub struct HistoryGetRequest {
     /// The page ends before this turn, when stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_turn_id: Option<String>,
-    /// How many items the page holds.
+    /// Target number of items. A host using turn cursors includes the entire boundary turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
     /// Whether rewound items are included.

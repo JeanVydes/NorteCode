@@ -142,3 +142,39 @@ pub(super) fn recent_start(messages: &[Message], keep: usize) -> usize {
     }
     start
 }
+
+/// The positions in `chain` (root first) of the messages of the pinned turns.
+///
+/// Every boundary names the last message of its turn; the messages of a
+/// pinned turn are everything after the previous boundary of the same
+/// session, up to that turn's own boundary. A boundary from another session
+/// (a compaction ancestor) is skipped, as is one whose head is not in the
+/// chain.
+pub(super) fn pinned_turn_indices(
+    chain: &[norte::NodeId],
+    boundaries: &[super::session_record::TurnBoundary],
+    pinned: &[u64],
+    session: norte::SessionId,
+) -> Vec<usize> {
+    let mut marks: Vec<(usize, u64)> = boundaries
+        .iter()
+        .filter(|boundary| boundary.session == session)
+        .filter_map(|boundary| {
+            let head = boundary.head?;
+            chain
+                .iter()
+                .position(|id| *id == head)
+                .map(|position| (position, boundary.turn))
+        })
+        .collect();
+    marks.sort_by_key(|(position, _)| *position);
+    let mut indices = Vec::new();
+    let mut start = 0_usize;
+    for (end, turn) in marks {
+        if pinned.contains(&turn) {
+            indices.extend(start..=end);
+        }
+        start = end.saturating_add(1);
+    }
+    indices
+}

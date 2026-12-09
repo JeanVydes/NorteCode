@@ -19,6 +19,20 @@ pub enum ReplayedKind {
     Refusal,
 }
 
+impl ReplayedKind {
+    /// The transcript representation for this part and its speaker.
+    #[must_use]
+    pub fn history_item(self, role: MessageRole) -> HistoryItemKind {
+        match self {
+            Self::Text => role.history_item(),
+            Self::Reasoning => HistoryItemKind::Reasoning,
+            Self::ToolCall => HistoryItemKind::ToolCall,
+            Self::ToolResult => HistoryItemKind::ToolResult,
+            Self::Refusal => HistoryItemKind::Refusal,
+        }
+    }
+}
+
 /// One item of a history page.
 ///
 /// The wire's plain form of one history entry: who spoke, what they said, and
@@ -52,6 +66,19 @@ pub struct HistoryItem {
     pub call_id: Option<String>,
 }
 
+/// One page of a session's history, answering [`crate::ClientRequestKind::HistoryGet`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryPage {
+    /// The page's items, oldest first.
+    pub items: Vec<HistoryItem>,
+    /// Whether an earlier page remains.
+    pub has_more: bool,
+    /// Exclusive turn cursor for the preceding page, when provided by the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
 /// One page of a session's history, as the host sends it.
 ///
 /// It is the payload of `HISTORY_PAGE` and the body of a plain history request,
@@ -66,9 +93,26 @@ pub struct HistoryPagePayload {
     /// Whether an earlier page remains.
     #[serde(default)]
     pub has_more: bool,
-    /// The spec's spelling of the same fact: another page exists.
+    /// Exclusive turn cursor for the preceding page, when supplied by the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+}
+
+impl HistoryPagePayload {
+    /// Decode a page identically for request replies and server events.
+    #[must_use]
+    pub fn into_page(self) -> crate::HistoryPage {
+        crate::HistoryPage {
+            has_more: self.has_more || self.next.is_some(),
+            next: self.next,
+            items: self
+                .items
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| item.into_wire(index))
+                .collect(),
+        }
+    }
 }
 
 /// One item of a [`HistoryPagePayload`].
