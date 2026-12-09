@@ -16,6 +16,7 @@ async fn deep_branch_history_stays_ordered() {
         head = Some(node.id);
         nodes.push(node);
     }
+    let expected_ids = nodes.iter().map(|node| node.id).collect::<Vec<_>>();
     store
         .commit(Commit {
             session_id: SessionId::new(),
@@ -28,6 +29,16 @@ async fn deep_branch_history_stays_ordered() {
         })
         .await
         .unwrap();
+    let index_start = std::time::Instant::now();
+    let ids = store
+        .ancestors(head.expect("nonempty fixture"))
+        .await
+        .expect("index");
+    eprintln!(
+        "SQLite in-memory {DEPTH}-node ID-only index: {:?}",
+        index_start.elapsed()
+    );
+    assert_eq!(ids, expected_ids);
     let start = std::time::Instant::now();
     let history = store.history(head).await.unwrap();
     eprintln!(
