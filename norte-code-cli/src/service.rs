@@ -151,17 +151,16 @@ pub(crate) fn up() -> Result<(), String> {
     let _ = fs::write(pidfile_path(), pid.to_string());
 
     // Animated wait for readiness.
-    let frames = output::spinner_frames();
+    let mut frames = output::spinner_frames().iter().copied().cycle();
     let start = Instant::now();
     let timeout = Duration::from_millis(lifecycle.startup_wait_ms);
     let poll_interval = Duration::from_millis(lifecycle.startup_poll_ms);
-    let mut frame_index = 0;
     let mut ready = false;
     let mut child_exited = false;
     while start.elapsed() < timeout {
         print!(
             "\r  {} starting norte-code service … {}",
-            frames[frame_index % frames.len()],
+            frames.next().unwrap_or(' '),
             output::dim(&format!("{}s", start.elapsed().as_secs()))
         );
         let _ = std::io::stdout().flush();
@@ -174,7 +173,6 @@ pub(crate) fn up() -> Result<(), String> {
             break;
         }
         thread::sleep(poll_interval);
-        frame_index += 1;
     }
     // Clear the spinner line.
     print!("\r\x1b[2K");
@@ -263,7 +261,7 @@ fn http_get(url: &str) -> Option<String> {
     loop {
         match stream.read(&mut tmp) {
             Ok(0) | Err(_) => break,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Ok(n) => buf.extend_from_slice(tmp.get(..n)?),
         }
     }
     let text = String::from_utf8_lossy(&buf).to_string();

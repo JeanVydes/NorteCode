@@ -181,9 +181,10 @@ pub(super) fn stop_service_process(pid: i32, lifecycle: &ServiceLifecycleConfig)
     }
 
     kill_pid(pid, 15);
-    let deadline = Instant::now() + Duration::from_millis(lifecycle.stop_wait_ms);
+    let started = Instant::now();
+    let budget = Duration::from_millis(lifecycle.stop_wait_ms);
     let poll_interval = Duration::from_millis(lifecycle.stop_poll_ms);
-    while pid_alive(pid) && Instant::now() < deadline {
+    while pid_alive(pid) && started.elapsed() < budget {
         thread::sleep(poll_interval);
     }
     if pid_alive(pid) && is_service_process(pid) {

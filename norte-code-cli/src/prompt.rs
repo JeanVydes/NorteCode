@@ -302,8 +302,8 @@ async fn converse(
             } => {}
         }
     });
-    let mut deadline = timeout_s
-        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let budget = timeout_s.map(std::time::Duration::from_secs);
+    let mut last_event = std::time::Instant::now();
     let key = SessionKey::new(session.to_owned());
     let mut turn: Option<String> = None;
     let mut sent = false;
@@ -311,8 +311,7 @@ async fn converse(
         // The clock restarts on every event: a turn that keeps reporting is
         // alive, and only a silent one runs out. This is how a turn that never
         // ends is cut short without waiting the whole timeout from the start.
-        let left =
-            deadline.map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()));
+        let left = budget.map(|limit| limit.saturating_sub(last_event.elapsed()));
         let next = tokio::select! {
             () = &mut interrupt => {
                 printer.flush();
@@ -342,8 +341,7 @@ async fn converse(
                 }
             },
         };
-        deadline = timeout_s
-            .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+        last_event = std::time::Instant::now();
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(

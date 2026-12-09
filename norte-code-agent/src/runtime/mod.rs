@@ -1,22 +1,7 @@
 #![forbid(unsafe_code)]
-#![doc = "One reference agent harness over Norte's contracts: turns, the tool loop, approvals and streaming.
-
-Norte's contracts live in [`norte`]: the [`Model`](norte::Model) port, the
-[`Store`](norte::Store), the [`ToolRegistry`](norte::ToolRegistry), the
-policies, the layers and the observers. This crate is one way to drive them:
-[`Harness`] walks a session forward one turn at a time.
-
-It is deliberately *a* harness and not *the* harness. Nothing in the core refers
-to it, nothing forces a host to use it, and a host that wants a different turn
-policy: a different loop, its own scheduling, a graph instead of a session -
-depends on `norte-core` alone and writes it. What the core owns is the contracts
-and the durable state; what this crate owns is one order of operations over them.
-
-
-[`Model`]: norte::Model
-[`Store`]: norte::Store
-[`ToolRegistry`]: norte::ToolRegistry
-"]
+//! The reference turn loop over Norte's [`Model`] and the
+//! host's [`Store`]. [`Harness`] drives
+//! tool calls, approvals and streaming over those ports.
 
 /// The events the harness emits while a turn runs.
 pub mod domain;

@@ -36,6 +36,7 @@ mod history;
 mod host_config;
 mod host_error;
 mod imports;
+mod telemetry;
 
 pub use artifact_error::ArtifactError;
 pub use frame_extension::FrameExtension;

@@ -16,7 +16,9 @@ use norte_code_config::{
     ServiceConfig, atomic_write_with, ensure_user_service_config, user_config_path,
 };
 
+mod diff;
 use crate::output;
+use diff::diff;
 
 /// One step of a path: a key, or an index into an array.
 enum Step {
@@ -107,8 +109,9 @@ fn resolve<'a>(
         current = next.ok_or_else(|| {
             format!(
                 "no value at `{}`",
-                steps[..=position]
+                steps
                     .iter()
+                    .take(position.saturating_add(1))
                     .map(render_step)
                     .collect::<Vec<_>>()
                     .join(".")
@@ -234,8 +237,9 @@ fn resolve_mut<'a>(
         current = next.ok_or_else(|| {
             format!(
                 "no value at `{}`",
-                steps[..=position]
+                steps
                     .iter()
+                    .take(position.saturating_add(1))
                     .map(render_step)
                     .collect::<Vec<_>>()
                     .join(".")
@@ -271,32 +275,6 @@ fn text(document: &serde_json::Value) -> String {
     let mut body = serde_json::to_string_pretty(document).unwrap_or_default();
     body.push('\n');
     body
-}
-
-/// The lines that changed, marked with their sign.
-fn diff(before: &str, after: &str) -> Vec<String> {
-    let before: Vec<&str> = before.lines().collect();
-    let after: Vec<&str> = after.lines().collect();
-    let common_start = before
-        .iter()
-        .zip(&after)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let common_end = before
-        .iter()
-        .rev()
-        .zip(after.iter().rev())
-        .take(before.len().min(after.len()).saturating_sub(common_start))
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut lines = Vec::new();
-    for line in &before[common_start..before.len() - common_end] {
-        lines.push(format!("{} {line}", output::red("-")));
-    }
-    for line in &after[common_start..after.len() - common_end] {
-        lines.push(format!("{} {line}", output::ok("+")));
-    }
-    lines
 }
 
 #[cfg(test)]

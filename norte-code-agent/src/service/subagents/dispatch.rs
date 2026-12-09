@@ -1,5 +1,6 @@
 //! Host-owned execution of an authorized spawn, using the normal session and turn paths.
-use super::{self as subagents, SubagentOutcome, SubagentRequest, SubagentRunner};
+use super::{SubagentOutcome, SubagentRequest, SubagentRunner};
+use crate::service::subagents;
 use crate::service::{Service, session_record::ChildSessionMetadata};
 use std::sync::Arc;
 #[async_trait::async_trait]

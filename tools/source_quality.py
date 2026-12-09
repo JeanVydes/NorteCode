@@ -14,6 +14,7 @@ from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 from architecture_check import ROOT, members
 
@@ -23,6 +24,18 @@ CLONE_LINES = 16
 
 def git(*args, stdin=None):
     return subprocess.check_output(["git", *args], cwd=ROOT, input=stdin)
+
+
+def previous_dirs(rev):
+    """Use the base manifest, not today's crate names, for the old budget."""
+    workspace = tomllib.loads(git("show", f"{rev}:Cargo.toml").decode())["workspace"]
+    # Resolve member globs against files in the base revision, including crates
+    # that no longer have a working-tree directory. Apply workspace exclusions.
+    manifests = git("ls-tree", "-rz", "--name-only", rev).decode().split("\0")
+    roots = (Path(path).parent for path in manifests if Path(path).name == "Cargo.toml")
+    return sorted(str(root / "src") for root in roots
+                  if any((Path("/") / root).match("/" + pattern) for pattern in workspace["members"])
+                  and not any((Path("/") / root).match("/" + pattern) for pattern in workspace.get("exclude", [])))
 
 
 def old_sources(rev, dirs):
@@ -80,10 +93,11 @@ def main():
     mode.add_argument("--full", action="store_true")
     args = parser.parse_args()
     dirs = sorted(str(Path(p["manifest_path"]).parent.relative_to(ROOT) / "src") for p in members().values())
-    previous, old_counts, _ = metrics([] if args.full else old_sources(args.base, dirs))
+    old_dirs = [] if args.full else previous_dirs(args.base)
+    previous, old_counts, _ = metrics([] if args.full else old_sources(args.base, old_dirs))
     paths = sorted(path for d in dirs for path in (ROOT / d).rglob("*.rs") if not path.is_symlink())
     sizes, counts, samples = metrics((str(p.relative_to(ROOT)), p.read_text()) for p in paths)
-    moved = {} if args.full else renames(args.base, dirs)
+    moved = {} if args.full else renames(args.base, sorted(set(dirs) | set(old_dirs)))
     problems = []
     for path, size in sizes.items():
         limit = max(MAX_LINES, previous.get(moved.get(path, path), 0))

@@ -71,7 +71,7 @@ struct RequestRoute {
     served: Value,
 }
 
-/// The keys of [`RequestMetadataRow`] the code writes or reads by name.
+/// The keys of `RequestMetadataRow` the code writes or reads by name.
 pub mod metadata_key {
     /// Chunks that carried visible text.
     pub const TEXT_CHUNK_COUNT: &str = "text_chunk_count";

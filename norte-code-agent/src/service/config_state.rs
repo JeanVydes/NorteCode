@@ -89,7 +89,7 @@ impl Service {
     /// # Errors
     ///
     /// Returns [`ServiceError::Config`] when the file cannot be read, parsed or
-    /// validated, and [`ServiceError::Provider`] when the default model it names
+    /// validated, and a model resolution error when the default model it names
     /// cannot be built. Nothing is replaced in either case.
     #[allow(clippy::too_many_lines)]
     pub fn reload_config(&self) -> Result<ReloadedConfig, ServiceError> {

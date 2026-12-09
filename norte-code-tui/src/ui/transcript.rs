@@ -1822,6 +1822,18 @@ impl Transcript {
                 .col
                 .min(bar.x.saturating_sub(self.area.x).saturating_sub(1));
         }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && let Some(bar) = bar.filter(|bar| mouse.column == bar.x)
+        {
+            let local = mouse.row.saturating_sub(self.area.y);
+            if bar.thumb_contains(local) {
+                self.thumb_grab = Some(local.saturating_sub(bar.top));
+            } else {
+                let page = isize::try_from(self.view_height.max(1)).unwrap_or(isize::MAX);
+                self.scroll(bar.page(local).saturating_mul(page));
+            }
+            return Outcome::Consumed;
+        }
         match mouse.kind {
             // The tree hands a mouse event to every widget, so a wheel over
             // the rail would scroll the stream too: only the widget under the
@@ -1832,19 +1844,6 @@ impl Transcript {
             }
             MouseEventKind::ScrollDown if inside => {
                 self.scroll(1);
-                Outcome::Consumed
-            }
-            MouseEventKind::Down(MouseButton::Left)
-                if let Some(bar) = bar
-                    && mouse.column == bar.x =>
-            {
-                let local = mouse.row.saturating_sub(self.area.y);
-                if bar.thumb_contains(local) {
-                    self.thumb_grab = Some(local.saturating_sub(bar.top));
-                } else {
-                    let page = isize::try_from(self.view_height.max(1)).unwrap_or(isize::MAX);
-                    self.scroll(bar.page(local).saturating_mul(page));
-                }
                 Outcome::Consumed
             }
             // Right click opens the per-message menu at the pointer.

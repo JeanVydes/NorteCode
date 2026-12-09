@@ -1,9 +1,4 @@
-//! Computing the telemetry overview from stored request rows.
-//!
-//! One pass over the window's rows fills every bucket: the summary, the hour
-//! and day series, and the per provider, model and session groupings. The
-//! interface receives distributions, not rows, so its work does not grow with
-//! the size of the history.
+//! One pass groups stored request rows into distributions for the telemetry UI.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,8 +10,7 @@ use norte_code_wire::{
 /// Below this generation time a tokens-per-second figure is noise, not speed.
 const MIN_DECODE_S: f64 = 0.5;
 
-/// Below this many answer tokens the same is true: a handful of tokens over a
-/// short window reads as an enormous rate, not as a fast provider.
+/// Suppresses unstable decode rates for very short answers.
 const MIN_RATE_TOKENS: u64 = 8;
 
 /// How many recent requests an overview carries when the caller does not say.
@@ -60,9 +54,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
-    // The percentile is a position: a request past the last one reads the
-    // last, instead of indexing out of bounds.
-    #[allow(clippy::cast_precision_loss)]
+    // Clamp to the sample range before interpolation.
     let last = sorted.len().saturating_sub(1) as f64;
     let k = last * p.clamp(0.0, 100.0) / 100.0;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

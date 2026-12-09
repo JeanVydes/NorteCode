@@ -12,12 +12,7 @@ use crate::provider::ModelSpec;
 use super::*;
 
 impl Service {
-    /// The `provider/model` reference a session is on, if it is known.
-    ///
-    /// A client needs it to change one half of the reference while keeping the
-    /// other: `/provider` swaps the provider and keeps the model, and it cannot
-    /// read that from anywhere of its own while a turn is running.
-    #[must_use]
+    /// The current provider and model so clients can change either independently.
     pub fn session_model(&self, session: &SessionKey) -> Option<String> {
         self.sessions
             .read(session, |record| {

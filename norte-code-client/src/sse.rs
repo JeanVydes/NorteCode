@@ -31,9 +31,7 @@ pub(crate) fn seq_step(previous: Option<u64>, seq: u64) -> SeqStep {
     }
 }
 
-/// The offset of the next complete SSE block and the length of its delimiter.
-///
-/// Both `\n\n` and `\r\n\r\n` are boundaries; the earliest one wins.
+/// The offset and width of the earliest complete LF or CRLF block delimiter.
 fn next_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
     buffer
         .windows(2)
@@ -277,10 +275,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
     events
 }
 
-/// Drains SSE blocks for the HTTP adapter, flagging terminal events.
-///
-/// Events after a terminal in the same flush must still reach the caller, so
-/// the drain never stops at one.
+/// Drains the entire HTTP flush, including events after the first terminal.
 #[cfg(all(test, feature = "native"))]
 pub(crate) fn drain_sse_buffer(
     buffer: &mut Vec<u8>,

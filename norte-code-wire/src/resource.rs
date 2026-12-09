@@ -1,13 +1,5 @@
-//! Resource shapes the RAEP host serves over HTTP.
-//!
-//! These are the JSON bodies of `/info`, `/quota`, `/sessions/:id/telemetry`,
-//! `/sessions/:id/jobs`, plan listings and uploads. They are not protocol
-//! events: they are the host's own responses, defined once here so the browser
-//! client, the terminal client and the host agree on a field without copying it.
-//!
-//! Every field a client might reasonably omit is `#[serde(default)]` and every
-//! collection defaults empty: a host that adds a field must not break a client
-//! that predates it.
+//! Typed HTTP resources shared by the RAEP host, browser and terminal clients.
+//! Additive fields default on deserialization so older clients can read them.
 
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +110,7 @@ pub struct RenameSessionRequest {
 
 /// The answer to a session list request.
 ///
-/// It carries its own cursor rather than reusing [`SessionList`], which is the
+/// It carries its own cursor rather than reusing [`crate::events::SessionList`], which is the
 /// event form of the same data: the resource pages, the event does not.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SessionListPayload {

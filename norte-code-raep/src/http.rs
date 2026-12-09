@@ -46,7 +46,6 @@ use resources::{
 };
 use websocket::websocket;
 
-/// A health/live payload.
 #[derive(Debug, serde::Serialize)]
 struct LivePayload {
     status: &'static str,

@@ -2,9 +2,10 @@
 
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from architecture_check import members, violations
-from source_quality import CLONE_LINES, metrics
+from source_quality import CLONE_LINES, metrics, previous_dirs
 
 
 class DependencyBoundaryTests(unittest.TestCase):
@@ -24,6 +25,12 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 
 class QualityTests(unittest.TestCase):
+    def test_base_workspace_includes_removed_crates_but_not_unrelated_nested_crates(self):
+        manifest = b'[workspace]\nmembers=["old", "tools/*"]\nexclude=["tools/skip"]'
+        tree = b'old/Cargo.toml\0nested/old/Cargo.toml\0tools/fixture/Cargo.toml\0tools/skip/Cargo.toml\0'
+        with patch('source_quality.git', side_effect=[manifest, tree]):
+            self.assertEqual(previous_dirs('base'), ['old/src', 'tools/fixture/src'])
+
     def test_identical_blocks_in_different_locations_remain_detectable(self):
         block = "\n".join(f"call_{i}();" for i in range(CLONE_LINES))
         (sizes, occurrences, _) = metrics([

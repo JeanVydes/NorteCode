@@ -148,15 +148,12 @@ impl ThemeCatalog {
             }
             ThemeChoice::Custom(name) => {
                 let position = self.custom.iter().position(|theme| &theme.name == name);
-                match position {
-                    Some(index)
-                        if let Some(next) =
-                            index.checked_add(1).and_then(|n| self.custom.get(n)) =>
-                    {
+                position
+                    .and_then(|index| index.checked_add(1))
+                    .and_then(|index| self.custom.get(index))
+                    .map_or(ThemeChoice::BuiltIn(ThemeKind::Dark), |next| {
                         ThemeChoice::Custom(next.name.clone())
-                    }
-                    _ => ThemeChoice::BuiltIn(ThemeKind::Dark),
-                }
+                    })
             }
         }
     }

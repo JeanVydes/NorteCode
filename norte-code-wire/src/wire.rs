@@ -303,7 +303,7 @@ pub enum ClientRequestKind {
     },
     /// Compact a session now, with an explicit strategy.
     ///
-    /// This is the wire form of `SESSION_COMPACT`; the plain [`Compact`]
+    /// This is the wire form of `SESSION_COMPACT`; the plain [`Self::Compact`]
     /// variant keeps the one-argument shape for clients that name no
     /// strategy. At most one compaction runs at a time: a request while one
     /// is running, or while a turn is active, is refused.

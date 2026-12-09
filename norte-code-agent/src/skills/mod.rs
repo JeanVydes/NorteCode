@@ -13,7 +13,7 @@
 //! - `skill_script`: run a bundled script, only when the host enables it.
 //!
 //! The tools follow Norte's conventions: strict arguments, bounded output,
-//! failures as [`ToolOutput::error`], and no engine errors for user mistakes.
+//! failures as [`norte::ToolOutput::error`], and no engine errors for user mistakes.
 
 #![forbid(unsafe_code)]
 #![allow(unused_imports, dead_code, clippy::empty_line_after_doc_comments)]

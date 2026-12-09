@@ -41,6 +41,7 @@ mod models;
 pub use crate::runtime::reasoning::ReasoningError;
 mod plans;
 pub use plans::PlanError;
+mod history_import;
 pub mod pins;
 mod plugin_message_interceptor;
 mod plugin_message_provenance;

@@ -324,7 +324,7 @@ impl HarnessBuilder {
 
     /// Sets the session store: sessions, nodes, messages and approval records.
     ///
-    /// Required. [`InMemoryStore`](crate::runtime::InMemoryStore) is the reference
+    /// Required. [`InMemoryStore`](norte_code_store_memory::InMemoryStore) is the reference
     /// implementation; a host whose sessions outlive the process implements
     /// [`Store`] over its own database.
     #[must_use]
@@ -384,11 +384,11 @@ impl HarnessBuilder {
         self
     }
 
-    /// Sets the observers that see every [`EngineEvent`].
+    /// Sets the observers that see every [`EngineEvent`](crate::runtime::event::EngineEvent).
     ///
     /// Empty by default. A slow observer never stalls a turn: the set buffers
     /// events and drops what does not fit, and
-    /// [`ObserverSet::dropped`](norte::ObserverSet::dropped) counts the drops.
+    /// [`ObserverSet::dropped`](crate::runtime::observer::ObserverSet::dropped) counts the drops.
     #[must_use]
     pub fn observers(mut self, observers: Vec<Arc<dyn Observer>>) -> Self {
         self.observers = observers;
@@ -422,7 +422,7 @@ impl HarnessBuilder {
     ///
     /// The callback runs immediately before each tool execution, including one
     /// that resumes a parked call, and its values land in
-    /// [`ToolContext::metadata`]. Nothing is persisted.
+    /// [`norte::ToolContext::metadata`]. Nothing is persisted.
     #[must_use]
     pub fn tool_metadata(
         mut self,
@@ -453,7 +453,7 @@ impl HarnessBuilder {
     /// Everything optional is folded in here: the registry, the policy set and
     /// the layer stack are shared behind an `Arc`, and the observers and
     /// transforms become one [`ObserverSet`] bounded by
-    /// [`HarnessConfig::limits`](HarnessConfig::limits).
+    /// [`HarnessConfig::limits`].
     ///
     /// # Errors
     ///

@@ -1,14 +1,7 @@
-//! Turns that start on their own: a finished job's report, and the auto-turn
-//! one flag allows.
-//!
-//! Two pieces of state used to be separate maps - the sessions with an
-//! auto-turn running, and the job reservations with the turn each produced -
-//! and every path had to update both. They are one reservation here: a job
-//! reserves a turn, the turn reports its number, and the reservation ends when
-//! the turn does.
+//! Policy and dispatch for a turn triggered by a completed job.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+mod reservations;
+pub(super) use reservations::AutoTurns;
 use std::sync::PoisonError;
 
 use futures_util::StreamExt as _;
@@ -16,102 +9,6 @@ use norte_code_wire::{JobInfo, JobTurnPolicy, Phase, ServerEvent, SessionKey};
 
 use super::Service;
 use super::delegation::job_policy_allows_turn;
-
-/// One turn a job asked for.
-#[derive(Clone, Debug)]
-struct Reservation {
-    session: SessionKey,
-    /// The turn it became, once it started.
-    turn: Option<u64>,
-}
-
-/// The auto-turns reserved, by the job that reserved them.
-#[derive(Default)]
-pub(super) struct AutoTurns {
-    by_job: Mutex<BTreeMap<String, Reservation>>,
-    /// Sessions with one running, so two jobs never start two at once.
-    sessions: Mutex<BTreeSet<SessionKey>>,
-    changed: tokio::sync::Notify,
-}
-
-impl AutoTurns {
-    /// Reserves a turn for `job` on `session`, if the session is idle.
-    pub(super) fn reserve(&self, session: SessionKey, job: &str) -> Option<SessionKey> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        if !sessions.insert(session.clone()) {
-            return None;
-        }
-        self.by_job
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                job.to_owned(),
-                Reservation {
-                    session: session.clone(),
-                    turn: None,
-                },
-            );
-        Some(session)
-    }
-
-    /// Records the turn a reservation became.
-    pub(super) fn started(&self, job: &str, turn: u64) {
-        if let Some(reservation) = self
-            .by_job
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(job)
-        {
-            reservation.turn = Some(turn);
-        }
-        self.changed.notify_waiters();
-    }
-
-    /// Ends a reservation, whether it started or not.
-    pub(super) fn release(&self, job: &str) {
-        let reservation = self
-            .by_job
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(job);
-        if let Some(reservation) = reservation {
-            self.sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&reservation.session);
-        }
-        self.changed.notify_waiters();
-    }
-
-    /// Whether a job reserved a turn at all.
-    pub(super) fn reserved(&self, job: &str) -> bool {
-        self.by_job
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(job)
-    }
-
-    /// Waits for the turn a reservation became, or `None` when it ended
-    /// without one.
-    pub(super) async fn turn_of(&self, job: &str) -> Option<u64> {
-        loop {
-            let notified = self.changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let state = self
-                .by_job
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(job)
-                .map(|reservation| reservation.turn);
-            match state {
-                Some(Some(turn)) => return Some(turn),
-                Some(None) => notified.await,
-                None => return None,
-            }
-        }
-    }
-}
 
 impl Service {
     /// The turn running in a session, by the engine's session id.

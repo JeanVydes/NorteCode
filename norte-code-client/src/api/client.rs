@@ -184,7 +184,7 @@ impl RestClient {
             &kind,
             ClientRequestKind::InstallPlugin { .. } | ClientRequestKind::UpdatePlugins { .. }
         )
-        .then_some(std::time::Duration::from_secs(1800));
+        .then_some(std::time::Duration::from_mins(30));
         let request = ClientRequest {
             request_id: u64::try_from(now_millis()?)
                 .map_err(|error| ApiError::InvalidResponse(error.to_string()))?,

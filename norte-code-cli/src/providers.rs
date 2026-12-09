@@ -392,10 +392,10 @@ fn print_file_catalog() -> Result<(), String> {
         println!("  {}", crate::output::muted("(none)"));
         return Ok(());
     }
-    let mut by_provider: std::collections::BTreeMap<&str, usize> =
-        std::collections::BTreeMap::new();
+    let mut by_provider = std::collections::BTreeMap::<&str, usize>::new();
     for model in &models.models {
-        *by_provider.entry(&model.provider_id).or_insert(0) += 1;
+        let count = by_provider.entry(&model.provider_id).or_default();
+        *count = count.saturating_add(1);
     }
     for (id, provider) in &providers.providers {
         let api = provider

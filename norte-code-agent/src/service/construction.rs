@@ -155,7 +155,7 @@ impl Service {
     /// the turn's input, before every model request and before the turn ends.
     /// An interceptor may let the turn go on, add messages to the history, or
     /// stop the turn with a reason. A stopped turn is reported to the client
-    /// as [`ServerEventKind::TurnStopped`], which reads as a decision and not
+    /// as [`norte_code_wire::ServerEventKind::TurnStopped`], which reads as a decision and not
     /// as a failure.
     ///
     /// The steering interceptor the service owns is always registered; the
