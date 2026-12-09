@@ -228,6 +228,23 @@ async fn a_node_that_names_itself_is_refused() {
 }
 
 #[tokio::test]
+async fn a_last_record_without_a_newline_is_refused_on_reopen() {
+    let path = file("unterminated");
+    let session = SessionId::new();
+    {
+        let store = JsonlStore::open(&path).expect("open");
+        store.commit(create(session)).await.expect("create");
+    }
+    // A write that died after the bytes but before the newline: appending after
+    // it would glue two records into one line that is not JSON.
+    let text = std::fs::read_to_string(&path).expect("read");
+    std::fs::write(&path, text.trim_end_matches('\n')).expect("write");
+    let error = JsonlStore::open(&path).expect_err("an unterminated tail is refused");
+    assert!(error.to_string().contains("no newline"), "{error}");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn a_store_that_may_have_written_refuses_more_commits() {
     let path = file("poisoned");
     let session = SessionId::new();

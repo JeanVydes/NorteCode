@@ -159,20 +159,21 @@ async fn history_walks_the_chain_in_order_and_refuses_a_broken_one() {
     assert_eq!(words, ["one", "two", "three"], "oldest first");
     assert_eq!(store.history(None).await.expect("empty"), Vec::new());
 
-    // A node whose parent is not stored is a broken chain, not a root.
+    // A node whose parent is not stored is a broken chain, not a root. The
+    // commit refuses it, so it is written behind its back: the row is what an
+    // older build could have left.
     let orphan = Node::message(Message::user("orphan"), Some(NodeId::new()));
     store
-        .commit(Commit {
-            session_id,
-            expected_version: Some(version),
-            nodes: vec![orphan.clone()],
-            head: Some(orphan.id),
-            phase: NortePhase::Idle,
-            turn: 0,
-            metadata: None,
-        })
+        .execute(
+            "INSERT INTO nodes (id, parent, data) VALUES (?1, ?2, ?3)",
+            vec![
+                orphan.id.to_string().into(),
+                orphan.parent.map(|parent| parent.to_string()).into(),
+                serde_json::to_string(&orphan).expect("node").into(),
+            ],
+        )
         .await
-        .expect("append the orphan");
+        .expect("insert the orphan");
     let error = store
         .history(Some(orphan.id))
         .await

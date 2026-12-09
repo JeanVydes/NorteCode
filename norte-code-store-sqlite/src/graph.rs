@@ -191,6 +191,19 @@ impl Store for SqliteStore {
     }
 }
 
+/// Whether a node with this id is stored.
+async fn stored(transaction: &DatabaseTransaction, id: NodeId) -> std::result::Result<bool, Fault> {
+    let row = nodes::Entity::find()
+        .filter(nodes::Column::Id.eq(id.to_string()))
+        .select_only()
+        .column(nodes::Column::Seq)
+        .into_tuple::<i64>()
+        .one(transaction)
+        .await
+        .map_err(Fault::from)?;
+    Ok(row.is_some())
+}
+
 /// One commit: the compare-and-swap, the new nodes and the session row, in one
 /// transaction.
 async fn commit_session(
@@ -228,26 +241,30 @@ async fn commit_session(
             decode_session(&row.data)?
         }
     };
+    // One node with the same id is already stored: ids are immutable, so a
+    // commit may only add new ones.
     for node in &commit.nodes {
-        let exists = nodes::Entity::find()
-            .filter(nodes::Column::Id.eq(node.id.to_string()))
-            .select_only()
-            .column(nodes::Column::Seq)
-            .into_tuple::<i64>()
-            .one(transaction)
-            .await
-            .map_err(Fault::from)?;
-        if exists.is_some() {
+        if stored(transaction, node.id).await? {
             return Err(Fault::InvalidInput(format!(
                 "node {} already exists",
                 node.id
             )));
         }
     }
-    // A cycle among the new nodes: each parent is followed through the commit's
-    // own nodes, and meeting a node twice is a loop. A parent outside the
-    // commit is an older node, which is what a fork is.
-    refuse_cycles(&commit.nodes)?;
+    // A parent is an older node, shared by a fork, or one this commit brings:
+    // anything else is an id that never existed. The cycle among the commit's
+    // own nodes is already refused by `validate`.
+    for node in &commit.nodes {
+        if let Some(parent) = node.parent
+            && !commit.nodes.iter().any(|new| new.id == parent)
+            && !stored(transaction, parent).await?
+        {
+            return Err(Fault::InvalidInput(format!(
+                "node {} names parent {parent}, which is not stored",
+                node.id
+            )));
+        }
+    }
     for node in &commit.nodes {
         let data = encode(node, "node")?;
         let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
@@ -290,27 +307,4 @@ async fn commit_session(
     .await
     .map_err(Fault::from)?;
     Ok(session)
-}
-
-/// Refuses a commit whose new nodes form a cycle.
-///
-/// Each parent is followed through the commit's own nodes only: a parent
-/// outside it is an older node, which is what a fork or a rewind is. Meeting a
-/// node twice is a loop no reader could walk out of.
-fn refuse_cycles(nodes: &[Node]) -> std::result::Result<(), Fault> {
-    let parents: BTreeMap<NodeId, Option<NodeId>> =
-        nodes.iter().map(|node| (node.id, node.parent)).collect();
-    for node in nodes {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut cursor = Some(node.id);
-        while let Some(current) = cursor {
-            if !seen.insert(current) {
-                return Err(Fault::InvalidInput(format!(
-                    "the commit has a cycle at node {current}"
-                )));
-            }
-            cursor = parents.get(&current).copied().flatten();
-        }
-    }
-    Ok(())
 }
