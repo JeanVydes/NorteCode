@@ -12,6 +12,7 @@ use norte::{
     Continuation, Layer, LayerContext, Message, MessageStatus, ModelRequest, ModelStream, Role,
     ShortCircuitReason,
 };
+use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
 use super::mapping::{emit, reported_cost, single};
@@ -325,7 +326,7 @@ impl Service {
         }
         let summary_engine = self
             .engine_with_layers(&spec, Some(key), None, None)?
-            .with_store(Arc::new(norte_code_protocol::store::InMemoryStore::new()));
+            .with_store(Arc::new(InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
         let mut request_messages = history.clone();
         request_messages.push(Message::user(SUMMARY_PROMPT));

@@ -12,6 +12,7 @@ use norte_code_protocol::config::Config;
 use norte_code_protocol::directory::SessionDirectory;
 use norte_code_protocol::tools::TodoState;
 use norte_code_store_memory::InMemoryDirectory;
+use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{CompactionWhen, ServerEvent, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
@@ -363,7 +364,7 @@ impl Service {
             catalog,
             Some(spec.clone()),
             factory,
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryBlobStore::new()),
             system_prompt,
         )

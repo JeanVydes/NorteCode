@@ -116,7 +116,7 @@ pub async fn open(
 /// The ports a host gets when nothing is written to disk.
 fn memory() -> Storage {
     Storage {
-        store: Arc::new(norte_code_protocol::InMemoryStore::new()),
+        store: Arc::new(norte_code_store_memory::InMemoryStore::new()),
         blobs: Arc::new(norte::InMemoryBlobStore::new()),
         directory: Arc::new(norte_code_store_memory::InMemoryDirectory::new()),
         replay: Arc::new(norte_code_store_memory::MemoryReplayJournal::new(

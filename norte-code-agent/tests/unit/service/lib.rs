@@ -30,9 +30,9 @@ use norte::{
     ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
     ReasoningRequest, SessionId, ToolContext, ToolName, Usage, VendorExtensionKey,
 };
-use norte_code_protocol::InMemoryStore;
 use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
 use norte_code_protocol::request_record::RequestStatus;
+use norte_code_store_memory::InMemoryStore;
 use norte_code_store_sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
 use norte_code_wire::{

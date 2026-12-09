@@ -2,6 +2,7 @@ use super::*;
 use norte_code_protocol::config::RaepLimitsConfig;
 use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
 use norte_code_protocol::uploads::{MemoryUploadIndex, UploadRecord};
+use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::events::*;
 use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
@@ -24,7 +25,7 @@ fn agent_summary_keeps_configured_model_visible_without_credentials() {
         Arc::new(norte_code_protocol::catalog::Catalog::default()),
         None,
         Arc::new(norte_code_agent::VendorModels),
-        Arc::new(norte_code_protocol::InMemoryStore::new()),
+        Arc::new(InMemoryStore::new()),
         Arc::new(norte::InMemoryBlobStore::new()),
         "system",
     )
@@ -235,7 +236,7 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -296,7 +297,7 @@ async fn generated_output_http_download_supports_ranges_and_auth() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -551,7 +552,7 @@ async fn service_turn_events_keep_the_client_turn_id() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -653,7 +654,7 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -838,7 +839,7 @@ fn test_service<F: norte_code_agent::ModelFactory + 'static>(
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             spec,
             Arc::new(factory),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -1177,7 +1178,7 @@ async fn connection_limit_is_enforced_without_waiting() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -1205,7 +1206,7 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -1321,7 +1322,7 @@ async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() 
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -1427,7 +1428,7 @@ fn command_frame(
 
 #[tokio::test]
 async fn cancel_reaches_the_service_of_the_sessions_agent() {
-    use norte_code_protocol::{InMemoryStore, catalog::Catalog, config::Config};
+    use norte_code_protocol::{catalog::Catalog, config::Config};
 
     let build = |name: &str| {
         Arc::new(
@@ -1620,7 +1621,7 @@ async fn context_pin_pins_and_unpins_turns() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )

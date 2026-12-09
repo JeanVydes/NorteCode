@@ -64,6 +64,17 @@ impl SessionDirectory for InMemoryDirectory {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(key);
+        // The contract is that a session takes its telemetry and cost with it:
+        // a backend that kept them would differ from the others in what a
+        // restart shows.
+        self.costs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(session, _), _| session != key);
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, record| record.session != key);
         Ok(())
     }
 
