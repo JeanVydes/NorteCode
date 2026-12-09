@@ -27,6 +27,7 @@ use super::Service;
 use super::approvals::{ApprovalRules, ToolRuleInterceptor};
 use super::compaction::CompactionGate;
 use super::compaction::CompactionLayer;
+use super::confined_files::ConfinedFileSystem;
 use super::delegator;
 use super::detach::DetachRegistry;
 use super::effects::EffectJournal;
@@ -38,7 +39,7 @@ use super::plugin_messages::PluginMessages;
 use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::skills::{collect_secrets, discover_skills};
 use super::steering::{Steering, SteeringInterceptor};
-use super::tooling::{ToolActivity, edit_source};
+use super::tooling::{EditSource, ToolActivity};
 
 #[cfg(test)]
 #[allow(clippy::unnecessary_wraps)]
@@ -434,20 +435,25 @@ impl Service {
             .tool_metadata({
                 let effects = Arc::clone(&self.effects);
                 let activity = Arc::clone(&self.activity);
-                let workspace_root = self.workspace_root.clone();
+                let files: Arc<dyn norte_tools::files::FileSystem> =
+                    Arc::new(ConfinedFileSystem::local(
+                        self.workspace_root.clone(),
+                        self.config().tools.confinement.workspace_only,
+                    ));
                 move |info| {
                     let effects = Arc::clone(&effects);
                     let activity = Arc::clone(&activity);
-                    let workspace_root = workspace_root.clone();
+                    let files = Arc::clone(&files);
                     let info = info.clone();
                     Box::pin(async move {
                         effects
                             .intent(info.session, info.call_id, info.tool.as_str())
                             .await;
                         if info.tool.as_str() == "edit"
-                            && let Some(source) = edit_source(&workspace_root, &info.arguments)
+                            && let Some(source) = EditSource::from_arguments(&info.arguments)
+                            && let Some(text) = source.read(&*files).await
                         {
-                            activity.snapshot(info.call_id, source);
+                            activity.snapshot(info.call_id, text);
                         }
                         activity
                             .arguments
