@@ -7,22 +7,32 @@ pub(super) async fn list_agents(
     State(host): State<Arc<NorteCodeRaepHost>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = principal(&host, &headers) {
-        return response;
-    }
+    let principal = match principal(&host, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
     Json(payload(AgentListPayload {
-        agents: host.agents(),
+        agents: host.agents(&principal),
         next_cursor: None,
     }))
     .into_response()
 }
 
+/// Removes every session and all operational data.
+///
+/// This is host administration, not a session operation: in a host that names
+/// principals it is reserved to the `admin` principal, and a deployment with
+/// no authentication has one trust domain and no one to distinguish.
 pub(super) async fn clear_data(
     State(host): State<Arc<NorteCodeRaepHost>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = principal(&host, &headers) {
-        return response;
+    let principal = match principal(&host, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    if !host.is_administrator(&principal) {
+        return forbidden("this operation needs the admin principal");
     }
     match host.clear_data().await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
@@ -35,10 +45,11 @@ pub(super) async fn read_agent(
     headers: HeaderMap,
     Path(agent_id): Path<String>,
 ) -> Response {
-    if let Err(response) = principal(&host, &headers) {
-        return response;
-    }
-    match host.agent(&agent_id) {
+    let principal = match principal(&host, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    match host.agent(&agent_id, &principal) {
         Some(agent) => Json(agent).into_response(),
         None => not_found_message("agent not found"),
     }
@@ -49,10 +60,11 @@ pub(super) async fn agent_versions(
     headers: HeaderMap,
     Path(agent_id): Path<String>,
 ) -> Response {
-    if let Err(response) = principal(&host, &headers) {
-        return response;
-    }
-    match host.agent_versions(&agent_id) {
+    let principal = match principal(&host, &headers) {
+        Ok(principal) => principal,
+        Err(response) => return response,
+    };
+    match host.agent_versions(&agent_id, &principal) {
         Some(versions) => Json(versions).into_response(),
         None => not_found_message("agent not found"),
     }
@@ -115,7 +127,7 @@ pub(super) async fn create_session(
         .and_then(Value::as_str)
         .filter(|agent| !agent.is_empty())
         .unwrap_or_else(|| host.agent_id());
-    if host.agent(agent_id).is_none() {
+    if host.agent(agent_id, &principal).is_none() {
         return invalid(&format!("unknown agent `{agent_id}`"));
     }
     if body.get("labels").is_some_and(|value| !value.is_null()) {

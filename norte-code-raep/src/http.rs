@@ -437,6 +437,22 @@ fn not_found() -> Response {
     not_found_message("session not found")
 }
 
+/// The answer to an authenticated request for something it may not do.
+fn forbidden(message: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(payload(RejectedPayload {
+            status: "error",
+            accepted: Some(false),
+            error: ErrorBody {
+                code: "FORBIDDEN",
+                message: message.to_owned(),
+            },
+        })),
+    )
+        .into_response()
+}
+
 fn invalid(message: &str) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,

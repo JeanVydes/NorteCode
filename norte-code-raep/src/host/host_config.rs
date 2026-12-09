@@ -20,7 +20,10 @@ pub(crate) fn env_limit(name: &str, default: usize) -> usize {
 }
 
 /// Host configuration independent of the HTTP listener.
-#[derive(Clone, Debug)]
+///
+/// Its `Debug` is written by hand because two of its fields are credentials:
+/// the bearer token and every principal's token. Printing a configuration - in
+/// a log, an error or a panic - must never print one.
 pub struct HostConfig {
     /// Agent identifier accepted during attachment.
     pub agent_id: String,
@@ -61,6 +64,63 @@ pub struct HostConfig {
     pub max_connections: usize,
     /// Maximum time spent handling one command, in milliseconds.
     pub command_timeout_ms: u64,
+}
+
+impl std::fmt::Debug for HostConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostConfig")
+            .field("agent_id", &self.agent_id)
+            .field("server_version", &self.server_version)
+            .field("replay_capacity", &self.replay_capacity)
+            .field("replay_dir", &self.replay_dir)
+            .field("replay_bytes", &self.replay_bytes)
+            .field("max_concurrent_jobs", &self.max_concurrent_jobs)
+            .field("job_output_retention_s", &self.job_output_retention_s)
+            .field("idempotency_capacity", &self.idempotency_capacity)
+            .field("max_queued_inputs", &self.max_queued_inputs)
+            .field("max_frame_bytes", &self.max_frame_bytes)
+            .field(
+                "auth_token",
+                &self.auth_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "auth_principals",
+                &format!("<{} token(s)>", self.auth_principals.len()),
+            )
+            .field("allowed_origins", &self.allowed_origins)
+            .field("max_artifact_bytes", &self.max_artifact_bytes)
+            .field("max_export_bytes", &self.max_export_bytes)
+            .field("export_ttl_s", &self.export_ttl_s)
+            .field("max_connections", &self.max_connections)
+            .field("command_timeout_ms", &self.command_timeout_ms)
+            .finish()
+    }
+}
+
+impl Clone for HostConfig {
+    fn clone(&self) -> Self {
+        Self {
+            agent_id: self.agent_id.clone(),
+            server_version: self.server_version.clone(),
+            replay_capacity: self.replay_capacity,
+            replay_dir: self.replay_dir.clone(),
+            replay_bytes: self.replay_bytes,
+            max_concurrent_jobs: self.max_concurrent_jobs,
+            job_output_retention_s: self.job_output_retention_s,
+            idempotency_capacity: self.idempotency_capacity,
+            max_queued_inputs: self.max_queued_inputs,
+            max_frame_bytes: self.max_frame_bytes,
+            auth_token: self.auth_token.clone(),
+            auth_principals: self.auth_principals.clone(),
+            allowed_origins: self.allowed_origins.clone(),
+            max_artifact_bytes: self.max_artifact_bytes,
+            max_export_bytes: self.max_export_bytes,
+            export_ttl_s: self.export_ttl_s,
+            max_connections: self.max_connections,
+            command_timeout_ms: self.command_timeout_ms,
+        }
+    }
 }
 
 impl Default for HostConfig {
@@ -120,3 +180,7 @@ impl HostConfig {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/host/authorization.rs"]
+mod tests;

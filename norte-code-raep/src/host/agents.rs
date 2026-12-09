@@ -18,10 +18,32 @@ use capabilities::{
 use super::NorteCodeRaepHost;
 
 impl NorteCodeRaepHost {
-    /// Returns the `agent_summary` for every agent this host serves.
+    /// The one principal that may administer this host.
+    pub const ADMIN_PRINCIPAL: &'static str = "admin";
+
+    /// Whether a principal may run host-wide operations.
+    ///
+    /// Deleting every session, installing a plugin or changing global
+    /// configuration is not something a session owner can do to the host.
+    /// A host with no authentication has one trust domain - the local user -
+    /// and nothing to distinguish, so everyone is an administrator there.
     #[must_use]
-    pub fn agents(&self) -> Vec<Value> {
-        let mut ids = self.services.keys().cloned().collect::<Vec<_>>();
+    pub fn is_administrator(&self, principal: &str) -> bool {
+        !self.authentication_enabled() || principal == Self::ADMIN_PRINCIPAL
+    }
+
+    /// Returns the `agent_summary` for every agent this host serves.
+    ///
+    /// Only the agents the principal may use are listed: an agent the
+    /// configuration restricts to another principal is not advertised.
+    #[must_use]
+    pub fn agents(&self, principal: &str) -> Vec<Value> {
+        let mut ids = self
+            .services
+            .iter()
+            .filter(|(id, _)| self.principal_may_use_agent(principal, id))
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
         ids.sort();
         ids.into_iter()
             .map(|id| {
@@ -39,10 +61,22 @@ impl NorteCodeRaepHost {
             })
             .collect()
     }
+    /// Whether a principal may use an agent.
+    ///
+    /// The host has one trust domain today, so every authenticated principal
+    /// may use every configured agent; the check is the one place a per-agent
+    /// restriction would be added, so callers never assume it is open.
+    #[must_use]
+    pub fn principal_may_use_agent(&self, _principal: &str, agent_id: &str) -> bool {
+        self.services.contains_key(agent_id)
+    }
     /// Returns one `agent_summary` and its latest version, or `None` when the
     /// agent is unknown.
     #[must_use]
-    pub fn agent(&self, agent_id: &str) -> Option<Value> {
+    pub fn agent(&self, agent_id: &str, principal: &str) -> Option<Value> {
+        if !self.principal_may_use_agent(principal, agent_id) {
+            return None;
+        }
         let service = self.services.get(agent_id)?;
         let spec = service.default_spec();
         let (provider, model) = configured_agent_model_refs(service);
@@ -64,8 +98,10 @@ impl NorteCodeRaepHost {
     }
     /// Returns the versions an agent has, or `None` when the agent is unknown.
     #[must_use]
-    pub fn agent_versions(&self, agent_id: &str) -> Option<Value> {
-        self.services.get(agent_id)?;
+    pub fn agent_versions(&self, agent_id: &str, principal: &str) -> Option<Value> {
+        if !self.principal_may_use_agent(principal, agent_id) {
+            return None;
+        }
         Some(payload(AgentVersions {
             versions: vec![AgentVersion {
                 version: &self.config.server_version,
