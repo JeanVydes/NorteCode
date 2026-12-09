@@ -1,7 +1,7 @@
 //! Attaching a connection to a session, through the host's public interface.
 
 use super::*;
-use norte_code_store_memory::{InMemoryDirectory, MemoryReplayJournal};
+use norte_code_store_memory::{InMemoryDirectory, InMemoryStore, MemoryReplayJournal};
 use norte_code_store_sqlite::SqliteStore;
 use raep_types::FrameType;
 
@@ -34,7 +34,7 @@ async fn attach_delivers_replay_between_attached_and_state(
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -178,7 +178,7 @@ async fn attaching_emits_schema_shaped_state_without_replaying_history() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -218,7 +218,7 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
                 Arc::new(norte_code_protocol::catalog::Catalog::default()),
                 None,
                 Arc::new(norte_code_agent::VendorModels),
-                Arc::new(norte_code_protocol::InMemoryStore::new()),
+                Arc::new(InMemoryStore::new()),
                 Arc::new(norte::InMemoryBlobStore::new()),
                 "system",
             )
@@ -268,7 +268,8 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
 }
 #[tokio::test]
 async fn session_summaries_keep_the_confirmed_model_after_reattach() {
-    use norte_code_protocol::{InMemoryStore, catalog::Catalog, config::Config};
+    use norte_code_protocol::{catalog::Catalog, config::Config};
+
     use norte_code_wire::catalog::{Models, Providers};
 
     let providers: Providers = serde_json::from_value(json!({"providers": {
@@ -375,7 +376,7 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )
@@ -422,7 +423,7 @@ async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
             Arc::new(norte_code_protocol::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
-            Arc::new(norte_code_protocol::InMemoryStore::new()),
+            Arc::new(InMemoryStore::new()),
             Arc::new(norte::InMemoryBlobStore::new()),
             "system",
         )

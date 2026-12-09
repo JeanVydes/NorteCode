@@ -232,11 +232,11 @@ async fn oversized_nodes_are_not_deserialized() {
             metadata: None,
         })
         .await
-        .expect("commit oversized node");
+        .expect_err("the commit of an oversized node is refused");
 
     assert!(
         store.node(node.id).await.is_err(),
-        "the oversized node is rejected before its JSON becomes a Value"
+        "the oversized node never reached the store"
     );
 }
 

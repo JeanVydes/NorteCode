@@ -2360,6 +2360,7 @@ dependencies = [
  "norte",
  "norte-code-protocol",
  "norte-code-wire",
+ "raep-types",
  "serde",
  "serde_json",
  "tokio",

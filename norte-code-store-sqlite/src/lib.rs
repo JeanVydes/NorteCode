@@ -5,9 +5,10 @@
 //! (logical sessions, settings and blobs). It passes Norte's
 //! `store_conformance` test suite.
 //!
-//! `SQLite` is synchronous, so every call runs on the blocking pool behind one
-//! connection guarded by a mutex. That is enough for a single desktop host; a
-//! server build would pool connections instead.
+//! The connection is a single `SeaORM` pool member: `SQLite` allows one writer,
+//! so a pool of writers would only turn lock contention into `database is
+//! locked` errors. WAL lets readers proceed while that writer works, but the
+//! pool is still one connection, so operations wait for each other.
 
 #![forbid(unsafe_code)]
 

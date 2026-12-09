@@ -33,7 +33,7 @@ pub enum UploadError {
 }
 
 /// Metadata for a session-scoped upload.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct UploadRecord {
     /// Opaque upload identifier returned to the client.
     pub id: String,
