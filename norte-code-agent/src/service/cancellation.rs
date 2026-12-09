@@ -59,15 +59,15 @@ impl Service {
     /// The engine owns the turn and normally reports its end; when it cannot -
     /// it is parked in a tool that never returns: the service is the only one
     /// left that can put the session back to `Idle` and tell the client.
+    ///
+    /// The watchdog may wake long after its turn ended and another one began,
+    /// so the identity check and the phase change happen in one critical
+    /// section: a later turn is never reported finished by an earlier turn's
+    /// watchdog, and its phase is never reset under it.
     pub(crate) async fn close_cancelled_turn(&self, key: &SessionKey, turn: u64) {
-        self.clear_active_turn(key, turn);
-        let Ok((_, _, phase)) = self.require_record(key) else {
-            return;
-        };
-        if phase == norte_code_wire::Phase::Idle && self.active_turn(key).is_none() {
+        if !self.close_turn_if_current(key, turn).await {
             return;
         }
-        self.set_phase(key, norte_code_wire::Phase::Idle).await;
         self.emit_delegation(ServerEvent::new(
             0,
             Some(key.clone()),

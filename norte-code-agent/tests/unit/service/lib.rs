@@ -1387,3 +1387,5 @@ async fn wait_for_title(service: &Arc<Service>, key: &SessionKey) -> Option<Stri
 
 mod confined_file_system;
 mod flows;
+#[path = "cancellation.rs"]
+mod watchdog;

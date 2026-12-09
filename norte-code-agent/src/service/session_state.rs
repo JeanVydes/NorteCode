@@ -250,6 +250,39 @@ impl Service {
         self.persist(key).await
     }
 
+    /// Closes `turn` if it is still the session's active one, settling the phase
+    /// to `Idle` in the same critical section.
+    ///
+    /// Returns false when a later turn already owns the session, in which case
+    /// nothing is changed: the phase belongs to that turn now.
+    pub(super) async fn close_turn_if_current(&self, key: &SessionKey, turn: u64) -> bool {
+        let settled = {
+            let mut active_turns = self
+                .active_turns
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if active_turns.get(key) != Some(&turn) {
+                return false;
+            }
+            active_turns.remove(key);
+            match self.lock_sessions().get_mut(key) {
+                Some(record) => {
+                    record.phase = ProtocolPhase::Idle;
+                    true
+                }
+                None => false,
+            }
+        };
+        if !settled {
+            return false;
+        }
+        if let Err(error) = self.persist(key).await {
+            tracing::warn!(session = %key, %error, "could not persist session phase");
+        }
+        self.emit_session_phase(key, ProtocolPhase::Idle);
+        true
+    }
+
     /// Records the phase the session is in.
     ///
     /// A child's phase change is also announced to whoever watches the

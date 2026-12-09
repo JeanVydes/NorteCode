@@ -86,4 +86,7 @@ pub enum ServiceError {
     /// queueing another one.
     #[error("the session is busy: a turn is already running")]
     SessionBusy,
+    /// The session's turn gate was closed: its owner is gone for good.
+    #[error("the session can no longer admit a turn")]
+    TurnGateClosed,
 }

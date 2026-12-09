@@ -272,7 +272,7 @@ impl Service {
             job_auto_turns: Mutex::new(HashMap::new()),
             job_auto_turn_changed: tokio::sync::Notify::new(),
             job_turn_policies: Mutex::new(HashMap::new()),
-            turn_locks: Mutex::new(BTreeMap::new()),
+            turn_gates: Mutex::new(BTreeMap::new()),
             session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),
             approval_rules,
@@ -434,7 +434,6 @@ impl Service {
                 ..HarnessConfig::default()
             })
             .tool_metadata({
-                let effects = Arc::clone(&self.effects);
                 let activity = Arc::clone(&self.activity);
                 let files: Arc<dyn norte_tools::files::FileSystem> =
                     Arc::new(ConfinedFileSystem::local(
@@ -442,14 +441,10 @@ impl Service {
                         self.config().tools.confinement.workspace_only,
                     ));
                 move |info| {
-                    let effects = Arc::clone(&effects);
                     let activity = Arc::clone(&activity);
                     let files = Arc::clone(&files);
                     let info = info.clone();
                     Box::pin(async move {
-                        effects
-                            .intent(info.session, info.call_id, info.tool.as_str())
-                            .await;
                         if info.tool.as_str() == "edit"
                             && let Some(source) = EditSource::from_arguments(&info.arguments)
                             && let Some(text) = source.read(&*files).await

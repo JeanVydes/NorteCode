@@ -87,6 +87,7 @@ use norte_code_protocol::directory::{SessionDirectory, StoredSession};
 use norte_code_protocol::skills::SkillRegistry;
 use norte_code_protocol::tools::TodoState;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use norte_code_protocol::catalog::Catalog;
@@ -201,9 +202,10 @@ pub struct Service {
     job_auto_turn_changed: tokio::sync::Notify,
     /// Per-session job turn policies. Unset sessions use the configured default.
     job_turn_policies: Mutex<HashMap<norte::SessionId, JobTurnPolicy>>,
-    /// Serializes durable turn boundaries for each session. Steering does not
-    /// take this lock; it is deliberately allowed to reach the turn in flight.
-    turn_locks: Mutex<BTreeMap<SessionKey, Arc<AsyncMutex<()>>>>,
+    /// Serializes durable turn boundaries for each session. A turn holds one
+    /// permit for as long as it runs; steering does not take one, and is
+    /// deliberately allowed to reach the turn in flight.
+    turn_gates: Mutex<BTreeMap<SessionKey, Arc<Semaphore>>>,
     /// Serializes child creation against recursive deletion of a session tree.
     session_tree_lock: AsyncMutex<()>,
     /// The request ids handed to auto-turns, so their events are not mistaken
@@ -243,13 +245,18 @@ impl Service {
             .unwrap_or_else(|| self.config())
     }
 
-    /// Returns the gate that serializes turn starts for one session.
-    pub(super) fn turn_lock(&self, key: &SessionKey) -> Arc<AsyncMutex<()>> {
-        self.turn_locks
+    /// Returns the gate that admits one turn at a time for one session.
+    ///
+    /// A semaphore rather than a mutex: a turn owns one permit for its whole
+    /// run, and ownership is what the permit models - a guard borrowed from a
+    /// lock would tie the turn's lifetime to a borrow. Every reader of the
+    /// session's turn state reads the same permit count.
+    pub(super) fn turn_gate(&self, key: &SessionKey) -> Arc<Semaphore> {
+        self.turn_gates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .entry(key.clone())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .or_insert_with(|| Arc::new(Semaphore::new(1)))
             .clone()
     }
 

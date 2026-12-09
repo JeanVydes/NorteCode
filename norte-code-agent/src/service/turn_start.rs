@@ -48,8 +48,14 @@ impl Service {
         // A session has one durable turn owner. Without this gate, two
         // simultaneous messages can both read version N, then one loses its
         // optimistic commit at N+1. Steering remains independent and can still
-        // be queued while the owner is running.
-        let turn_guard = self.turn_lock(&key).lock_owned().await;
+        // be queued while the owner is running. The permit is an owned token of
+        // admission, not a borrow of a lock: it moves into the turn's task and is
+        // released when the turn really ends.
+        let turn_gate = self.turn_gate(&key);
+        let turn_permit = turn_gate
+            .acquire_owned()
+            .await
+            .map_err(|_| ServiceError::TurnGateClosed)?;
         // Registered before the first await: a cancel that lands while the
         // turn boundary compacts must survive the compaction, not be lost.
         let cancellation = CancellationToken::new();
@@ -218,7 +224,7 @@ impl Service {
             let task_key = key.clone();
             self.set_active_turn(key.clone(), turn);
             tokio::spawn(async move {
-                let _turn_guard = turn_guard;
+                let _turn_permit = turn_permit;
                 let runner = Arc::clone(&this);
                 let result = runner
                     .run_turn(
