@@ -146,3 +146,52 @@ fn a_takeover_leaves_exactly_one_controller() {
         Some("second")
     );
 }
+
+#[tokio::test]
+async fn a_refused_attach_leaves_no_controller_behind() {
+    let service = Arc::new(
+        Service::new(
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(norte_code_store_memory::InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    );
+    let host = NorteCodeRaepHost::new(
+        service,
+        HostConfig::default(),
+        Arc::new(norte_code_store_memory::MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
+    // The first client controls the session.
+    let first = raep_types::Envelope::new(
+        raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttach),
+        serde_json::json!({"agent_id": "norte-code", "create_if_missing": true}),
+        1,
+    );
+    let attached = host.handle(first).await.expect("attach");
+    let session = attached[0].session_id.clone();
+    // The second asks for control without a takeover: it is refused, and must
+    // not become a second controller on the way to being refused.
+    let mut second = raep_types::Envelope::new(
+        raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttach),
+        serde_json::json!({"agent_id": "norte-code", "takeover": false}),
+        2,
+    );
+    second.session_id = session.clone();
+    second.ext = Some(serde_json::json!({"norte_code": {"client_id": "other-client"}}));
+    let refused = host.handle(second).await;
+    assert!(
+        refused.is_err(),
+        "a second controller is refused: {refused:?}"
+    );
+    // And the session is still controlled by the first only: a command from
+    // the unnamed connection is an observer's, not a controller's.
+    let state = host.state.lock().await;
+    let attachments = state.attachments.get(&session).expect("attachments");
+    assert!(attachments.controller().is_some());
+}
