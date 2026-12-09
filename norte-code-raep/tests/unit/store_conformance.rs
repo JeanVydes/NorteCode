@@ -120,87 +120,95 @@ async fn snapshot(store: &dyn Store, session: SessionId) -> Snapshot {
     }
 }
 
+/// Commits `commit`, expecting `expected`, and checks that no node it carried
+/// was stored.
+///
+async fn refuses(store: &dyn Store, commit: Commit, expected: fn(&StoreError) -> bool, what: &str) {
+    // Every node of the commit, taken before it is consumed; a duplicate id is
+    // checked once, which is all the store can hold.
+    let ids: std::collections::BTreeSet<NodeId> = commit.nodes.iter().map(|node| node.id).collect();
+    let error = store.commit(commit).await.expect_err(what);
+    assert!(expected(&error), "{what}: unexpected error {error:?}");
+    for id in ids {
+        match store.node(id).await {
+            Err(StoreError::NodeNotFound(missing)) => assert_eq!(missing, id),
+            other => panic!("{what}: node {id} was stored: {other:?}"),
+        }
+    }
+}
+
 /// The commits a store must refuse, and the check that none of them changed
 /// anything.
 async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before: u64) {
     // A rejection may not add a node or a relation either, not only leave the
     // session where it was.
     let was = snapshot(store, session).await;
-    let refused = |error: StoreError, what: &str| match error {
-        StoreError::InvalidInput(_) => {}
-        other => panic!("{what}: expected invalid input, got {other:?}"),
-    };
+    let invalid = |error: &StoreError| matches!(error, StoreError::InvalidInput(_));
 
     // A parent that never existed.
     let orphan = Node::message(Message::user("orphan"), Some(NodeId::new()));
-    let error = store
-        .commit(append(
-            session,
-            before,
-            vec![orphan.clone()],
-            Some(orphan.id),
-        ))
-        .await
-        .expect_err("an unknown parent is refused");
-    refused(error, "unknown parent");
-    assert!(
-        store.node(orphan.id).await.is_err(),
-        "a refused commit stores no node"
-    );
+    refuses(
+        store,
+        append(session, before, vec![orphan.clone()], Some(orphan.id)),
+        invalid,
+        "unknown parent",
+    )
+    .await;
 
     // A node that names itself.
     let mut itself = Node::message(Message::user("itself"), None);
     itself.parent = Some(itself.id);
-    let error = store
-        .commit(append(
-            session,
-            before,
-            vec![itself.clone()],
-            Some(itself.id),
-        ))
-        .await
-        .expect_err("a self parent is refused");
-    refused(error, "self parent");
+    refuses(
+        store,
+        append(session, before, vec![itself.clone()], Some(itself.id)),
+        invalid,
+        "self parent",
+    )
+    .await;
 
     // A cycle of two, and one of three.
     let mut a = Node::message(Message::user("a"), None);
     let b = Node::message(Message::user("b"), Some(a.id));
     a.parent = Some(b.id);
-    let error = store
-        .commit(append(session, before, vec![a, b], None))
-        .await
-        .expect_err("a two-node cycle is refused");
-    refused(error, "two-node cycle");
+    refuses(
+        store,
+        append(session, before, vec![a, b], None),
+        invalid,
+        "two-node cycle",
+    )
+    .await;
     let mut a = Node::message(Message::user("a"), None);
     let b = Node::message(Message::user("b"), Some(a.id));
     let c = Node::message(Message::user("c"), Some(b.id));
     a.parent = Some(c.id);
-    let error = store
-        .commit(append(session, before, vec![a, b, c], None))
-        .await
-        .expect_err("a three-node cycle is refused");
-    refused(error, "three-node cycle");
+    refuses(
+        store,
+        append(session, before, vec![a, b, c], None),
+        invalid,
+        "three-node cycle",
+    )
+    .await;
 
     // The same id twice in one commit.
     let duplicate = Node::message(Message::user("twice"), None);
-    let error = store
-        .commit(append(
-            session,
-            before,
-            vec![duplicate.clone(), duplicate],
-            None,
-        ))
-        .await
-        .expect_err("a duplicate id is refused");
-    refused(error, "duplicate id");
+    refuses(
+        store,
+        append(session, before, vec![duplicate.clone(), duplicate], None),
+        invalid,
+        "duplicate id",
+    )
+    .await;
 
-    // A version that is no longer the stored one.
+    // A version that is no longer the stored one: a conflict, not invalid
+    // input, and the node is not stored either.
     let stale = Node::message(Message::user("stale"), None);
-    let error = store
-        .commit(append(session, 1, vec![stale.clone()], Some(stale.id)))
-        .await
-        .expect_err("a stale version conflicts");
-    assert!(matches!(error, StoreError::Conflict { .. }), "{error:?}");
+    refuses(
+        store,
+        append(session, 1, vec![stale.clone()], Some(stale.id)),
+        |error| matches!(error, StoreError::Conflict { .. }),
+        "stale version",
+    )
+    .await;
 
     // None of the refused commits changed anything: not the session, not the
     // nodes, not the child lists.
@@ -210,10 +218,6 @@ async fn refuses_an_invalid_commit(store: &dyn Store, session: SessionId, before
         "a refused commit changes nothing"
     );
     assert_eq!(loaded_after.head, was.head);
-    assert!(
-        store.node(stale.id).await.is_err(),
-        "a conflicting commit stores no node"
-    );
     for (id, children) in was.nodes.iter().zip(&was.children) {
         assert_eq!(
             &store.children(*id).await.expect("children"),
