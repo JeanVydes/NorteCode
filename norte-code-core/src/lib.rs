@@ -13,6 +13,7 @@ pub mod agent_commands;
 pub mod catalog;
 pub mod costs;
 pub mod directory;
+pub mod offload;
 pub mod pending_model;
 
 pub mod replay;
