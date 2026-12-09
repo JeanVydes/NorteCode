@@ -26,6 +26,7 @@ pub(in crate::app) use client::drain_server_events;
 #[cfg(test)]
 pub(in crate::app) use client::fold_upload_event;
 
+mod attachment_state;
 use errors::fold_error_event;
 use runtime::fold_runtime_event;
 use stream::{fold_tool_event, fold_turn_event};
@@ -36,24 +37,14 @@ pub(in crate::app) fn fold(
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
+    if attachment_state::outdated(&event.kind, model.session()) {
+        return;
+    }
     if fold_error_event(&event.kind, tree, model) {
         return;
     }
     if let ServerEventKind::SessionPhaseChanged(changed) = &event.kind {
-        // A phase frame names its turn: one for a turn that is no longer the
-        // active one is late, and painting it would describe a turn that ended.
-        let active = model
-            .session()
-            .active_turn
-            .as_ref()
-            .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)));
-        let is_current_phase = match changed.turn {
-            Some(turn) => active == Some(turn),
-            None => active.is_none(),
-        };
-        if is_current_phase {
-            model.session_mut().session_phase = Some(changed.phase);
-        }
+        update_phase(changed, model);
         return;
     }
     match &event.kind {
@@ -88,6 +79,7 @@ pub(in crate::app) fn fold(
         | ServerEventKind::CompactionFinished { .. }) => {
             fold_runtime_event(kind, tree, model);
         }
+        ServerEventKind::HistoryRewound(_) => history::rewound(tree, model, commands.as_ref()),
         ServerEventKind::SessionTodos(todos) => {
             model.session_mut().todos.clone_from(&todos.todos);
         }
@@ -129,12 +121,28 @@ pub(in crate::app) fn fold(
         | ServerEventKind::JobsStopped { .. }
         | ServerEventKind::DelegatorStateChanged { .. }
         | ServerEventKind::HistoryPage { .. }
-        | ServerEventKind::HistoryRewound { .. }
         | ServerEventKind::OutputPartStarted { .. }
         | ServerEventKind::OutputPartFinished { .. }
         | ServerEventKind::SecretSaved { .. }
         | ServerEventKind::SecretDeleted { .. }
         | ServerEventKind::SessionPhaseChanged { .. } => {}
+    }
+}
+
+fn update_phase(changed: &norte_code_wire::SessionPhaseChanged, model: &mut UiModel) {
+    // A phase frame names its turn: one for a turn that is no longer the
+    // active one is late, and painting it would describe a turn that ended.
+    let active = model
+        .session()
+        .active_turn
+        .as_ref()
+        .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)));
+    let is_current_phase = match changed.turn {
+        Some(turn) => active == Some(turn),
+        None => active.is_none(),
+    };
+    if is_current_phase {
+        model.session_mut().session_phase = Some(changed.phase);
     }
 }
 

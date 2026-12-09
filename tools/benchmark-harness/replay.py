@@ -1,0 +1,65 @@
+"""Local OpenAI-shaped fixture: only transport responses are replayed."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class Replay(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(('127.0.0.1', 0), Handler)
+        self.waiting = threading.Event()
+        self.release = threading.Event()
+        self.lock = threading.Lock()
+        self.calls = []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+class Handler(BaseHTTPRequestHandler):
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        if self.path != '/v1/chat/completions':
+            self.send_error(404)
+            return
+        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        messages = payload['messages']
+        user = str(next((m['content'] for m in reversed(messages) if m['role'] == 'user')))
+        last = messages[-1]
+        with self.server.lock:
+            self.server.calls.append({'messages': len(messages), 'request_bytes': int(self.headers['Content-Length']), 'tool_result': last['role'] == 'tool'})
+        finish = 'stop'
+        if 'BENCH_WAIT_HEADERS' in user:
+            self.server.waiting.set()
+            self.server.release.wait(12)
+        if 'BENCH_REPAIR' in user and last['role'] != 'tool':
+            args = {'path': 'calc.py', 'content': 'def triangular(n):\n    return n * (n + 1) // 2\n', 'overwrite': True}
+            delta = {'tool_calls': [{'index': 0, 'id': 'bench-write', 'type': 'function', 'function': {'name': 'write', 'arguments': json.dumps(args)}}]}
+            finish = 'tool_calls'
+        elif 'BENCH_REPAIR' in user:
+            delta = {'content': 'patch-applied'}
+        elif 'BENCH_READ' in user and last['role'] != 'tool':
+            delta = {'tool_calls': [{'index': 0, 'id': 'bench-read', 'type': 'function', 'function': {'name': 'read', 'arguments': json.dumps({'path': 'fixture.txt'})}}]}
+            finish = 'tool_calls'
+        elif last['role'] == 'tool':
+            import re
+            found = re.search('fixture-value-[0-9a-f]+', str(last['content']))
+            delta = {'content': found.group() if found else 'fixture-not-observed'}
+        else:
+            delta = {'content': 'bench-ok'}
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        try:
+            for change, reason in [({'role': 'assistant'}, None), (delta, None), ({}, finish)]:
+                chunk = {'id': 'bench-completion', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'replayed', 'choices': [{'index': 0, 'delta': change, 'finish_reason': reason}]}
+                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                if 'BENCH_WAIT_STREAM' in user and change.get('role')=='assistant':
+                    self.wfile.flush()
+                    self.server.waiting.set()
+                    self.server.release.wait(12)
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass

@@ -19,6 +19,7 @@ mod context;
 mod delegation;
 mod diff;
 mod frame_limiter;
+mod history_paging;
 mod job_notice;
 mod leaderboard;
 pub mod lifecycle;
@@ -56,11 +57,11 @@ pub fn run_tui() -> Result<(), TuiError> {
     lifecycle::run_with_lifecycle(
         |_| Ok(()),
         || {
-            let path = norte_code_protocol::config::user_cli_path();
-            let config = norte_code_protocol::config::CliConfig::load(path.as_deref(), None)
+            let path = norte_code_config::user_cli_path();
+            let config = norte_code_config::CliConfig::load(path.as_deref(), None)
                 .map_err(std::io::Error::other)?
                 .config;
-            if config.service_type == norte_code_protocol::config::ServiceType::Remote {
+            if config.service_type == norte_code_config::ServiceType::Remote {
                 return Ok(());
             }
             let status = std::process::Command::new("norte")

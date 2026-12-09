@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use norte_code_protocol::skills::SkillRegistry;
+use crate::skills::SkillRegistry;
 
 use skills::discover_skills;
 
@@ -18,7 +18,7 @@ impl Service {
     /// The next engine build registers the refreshed tools; a turn already in
     /// flight keeps the registry it started with.
     pub fn refresh_skills(&self) -> usize {
-        let registry = Arc::new(discover_skills(&self.lock_config(), &self.workspace_root));
+        let registry = Arc::new(discover_skills(&self.config(), &self.workspace_root));
         let count = registry.len();
         for warning in registry.warnings() {
             tracing::warn!(

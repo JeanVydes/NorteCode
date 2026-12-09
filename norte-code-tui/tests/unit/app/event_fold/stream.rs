@@ -212,6 +212,7 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
         &mut commands,
     );
     let stopped = ServerEventKind::TurnStopped(TurnStopped {
+        turn: None,
         reason: "cancelled".to_owned(),
     });
     fold_turn_event(&stopped, &mut tree, &mut model, &mut commands);
@@ -277,4 +278,102 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
         &mut commands,
     );
     assert_eq!(model.session().turn, TurnState::Thinking);
+}
+
+#[test]
+fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
+    use crate::ui_model::SessionAttachmentState;
+    use norte_code_wire::{AttachmentStateEvent, InputAccepted, TurnStarted, TurnStopped};
+    use raep_types::AttachMode;
+    let mut model = UiModel::detached();
+    model.focus_session(&norte_code_wire::SessionKey::new("s"));
+    model.session_mut().attachment = SessionAttachmentState::Attached;
+    let mut tree = ui::build_tree(&model);
+    let state = |id: &str, mode, revoked| {
+        ServerEventKind::AttachmentState(AttachmentStateEvent {
+            client_id: Some(id.into()),
+            mode,
+            revoked,
+            active_turn: None,
+        })
+    };
+    assert!(!model.session().can_write());
+    fold_turn_event(
+        &state("ours", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().can_write());
+    fold_turn_event(
+        &state("other", AttachMode::Observer, true),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().can_write());
+    fold_turn_event(
+        &state("ours", AttachMode::Observer, true),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(!model.session().can_write());
+    fold_turn_event(
+        &state("other", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().observer());
+    fold_turn_event(
+        &state("ours", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStarted(TurnStarted { turn: 4 }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::InputAccepted(InputAccepted {
+            turn_id: "turn_5".into(),
+            queued: true,
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStopped(TurnStopped {
+            turn: Some(3),
+            reason: "late".into(),
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert_eq!(
+        model.session().active_turn.as_ref().map(|t| t.id.as_str()),
+        Some("turn_4")
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStopped(TurnStopped {
+            turn: Some(4),
+            reason: "cancelled".into(),
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStarted(TurnStarted { turn: 4 }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().active_turn.is_none());
 }

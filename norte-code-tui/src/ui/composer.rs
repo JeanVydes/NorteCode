@@ -6,6 +6,8 @@
 //! uploads as atomic chips.
 
 use std::any::Any;
+#[path = "composer_chrome.rs"]
+mod chrome;
 use std::sync::Arc;
 
 use norte_code_wire::{UploadReceipt, UserInputPart};
@@ -22,70 +24,12 @@ use crate::attachment::{
 use crate::chip::{ChipLabel, Draft};
 use crate::clipboard::{Clipboard, ClipboardContent, ClipboardImage};
 
-/// Cap on retained sent messages; oldest fall off.
-const MAX_HISTORY: usize = 200;
-
 /// A paste longer than this becomes one chip instead of inline text.
 const TEXT_CHIP_THRESHOLD: usize = 32;
 
-/// Sent-message history with the unsent draft stashed while browsing.
-#[derive(Default, serde::Serialize)]
-struct History {
-    /// Oldest first.
-    entries: Vec<String>,
-    /// Position into `entries` from the back while browsing; `0` is the
-    /// newest. `None` when the user is not browsing.
-    browse: Option<usize>,
-    /// The text in the composer when browsing began.
-    draft: String,
-}
-
-impl History {
-    /// Retain a sent message; browsing resets.
-    fn push(&mut self, text: &str) {
-        if text.is_empty() || self.entries.last().is_some_and(|last| last == text) {
-            return;
-        }
-        self.entries.push(text.to_owned());
-        if self.entries.len() > MAX_HISTORY {
-            self.entries.remove(0);
-        }
-        self.browse = None;
-        self.draft.clear();
-    }
-
-    /// Recall the next-older message; `draft` is the text being edited.
-    fn older(&mut self, draft: &str) -> Option<String> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let offset = match self.browse {
-            None => {
-                self.draft = draft.to_string();
-                0
-            }
-            Some(offset) => {
-                if offset + 1 >= self.entries.len() {
-                    return None;
-                }
-                offset + 1
-            }
-        };
-        self.browse = Some(offset);
-        Some(self.entries[self.entries.len() - 1 - offset].clone())
-    }
-
-    /// Recall the next-newer message, or the stashed draft at the bottom.
-    fn newer(&mut self) -> Option<String> {
-        let offset = self.browse?;
-        if offset == 0 {
-            self.browse = None;
-            return Some(std::mem::take(&mut self.draft));
-        }
-        self.browse = Some(offset - 1);
-        Some(self.entries[self.entries.len() - offset].clone())
-    }
-}
+#[path = "composer_history.rs"]
+mod history;
+use history::History;
 
 /// The composed composer box; the tree knows it as one node.
 #[derive(Serialize)]
@@ -275,17 +219,21 @@ impl Composer {
         if current != self.draft.text() {
             let old = self.draft.text().chars().collect::<Vec<_>>();
             let new = current.chars().collect::<Vec<_>>();
-            let mut start = 0;
-            while start < old.len() && start < new.len() && old[start] == new[start] {
-                start += 1;
-            }
+            let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let mut old_end = old.len();
             let mut new_end = new.len();
-            while old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1] {
-                old_end -= 1;
-                new_end -= 1;
+            while old_end > start
+                && new_end > start
+                && old.get(old_end.saturating_sub(1)) == new.get(new_end.saturating_sub(1))
+            {
+                old_end = old_end.saturating_sub(1);
+                new_end = new_end.saturating_sub(1);
             }
-            let inserted = new[start..new_end].iter().collect::<String>();
+            let inserted = new
+                .get(start..new_end)
+                .unwrap_or_default()
+                .iter()
+                .collect::<String>();
             self.draft.replace_range(start, old_end, &inserted);
         }
         let cursor = self.input.state.cursor;
@@ -399,7 +347,9 @@ impl Composer {
                 continue;
             };
             let kind = chip.kind();
-            counts[crate::attachment::slot_of(kind)] += 1;
+            if let Some(n) = counts.get_mut(crate::attachment::slot_of(kind)) {
+                *n = n.saturating_add(1);
+            }
         }
         for file in files {
             let result = (|| {
@@ -410,11 +360,11 @@ impl Composer {
             match result {
                 Ok((mime, kind)) => {
                     let slot = crate::attachment::slot_of(kind);
-                    counts[slot] += 1;
-                    let width = ChipLabel::uploaded(kind, counts[slot])
-                        .as_str()
-                        .chars()
-                        .count();
+                    let Some(n) = counts.get_mut(slot) else {
+                        continue;
+                    };
+                    *n = n.saturating_add(1);
+                    let width = ChipLabel::uploaded(kind, *n).as_str().chars().count();
                     self.actions
                         .push(ComposerAction::Attach(PreparedAttachment {
                             kind,
@@ -422,7 +372,7 @@ impl Composer {
                             source: AttachmentSource::File(file.path),
                             cursor,
                         }));
-                    cursor += width;
+                    cursor = cursor.saturating_add(width);
                 }
                 Err(error) => self.queue_result(Err(error)),
             }
@@ -447,7 +397,7 @@ impl Composer {
                 break;
             }
             if ch == '\n' {
-                line += 1;
+                line = line.saturating_add(1);
             }
         }
         let last_line = self
@@ -530,19 +480,11 @@ impl View for Composer {
         if self.visible {
             self.input.render(area, buf, cx, theme);
             self.paint_chips(area, buf, theme);
-        } else {
-            // Erase the box left by previous frames, then keep the focus
-            // counter in step with the tree's count_focusable.
-            buf.set_style(area, Style::default().bg(theme.background));
-            for y in area.y..area.y + area.height {
-                buf.set_stringn(area.x, y, "", 0, Style::default());
-                for x in area.x..area.x + area.width {
-                    if let Some(cell) = buf.cell_mut(ratatui::layout::Position::new(x, y)) {
-                        cell.set_symbol(" ");
-                        cell.set_style(Style::default().bg(theme.background));
-                    }
-                }
+            if !self.enabled {
+                chrome::readonly(area, buf, theme);
             }
+        } else {
+            chrome::erase(area, buf, theme);
             let _ = cx.is_focused();
         }
     }
@@ -636,16 +578,16 @@ impl Composer {
         let mut col = 0usize;
         for (index, ch) in self.draft.text().chars().enumerate() {
             if ch == '\n' {
-                row += 1;
+                row = row.saturating_add(1);
                 col = 0;
                 continue;
             }
             if col == width {
-                row += 1;
+                row = row.saturating_add(1);
                 col = 0;
             }
             if row >= self.input.state.scroll
-                && row < self.input.state.scroll + height
+                && row < self.input.state.scroll.saturating_add(height)
                 && !self
                     .input
                     .selection()
@@ -668,7 +610,7 @@ impl Composer {
                     .saturating_add(2)
                     .saturating_add(u16::try_from(col).unwrap_or(u16::MAX));
                 let y = area.y.saturating_add(1).saturating_add(
-                    u16::try_from(row - self.input.state.scroll).unwrap_or(u16::MAX),
+                    u16::try_from(row.saturating_sub(self.input.state.scroll)).unwrap_or(u16::MAX),
                 );
                 if self.preview.pointer == Some((x, y)) {
                     hovered = Some(span.id);
@@ -684,7 +626,7 @@ impl Composer {
                     );
                 }
             }
-            col += 1;
+            col = col.saturating_add(1);
         }
         if let Some(id) = hovered
             && let Some(chip) = self.draft.chip(id)

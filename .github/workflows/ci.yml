@@ -12,6 +12,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  architecture:
+    name: dependency boundaries and source quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Cargo dependency boundaries
+        run: |
+          python3 -B tools/test_architecture_checks.py
+          python3 -B tools/architecture_check.py
+      - name: Source size and duplicate blocks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -eu
+          base="$BASE_SHA"
+          if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then base=HEAD^; fi
+          python3 -B tools/source_quality.py --base "$base"
+
   check:
     name: fmt, clippy, test
     runs-on: ubuntu-latest
@@ -40,8 +60,21 @@ jobs:
       - name: Test without default features
         run: cargo test --workspace --no-default-features --locked
 
+      - name: Host telemetry (opt-in)
+        run: cargo test --locked -p norte-code-agent --features otel host_telemetry_observes_an_http_failure_once_without_propagation
+
+      - name: Documentation warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
       - name: Build the CLI
         run: cargo build --locked --bin norte
+
+      - name: Streaming milestones with SDK telemetry
+        run: |
+          cargo build --locked -p norte-code-raep --example otel_bench_host --features otel
+          python3 -B tools/benchmark-harness/otel_phases.py --binary target/debug/norte --host target/debug/examples/otel_bench_host --out "$RUNNER_TEMP/otel-phases" --iterations 1 --backends memory
 
       - name: Configuration tables
         run: python3 tools/config_docs.py --check
@@ -58,7 +91,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.88"
+          toolchain: "1.94"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -96,11 +129,28 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny@0.22.3,cargo-machete@0.10.1
 
       # cargo audit itself: the action that published its result as a check
       # run needed a write permission this repository does not grant.
       - run: cargo audit
+      - name: Dependency policy
+        run: cargo deny --all-features --locked --config .github/deny.toml check
+      - name: Unused dependencies
+        run: cargo machete --skip-target-dir --skip-patterns terminal-bench-adapter
+
+  browser-client:
+    name: browser client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-client
+      - run: cargo check -p norte-code-client --target wasm32-unknown-unknown --no-default-features --locked
 
   coverage:
     name: coverage

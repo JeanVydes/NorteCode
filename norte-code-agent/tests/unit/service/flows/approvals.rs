@@ -119,14 +119,16 @@ async fn a_global_rule_is_persisted_and_applied() {
     let session = SessionId::new();
 
     service
-        .remember_global_rule("write", false)
+        .set_approval_rule(None, "write", false, true)
+        .await
         .expect("deny rule");
     assert!(service.approval_rules.denies(session, "write"));
     let loaded = Config::load(Some(&path), None).expect("config");
     assert_eq!(loaded.config.approvals.deny, ["write"]);
 
     service
-        .remember_global_rule("write", true)
+        .set_approval_rule(None, "write", true, true)
+        .await
         .expect("allow rule");
     assert!(!service.approval_rules.denies(session, "write"));
     assert!(!service.approval_rules.denies(session, "write"));
@@ -155,7 +157,8 @@ async fn forgetting_a_global_rule_clears_memory_and_the_config() {
     let session = SessionId::new();
 
     service
-        .remember_global_rule("write", false)
+        .set_approval_rule(None, "write", false, true)
+        .await
         .expect("deny rule");
     assert!(service.approval_rules.denies(session, "write"));
 
@@ -252,7 +255,9 @@ async fn an_allowlist_filters_the_registry_and_deny_wins() {
     );
     let mut config = service.config();
     config.tools.disabled.push("read".to_owned());
-    service.replace_config(config);
+    service
+        .profiles
+        .replace(config, service.profiles.snapshot());
     let denied = service.start_session(None).await.expect("session");
     assert_eq!(
         names(&denied),
@@ -272,16 +277,16 @@ async fn delegated_tool_allowlists_intersect_without_falling_back_to_all() {
     config.tools.enabled = vec!["read".to_owned(), "spawn_agent".to_owned()];
     config.delegates = vec!["explorer".to_owned(), "coder".to_owned()];
     let mut explorer = config.clone();
-    explorer.name = "explorer".to_owned();
+    explorer.id = "explorer".to_owned();
     explorer.tools.enabled = vec!["read".to_owned()];
     let mut coder = config.clone();
-    coder.name = "coder".to_owned();
+    coder.id = "coder".to_owned();
     coder.tools.enabled = vec!["write".to_owned()];
     let service =
         service_with(config.clone()).with_agent_profiles(std::collections::BTreeMap::from([
-            (config.name.clone(), config),
-            (explorer.name.clone(), explorer),
-            (coder.name.clone(), coder),
+            (config.id.clone(), config),
+            (explorer.id.clone(), explorer),
+            (coder.id.clone(), coder),
         ]));
     let parent = service.start_session(None).await.expect("session");
     let explorer = service
@@ -387,5 +392,100 @@ async fn delegating_to_an_agent_the_profile_does_not_allow_names_the_allowed_lis
                 })
         )),
         "the error names the allowed agents: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn named_profile_approval_edits_stay_with_that_profile_on_disk_and_in_live_sessions() {
+    let path = std::env::temp_dir().join(format!("norte-profile-{}.json", uuid::Uuid::new_v4()));
+    let primary = config();
+    let mut second = primary.clone();
+    second.id = "review".to_owned();
+    second.system_prompt = Some("review instructions".to_owned());
+    let profiles = std::collections::BTreeMap::from([
+        (primary.id.clone(), primary.clone()),
+        (second.id.clone(), second.clone()),
+    ]);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "default_agent": primary.id, "agents": [primary, second]
+        }))
+        .expect("config json"),
+    )
+    .expect("write config");
+    let service = service_with(primary.clone()).with_agent_profiles(profiles);
+    service.set_config_path(Some(path.clone()));
+    let main = service.start_session(None).await.expect("primary");
+    let review = service
+        .start_session_for(second.id.clone(), None)
+        .await
+        .expect("review");
+    assert!(
+        service
+            .require_record(&review)
+            .expect("session")
+            .1
+            .is_none()
+    );
+    let review_id = service.require_record(&review).expect("review record").0;
+    let stored = service.store.load(review_id).await.expect("stored review");
+    let history = service
+        .store
+        .history(stored.head)
+        .await
+        .expect("review prefix");
+    assert_eq!(
+        history.iter().map(norte::Message::text).collect::<Vec<_>>(),
+        ["review instructions"]
+    );
+    service
+        .set_approval_rule(Some(&review), "write", false, true)
+        .await
+        .expect("deny review");
+    let write_allowed = |session| {
+        service
+            .tool_rules(Some(session))
+            .into_iter()
+            .find(|tool| tool.name == "write")
+            .expect("write registered")
+            .allowed
+    };
+    assert!(write_allowed(&main));
+    assert!(!write_allowed(&review));
+    let persisted = norte_code_config::ServiceConfig::load(Some(&path), None).expect("load");
+    std::fs::remove_file(&path).expect("remove temporary config");
+    assert_eq!(
+        persisted.default_agent().expect("default").approvals.deny,
+        Vec::<String>::new()
+    );
+    assert!(
+        persisted
+            .agents
+            .iter()
+            .any(|agent| agent.id == second.id && agent.approvals.deny == ["write"])
+    );
+}
+
+#[tokio::test]
+async fn removing_a_profile_does_not_let_its_session_use_default_tools_or_credentials() {
+    let main = config();
+    let mut retired = main.clone();
+    retired.id = "retired".to_owned();
+    let live = service_with(main.clone()).with_agent_profiles(std::collections::BTreeMap::from([
+        (main.id.clone(), main.clone()),
+        (retired.id.clone(), retired.clone()),
+    ]));
+    let session = live
+        .start_session_for(retired.id.clone(), None)
+        .await
+        .expect("session");
+    let live =
+        live.with_agent_profiles(std::collections::BTreeMap::from([(main.id.clone(), main)]));
+    assert!(
+        matches!(live.tools(Some(&session)), Err(ServiceError::UnknownProfile(id)) if id == retired.id)
+    );
+    assert!(
+        matches!(live.missing_model_error_for_session(&session), ServiceError::UnknownProfile(id) if id == retired.id)
     );
 }

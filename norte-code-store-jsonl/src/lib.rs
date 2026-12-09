@@ -21,3 +21,15 @@ pub use directory::JsonlDirectory;
 pub use graph::JsonlStore;
 pub use replay::JsonlReplayJournal;
 pub use uploads::JsonlUploadIndex;
+
+#[cfg(test)]
+#[path = "../tests/unit/uploads.rs"]
+mod uploads_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/replay.rs"]
+mod replay_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/blobs.rs"]
+mod blobs_tests;

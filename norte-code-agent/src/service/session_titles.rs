@@ -86,9 +86,9 @@ impl Service {
             return;
         };
         if self
-            .lock_sessions()
-            .get(key)
-            .is_some_and(|record| record.title.is_some())
+            .sessions
+            .read(key, |record| record.durable.title.is_some())
+            .unwrap_or(false)
         {
             return;
         }
@@ -181,24 +181,28 @@ impl Service {
         tx: &mpsc::Sender<ServerEvent>,
     ) {
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(key) else {
-                return;
-            };
-            if record.title.is_some() {
+            if !self
+                .sessions
+                .edit(key, |record| {
+                    if record.durable.title.is_some() {
+                        return false;
+                    }
+                    record.durable.title = Some(title.as_str().to_owned());
+                    record.durable.title_source = SessionTitleSource::Derived;
+                    true
+                })
+                .unwrap_or(false)
+            {
                 return;
             }
-            record.title = Some(title.as_str().to_owned());
-            record.title_source = SessionTitleSource::Derived;
         }
         if let Err(error) = self.persist(key).await {
-            let mut sessions = self.lock_sessions();
-            if let Some(record) = sessions.get_mut(key)
-                && record.title.as_deref() == Some(title.as_str())
-            {
-                record.title = None;
-                record.title_source = SessionTitleSource::User;
-            }
+            self.sessions.edit(key, |record| {
+                if record.durable.title.as_deref() == Some(title.as_str()) {
+                    record.durable.title = None;
+                    record.durable.title_source = SessionTitleSource::User;
+                }
+            });
             tracing::warn!(session = %key, %error, "could not persist the session title");
             return;
         }

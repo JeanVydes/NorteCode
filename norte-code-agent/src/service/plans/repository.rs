@@ -1,0 +1,444 @@
+//! Markdown-backed plans and the model's `plan` tool.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::document::{Plan, parse_plan, read_plan_header};
+use chrono::Utc;
+use norte::SessionId;
+use norte_code_core::directory::{SessionDirectory, StoredSession};
+use norte_code_wire::PlanStatus;
+use norte_code_wire::{ServerEventKind, SessionKey};
+
+use crate::service::mapping::single;
+use crate::service::{EventStream, Service, ServiceError};
+
+/// A failure reading or writing a session's plans.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanError {
+    /// The local artifacts directory has no location because HOME is unset.
+    #[error("HOME is not set, so the local session artifacts directory has no location")]
+    NoHome,
+    /// A session or plan id is not a safe path component.
+    #[error("invalid {description} `{value}`")]
+    InvalidName {
+        /// What the value was supposed to be.
+        description: &'static str,
+        /// The value that failed.
+        value: String,
+    },
+    /// The session the plans belong to is not stored.
+    #[error("session `{0}` is not stored")]
+    UnknownSession(String),
+    /// A plan with that id already exists.
+    #[error("plan `{0}` already exists")]
+    Exists(String),
+    /// There is no plan with that id in the session.
+    #[error("no plan `{0}` in this session")]
+    Missing(String),
+    /// A plan document could not be parsed.
+    #[error(transparent)]
+    Document(#[from] super::document::PlanError),
+    /// A filesystem operation failed.
+    #[error("{action} {}: {source}", path.display())]
+    Io {
+        /// What was being done.
+        action: &'static str,
+        /// The file or directory involved.
+        path: PathBuf,
+        /// The operating system error.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl PlanError {
+    fn io(action: &'static str, path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
+        move |source| Self::Io {
+            action,
+            path: path.into(),
+            source,
+        }
+    }
+}
+
+/// Filesystem access to plans. Session records remain in the database; plans
+/// live separately so they can be opened and edited as Markdown.
+pub(crate) struct PlanRepository {
+    directory: Arc<dyn SessionDirectory>,
+    root: Option<PathBuf>,
+    writes: tokio::sync::Mutex<()>,
+}
+
+impl Service {
+    /// The session's plans, newest first.
+    pub(crate) async fn list_plans_event(
+        &self,
+        request_id: u64,
+        session: SessionKey,
+    ) -> std::result::Result<EventStream, ServiceError> {
+        let (nid, _, _) = self.require_record(&session)?;
+        let mut plans = self
+            .plans
+            .list(nid)
+            .await
+            .map_err(ServiceError::Plan)?
+            .into_iter()
+            .map(|(plan, _)| norte_code_wire::PlanSummary {
+                id: plan.id,
+                content: plan.content,
+                status: plan.status,
+                title: plan.title,
+                revision: plan.revision,
+                model: plan.model,
+            })
+            .collect::<Vec<_>>();
+        plans.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(single(
+            request_id,
+            Some(session),
+            ServerEventKind::PlanList(norte_code_wire::PlanList { plans }),
+        ))
+    }
+}
+
+impl PlanRepository {
+    pub(crate) fn new(directory: Arc<dyn SessionDirectory>) -> Self {
+        let root = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".local").join("norte-code"));
+        Self {
+            directory,
+            root,
+            writes: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_root(directory: Arc<dyn SessionDirectory>, root: PathBuf) -> Self {
+        Self {
+            directory,
+            root: Some(root),
+            writes: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Creates the session's local artifact directory, even when it has no
+    /// plans yet. Other session-scoped files can share this directory.
+    pub(crate) async fn ensure_session_folder(
+        &self,
+        session: &SessionKey,
+    ) -> std::result::Result<(), PlanError> {
+        let root = self.root()?;
+        validate_component(session.as_str(), "session id")?;
+        tokio::fs::create_dir_all(root.join(session.as_str()))
+            .await
+            .map_err(PlanError::io(
+                "could not create the session directory",
+                root.join(session.as_str()),
+            ))
+    }
+
+    fn root(&self) -> std::result::Result<&Path, PlanError> {
+        self.root.as_deref().ok_or(PlanError::NoHome)
+    }
+
+    async fn stored_session(
+        &self,
+        session: SessionId,
+    ) -> std::result::Result<StoredSession, PlanError> {
+        self.directory
+            .sessions()
+            .await
+            .map_err(|error| PlanError::UnknownSession(error.to_string()))?
+            .into_iter()
+            .find(|stored| stored.norte == session)
+            .ok_or_else(|| PlanError::UnknownSession(session.to_string()))
+    }
+
+    async fn plan_directory(&self, session: SessionId) -> std::result::Result<PathBuf, PlanError> {
+        let stored = self.stored_session(session).await?;
+        validate_component(&stored.key, "session id")?;
+        Ok(self.root()?.join(stored.key).join("plans"))
+    }
+
+    pub(crate) async fn list(
+        &self,
+        session: SessionId,
+    ) -> std::result::Result<Vec<(Plan, PathBuf)>, PlanError> {
+        let directory = self.plan_directory(session).await?;
+        let mut entries = match tokio::fs::read_dir(&directory).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(PlanError::io("could not read plan directory", &directory)(
+                    error,
+                ));
+            }
+        };
+        let mut plans = Vec::new();
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(PlanError::io("could not list plans", &directory))?
+        {
+            let file_type = entry
+                .file_type()
+                .await
+                .map_err(PlanError::io("could not inspect plan file", entry.path()))?;
+            if !file_type.is_file() || entry.path().extension().is_none_or(|ext| ext != "md") {
+                continue;
+            }
+            let id = entry
+                .path()
+                .file_stem()
+                .and_then(std::ffi::OsStr::to_str)
+                .ok_or_else(|| PlanError::InvalidName {
+                    description: "plan filename",
+                    value: entry.path().display().to_string(),
+                })?
+                .to_owned();
+            validate_component(&id, "plan id")?;
+            let path = entry.path();
+            plans.push((read_plan_header(path.clone(), &id).await?, path));
+        }
+        plans.sort_by(|left, right| {
+            right
+                .0
+                .updated_at
+                .cmp(&left.0.updated_at)
+                .then_with(|| left.0.id.cmp(&right.0.id))
+        });
+        Ok(plans)
+    }
+
+    pub(super) async fn get(
+        &self,
+        session: SessionId,
+        id: &str,
+    ) -> std::result::Result<Option<Plan>, PlanError> {
+        let path = self.plan_path(session, id).await?;
+        match tokio::fs::read_to_string(&path).await {
+            Ok(contents) => parse_plan(id, &contents).map(Some).map_err(PlanError::from),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(PlanError::io("could not read plan", &path)(error)),
+        }
+    }
+
+    async fn plan_path(
+        &self,
+        session: SessionId,
+        id: &str,
+    ) -> std::result::Result<PathBuf, PlanError> {
+        validate_component(id, "plan id")?;
+        Ok(self.plan_directory(session).await?.join(format!("{id}.md")))
+    }
+
+    pub(super) async fn add(
+        &self,
+        session: SessionId,
+        plan: &Plan,
+    ) -> std::result::Result<(), PlanError> {
+        let _guard = self.writes.lock().await;
+        if self.get(session, &plan.id).await?.is_some() {
+            return Err(PlanError::Exists(plan.id.clone()));
+        }
+        let stored = self.stored_session(session).await?;
+        let now = Utc::now();
+        let mut plan = plan.clone();
+        plan.created_at = Some(now);
+        plan.updated_at = Some(now);
+        plan.provider = Some(stored.provider);
+        plan.model = Some(stored.model);
+        self.write(session, &plan).await
+    }
+
+    pub(super) async fn set_status(
+        &self,
+        session: SessionId,
+        id: &str,
+        status: PlanStatus,
+    ) -> std::result::Result<(), PlanError> {
+        let _guard = self.writes.lock().await;
+        let mut plan = self
+            .get(session, id)
+            .await?
+            .ok_or_else(|| PlanError::Missing(id.to_owned()))?;
+        plan.status = status;
+        plan.updated_at = Some(Utc::now());
+        self.write(session, &plan).await
+    }
+
+    pub(super) async fn revise(
+        &self,
+        session: SessionId,
+        id: &str,
+        content: String,
+    ) -> std::result::Result<Plan, PlanError> {
+        let _guard = self.writes.lock().await;
+        let mut plan = self
+            .get(session, id)
+            .await?
+            .ok_or_else(|| PlanError::Missing(id.to_owned()))?;
+        plan.content = content;
+        plan.title = plan_title(&plan.content).map(str::to_owned);
+        plan.status = PlanStatus::Pending;
+        plan.revision = plan.revision.saturating_add(1);
+        plan.updated_at = Some(Utc::now());
+        self.write(session, &plan).await?;
+        Ok(plan)
+    }
+
+    pub(super) async fn delete(
+        &self,
+        session: SessionId,
+        id: &str,
+    ) -> std::result::Result<bool, PlanError> {
+        let _guard = self.writes.lock().await;
+        let path = self.plan_path(session, id).await?;
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(PlanError::io("could not delete plan", &path)(error)),
+        }
+    }
+
+    pub(crate) async fn copy_session(
+        &self,
+        from: SessionId,
+        to: SessionId,
+    ) -> std::result::Result<(), PlanError> {
+        let source = self.plan_directory(from).await?;
+        let destination = self.plan_directory(to).await?;
+        let mut entries = match tokio::fs::read_dir(&source).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(PlanError::io("could not read source plans", &source)(error)),
+        };
+        tokio::fs::create_dir_all(&destination)
+            .await
+            .map_err(PlanError::io(
+                "could not create destination plan directory",
+                &destination,
+            ))?;
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(PlanError::io("could not list source plans", &source))?
+        {
+            if entry
+                .file_type()
+                .await
+                .map_err(PlanError::io("could not inspect source plan", entry.path()))?
+                .is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "md")
+            {
+                let name = entry.file_name();
+                tokio::fs::copy(entry.path(), destination.join(name))
+                    .await
+                    .map_err(PlanError::io("could not copy a plan", entry.path()))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn remove_session_folder(
+        &self,
+        session: &SessionKey,
+    ) -> std::result::Result<(), PlanError> {
+        validate_component(session.as_str(), "session id")?;
+        let path = self.root()?.join(session.as_str());
+        match tokio::fs::remove_dir_all(&path).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(PlanError::io(
+                "could not remove local session artifacts",
+                &path,
+            )(error)),
+        }
+    }
+
+    async fn write(&self, session: SessionId, plan: &Plan) -> std::result::Result<(), PlanError> {
+        let directory = self.plan_directory(session).await?;
+        tokio::fs::create_dir_all(&directory)
+            .await
+            .map_err(PlanError::io("could not create plan directory", &directory))?;
+        let path = self.plan_path(session, &plan.id).await?;
+        let temporary = directory.join(format!(".{}.{}.tmp", plan.id, uuid::Uuid::new_v4()));
+        let document = plan_markdown(plan);
+        if let Err(error) = tokio::fs::write(&temporary, document).await {
+            return Err(PlanError::io(
+                "could not write temporary plan file",
+                &temporary,
+            )(error));
+        }
+        if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+            let _ = tokio::fs::remove_file(&temporary).await;
+            return Err(PlanError::io("could not save plan", &path)(error));
+        }
+        Ok(())
+    }
+}
+
+fn validate_component(
+    value: &str,
+    description: &'static str,
+) -> std::result::Result<(), PlanError> {
+    if value.is_empty()
+        || !value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        return Err(PlanError::InvalidName {
+            description,
+            value: value.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+const fn status_name(status: PlanStatus) -> &'static str {
+    match status {
+        PlanStatus::Active => "active",
+        PlanStatus::Pending => "pending",
+        PlanStatus::Canceled => "canceled",
+    }
+}
+
+pub(crate) fn plan_front_matter(plan: &Plan) -> String {
+    let mut front_matter = format!("---\nstatus: {}\n", status_name(plan.status));
+    if let Some(title) = plan_title(&plan.content) {
+        let _ = writeln!(front_matter, "title: {title:?}");
+    }
+    if let Some(created_at) = &plan.created_at {
+        let _ = writeln!(front_matter, "created_at: {}", created_at.to_rfc3339());
+    }
+    if let Some(updated_at) = &plan.updated_at {
+        let _ = writeln!(front_matter, "updated_at: {}", updated_at.to_rfc3339());
+    }
+    if let Some(provider) = &plan.provider {
+        let _ = writeln!(front_matter, "provider: {provider:?}");
+    }
+    if let Some(model) = &plan.model {
+        let _ = writeln!(front_matter, "model: {model:?}");
+    }
+    let _ = write!(front_matter, "revision: {}\n---", plan.revision);
+    front_matter
+}
+
+fn plan_title(content: &str) -> Option<&str> {
+    let first_line = content.lines().next()?.trim();
+    let title = first_line
+        .strip_prefix('#')
+        .map_or(first_line, |line| line.trim_start_matches('#').trim());
+    (!title.is_empty()).then_some(title)
+}
+
+pub(crate) fn plan_markdown(plan: &Plan) -> String {
+    format!("{}\n{}", plan_front_matter(plan), plan.content)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/service/plans.rs"]
+mod tests;

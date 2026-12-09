@@ -46,7 +46,6 @@ use resources::{
 };
 use websocket::websocket;
 
-/// A health/live payload.
 #[derive(Debug, serde::Serialize)]
 struct LivePayload {
     status: &'static str,
@@ -214,12 +213,8 @@ struct HostConfigLimits {
 
 impl HostConfigLimits {
     fn from_host(host: &NorteCodeRaepHost) -> Self {
-        let info = host.info();
         Self {
-            max_frame_bytes: info["limits"]["max_frame_bytes"]
-                .as_u64()
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(1024 * 1024),
+            max_frame_bytes: host.max_frame_bytes(),
             max_artifact_bytes: host.max_artifact_bytes(),
             max_export_bytes: host.max_export_bytes(),
             command_timeout: host.command_timeout(),
@@ -346,12 +341,11 @@ impl TelemetryQuery {
 /// that is not part of one of those: `duration_ms>=60000` is the column
 /// `duration_ms` and the value `>=60000`.
 fn split_filter(word: &str) -> Option<(&str, &str)> {
-    let at = word.find('=')?;
-    // The `=` of `>=` or `<=` belongs to the operator, which is part of the
-    // value, so the column ends before it.
-    match word.as_bytes().get(at.wrapping_sub(1)) {
-        Some(b'>' | b'<') => Some((&word[..at - 1], &word[at - 1..])),
-        _ => Some((&word[..at], &word[at + 1..])),
+    let (column, value) = word.split_once('=')?;
+    if let Some(prefix) = column.strip_suffix(['>', '<']) {
+        Some((prefix, word.strip_prefix(prefix)?))
+    } else {
+        Some((column, value))
     }
 }
 
@@ -372,7 +366,7 @@ async fn telemetry_overview(
     {
         Ok(overview) => Json(overview).into_response(),
         Err(error) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            error_status(&error),
             Json(payload(TelemetryFailedPayload {
                 status: "error",
                 error: ErrorBody {
@@ -405,7 +399,7 @@ async fn telemetry(
     match host.telemetry_report(&request, &principal).await {
         Ok(report) => Json(report).into_response(),
         Err(error) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            error_status(&error),
             Json(payload(TelemetryFailedPayload {
                 status: "error",
                 error: ErrorBody {
@@ -437,6 +431,22 @@ fn not_found() -> Response {
     not_found_message("session not found")
 }
 
+/// The answer to an authenticated request for something it may not do.
+fn forbidden(message: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(payload(RejectedPayload {
+            status: "error",
+            accepted: Some(false),
+            error: ErrorBody {
+                code: "FORBIDDEN",
+                message: message.to_owned(),
+            },
+        })),
+    )
+        .into_response()
+}
+
 fn invalid(message: &str) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -461,7 +471,7 @@ fn correlated_error_frame(
     reference: Option<FrameId>,
     session_id: String,
 ) -> Envelope<Value> {
-    let code = error_code(error);
+    let (code, _) = error_response_kind(error);
     let retryable = matches!(
         error,
         HostError::SessionBusy | HostError::Busy(_) | HostError::TurnNotActive
@@ -481,45 +491,35 @@ fn correlated_error_frame(
     frame
 }
 
-fn error_code(error: &HostError) -> &'static str {
-    match error {
-        HostError::UnknownType(_) => "UNKNOWN_TYPE",
-        HostError::IdempotencyConflict(_) => "IDEMPOTENCY_CONFLICT",
-        HostError::SessionBusy | HostError::Busy(_) => "SESSION_BUSY",
-        HostError::TurnNotActive => "TURN_NOT_ACTIVE",
-        HostError::JobNotFound => "JOB_NOT_FOUND",
-        HostError::JobNotRunning => "JOB_NOT_RUNNING",
-        HostError::JobOutputExpired => "JOB_OUTPUT_EXPIRED",
-        HostError::ImportNotFound => "IMPORT_NOT_FOUND",
-        HostError::SessionNotFound => "SESSION_NOT_FOUND",
-        HostError::UnsupportedVersion => "UNSUPPORTED_VERSION",
-        HostError::InvalidFrame(_) => "INVALID_FRAME",
-        HostError::Service(_) => "UNAVAILABLE",
-        HostError::Replay(_) | HostError::ReplayJournal(_) => "REPLAY_TRUNCATED",
-        HostError::Serialization(_) | HostError::Artifact(_) | HostError::Upload(_) => "INTERNAL",
-    }
+fn error_status(error: &HostError) -> StatusCode {
+    error_response_kind(error).1
 }
 
-fn error_status(error: &HostError) -> StatusCode {
+fn error_response_kind(error: &HostError) -> (&'static str, StatusCode) {
     match error {
-        HostError::UnknownType(_) => StatusCode::BAD_REQUEST,
-        HostError::IdempotencyConflict(_)
-        | HostError::SessionBusy
-        | HostError::TurnNotActive
-        | HostError::Busy(_) => StatusCode::CONFLICT,
-        HostError::UnsupportedVersion => StatusCode::UPGRADE_REQUIRED,
-        HostError::SessionNotFound | HostError::ImportNotFound | HostError::JobNotFound => {
-            StatusCode::NOT_FOUND
+        HostError::Forbidden
+        | HostError::Upload(norte_code_core::uploads::UploadError::ClaimRejected) => {
+            ("FORBIDDEN", StatusCode::FORBIDDEN)
         }
-        HostError::Service(_) => StatusCode::SERVICE_UNAVAILABLE,
+        HostError::UnknownType(_) => ("UNKNOWN_TYPE", StatusCode::BAD_REQUEST),
+        HostError::IdempotencyConflict(_) => ("IDEMPOTENCY_CONFLICT", StatusCode::CONFLICT),
+        HostError::ResponseNotRetained => ("RESPONSE_NOT_RETAINED", StatusCode::CONFLICT),
+        HostError::SessionBusy | HostError::Busy(_) => ("SESSION_BUSY", StatusCode::CONFLICT),
+        HostError::TurnNotActive => ("TURN_NOT_ACTIVE", StatusCode::CONFLICT),
+        HostError::JobNotFound => ("JOB_NOT_FOUND", StatusCode::NOT_FOUND),
+        HostError::JobNotRunning => ("JOB_NOT_RUNNING", StatusCode::UNPROCESSABLE_ENTITY),
+        HostError::JobOutputExpired => ("JOB_OUTPUT_EXPIRED", StatusCode::UNPROCESSABLE_ENTITY),
+        HostError::ImportNotFound => ("IMPORT_NOT_FOUND", StatusCode::NOT_FOUND),
+        HostError::SessionNotFound => ("SESSION_NOT_FOUND", StatusCode::NOT_FOUND),
+        HostError::UnsupportedVersion => ("UNSUPPORTED_VERSION", StatusCode::UPGRADE_REQUIRED),
+        HostError::InvalidFrame(_) => ("INVALID_FRAME", StatusCode::UNPROCESSABLE_ENTITY),
+        HostError::Service(_) => ("UNAVAILABLE", StatusCode::SERVICE_UNAVAILABLE),
+        HostError::Replay(_) | HostError::ReplayJournal(_) => {
+            ("REPLAY_TRUNCATED", StatusCode::UNPROCESSABLE_ENTITY)
+        }
         HostError::Serialization(_) | HostError::Artifact(_) | HostError::Upload(_) => {
-            StatusCode::INTERNAL_SERVER_ERROR
+            ("INTERNAL", StatusCode::INTERNAL_SERVER_ERROR)
         }
-        HostError::InvalidFrame(_)
-        | HostError::Replay(_)
-        | HostError::ReplayJournal(_)
-        | HostError::JobNotRunning
-        | HostError::JobOutputExpired => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

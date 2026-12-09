@@ -12,12 +12,10 @@ pub mod bundle;
 mod host;
 mod http;
 mod payloads;
-mod plugin_host;
-pub mod plugin_manager;
-mod plugin_metadata;
 mod query;
+pub mod runtime;
+mod runtime_parts;
 
-pub use host::replay::FileReplayJournal;
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
 pub use http::router;
@@ -49,22 +47,22 @@ impl NorteCodeExtension {
     }
 }
 
+mod shutdown;
+
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::Arc,
 };
 
-use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
-use norte_code_plugin_host::load_plugins;
-use norte_code_plugin_host::plugins::{Catalogue, Plugins};
-use norte_code_protocol::{
-    catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files},
-    config::{
-        Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
-    },
-    directory::SessionDirectory,
+use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, VendorModels};
+use norte_code_config::{
+    Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
+use norte_code_core::catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files};
+use norte_code_plugin_host::plugins::{Catalogue, Plugins};
+use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
+use norte_code_plugin_host::{PluginTools, capture};
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -72,94 +70,92 @@ fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
     agents
         .into_iter()
         .map(|mut agent| {
-            agent.keys = Some(std::sync::Arc::new(norte_code_protocol::keys::FileKeyStore));
+            agent.keys = Some(std::sync::Arc::new(norte_code_config::keys::FileKeyStore));
             agent
         })
         .collect()
 }
 use norte_code_wire::catalog::{Models, Providers};
 
-/// Moves pins written by the file-based pin store into the session stats.
+/// Builds the one runtime a host serves, from the configured agent profiles.
 ///
-struct ServicePluginData<'a> {
-    catalogue: &'a Catalogue,
-    tools: &'a crate::plugin_metadata::PluginTools,
-}
-
-async fn build_services(
-    agents: Vec<Agent>,
-    catalog: Arc<Catalog>,
-    session_store: Arc<dyn norte_code_protocol::Store>,
-    blobs: Arc<dyn norte::BlobStore>,
-    directory: Arc<dyn SessionDirectory>,
-    plugins: &ServicePluginData<'_>,
-    max_queued_inputs: usize,
-) -> Result<HashMap<String, Arc<Service>>, Box<dyn std::error::Error>> {
-    let mut services = HashMap::new();
-    let profiles: BTreeMap<String, Agent> = agents
-        .iter()
-        .cloned()
-        .map(|agent| (agent.id.clone(), agent))
-        .collect();
-    for agent in agents {
-        let default_spec = match (
-            agent.default_provider.as_deref(),
-            agent.default_model.as_deref(),
-        ) {
-            (Some(provider), Some(model)) => {
-                match ModelSpec::from_catalog(&agent, &catalog, provider, model, None) {
-                    Ok(spec) => Some(spec),
-                    // A configured default that the catalogue no longer carries must
-                    // not abort startup; config reload already treats it as a warning.
-                    Err(error) => {
-                        eprintln!(
-                            "norte-code: default provider/model not in catalogue for agent `{}`: {error}",
-                            agent.id
-                        );
-                        None
-                    }
+/// The default profile is the service's own configuration and its model is
+/// what a new session opens on; every profile is registered so a session can
+/// name it. One service serves them all: sessions, turns and jobs are shared,
+/// and a profile is only the configuration a session runs under.
+async fn build_runtime(
+    parts: runtime_parts::RuntimeParts<'_>,
+) -> Result<crate::runtime::AgentRuntime, Box<dyn std::error::Error>> {
+    let runtime_parts::RuntimeParts {
+        default_agent,
+        factory,
+        profiles: agents,
+        catalog,
+        store: session_store,
+        blobs,
+        directory,
+        plugin_catalogue,
+        plugin_tools,
+        max_queued_inputs,
+    } = parts;
+    let default_spec = match (
+        default_agent.default_provider.as_deref(),
+        default_agent.default_model.as_deref(),
+    ) {
+        (Some(provider), Some(model)) => {
+            match ModelSpec::from_catalog(&default_agent, &catalog, provider, model, None) {
+                Ok(spec) => Some(spec),
+                // A configured default that the catalogue no longer carries must
+                // not abort startup; config reload already treats it as a warning.
+                Err(error) => {
+                    eprintln!(
+                        "norte-code: default provider/model not in catalogue for agent `{}`: {error}",
+                        default_agent.id
+                    );
+                    None
                 }
             }
-            (None, None) => None,
-            _ => {
-                return Err(format!(
-                    "agent `{}` must set both default_provider and default_model",
-                    agent.id
-                )
-                .into());
-            }
-        };
-        let service = Arc::new(
-            Service::with_directory(
-                agent.clone(),
-                Arc::clone(&catalog),
-                default_spec,
-                Arc::new(VendorModels),
-                Arc::clone(&session_store),
-                Arc::clone(&blobs),
-                Arc::clone(&directory),
-                DEFAULT_SYSTEM_PROMPT,
-            )
-            .await?,
-        )
-        .with_agent_profiles(profiles.clone());
-        service.set_plugin_catalogue(
-            Providers {
-                providers: plugins.catalogue.providers.clone(),
-            },
-            Models {
-                models: plugins.catalogue.models.clone(),
-            },
-        );
-        service.set_plugin_tools(plugins.tools.functions.clone());
-        service.set_plugin_tool_origins(plugins.tools.origins.clone());
-        service.install_subagent_runner();
-        if max_queued_inputs > 0 {
-            service.configure_input_limit(max_queued_inputs);
         }
-        services.insert(agent.id, service);
+        (None, None) => None,
+        _ => {
+            return Err(format!(
+                "agent `{}` must set both default_provider and default_model",
+                default_agent.id
+            )
+            .into());
+        }
+    };
+    let profiles: BTreeMap<String, Agent> = agents
+        .into_iter()
+        .map(|agent| (agent.id.clone(), agent))
+        .collect();
+    let default = default_agent.id.clone();
+    let service = Arc::new(
+        Service::with_directory(
+            (default_agent, profiles),
+            Arc::clone(&catalog),
+            default_spec,
+            factory,
+            session_store,
+            blobs,
+            directory,
+            DEFAULT_SYSTEM_PROMPT,
+        )
+        .await?,
+    );
+    service.set_plugin_catalogue(
+        plugin_catalogue.providers.clone(),
+        plugin_catalogue.models.clone(),
+    );
+    service.set_plugin_tools(plugin_tools.functions.clone());
+    service.set_plugin_tool_origins(plugin_tools.origins.clone());
+    service.install_subagent_runner();
+    if max_queued_inputs > 0 {
+        service.configure_input_limit(max_queued_inputs);
     }
-    Ok(services)
+    Ok(crate::runtime::AgentRuntime::from_service(
+        service, default,
+    )?)
 }
 
 fn load_catalog(offered: Catalogue) -> Result<Catalog, Box<dyn std::error::Error>> {
@@ -185,18 +181,14 @@ fn load_catalog(offered: Catalogue) -> Result<Catalog, Box<dyn std::error::Error
     }
 }
 
-fn load_plugins_for_host() -> (
-    Arc<Plugins>,
-    crate::plugin_metadata::PluginTools,
-    Arc<crate::plugin_host::PluginHostAdapter>,
-) {
-    let plugin_host = crate::plugin_host::PluginHostAdapter::new();
+fn load_plugins_for_host() -> (Arc<Plugins>, PluginTools, Arc<PluginHostAdapter>) {
+    let plugin_host = PluginHostAdapter::new();
     let mut plugins = Plugins::new();
     load_plugins(&mut plugins, |name| plugin_host.context(name));
     let plugins = Arc::new(plugins);
     let widgets = plugins.widget_registrations();
     plugin_host.install_plugins(Arc::clone(&plugins), &widgets);
-    let plugin_tools = crate::plugin_metadata::capture(&plugins, widgets);
+    let plugin_tools = capture(&plugins, widgets);
     (plugins, plugin_tools, plugin_host)
 }
 
@@ -252,7 +244,20 @@ pub async fn run_server_at_with_data(
     backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = prepare_router_with(backend, data_dir).await?;
+    run_server_with_factory(bind, backend, data_dir, Arc::new(VendorModels)).await
+}
+
+/// Runs the same server with a host-supplied model factory (including observability).
+///
+/// # Errors
+///
+/// Returns startup, serving or storage errors just as [`run_server_at_with_data`] does.
+pub async fn run_server_with_factory(
+    bind: Option<SocketAddr>,
+    backend: storage::Backend,
+    data_dir: Option<&std::path::Path>,
+    factory: Arc<dyn ModelFactory>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -261,23 +266,24 @@ pub async fn run_server_at_with_data(
     };
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let actual_bind = listener.local_addr()?;
+    let (host, service) = prepare_host_with(backend, factory, data_dir).await?;
     if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {
         std::fs::write(&path, actual_bind.to_string())?;
     }
     tracing::info!(address = %actual_bind, "RAEP server listening");
-    let served = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    served.await?;
-    Ok(())
+    shutdown::serve(listener, host, service).await
 }
-async fn prepare_router_with(
+async fn prepare_host_with(
     backend: storage::Backend,
+    factory: Arc<dyn ModelFactory>,
     data_dir: Option<&std::path::Path>,
-) -> Result<axum::Router, Box<dyn std::error::Error>> {
+) -> Result<(Arc<NorteCodeRaepHost>, Arc<Service>), Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
     tracing::info!(workspace = %workspace.display(), "starting RAEP service");
     let project = project_config_path(&workspace);
     ensure_user_service_config()?;
-    let service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
+    let mut service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
+    service_config.agents = install_file_key_store(service_config.agents);
     let agent = service_config.default_agent()?;
     let agent_id = agent.id.clone();
     let raep_limits = service_config.raep_limits;
@@ -312,21 +318,29 @@ async fn prepare_router_with(
     let session_store = Arc::clone(&storage.store);
     let blobs = Arc::clone(&storage.blobs);
     let directory = Arc::clone(&storage.directory);
-    let plugin_data = ServicePluginData {
-        catalogue: &offered,
-        tools: &plugin_tools,
+    let plugin_catalogue = runtime_parts::PluginCatalogue {
+        providers: Providers {
+            providers: offered.providers.clone(),
+        },
+        models: Models {
+            models: offered.models.clone(),
+        },
     };
-    let services = build_services(
-        install_file_key_store(service_config.agents),
+    let agent_count = service_config.agents.len();
+    let runtime = build_runtime(runtime_parts::RuntimeParts {
+        default_agent: agent,
+        factory,
+        profiles: service_config.agents,
         catalog,
-        session_store,
-        Arc::clone(&blobs),
+        store: session_store,
+        blobs: Arc::clone(&blobs),
         directory,
-        &plugin_data,
-        raep_limits.max_queued_inputs,
-    )
+        plugin_catalogue: &plugin_catalogue,
+        plugin_tools: &plugin_tools,
+        max_queued_inputs: raep_limits.max_queued_inputs,
+    })
     .await?;
-    tracing::info!(agents = services.len(), "agent services initialized");
+    tracing::info!(agents = agent_count, "agent runtime initialized");
     let auth_principals = std::env::var("NORTE_CODE_AUTH_USERS")
         .ok()
         .map(|users| {
@@ -350,52 +364,14 @@ async fn prepare_router_with(
     let upload_index = Arc::clone(&storage.uploads);
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
+    let service = Arc::clone(&runtime.service);
     let host = Arc::new(
-        NorteCodeRaepHost::with_agents(services, host_config)?
+        NorteCodeRaepHost::new(runtime, host_config, storage.replay)?
             .with_plugin_host(plugin_host)
-            .with_replay_log(storage.replay)
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
     host.bind_plugin_steering();
     host.restore_session_owners(session_owners).await;
-    // The service's delegation events are emitted on their own broadcast;
-    // this drain is what turns them into the standard RAEP frames on the
-    // parent's stream (RFC 8.2.10).
-    host.spawn_delegation_drain()?;
-    Ok(router(host))
-}
-
-/// Stops the server when the process is asked to stop.
-///
-/// The terminal asks with `Ctrl+C` and `kill` asks with `SIGTERM`, and both
-/// are handled here. Handling them matters for a server that was started in
-/// the background: the shell leaves `SIGINT` ignored in a background job, so
-/// without a handler of its own the server would ignore the signal that
-/// usually stops it.
-async fn shutdown_signal() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            eprintln!("norte-code: could not listen for Ctrl+C: {error}");
-        }
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(error) => {
-                eprintln!("norte-code: could not listen for SIGTERM: {error}");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = terminate => {}
-    }
-    eprintln!("norte-code: shutting down");
+    Ok((host, service))
 }

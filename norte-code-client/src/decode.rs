@@ -62,12 +62,7 @@ pub struct DecodedEvent {
 pub fn history_items(payload: &Value) -> Result<Vec<norte_code_wire::HistoryItem>, ClientError> {
     let page: norte_code_wire::HistoryPagePayload = serde_json::from_value(payload.clone())
         .map_err(|error| ClientError::new(format!("invalid history page: {error}")))?;
-    Ok(page
-        .items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| item.into_wire(index))
-        .collect())
+    Ok(page.into_page().items)
 }
 
 /// Decodes one RAEP frame into the protocol event plus envelope metadata.
@@ -119,7 +114,8 @@ pub(crate) fn standard_event_from_frame(
     let envelope_turn_id = frame.turn_id.as_ref().map(ToString::to_string);
     let frame = FrameView::from_envelope(frame);
     let frame_type = frame.frame_type;
-    let turn = frame.turn;
+    let numeric_turn = frame.turn;
+    let turn = numeric_turn.unwrap_or(0);
     let job_id = frame.job_id;
     let payload = frame.payload;
     let session = frame.session;
@@ -192,6 +188,7 @@ pub(crate) fn standard_event_from_frame(
                             // honest pair: idle and committed.
                             event(norte_code_wire::ServerEventKind::TurnFinished(
                                 norte_code_wire::TurnFinished {
+                                    cancelled: false,
                                     turn,
                                     phase: norte_code_wire::Phase::Idle,
                                     committed: true,
@@ -224,7 +221,10 @@ pub(crate) fn standard_event_from_frame(
                                     .to_owned()
                                 });
                             event(norte_code_wire::ServerEventKind::TurnStopped(
-                                norte_code_wire::TurnStopped { reason },
+                                norte_code_wire::TurnStopped {
+                                    reason,
+                                    turn: numeric_turn,
+                                },
                             ))
                         }
                         // Between the boundaries the turn is doing something the
@@ -360,15 +360,8 @@ pub(crate) fn standard_event_from_frame(
                 }
                 FrameKind::HistoryPage => {
                     let decoded: norte_code_wire::HistoryPagePayload = from_payload(payload)?;
-                    let has_more = decoded.has_more || decoded.next.is_some();
-                    let items = decoded
-                        .items
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, item)| item.into_wire(index))
-                        .collect();
                     event(norte_code_wire::ServerEventKind::HistoryPage(
-                        norte_code_wire::HistoryPage { items, has_more },
+                        decoded.into_page(),
                     ))
                 }
                 FrameKind::SessionForked => {
@@ -595,17 +588,12 @@ pub(crate) fn server_event_from_frame(
     let session = (!frame.session_id.is_empty())
         .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
 
-    let decode_error = |message: String| {
-        Some(ServerEvent {
-            request_id: 0,
-            session: session.clone(),
-            kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
-                code: norte_code_wire::ErrorCode::Internal,
-                message,
-            }),
+    let unsupported = |message| {
+        norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
+            code: norte_code_wire::ErrorCode::Internal,
+            message,
         })
     };
-
     let decode_canonical = || -> Result<norte_code_wire::ServerEventKind, ClientError> {
         let canonical = CanonicalPayload::from_value(frame.payload.clone())?;
         let kind = match canonical.kind {
@@ -997,6 +985,7 @@ pub(crate) fn server_event_from_frame(
                     }
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
+                            cancelled: false,
                             turn: require_turn()?,
                             phase: state.phase.ok_or_else(|| {
                                 ClientError::new("finished turn omitted its phase")
@@ -1009,6 +998,7 @@ pub(crate) fn server_event_from_frame(
                     ),
                     CanonicalTurnState::Stopped => norte_code_wire::ServerEventKind::TurnStopped(
                         norte_code_wire::TurnStopped {
+                            turn,
                             reason: state.reason.unwrap_or_default(),
                         },
                     ),
@@ -1169,11 +1159,10 @@ pub(crate) fn server_event_from_frame(
             | CanonicalEvent::ImportResult
             | CanonicalEvent::HistoryPage
             | CanonicalEvent::HistoryRewound
-            | CanonicalEvent::OutputPartStarted => {
-                return Err(ClientError::new(
-                    "RAEP canonical event is not supported by this client decoder",
-                ));
-            }
+            | CanonicalEvent::OutputPartStarted => unsupported(format!(
+                "RAEP canonical event {:?} is not supported by this client decoder",
+                canonical.kind
+            )),
         };
         Ok(kind)
     };
@@ -1193,21 +1182,18 @@ pub(crate) fn server_event_from_frame(
             kind,
         }));
     }
-    if let raep_types::FrameType::Extension(name) = &frame.kind
+    let kind = if let raep_types::FrameType::Extension(name) = &frame.kind
         && frame.payload.get("event").is_none()
     {
-        return Ok(decode_error(format!(
-            "unsupported RAEP extension event `{name}`"
-        )));
-    }
-    match decode_canonical() {
-        Ok(kind) => Ok(Some(ServerEvent {
-            request_id: 0,
-            session,
-            kind,
-        })),
-        Err(error) => Ok(decode_error(error.to_string())),
-    }
+        unsupported(format!("unsupported RAEP extension event `{name}`"))
+    } else {
+        decode_canonical()?
+    };
+    Ok(Some(ServerEvent {
+        request_id: 0,
+        session,
+        kind,
+    }))
 }
 
 #[cfg(feature = "native")]

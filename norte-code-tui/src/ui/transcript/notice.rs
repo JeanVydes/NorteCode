@@ -21,7 +21,7 @@ impl NoticeRow {
             Tone::Warn => "! Warning: ",
             Tone::Error => "× Error: ",
         };
-        if width >= display_width(label) + MIN_LABELED_TEXT_WIDTH {
+        if width >= display_width(label).saturating_add(MIN_LABELED_TEXT_WIDTH) {
             Self::new(width, tone, label)
         } else {
             Self::compact(width, tone)
@@ -74,7 +74,9 @@ impl NoticeRow {
             prefix_width,
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         );
-        let text_x = area.x + u16::try_from(prefix_width).unwrap_or_default();
+        let text_x = area
+            .x
+            .saturating_add(u16::try_from(prefix_width).unwrap_or_default());
         let text_color = if self.tone == Tone::Neutral {
             theme.muted
         } else {

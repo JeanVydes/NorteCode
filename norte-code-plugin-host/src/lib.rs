@@ -10,12 +10,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 mod commands;
+mod context;
+mod installer;
+mod offerings;
 pub mod plugins;
 
 pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
+pub use context::{PluginHostAdapter, SessionAccess, SessionView, invocation};
+pub use installer::{
+    install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
+    recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
+};
+pub use offerings::{PluginTools, capture, commands_for, tools_for, widgets_for};
 pub use plugins::{
     PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION, Plugin, PluginContext, PluginInvocation, Plugins,
     WidgetDefinition,
@@ -98,7 +107,7 @@ fn remember_loaded(path: &Path, name: &str) {
 /// Invalid or incompatible libraries are reported and skipped so one broken
 /// optional plugin cannot prevent the server from starting.
 pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginContext) {
-    let plugin_dir = plugin_dir();
+    let plugin_dir = installer::plugin_dir();
     let Ok(entries) = std::fs::read_dir(&plugin_dir) else {
         return;
     };
@@ -124,7 +133,7 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
             }
             Err(error) => {
                 remember_failure(&path, &error);
-                eprintln!("warning: could not load plugin {}: {error}", path.display());
+                tracing::warn!(path = %path.display(), %error, "could not load plugin");
             }
         }
     }
@@ -134,12 +143,15 @@ fn load_one(path: &Path) -> Result<Box<dyn Plugin>, String> {
     let library = library(path)?;
     check_abi(&library)?;
     let create: libloading::Symbol<unsafe extern "C" fn() -> *mut dyn Plugin> =
+        // SAFETY: trusted same-build plugins export this exact factory signature.
         unsafe { library.get(b"create_plugin\0") }
             .map_err(|error| format!("does not export create_plugin: {error}"))?;
+    // SAFETY: the plugin factory contract transfers one Box allocation to the host.
     let raw = unsafe { create() };
     if raw.is_null() {
         return Err("create_plugin returned a null pointer".to_owned());
     }
+    // SAFETY: the non-null factory result is uniquely owned; LIBRARIES retains the vtable.
     Ok(unsafe { Box::from_raw(raw) })
 }
 
@@ -151,6 +163,7 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
         return Ok(Arc::clone(library));
     }
     let library = Arc::new(
+        // SAFETY: loading runs native initialization; installation is a trust boundary.
         unsafe { libloading::Library::new(path) }
             .map_err(|error| format!("could not load library: {error}"))?,
     );
@@ -160,8 +173,10 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
 
 fn check_abi(library: &libloading::Library) -> Result<(), String> {
     let version: libloading::Symbol<unsafe extern "C" fn() -> u32> =
+        // SAFETY: the plugin contract reserves this symbol for the C version getter.
         unsafe { library.get(PLUGIN_ABI_SYMBOL) }
             .map_err(|error| format!("does not export norte_plugin_abi_version: {error}"))?;
+    // SAFETY: the checked symbol borrows the still-loaded library.
     let theirs = unsafe { version() };
     validate_abi(theirs)
 }
@@ -174,17 +189,6 @@ fn validate_abi(plugin_version: u32) -> Result<(), String> {
             "was built against plugin interface {plugin_version}, host speaks {PLUGIN_ABI_VERSION}"
         ))
     }
-}
-
-fn plugin_dir() -> PathBuf {
-    if let Ok(value) = std::env::var("NORTE_CODE_PLUGINS")
-        && !value.trim().is_empty()
-    {
-        return PathBuf::from(value);
-    }
-    std::env::var_os("HOME").map_or_else(PathBuf::new, |home| {
-        PathBuf::from(home).join(".config/norte-code/plugins")
-    })
 }
 
 #[cfg(test)]

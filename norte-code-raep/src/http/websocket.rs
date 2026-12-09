@@ -45,10 +45,8 @@ async fn websocket_session(
         return;
     }
     let mut attached_sessions = std::collections::HashMap::new();
-    let mut heartbeat = tokio::time::interval_at(
-        tokio::time::Instant::now() + std::time::Duration::from_secs(20),
-        std::time::Duration::from_secs(20),
-    );
+    let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(20));
+    heartbeat.tick().await; // Consume the immediate tick; HELLO was just sent.
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pong = tokio::time::Instant::now();
     let mut live = host.subscribe();
@@ -98,7 +96,7 @@ async fn websocket_session(
                                             if let Some(previous) = attached_sessions.insert(frame.session_id.clone(), request_id.clone())
                                                 && previous != request_id
                                             {
-                                                host.detach_stream(&frame.session_id, &previous).await;
+                                                host.detach_stream(&frame.session_id, &previous);
                                             }
                                             session_hint.clone_from(&frame.session_id);
                                         }
@@ -212,7 +210,7 @@ async fn websocket_session(
         }
     }
     for (session_id, attachment) in attached_sessions {
-        host.detach_stream(&session_id, &attachment).await;
+        host.detach_stream(&session_id, &attachment);
     }
 }
 

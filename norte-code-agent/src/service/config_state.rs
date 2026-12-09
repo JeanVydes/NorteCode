@@ -7,15 +7,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use norte_code_protocol::catalog::{Catalog, load_catalog_files};
-use norte_code_protocol::config::{ApiKey, Config};
-use norte_code_protocol::keys::KeyStore;
+use norte_code_config::keys::KeyStore;
+use norte_code_config::{ApiKey, Config};
+use norte_code_core::catalog::{Catalog, load_catalog_files};
 use norte_code_wire::SessionKey;
 
 use crate::ServiceError;
 use crate::provider::ModelSpec;
 
-use skills::{collect_secrets, discover_skills};
+use skills::discover_skills;
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -50,7 +50,7 @@ impl Service {
     /// The lock is held only long enough to copy.
     #[must_use]
     pub fn config(&self) -> Config {
-        self.lock_config().clone()
+        self.profiles.default(Clone::clone)
     }
     /// The key store the host installed, when it did.
     ///
@@ -58,7 +58,7 @@ impl Service {
     /// client can prompt for one and save it.
     #[must_use]
     pub fn key_store(&self) -> Option<Arc<dyn KeyStore>> {
-        self.lock_config().keys.clone()
+        self.profiles.default(|p| p.keys.clone())
     }
     /// Adds a key resolved after startup to the redaction list.
     ///
@@ -89,7 +89,7 @@ impl Service {
     /// # Errors
     ///
     /// Returns [`ServiceError::Config`] when the file cannot be read, parsed or
-    /// validated, and [`ServiceError::Provider`] when the default model it names
+    /// validated, and a model resolution error when the default model it names
     /// cannot be built. Nothing is replaced in either case.
     #[allow(clippy::too_many_lines)]
     pub fn reload_config(&self) -> Result<ReloadedConfig, ServiceError> {
@@ -103,9 +103,8 @@ impl Service {
             .ancestors()
             .map(|dir| dir.join(".norte-code").join("service.json"))
             .find(|candidate| candidate.exists());
-        let current_agent = self.lock_config().id.clone();
-        let service =
-            norte_code_protocol::config::ServiceConfig::load(path.as_deref(), project.as_deref())?;
+        let current_agent = self.profiles.default(|p| p.id.clone());
+        let service = norte_code_config::ServiceConfig::load(path.as_deref(), project.as_deref())?;
         let mut agent_profiles: BTreeMap<String, Config> = service
             .agents
             .iter()
@@ -114,7 +113,7 @@ impl Service {
             .collect();
         // Every profile a subagent opens must carry the same key source the
         // host installed, or a key in secrets.json stops working after /refresh.
-        let current_keys = self.lock_config().keys.clone();
+        let current_keys = self.profiles.default(|p| p.keys.clone());
         for profile in agent_profiles.values_mut() {
             profile.keys.clone_from(&current_keys);
         }
@@ -126,7 +125,7 @@ impl Service {
             .cloned()
             .or_else(|| service.default_agent().ok())
             .ok_or_else(|| {
-                ServiceError::Config(norte_code_protocol::config::ConfigError::Invalid {
+                ServiceError::Config(norte_code_config::ConfigError::Invalid {
                     path: "agents".to_owned(),
                     message: "no configured agent is available".to_owned(),
                 })
@@ -135,7 +134,8 @@ impl Service {
         // config, so a reload has to carry it across or a keyring key would
         // disappear from every session the reload rebuilds.
         let mut next = config;
-        next.keys.clone_from(&self.lock_config().keys);
+        next.keys
+            .clone_from(&self.profiles.default(|p| p.keys.clone()));
 
         // Everything that can fail happens before the live service is touched.
         // The catalogue is re-read from disk, so a provider or a model added to
@@ -176,14 +176,11 @@ impl Service {
             // open a session on.
             _ => None,
         };
-        let secrets = collect_secrets(&next, &catalog);
+        let secrets = Self::collect_profile_secrets(&agent_profiles, &catalog);
         let skills = Arc::new(discover_skills(&next, &self.workspace_root));
 
-        self.replace_config(next.clone());
-        *self
-            .agent_profiles
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = agent_profiles;
+        self.approval_rules.replace_profiles(&next, &agent_profiles);
+        self.profiles.replace(next.clone(), agent_profiles);
         *self.secrets.write().unwrap_or_else(PoisonError::into_inner) = secrets;
         *self
             .default_spec
@@ -205,31 +202,25 @@ impl Service {
         // resolves is left as it was rather than failing the whole reload, and
         // the turn reports its own error if it comes to that.
         {
-            let models: Vec<(SessionKey, String, String)> = self
-                .lock_sessions()
-                .iter()
-                .filter_map(|(key, record)| {
-                    let spec = record.spec.as_ref()?;
-                    Some((key.clone(), spec.provider.clone(), spec.model.clone()))
-                })
-                .collect();
+            let models: Vec<(SessionKey, String, String)> = self.sessions.inspect(|records| {
+                records
+                    .iter()
+                    .filter_map(|(key, record)| {
+                        let spec = record.durable.spec.as_ref()?;
+                        Some((key.clone(), spec.provider.clone(), spec.model.clone()))
+                    })
+                    .collect()
+            });
             for (key, provider, model) in models {
-                if let Ok(spec) = self.default_spec_for(&next, &catalog, &provider, &model)
-                    && let Some(record) = self.lock_sessions().get_mut(&key)
+                if let Ok(profile) = self.profile_for_session(&key)
+                    && let Ok(spec) = self.default_spec_for(&profile, &catalog, &provider, &model)
                 {
-                    record.spec = Some(spec);
+                    self.sessions
+                        .edit(&key, |record| record.durable.spec = Some(spec));
                 }
             }
         }
 
-        // Only the global rules come from the config; the per-session grants the
-        // user made during this run are session state and stay.
-        for tool in &next.approvals.allow {
-            self.approval_rules.allow_global(tool);
-        }
-        for tool in &next.approvals.deny {
-            self.approval_rules.deny_global(tool);
-        }
         Ok(ReloadedConfig {
             config: next,
             warnings,
@@ -239,7 +230,10 @@ impl Service {
         &self,
         key: &norte_code_wire::SessionKey,
     ) -> ServiceError {
-        let config = self.profile_for_session(key);
+        let config = match self.profile_for_session(key) {
+            Ok(config) => config,
+            Err(error) => return error,
+        };
         if let (Some(provider), Some(model)) = (
             config.default_provider.as_deref(),
             config.default_model.as_deref(),

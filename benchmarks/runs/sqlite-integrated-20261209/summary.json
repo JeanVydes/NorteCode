@@ -1,0 +1,86 @@
+{
+  "repo_repair": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 427.215,
+    "p95_ms": 630.906,
+    "turns_per_second": 2.133
+  },
+  "session_fanout": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 99.105,
+    "p95_ms": 7127.038,
+    "turns_per_second": null
+  },
+  "tui_first_frame": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 131.277,
+    "p95_ms": 191.112,
+    "turns_per_second": null
+  },
+  "raep_turn": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 255.568,
+    "p95_ms": 298.582,
+    "turns_per_second": 3.883
+  },
+  "cancel_turn": {
+    "passed": 0,
+    "attempts": 5,
+    "p50_ms": null,
+    "p95_ms": null,
+    "turns_per_second": null
+  },
+  "history_pages": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 1280.13,
+    "p95_ms": 1668.805,
+    "turns_per_second": 2.29
+  },
+  "tool_read": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 533.282,
+    "p95_ms": 620.262,
+    "turns_per_second": 1.92
+  },
+  "parallel_turns": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 810.976,
+    "p95_ms": 927.615,
+    "turns_per_second": 3.988
+  },
+  "plain_turn": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 490.636,
+    "p95_ms": 575.917,
+    "turns_per_second": 2.127
+  },
+  "cancel_before_headers": {
+    "passed": 0,
+    "attempts": 5,
+    "p50_ms": null,
+    "p95_ms": null,
+    "turns_per_second": null
+  },
+  "recovery": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 902.829,
+    "p95_ms": 2569.59,
+    "turns_per_second": 1.626
+  },
+  "store_restart": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 173.336,
+    "p95_ms": 234.092,
+    "turns_per_second": null
+  }
+}

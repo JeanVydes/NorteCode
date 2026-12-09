@@ -1,0 +1,17 @@
+{
+  "provider": "scripted Responses over loopback; no live model",
+  "checkout_head": "c923afd33ce47106790a5bdd19ead67321689d92",
+  "cli_sha256": "00b36f5c204f883e15fd7e7bd701326ba7b15f1a2da5a751b849d1e99f05acf2",
+  "host_sha256": "f04ff016fca952c437e8991dc55b90d159cfdadf27b1ff40fbcdfd2604b2d5a8",
+  "sdk_lock_sha256": "3eba7e50641662cda597fdf402ada84fc50b308f6225d2d169919fa01e2a11fa",
+  "source_inputs_sha256": "9288bee3b24035b0ff261d02f58357f3bcc5401d6df62717d8bf235d051651f3",
+  "runner_sha256": "f0a57d17ef99572dfee27fb57e37a5b4fc65f959d681250f632065736206e95b",
+  "platform": "Linux-7.3.6-1-liquorix-amd64-x86_64-with-glibc2.41",
+  "iterations": 3,
+  "backends": [
+    "memory",
+    "jsonl",
+    "sqlite"
+  ],
+  "started_utc": "2026-12-09T22:08:36Z"
+}

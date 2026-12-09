@@ -1,22 +1,7 @@
 #![forbid(unsafe_code)]
-#![doc = "One reference agent harness over Norte's contracts: turns, the tool loop, approvals and streaming.
-
-Norte's contracts live in [`norte`]: the [`Model`](norte::Model) port, the
-[`Store`](norte::Store), the [`ToolRegistry`](norte::ToolRegistry), the
-policies, the layers and the observers. This crate is one way to drive them:
-[`Harness`] walks a session forward one turn at a time.
-
-It is deliberately *a* harness and not *the* harness. Nothing in the core refers
-to it, nothing forces a host to use it, and a host that wants a different turn
-policy: a different loop, its own scheduling, a graph instead of a session -
-depends on `norte-core` alone and writes it. What the core owns is the contracts
-and the durable state; what this crate owns is one order of operations over them.
-
-
-[`Model`]: norte::Model
-[`Store`]: norte::Store
-[`ToolRegistry`]: norte::ToolRegistry
-"]
+//! The reference turn loop over Norte's [`Model`] and the
+//! host's [`Store`]. [`Harness`] drives
+//! tool calls, approvals and streaming over those ports.
 
 /// The events the harness emits while a turn runs.
 pub mod domain;
@@ -26,6 +11,8 @@ pub mod event;
 pub mod interceptor;
 /// Observers and transforms that watch a turn's events.
 pub mod observer;
+/// Parsing, validating and resolving reasoning settings.
+pub mod reasoning;
 /// Building and reconstructing one request.
 pub mod request;
 /// Reading and committing a session's durable state.
@@ -44,7 +31,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub use norte_code_protocol::Commit;
+pub use norte_code_core::Commit;
 
 pub use crate::runtime::domain::conversation::{CONVERSATION_SCHEMA_VERSION, Conversation};
 pub use crate::runtime::event::{EngineEvent, EventSink, StreamDelta};
@@ -73,9 +60,9 @@ use norte::tool::registry::ToolRegistry;
 use norte::tool::{
     ProgressSink, ToolContext, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec,
 };
-pub use norte_code_protocol::Session;
-pub use norte_code_protocol::Store;
-pub use norte_code_protocol::{Node, NodeKind, StoreError, StoreResult};
+pub use norte_code_core::Session;
+pub use norte_code_core::Store;
+pub use norte_code_core::{Node, NodeKind, StoreError, StoreResult};
 pub use norte_code_wire::Phase;
 
 /// The turn-level policy that is not a layer: what a turn inherits and the

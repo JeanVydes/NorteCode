@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
-use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
 
 /// A replay journal that keeps every session in memory.
 ///

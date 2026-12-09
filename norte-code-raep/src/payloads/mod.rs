@@ -41,6 +41,23 @@ pub(crate) fn serialized<T: Serialize>(value: T) -> Value {
     })
 }
 
+fn completed_turn(cancelled: bool) -> TurnStateChanged {
+    TurnStateChanged {
+        state: if cancelled {
+            TurnState::Cancelled
+        } else {
+            TurnState::Completed
+        },
+        stop_reason: Some(if cancelled {
+            StopReason::Cancelled
+        } else {
+            StopReason::EndTurn
+        }),
+        usage: None,
+        error: None,
+    }
+}
+
 /// Why a turn stopped, read from the reason the service reported.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TurnStop {

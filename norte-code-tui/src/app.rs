@@ -206,12 +206,18 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
             now,
             &mut redraw,
         )?;
-        tick_tree(&mut tree, &mut metrics, now, &mut last_tick);
+        let demand = tick_tree(&mut tree, &mut metrics, now, &mut last_tick);
+        redraw |= demand.redraw;
 
         let timeout = if events.as_ref().is_some_and(|events| !events.is_empty()) {
             Duration::ZERO
         } else {
-            poll_timeout(animating, redraw, &frame_limiter, now)
+            {
+                let timeout = poll_timeout(animating, redraw, &frame_limiter, now);
+                demand
+                    .wake_after
+                    .map_or(timeout, |delay| delay.min(timeout))
+            }
         };
         let poll_started = Instant::now();
         let outcome = poll_event(
@@ -304,7 +310,7 @@ fn contrast_quarters(value: f32) -> u8 {
         .iter()
         .position(|cut| value < *cut)
         .unwrap_or(CUTS.len());
-    u8::try_from(step + 1).unwrap_or(4)
+    u8::try_from(step.saturating_add(1)).unwrap_or(4)
 }
 
 fn prepare_debug(
@@ -363,11 +369,12 @@ fn tick_tree(
     metrics: &mut Metrics,
     now: Instant,
     last_tick: &mut Instant,
-) {
+) -> terminalui::TickReport {
     let started = Instant::now();
-    tree.tick(now.duration_since(*last_tick));
+    let demand = tree.tick_report(now.duration_since(*last_tick));
     metrics.record(Phase::Tick, started.elapsed());
     *last_tick = now;
+    demand
 }
 
 fn poll_timeout(
@@ -391,34 +398,10 @@ fn poll_timeout(
 /// Whether anything on screen moves on its own.
 fn animating(tree: &terminalui::Tree, model: &UiModel) -> bool {
     model.session().turn != TurnState::Idle
-        || tree
-            .find::<ui::ClearDataOverlay>("clear_data_overlay")
-            .is_some_and(ui::ClearDataOverlay::is_open)
         || (model.tab == crate::ui_model::Tab::Chat
             && tree
                 .find::<ui::CommandDock>("command_dock")
                 .is_some_and(ui::CommandDock::is_active))
-        || tree
-            .find::<ui::HostOverlay>("host_overlay")
-            .is_some_and(ui::HostOverlay::is_open)
-        || tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .is_some_and(ui::PlanOverlay::is_open)
-        // Every overlay fades in, so every open one must keep the frame loop
-        // alive: without a redraw the fade never advances and the overlay stays
-        // at progress 0, painted as background.
-        || tree
-            .find::<ui::McpOverlay>("mcp_overlay")
-            .is_some_and(ui::McpOverlay::is_open)
-        || tree
-            .find::<ui::ArtifactsOverlay>("artifacts_overlay")
-            .is_some_and(ui::ArtifactsOverlay::is_open)
-        || tree
-            .find::<ui::TodoOverlay>("todo_overlay")
-            .is_some_and(ui::TodoOverlay::is_open)
-        || tree
-            .find::<ui::PluginListOverlay>("plugin_list_overlay")
-            .is_some_and(ui::PluginListOverlay::is_open)
         || (model.tab == crate::ui_model::Tab::Sessions
             && tree
                 .find::<ui::SessionsPage>("sessions")

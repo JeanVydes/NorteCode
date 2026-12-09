@@ -35,6 +35,7 @@ mod host_agent_format;
 mod host_agent_info;
 mod host_info;
 mod host_overlay;
+mod inventory_layout;
 mod key_prompt;
 mod key_prompt_action;
 #[cfg(test)]
@@ -121,7 +122,7 @@ use terminalui::{Text, TextStyle, Tree, node};
 use terminalui::components::button::{Button, ButtonVariant};
 use terminalui::components::statusbar::StatusBar;
 
-use self::copy::{READY, ShortcutHint};
+use self::copy::ShortcutHint;
 
 /// The chat-only bottom strip: queue mode, hints and connection chip.
 fn status_bar_style(_theme: &terminalui::Theme) -> terminalui::Styles {
@@ -159,31 +160,32 @@ fn composer_styles(_theme: &terminalui::Theme) -> terminalui::Styles {
 }
 
 fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
-    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
-    let state = if observer {
-        "observer · Alt+C take control"
-    } else {
-        READY
-    };
+    let observer = model.session().observer();
+    let state = model.session().status();
     let state_color = if observer {
         theme.warning
     } else {
         theme.success
     };
-    let mut right = vec![
-        node("hint", ShortcutHint::chat(theme)),
-        node(
-            "state",
-            Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
-        ),
-    ];
-    if observer {
-        right.push(node(
-            "take_control",
-            Button::new(ButtonVariant::Primary, "Take control"),
-        ));
-    }
-    let mut bar = node("status", StatusBar::new().right(right));
+    let state = node(
+        "state",
+        Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
+    );
+    let bar = if observer {
+        // Authority is actionable, so it owns space before optional editing hints.
+        StatusBar::new().left(vec![
+            state,
+            node(
+                "take_control",
+                Button::new(ButtonVariant::Primary, "Take control"),
+            ),
+        ])
+    } else {
+        StatusBar::new()
+            .left(vec![state])
+            .right(vec![node("hint", ShortcutHint::chat(theme))])
+    };
+    let mut bar = node("status", bar);
     for style in status_bar_style(theme).0 {
         bar.push_style(style);
     }
@@ -311,7 +313,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     if let Some(composer) = tree.find_mut::<Composer>("composer") {
         composer.set_visible(chat);
-        composer.set_enabled(model.session().control_mode != raep_types::AttachMode::Observer);
+        composer.set_enabled(!model.session().observer());
     }
     if let Some(pane) = tree.find_mut::<Pane>("status_pane") {
         pane.set_visible(usize::from(!chat));
@@ -319,12 +321,8 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(header) = tree.find_mut::<Header>("header") {
         header.tab = model.tab;
     }
-    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
-    let status_text = if observer {
-        "observer · Alt+C take control"
-    } else {
-        READY
-    };
+    let observer = model.session().observer();
+    let status_text = model.session().status();
     let status_color = if observer {
         model
             .preferences
@@ -554,7 +552,7 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
         }
         "state" => {
             if let Some(text) = node.view.as_any().downcast_mut::<Text>() {
-                let observer = model.session().control_mode == raep_types::AttachMode::Observer;
+                let observer = model.session().observer();
                 text.set_style(
                     TextStyle::default()
                         .fg(if observer {
@@ -564,11 +562,7 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
                         })
                         .bold(),
                 );
-                text.set_text(if observer {
-                    "observer · Alt+C take control"
-                } else {
-                    READY
-                });
+                text.set_text(model.session().status());
             }
         }
         _ => {}

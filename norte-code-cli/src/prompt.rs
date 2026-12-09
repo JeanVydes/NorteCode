@@ -7,7 +7,7 @@ use std::io::Write as _;
 
 use futures_util::StreamExt as _;
 
-use norte_code_client::{AgentClient as _, RemoteClient, RestClient};
+use norte_code_client::{AgentClient as _, RestClient};
 use norte_code_wire::{ServerEventKind, SessionKey};
 
 use crate::service;
@@ -26,6 +26,8 @@ pub enum Mode {
 /// How the run treats the session it uses.
 #[derive(Clone, Default)]
 pub struct Options {
+    /// Live-only additional instructions, on a new session.
+    pub persona: Option<norte_code_wire::overrides::EphemeralAgent>,
     /// Keep the session when the run ends; otherwise it is deleted.
     pub persists: bool,
     /// Send to this session instead of creating one.
@@ -159,12 +161,15 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
             false,
         ),
         None => (
-            api.create_session(
-                options.agent.as_deref().unwrap_or(&service::agent_id()),
-                None,
-                None,
-            )
-            .await
+            {
+                let default_agent = service::agent_id();
+                let agent = options.agent.as_deref().unwrap_or(&default_agent);
+                if let Some(persona) = &options.persona {
+                    api.create_ephemeral_session(agent, persona.clone()).await
+                } else {
+                    api.create_session(agent, None, None).await
+                }
+            }
             .map_err(|error| {
                 Failure::new(
                     FailureKind::Service,
@@ -195,8 +200,6 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         .unwrap_or_else(service::agent_id);
     let outcome = converse(
         &api,
-        &url,
-        &token,
         &agent,
         &session,
         summary.provider.as_deref(),
@@ -222,7 +225,14 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         && (!options.persists || cancelled)
         && let Err(error) = api.delete_session(&session).await
     {
-        eprintln!("could not delete the session `{session}`: {error}");
+        let cleanup = format!("could not delete temporary session `{session}`: {error}");
+        return match printed {
+            Ok(()) => Err(Failure::new(FailureKind::Service, cleanup).of(&session)),
+            Err(mut failure) => {
+                failure.message = format!("{}; {cleanup}", failure.message);
+                Err(failure)
+            }
+        };
     }
     printed
 }
@@ -231,8 +241,6 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
 
 async fn converse(
     api: &RestClient,
-    url: &str,
-    token: &str,
     agent: &str,
     session: &str,
     provider: Option<&str>,
@@ -248,18 +256,9 @@ async fn converse(
         )
     })?;
     configure(api, session, provider, model, options).await?;
-    let client = RemoteClient::new(url, Some(token), Some(agent.to_owned()))
+    let client = api
+        .streaming_companion(session, agent)
         .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
-    // The stream addresses the session by the agent that owns it, so the
-    // client has to know it before the first connection.
-    client.remember_session_agent(&norte_code_wire::SessionSummary {
-        session_id: session.to_owned(),
-        agent: Some(norte_code_wire::AgentRef {
-            id: agent.to_owned(),
-            version: String::new(),
-        }),
-        ..norte_code_wire::SessionSummary::default()
-    });
     let mut stream = client.open_events(session).await.map_err(|error| {
         Failure::new(
             FailureKind::Stream,
@@ -303,8 +302,8 @@ async fn converse(
             } => {}
         }
     });
-    let mut deadline = timeout_s
-        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let budget = timeout_s.map(std::time::Duration::from_secs);
+    let mut last_event = std::time::Instant::now();
     let key = SessionKey::new(session.to_owned());
     let mut turn: Option<String> = None;
     let mut sent = false;
@@ -312,8 +311,7 @@ async fn converse(
         // The clock restarts on every event: a turn that keeps reporting is
         // alive, and only a silent one runs out. This is how a turn that never
         // ends is cut short without waiting the whole timeout from the start.
-        let left =
-            deadline.map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()));
+        let left = budget.map(|limit| limit.saturating_sub(last_event.elapsed()));
         let next = tokio::select! {
             () = &mut interrupt => {
                 printer.flush();
@@ -343,8 +341,7 @@ async fn converse(
                 }
             },
         };
-        deadline = timeout_s
-            .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+        last_event = std::time::Instant::now();
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(

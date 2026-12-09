@@ -101,3 +101,15 @@ pointing at `http://127.0.0.1:8080/v1` and the model in `models.json`.
 
 Never put keys in the repository. Keys are redacted from command output
 and never reach a log or a model event.
+
+## Observe provider HTTP from an embedding host
+
+In a Rust host, enable the `otel` feature of `norte-code-agent` and pass
+`VendorModels.with_telemetry(telemetry)` as the model factory. The
+`norte::otel::Telemetry` value takes the tracer and meter your host owns.
+Enabling the feature alone does nothing: plain `VendorModels` stays unobserved.
+
+This observes one logical HTTP operation through the end of the response body,
+not one model turn or one span per retry. Norte Code does not start an exporter
+or add trace propagation headers. Session usage, billing and request history
+still come from the existing ledger, not from HTTP spans.

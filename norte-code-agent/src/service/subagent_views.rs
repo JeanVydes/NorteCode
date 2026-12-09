@@ -215,11 +215,11 @@ pub(super) struct DelegateProfile {
     /// Its system prompt, cut to what a listing can afford to show.
     pub(super) system_prompt: Option<String>,
     /// Depth and concurrency bounds for the children it spawns.
-    pub(super) delegation: norte_code_protocol::config::DelegationConfig,
+    pub(super) delegation: norte_code_config::DelegationConfig,
     /// Its default reasoning setting.
-    pub(super) reasoning: norte_code_protocol::config::ReasoningConfig,
+    pub(super) reasoning: norte_code_config::ReasoningConfig,
     /// Tool names always allowed or denied across its sessions.
-    pub(super) approvals: norte_code_protocol::config::ApprovalsConfig,
+    pub(super) approvals: norte_code_config::ApprovalsConfig,
     /// How many model iterations one turn may run.
     pub(super) max_iterations: Option<usize>,
     /// Vendor request extras, by `<wire-family>:<dotted.path>`.
@@ -227,7 +227,7 @@ pub(super) struct DelegateProfile {
     /// The tools it may reach.
     pub(super) tools: DelegateTools,
     /// Its Agent Skills settings.
-    pub(super) skills: norte_code_protocol::config::SkillsConfig,
+    pub(super) skills: norte_code_config::SkillsConfig,
     /// The MCP servers whose tools it may call, with their secrets redacted.
     pub(super) mcp_servers: std::collections::BTreeMap<String, DelegateMcp>,
 }
@@ -269,7 +269,7 @@ pub(super) struct DelegateTools {
     /// Whether a finished job starts a turn by itself.
     pub(super) auto_turn_on_job_end: bool,
     /// How far its tools may reach.
-    pub(super) confinement: norte_code_protocol::config::ConfinementConfig,
+    pub(super) confinement: norte_code_config::ConfinementConfig,
 }
 
 /// A question a child returns to its parent agent.
@@ -280,4 +280,14 @@ pub(super) struct DelegatorQuestion {
     pub(super) options: Vec<String>,
     pub(super) parent_session_id: String,
     pub(super) instructions: &'static str,
+}
+
+/// Shortens text to at most `max` characters for a bounded summary.
+pub(super) fn clip_chars(text: &str, max: usize) -> String {
+    let mut chars = text.chars();
+    let mut clipped: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        clipped.push('…');
+    }
+    clipped
 }

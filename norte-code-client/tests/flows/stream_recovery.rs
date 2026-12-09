@@ -123,7 +123,33 @@ async fn a_restarted_host_can_stream_again_from_a_lower_sequence() {
     ));
     assert!(matches!(
         next.next().await.map(|event| event.kind),
+        Some(ServerEventKind::AttachmentState(_))
+    ));
+    assert!(matches!(
+        next.next().await.map(|event| event.kind),
         Some(ServerEventKind::Delta { .. })
+    ));
+    assert_eq!(client.last_seq("session-1"), Some(2));
+}
+
+#[tokio::test]
+async fn malformed_frame_stops_before_later_frames_and_resumes_from_last_good_cursor() {
+    let host = mock_host::start_with_corrupt_frame().await;
+    let client = RemoteClient::new(host.base_url, None, None).expect("client");
+    let mut stream = client.open_events_of("session-1").await.unwrap();
+    assert!(matches!(
+        stream.next().await.map(|e| e.kind),
+        Some(ServerEventKind::Delta(_))
+    ));
+    assert!(
+        matches!(stream.next().await.map(|e| e.kind), Some(ServerEventKind::Error(e)) if e.code == norte_code_wire::ErrorCode::ReplayUnavailable)
+    );
+    assert!(stream.next().await.is_none());
+    assert_eq!(client.last_seq("session-1"), Some(1));
+    let mut replay = client.open_events_of("session-1").await.unwrap();
+    assert!(matches!(
+        replay.next().await.map(|e| e.kind),
+        Some(ServerEventKind::Delta(_))
     ));
     assert_eq!(client.last_seq("session-1"), Some(2));
 }

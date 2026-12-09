@@ -17,7 +17,7 @@ use sea_orm::{
     QuerySelect, Set, TransactionTrait,
 };
 
-use std::collections::BTreeMap;
+mod chain;
 
 /// A node payload longer than this is refused before it is parsed.
 fn oversized_node(length: i64) -> Fault {
@@ -70,38 +70,7 @@ impl Store for SqliteStore {
     }
 
     async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        let mut chain = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut cursor = Some(id.to_string());
-        while let Some(current) = cursor {
-            // The rows are data: a cycle written by an older build or by hand
-            // would otherwise query forever.
-            if !seen.insert(current.clone()) {
-                return Err(StoreError::InvalidInput(format!(
-                    "the stored graph has a cycle at node {current}"
-                )));
-            }
-            let row = nodes::Entity::find()
-                .filter(nodes::Column::Id.eq(current.clone()))
-                .select_only()
-                .column(nodes::Column::Parent)
-                .into_tuple::<Option<String>>()
-                .one(&self.db)
-                .await
-                .map_err(Fault::from)?;
-            match row {
-                None => return Err(StoreError::NodeNotFound(id)),
-                Some(parent) => {
-                    chain.push(current);
-                    cursor = parent;
-                }
-            }
-        }
-        chain.reverse();
-        chain
-            .into_iter()
-            .map(|value| value.parse().map_err(StoreError::from))
-            .collect()
+        chain::read(self, id, "SELECT id, parent FROM chain", |id, _| Ok(id)).await
     }
 
     async fn children(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
@@ -133,61 +102,17 @@ impl Store for SqliteStore {
     /// 5.6 s at 10 000 and 191 s at 50 000. The rows come back unordered, so
     /// the order is rebuilt here, from `head` up to the root.
     async fn history(&self, head: Option<NodeId>) -> StoreResult<Vec<norte::Message>> {
-        use sea_orm::{ConnectionTrait, Statement};
-
         let Some(head) = head else {
             return Ok(Vec::new());
         };
-        let statement = Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Sqlite,
-            "WITH RECURSIVE chain(id, parent) AS (\
-                 SELECT id, parent FROM nodes WHERE id = ?1 \
-                 UNION \
-                 SELECT n.id, n.parent FROM nodes n JOIN chain ON n.id = chain.parent\
-             ) \
-             SELECT chain.id, chain.parent, nodes.data FROM chain \
-             JOIN nodes ON nodes.id = chain.id",
-            [head.to_string().into()],
-        );
-        let rows = self
-            .db
-            .query_all_raw(statement)
-            .await
-            .map_err(Fault::from)?;
-        let mut by_id: BTreeMap<String, (Option<String>, String)> = BTreeMap::new();
-        for row in &rows {
-            let id: String = row.try_get("", "id").map_err(Fault::from)?;
-            let parent: Option<String> = row.try_get("", "parent").map_err(Fault::from)?;
-            let data: String = row.try_get("", "data").map_err(Fault::from)?;
-            by_id.insert(id, (parent, data));
-        }
-        // From `head` up to the root, then oldest first. A repeat is a cycle and
-        // a parent with no row is a broken chain: both are errors, and they are
-        // not the same one.
-        let mut chain = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut cursor = Some(head.to_string());
-        while let Some(current) = cursor.take() {
-            if !seen.insert(current.clone()) {
-                let at = current.parse().unwrap_or(head);
-                return Err(StoreError::InvalidInput(format!(
-                    "the stored graph has a cycle at node {at}"
-                )));
-            }
-            let Some((parent, data)) = by_id.get(&current) else {
-                let missing = current.parse().unwrap_or(head);
-                return Err(StoreError::NodeNotFound(missing));
-            };
-            let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
-            if length > MAX_NODE_JSON_BYTES {
-                return Err(StoreError::from(oversized_node(length)));
-            }
-            let node: Node = decode(data, "node").map_err(StoreError::from)?;
-            chain.push(node.message);
-            cursor.clone_from(parent);
-        }
-        chain.reverse();
-        Ok(chain)
+        chain::read(self, head, "SELECT chain.id, chain.parent, nodes.data FROM chain JOIN nodes ON nodes.id = chain.id",
+            |_, row| {
+                let data: String = row.try_get("", "data").map_err(Fault::from)?;
+                let length = i64::try_from(data.len()).unwrap_or(i64::MAX);
+                if length > MAX_NODE_JSON_BYTES { return Err(StoreError::from(oversized_node(length))); }
+                let node: Node = decode(&data, "node").map_err(StoreError::from)?;
+                Ok(node.message)
+            }).await
     }
 }
 

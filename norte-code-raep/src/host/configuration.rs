@@ -11,7 +11,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let configure: SessionConfigurePayload = serde_json::from_value(frame.payload)?;
         let job_turn_policy = parse_job_turn_policy(configure.options.as_ref())?;
         if job_turn_policy.is_some()
@@ -35,7 +35,7 @@ impl NorteCodeRaepHost {
         }
         let (reasoning, model) = match &configure.agent_override {
             Some(override_value) => {
-                let decoded = decode_override(override_value);
+                let decoded = decode_override(override_value)?;
                 validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
                 decoded
             }

@@ -1,11 +1,12 @@
+//! SQLite upload receipts and ownership.
+mod row;
+pub use row::UploadRow;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use norte_code_protocol::uploads::{
-    ArtifactDetails, ArtifactRef, UploadError, UploadIndex, UploadRecord,
-};
+use norte_code_core::uploads::{ArtifactRef, UploadError, UploadIndex, UploadRecord};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
     sea_query::ExprTrait,
 };
 
@@ -83,13 +84,20 @@ impl UploadIndex for SqliteUploadIndex {
     }
 
     async fn claim_session(&self, session: &str, owner: &str) -> Result<(), UploadError> {
-        self.execute(
-            "INSERT OR IGNORE INTO raep_session_owners (session_id, owner)
-             SELECT key, ?2 FROM logical_sessions WHERE key = ?1",
-            vec![session.to_owned().into(), owner.to_owned().into()],
-        )
-        .await
-        .map(|_| ())
+        let changed = self
+            .execute(
+                "INSERT INTO raep_session_owners (session_id, owner)
+             SELECT key, ?2 FROM logical_sessions WHERE key = ?1
+             ON CONFLICT(session_id) DO UPDATE SET owner = excluded.owner
+             WHERE raep_session_owners.owner = excluded.owner",
+                vec![session.to_owned().into(), owner.to_owned().into()],
+            )
+            .await?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(UploadError::ClaimRejected)
+        }
     }
 
     async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
@@ -163,19 +171,20 @@ impl UploadIndex for SqliteUploadIndex {
         session: &str,
         owner: Option<&str>,
     ) -> Result<Vec<UploadRecord>, UploadError> {
-        let rows =
-            Uploads::find()
-                .filter(uploads_entity::Column::SessionId.eq(session))
-                .filter(match owner {
-                    Some(owner) => uploads_entity::Column::Owner.eq(owner),
-                    None => uploads_entity::Column::Owner.is_null(),
-                })
-                .filter(uploads_entity::Column::Referenced.eq(true).or(
-                    uploads_entity::Column::ExpiresAt.gt(norte_code_protocol::time::now_millis()),
-                ))
-                .all(&self.db)
-                .await
-                .map_err(index)?;
+        let rows = Uploads::find()
+            .filter(uploads_entity::Column::SessionId.eq(session))
+            .filter(match owner {
+                Some(owner) => uploads_entity::Column::Owner.eq(owner),
+                None => uploads_entity::Column::Owner.is_null(),
+            })
+            .filter(
+                uploads_entity::Column::Referenced
+                    .eq(true)
+                    .or(uploads_entity::Column::ExpiresAt.gt(norte_code_core::time::now_millis())),
+            )
+            .all(&self.db)
+            .await
+            .map_err(index)?;
         rows.into_iter().map(UploadRecord::from_model).collect()
     }
 
@@ -217,7 +226,7 @@ impl UploadIndex for SqliteUploadIndex {
                             uploads_entity::Column::Referenced
                                 .eq(true)
                                 .or(uploads_entity::Column::ExpiresAt
-                                    .gt(norte_code_protocol::time::now_millis())),
+                                    .gt(norte_code_core::time::now_millis())),
                         );
                     update = match &owner {
                         Some(owner) => {
@@ -242,80 +251,5 @@ impl UploadIndex for SqliteUploadIndex {
             .await
             .map(|_| ())
             .map_err(index)
-    }
-}
-
-/// Maps an upload record to and from its stored row.
-pub trait UploadRow: Sized {
-    /// The row this record writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UploadError::Corrupt`] when a field cannot be encoded.
-    fn into_model(self) -> Result<uploads_entity::ActiveModel, UploadError>;
-
-    /// The record a stored row holds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UploadError::Corrupt`] when a stored value cannot be read.
-    fn from_model(model: uploads_entity::Model) -> Result<Self, UploadError>;
-}
-
-impl UploadRow for UploadRecord {
-    fn into_model(self) -> Result<uploads_entity::ActiveModel, UploadError> {
-        let id = self.id.clone();
-        let details = self
-            .details
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(index)?;
-        Ok(uploads_entity::ActiveModel {
-            upload_id: Set(self.id),
-            session_id: Set(self.session_id),
-            owner: Set(self.owner),
-            blob_id: Set(self.blob_id),
-            mime_type: Set(self.mime_type),
-            bytes: Set(
-                i64::try_from(self.bytes).map_err(|error| UploadError::Corrupt {
-                    id: id.clone(),
-                    reason: error.to_string(),
-                })?,
-            ),
-            sha256: Set(self.sha256),
-            expires_at: Set(self.expires_at),
-            referenced: Set(self.referenced),
-            details: Set(details),
-        })
-    }
-
-    fn from_model(model: uploads_entity::Model) -> Result<Self, UploadError> {
-        let id = model.upload_id.clone();
-        let bytes = u64::try_from(model.bytes).map_err(|error| UploadError::Corrupt {
-            id: id.clone(),
-            reason: error.to_string(),
-        })?;
-        let details: Option<ArtifactDetails> = model
-            .details
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|error| UploadError::Corrupt {
-                id,
-                reason: error.to_string(),
-            })?;
-        Ok(Self {
-            id: model.upload_id,
-            session_id: model.session_id,
-            owner: model.owner,
-            blob_id: model.blob_id,
-            mime_type: model.mime_type,
-            bytes,
-            sha256: model.sha256,
-            expires_at: model.expires_at,
-            referenced: model.referenced,
-            details,
-        })
     }
 }

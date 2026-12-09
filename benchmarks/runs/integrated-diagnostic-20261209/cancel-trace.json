@@ -1,0 +1,133 @@
+{
+  "binary_sha256": "8ff3adb1f922e917e61de457a945a7662fe360b2d2dade41180bfcc2923bba76",
+  "traces": [
+    {
+      "session_id": "f5dbdf25-907d-4465-b804-9ef300a77c97",
+      "original_turn": "58449153-0859-4067-a799-75de65099e4b",
+      "followup_turn": "cc5730c3-31ec-4712-a643-c5a5c0f83700",
+      "provider_pause": "BENCH_WAIT_HEADERS",
+      "events": [
+        {
+          "ms": 13.616,
+          "type": "USER_INPUT_ACCEPTED",
+          "turn_id": "58449153-0859-4067-a799-75de65099e4b",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 138.942,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "58449153-0859-4067-a799-75de65099e4b",
+          "state": "STARTED",
+          "reason": null
+        },
+        {
+          "ms": 170.473,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "58449153-0859-4067-a799-75de65099e4b",
+          "state": "COMPLETED",
+          "reason": "end_turn"
+        },
+        {
+          "ms": 3167.757,
+          "type": "USER_INPUT_ACCEPTED",
+          "turn_id": "cc5730c3-31ec-4712-a643-c5a5c0f83700",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 3237.525,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "cc5730c3-31ec-4712-a643-c5a5c0f83700",
+          "state": "STARTED",
+          "reason": null
+        },
+        {
+          "ms": 3252.249,
+          "type": "TOKEN_DELTA",
+          "turn_id": "cc5730c3-31ec-4712-a643-c5a5c0f83700",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 3291.652,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "cc5730c3-31ec-4712-a643-c5a5c0f83700",
+          "state": "COMPLETED",
+          "reason": "end_turn"
+        }
+      ],
+      "input_accepted": true,
+      "provider_observed_at_ms": 150.499,
+      "cancel_accepted": true,
+      "cancel_ack_at_ms": 160.896,
+      "followup_accepted": true,
+      "followup_ack_at_ms": 3167.963,
+      "fixture_released_ms": 4168.054
+    },
+    {
+      "session_id": "61ebe498-e93f-45c9-b3cd-0f899f6e3258",
+      "original_turn": "ed17bd80-fa1f-4b9c-ad6e-792e6ad5c43d",
+      "followup_turn": "37959c1b-bf5f-4311-80cb-f3036e637c5e",
+      "provider_pause": "BENCH_WAIT_STREAM",
+      "events": [
+        {
+          "ms": 8.965,
+          "type": "USER_INPUT_ACCEPTED",
+          "turn_id": "ed17bd80-fa1f-4b9c-ad6e-792e6ad5c43d",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 99.155,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "ed17bd80-fa1f-4b9c-ad6e-792e6ad5c43d",
+          "state": "STARTED",
+          "reason": null
+        },
+        {
+          "ms": 126.003,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "ed17bd80-fa1f-4b9c-ad6e-792e6ad5c43d",
+          "state": "COMPLETED",
+          "reason": "end_turn"
+        },
+        {
+          "ms": 3130.147,
+          "type": "USER_INPUT_ACCEPTED",
+          "turn_id": "37959c1b-bf5f-4311-80cb-f3036e637c5e",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 3252.637,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "37959c1b-bf5f-4311-80cb-f3036e637c5e",
+          "state": "STARTED",
+          "reason": null
+        },
+        {
+          "ms": 3278.106,
+          "type": "TOKEN_DELTA",
+          "turn_id": "37959c1b-bf5f-4311-80cb-f3036e637c5e",
+          "state": null,
+          "reason": null
+        },
+        {
+          "ms": 3353.365,
+          "type": "TURN_STATE_CHANGED",
+          "turn_id": "37959c1b-bf5f-4311-80cb-f3036e637c5e",
+          "state": "COMPLETED",
+          "reason": "end_turn"
+        }
+      ],
+      "input_accepted": true,
+      "provider_observed_at_ms": 109.98,
+      "cancel_accepted": true,
+      "cancel_ack_at_ms": 118.786,
+      "followup_accepted": true,
+      "followup_ack_at_ms": 3130.451,
+      "fixture_released_ms": 4130.556
+    }
+  ]
+}

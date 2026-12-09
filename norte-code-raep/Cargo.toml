@@ -8,14 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+otel = ["norte-code-agent/otel", "norte/otel"]
+
+[[example]]
+name = "otel_bench_host"
+required-features = ["otel"]
+
 [dependencies]
+norte-code-config = { path = "../norte-code-config" }
 axum = { workspace = true }
 base64 = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
 norte-code-agent = { path = "../norte-code-agent" }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
@@ -34,6 +42,7 @@ uuid = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 tower = { workspace = true }
 norte-testing = { workspace = true }
 reqwest = { workspace = true }

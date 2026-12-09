@@ -30,7 +30,10 @@ pub(crate) struct SessionScopedState {
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
     /// Whether this client can send commands to the attached session.
-    pub(crate) control_mode: raep_types::AttachMode,
+    pub(crate) control_mode: Option<raep_types::AttachMode>,
+    /// The request is in flight, not a locally granted lease.
+    pub(crate) takeover_pending: bool,
+    pub(crate) last_finished_turn: Option<u64>,
     /// Identity used by this TUI process for controller notifications.
     pub(crate) client_id: Option<String>,
     /// Where the running turn is.
@@ -78,7 +81,9 @@ impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
             attachment: SessionAttachmentState::Disconnected,
-            control_mode: raep_types::AttachMode::Controller,
+            control_mode: None,
+            takeover_pending: false,
+            last_finished_turn: None,
             client_id: None,
             turn: TurnState::Idle,
             session_phase: None,
@@ -99,6 +104,39 @@ impl Default for SessionScopedState {
             model: None,
             provider: None,
             context: ContextUsage::default(),
+        }
+    }
+}
+
+impl SessionScopedState {
+    pub(crate) fn observer(&self) -> bool {
+        self.control_mode == Some(raep_types::AttachMode::Observer)
+    }
+    pub(crate) fn can_write(&self) -> bool {
+        match self.attachment {
+            SessionAttachmentState::Ready => self.key.is_none(),
+            SessionAttachmentState::Attached => {
+                self.control_mode == Some(raep_types::AttachMode::Controller)
+            }
+            _ => false,
+        }
+    }
+    pub(crate) fn status(&self) -> &'static str {
+        if self.takeover_pending {
+            return "requesting control…";
+        }
+        if self.observer() {
+            return "read-only · Alt+C take control";
+        }
+        match (&self.attachment, &self.control_mode) {
+            (SessionAttachmentState::Attached, Some(raep_types::AttachMode::Controller)) => {
+                "● controller"
+            }
+            (SessionAttachmentState::Attached, _) => "checking control…",
+            (SessionAttachmentState::Connecting, _) => "connecting…",
+            (SessionAttachmentState::Failed { .. }, _) => "offline · Ctrl+R retry",
+            (SessionAttachmentState::Disconnected, _) if self.key.is_some() => "disconnected",
+            _ => "● ready",
         }
     }
 }

@@ -56,19 +56,22 @@ impl PromptVariable {
 pub fn fill(template: &str, vars: &[(PromptVariable, &str)]) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
+    // `{` and `}` are one byte, so every split below is on a character
+    // boundary, and each step removes at least one byte of `rest`: the loop
+    // ends.
     while let Some(start) = rest.find('{') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start..];
-        if let Some(end) = after.find('}') {
-            let key = &after[1..end];
-            if let Some((_, value)) = vars.iter().find(|(name, _)| name.name() == key) {
-                out.push_str(value);
-                rest = &after[end + 1..];
-                continue;
-            }
+        out.push_str(rest.get(..start).unwrap_or_default());
+        let after = rest.get(start..).unwrap_or_default();
+        if let Some(end) = after.find('}')
+            && let Some(key) = after.get(1..end)
+            && let Some((_, value)) = vars.iter().find(|(name, _)| name.name() == key)
+        {
+            out.push_str(value);
+            rest = after.get(end.saturating_add(1)..).unwrap_or_default();
+            continue;
         }
         out.push('{');
-        rest = &after[1..];
+        rest = after.get(1..).unwrap_or_default();
     }
     out.push_str(rest);
     out

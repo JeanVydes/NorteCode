@@ -1,7 +1,7 @@
 //! One invariant of one module, against the JSON Lines adapter.
 
-use norte_code_protocol::directory::{SessionDirectory, StoredSession};
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::directory::{EffectLog, RequestLedger, SessionDirectory, StoredSession};
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
 use norte_code_store_jsonl::JsonlDirectory;
 use norte_code_wire::Phase;
 
@@ -61,7 +61,7 @@ fn session(key: &str) -> StoredSession {
         model: "model".to_owned(),
         created_at: chrono::Utc::now(),
         phase: Phase::Idle,
-        stats: serde_json::Value::Null,
+        stats: None,
         denied_tools: Vec::new(),
         allowed_tools: Vec::new(),
         compacted_from: None,
@@ -207,4 +207,67 @@ async fn a_saved_row_wins_over_its_earlier_line() {
     assert_eq!(rows.len(), 1, "one row per id, not one per line");
     assert_eq!(rows[0].status, RequestStatus::Error);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn cancelling_a_blob_put_does_not_lose_publication_after_the_write() {
+    use norte::{BlobId, BlobStore};
+    use norte_code_store_jsonl::JsonlBlobStore;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let root = directory("cancelled-put");
+        let store = JsonlBlobStore::open(root.join("blobs")).unwrap();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let occupied = tokio::task::spawn_blocking(move || wait.recv().unwrap());
+        // The blocking pool is occupied. Polling put queues the complete effect but
+        // cannot finish it. Dropping the waiting future loses only its receipt.
+        tokio::select! {
+            biased;
+            result = store.put(b"cancelled-wait") => panic!("unexpected early result: {result:?}"),
+            () = std::future::ready(()) => {},
+        }
+        release.send(()).unwrap();
+        occupied.await.unwrap();
+        let id = BlobId::of(b"cancelled-wait");
+        assert!(store.contains(id).await.unwrap());
+        assert_eq!(store.get(id).await.unwrap(), b"cancelled-wait");
+        assert!(
+            JsonlBlobStore::open(root.join("blobs"))
+                .unwrap()
+                .contains(id)
+                .await
+                .unwrap()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[tokio::test]
+async fn a_pending_directory_deletion_is_completed_before_a_reader_sees_rows() {
+    let root = directory("deletion-intent");
+    let store = JsonlDirectory::open(&root).unwrap();
+    store.save_session(&session("session-a")).await.unwrap();
+    store.record_request(&request("old")).await.unwrap();
+    store.save_session(&session("keep")).await.unwrap();
+    // Crash boundary: the cleanup decision reached disk but the data files did not.
+    std::fs::write(
+        root.join("directory-cleanup.json"),
+        r#"{"Delete":"session-a"}"#,
+    )
+    .unwrap();
+    let reopened = JsonlDirectory::open(&root).unwrap();
+    assert_eq!(
+        reopened.requests(None).await.unwrap(),
+        Vec::<RequestRecord>::new()
+    );
+    let rows = reopened.sessions().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, "keep");
+    assert!(!root.join("directory-cleanup.json").exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -28,7 +28,7 @@ pub(super) fn height(updates: &[WidgetUpdate]) -> u16 {
                 .iter()
                 .map(widget_height)
                 .fold(0u16, u16::saturating_add);
-            sum.saturating_add(SECTION_SPACING + title)
+            sum.saturating_add(SECTION_SPACING.saturating_add(title))
                 .saturating_add(content)
         })
         .min(MAX_ROWS)
@@ -39,10 +39,12 @@ fn widget_height(widget: &Widget) -> u16 {
     match widget {
         Widget::Text { .. } | Widget::Badge { .. } | Widget::Divider => 1,
         Widget::Progress { .. } => 2,
-        Widget::Sparkline { label, .. } => 1 + u16::from(label.is_some()),
+        Widget::Sparkline { label, .. } => u16::from(label.is_some()).saturating_add(1),
         Widget::List { items } => count(items.len()),
         Widget::KeyValue { fields } => count(fields.len()),
-        Widget::Table { columns, records } => u16::from(!columns.is_empty()) + count(records.len()),
+        Widget::Table { columns, records } => {
+            u16::from(!columns.is_empty()).saturating_add(count(records.len()))
+        }
     }
 }
 
@@ -58,26 +60,26 @@ pub(super) fn paint(
     if width == 0 {
         return y;
     }
-    let x = area.x + 1;
+    let x = area.x.saturating_add(1);
     let text = Style::default().fg(theme.foreground).bg(theme.background);
     let heading = text.add_modifier(Modifier::BOLD);
     for update in updates {
-        if y + SECTION_SPACING >= bottom {
+        if y.saturating_add(SECTION_SPACING) >= bottom {
             break;
         }
-        y += SECTION_SPACING;
+        y = y.saturating_add(SECTION_SPACING);
         if let Some(title) = &update.view.title {
             line(buf, Rect::new(x, y, width, 1), title, heading);
-            y += 1;
+            y = y.saturating_add(1);
         }
         for widget in &update.view.content {
             let height = widget_height(widget);
-            if height > bottom - y {
+            if height > bottom.saturating_sub(y) {
                 return bottom;
             }
             if height > 0 {
                 paint_widget(widget, buf, Rect::new(x, y, width, height), text, theme);
-                y += height;
+                y = y.saturating_add(height);
             }
         }
     }
@@ -127,8 +129,8 @@ fn paint_widget(widget: &Widget, buf: &mut Buffer, area: Rect, style: Style, the
             let mut plot = area;
             if let Some(label) = label {
                 line(buf, area, label, style);
-                plot.y += 1;
-                plot.height -= 1;
+                plot.y = plot.y.saturating_add(1);
+                plot.height = plot.height.saturating_sub(1);
             }
             let samples = samples
                 .iter()
@@ -172,7 +174,7 @@ fn paint_progress(
     let bar = Progress::new(f64::from(percent) / 100.0);
     Tree::new(node("progress", bar)).render(
         Rect {
-            y: area.y + 1,
+            y: area.y.saturating_add(1),
             height: 1,
             ..area
         },

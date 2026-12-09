@@ -14,25 +14,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use norte::anthropic::AnthropicMessages;
 use norte::gemini::GeminiGenerate;
 use norte::http::{
-    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, HttpClient, HttpTransport, Quirks,
-    TransportPolicy, VendorProfile,
+    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, HttpTransport, Quirks, VendorProfile,
 };
 use norte::openai::{OpenAiChat, OpenAiResponses};
-use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId, WireFamily};
+use norte::{Capabilities, Model, ModelRef, ProviderId, WireFamily};
 
-use norte_code_protocol::catalog::{Catalog, CatalogError};
+use norte_code_core::catalog::{Catalog, CatalogError};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
 pub use norte_code_wire::catalog::Wire as CatalogWire;
 use norte_code_wire::catalog::{
     AuthKind, Model as CatalogModel, Provider as CatalogProvider, WireSchema,
 };
 
-use norte_code_protocol::config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
+use norte_code_config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
 
 use crate::ServiceError;
 
@@ -113,7 +111,10 @@ impl ModelSpec {
                 .chain(model.quirks.get(&wire.schema).into_iter().flatten())
                 .cloned(),
         );
-        let declared = wire.quirks.len() + model.quirks.get(&wire.schema).map_or(0, BTreeSet::len);
+        let declared = wire
+            .quirks
+            .len()
+            .saturating_add(model.quirks.get(&wire.schema).map_or(0, BTreeSet::len));
         if declared != quirks.len() {
             return Err(ServiceError::Catalog(CatalogError::ConflictingQuirk {
                 entry: model.key(),
@@ -127,7 +128,7 @@ impl ModelSpec {
             api_key,
             schema: wire.schema,
             auth: wire.auth,
-            capabilities: norte_code_protocol::catalog::capabilities(model, wire.schema),
+            capabilities: norte_code_core::catalog::capabilities(model, wire.schema),
             quirks,
             headers: wire.headers.clone(),
             http: config.provider_http,
@@ -226,57 +227,8 @@ pub trait ModelFactory: Send + Sync {
     ) -> Result<Arc<dyn Model>, ServiceError>;
 }
 
-/// Builds every provider the catalogue names.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct VendorModels;
-
-impl ModelFactory for VendorModels {
-    fn build(
-        &self,
-        spec: &ModelSpec,
-        capabilities: &Capabilities,
-    ) -> Result<Arc<dyn Model>, ServiceError> {
-        let key = spec.api_key.expose().to_owned();
-        if spec.provider.trim().is_empty() || spec.model.trim().is_empty() {
-            return Err(ServiceError::NoModelConfigured);
-        }
-        let provider = ProviderId::new(spec.provider.clone())?;
-        let model_id = ModelId::new(spec.model.clone())?;
-        let reference = ModelRef::new(provider.clone(), model_id);
-        // One path for every provider: the endpoint is the one its own entry
-        // named, and the profile carries the credential header the schema
-        // implies. There is no branch for a vendor this build has heard of,
-        // because knowing the vendor is not what makes the request work: the
-        // wire is.
-        let profile = profile(spec, provider, key)?;
-        build_with_profile(
-            spec.schema,
-            reference,
-            profile,
-            capabilities.clone(),
-            transport(&spec.http)?,
-        )
-    }
-}
-
-/// The transport every adapter of this host sends through.
-///
-/// It is built once, from the typed policy, and handed to the adapter as the
-/// [`HttpTransport`] port: a later transport (one that records for
-/// OpenTelemetry, or a host's own) is composed here and the adapters do not
-/// change. There is one HTTP client in this process, and this is where it is
-/// made.
-fn transport(policy: &ProviderHttpConfig) -> Result<Arc<dyn HttpTransport>, ServiceError> {
-    let client = HttpClient::with_policy(TransportPolicy {
-        max_retries: policy.connect_max_retries,
-        base: Duration::from_millis(500),
-        max: Duration::from_secs(8),
-        connect_timeout: Duration::from_millis(policy.connect_timeout_ms),
-        request_timeout: Some(Duration::from_millis(policy.request_timeout_ms)),
-        stream_idle_timeout: Some(Duration::from_millis(policy.stream_idle_timeout_ms)),
-    })?;
-    Ok(Arc::new(client))
-}
+mod factory;
+pub use factory::VendorModels;
 
 /// The AWS credentials a lookup resolves.
 ///
@@ -364,11 +316,15 @@ fn profile(
     let schema = spec.schema;
     let mut profile = VendorProfile::new(
         provider,
-        WireFamily::new(norte_code_protocol::catalog::map::WireSchemaExt::family(
-            schema,
-        ))?,
+        WireFamily::new(norte_code_core::catalog::map::WireSchemaExt::family(schema))?,
         &spec.endpoint,
-    )?;
+    )?
+    .with_endpoints(match schema {
+        WireSchema::OpenAI | WireSchema::Responses => norte::openai::presets::openai_endpoints(),
+        WireSchema::Anthropic => norte::anthropic::presets::anthropic_endpoints(),
+        WireSchema::Google => norte::gemini::presets::gemini_endpoints(),
+        WireSchema::Bedrock => norte::bedrock::presets::bedrock_endpoints(),
+    });
     profile.quirks.clone_from(&spec.quirks);
     let profile = match spec.auth.unwrap_or_else(|| AuthKind::for_schema(schema)) {
         AuthKind::Bearer => profile.with_auth(AuthScheme::bearer(key)),

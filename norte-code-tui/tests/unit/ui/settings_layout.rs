@@ -47,3 +47,21 @@ fn preference_columns_stay_inside_the_content_width() {
     assert!(layout.value_x() <= 48 - SettingsLayout::MARGIN);
     assert!(layout.label_width() > 0);
 }
+
+#[test]
+fn secondary_pane_only_appears_when_both_panes_fit() {
+    for width in [0, 1, 31, 52] {
+        assert_eq!(
+            crate::ui::inventory_layout::master_detail_widths(width, 26, 48),
+            (width, 0)
+        );
+    }
+    assert_eq!(
+        crate::ui::inventory_layout::master_detail_widths(53, 26, 48),
+        (26, 26)
+    );
+    assert_eq!(
+        crate::ui::inventory_layout::master_detail_widths(100, 26, 48),
+        (51, 48)
+    );
+}

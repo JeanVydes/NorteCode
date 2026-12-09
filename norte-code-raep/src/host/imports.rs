@@ -10,7 +10,7 @@ use payloads::{ImportAgentAvailability, ImportPreviewPayload, ImportSignatureSta
 
 use super::NorteCodeRaepHost;
 
-pub(super) fn purge_expired_imports(state: &mut super::stores::HostState) {
+pub(super) fn purge_expired_imports(state: &mut super::stores::BundleTransfers) {
     let now = now_millis();
     let expired: Vec<_> = state
         .imports
@@ -43,16 +43,21 @@ impl NorteCodeRaepHost {
         }
         let (manifest, files) = crate::bundle::read_bundle(bytes, self.config.max_export_bytes)
             .map_err(|error| HostError::InvalidFrame(format!("BUNDLE_INVALID: {error}")))?;
-        if manifest.sessions.len() != 1
-            || manifest.sessions[0].session_id != manifest.root_session_id
-            || manifest.sessions[0].parent_session_id.is_some()
-            || files.len() != 2
-        {
-            return Err(HostError::InvalidFrame(
-                "BUNDLE_UNSUPPORTED: this host imports a single text-only root session".to_owned(),
-            ));
-        }
-        let session = &manifest.sessions[0];
+        let session = match manifest.sessions.as_slice() {
+            [session]
+                if session.session_id == manifest.root_session_id
+                    && session.parent_session_id.is_none()
+                    && files.len() == 2 =>
+            {
+                session
+            }
+            _ => {
+                return Err(HostError::InvalidFrame(
+                    "BUNDLE_UNSUPPORTED: this host imports a single text-only root session"
+                        .to_owned(),
+                ));
+            }
+        };
         let items = parse_portable_history(files.get(&session.history_file).ok_or_else(|| {
             HostError::InvalidFrame("BUNDLE_INVALID: history file is missing".to_owned())
         })?)?;
@@ -72,12 +77,12 @@ impl NorteCodeRaepHost {
         }
         let agent_id = session.agent.id.as_str();
         let version = session.agent.version.as_deref().unwrap_or_default();
-        let available = self.services.contains_key(agent_id)
+        let available = self.runtime.profile(agent_id).is_ok()
             && (version.is_empty() || version == self.config.server_version);
         let expires_at = now_millis().saturating_add(60 * 60 * 1000);
         let import_id = format!("imp_{}", uuid::Uuid::new_v4().simple());
         let path = bundle_store::write_json(
-            &self.config.replay_dir.join("imports"),
+            &self.config.data_dir.join("imports"),
             &StoredImportPayload {
                 manifest: manifest.clone(),
                 usage_total: session.usage_total.clone(),
@@ -86,7 +91,7 @@ impl NorteCodeRaepHost {
             },
         )?;
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_imports(&mut state);
             if state.imports.len() >= 4 {
                 bundle_store::remove(&path);

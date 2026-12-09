@@ -8,26 +8,12 @@
 //! it and stop it, and what it writes afterwards reaches the model as a message
 //! when the process ends.
 //!
-//! That is why the two paths are one wrapper, and why this module replaces the
-//! two that used to exist. `shell_bg` was a second declaration over the same
-//! executor, and the pair drifted apart in every place that had to name them: the
-//! renderer, the tool list, the tests, the description the model reads. A field
-//! says the same thing in one place, and the executor grew it in
-//! `ShellRequest::detach`.
-//!
-//! What is left for this wrapper is the half the executor cannot do: a job has to
-//! be registered, its output filed somewhere a reader can find it, and its end
-//! reported to a model that has no tool call left to answer. The engine's own
-//! progress sink reports into the running turn's channel, which is a live view of
-//! a call that is being waited for; a call nobody waits for has no such channel,
-//! so [`ShellProgress`] keeps the output in the registry instead.
-//!
 //! A detached process is not out of reach. The token a job is stopped with is a
 //! token of its own, linked to the turn's, so `manage_jobs stop` kills the group
 //! without touching the turn, and cancelling the turn still kills the call.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use norte::{
@@ -37,12 +23,12 @@ use norte::{
 use norte_tools::{ShellLimits, ShellRequest};
 use serde::Serialize;
 
-use super::Service;
+use super::delegation::ports::{JobReports, Slot, connected};
 use super::detach::DetachRegistry;
-use super::jobs::{JobRegistry, JobState, JobSummary, job_info};
+use super::jobs::{JobRegistry, JobState, JobSummary};
 use super::steering::{Steered, Steering};
-use super::turn_helpers::clip_report;
-use norte_code_wire::{JobLimits, JobStateExt, ServerEvent, ServerEventKind, SessionKey};
+use super::turn::parts::clip_report;
+use norte_code_wire::{JobLimits, JobStateExt};
 
 /// What a call hands back when it is detached before it has anything to show.
 ///
@@ -80,9 +66,8 @@ pub(super) struct ShellCalls {
     steering: Arc<Steering>,
     /// Where the running call's detach token is published, so `Ctrl-G` reaches it.
     detaches: Arc<DetachRegistry>,
-    /// The service, so a finished job can start a turn of its own when the
-    /// flag is on. Set the same way the subagent runner is, at startup.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    /// Shell-only reporting interface. Set the same way the subagent runner is, at startup.
+    reports: Slot<dyn JobReports>,
 }
 
 impl ShellCalls {
@@ -93,7 +78,7 @@ impl ShellCalls {
         jobs: Arc<JobRegistry>,
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        reports: Slot<dyn JobReports>,
     ) -> ToolDeclaration<ShellRequest> {
         Self::declaration_with_limits(
             declaration,
@@ -101,7 +86,7 @@ impl ShellCalls {
             jobs,
             steering,
             detaches,
-            service,
+            reports,
         )
     }
 
@@ -111,7 +96,7 @@ impl ShellCalls {
         jobs: Arc<JobRegistry>,
         steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
+        reports: Slot<dyn JobReports>,
     ) -> ToolDeclaration<ShellRequest> {
         ToolDeclaration {
             name: declaration.name,
@@ -123,7 +108,7 @@ impl ShellCalls {
                 jobs,
                 steering,
                 detaches,
-                service,
+                reports,
             }),
         }
     }
@@ -142,34 +127,27 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
         context: &ToolContext,
         mut request: ShellRequest,
     ) -> Result<ToolOutput> {
-        let (Some(session), Some(call_id)) = (context.session, context.call_id) else {
-            return self.inner.call_with_context(context, request).await;
+        let worker = match self.jobs.admit_worker() {
+            Ok(worker) => worker,
+            Err(error) => return Ok(ToolOutput::error(error.to_string())),
         };
-        // No bound only means anything for a call nobody waits for. A request
-        // that asks for one and does not detach is asking to run forever while
-        // the turn is held, which is the one shape the host refuses: it gets the
-        // host's default instead, exactly as it did when the two shells had
-        // different limits.
-        if !request.detach && request.timeout_ms == Some(0) {
-            request.timeout_ms = None;
-        }
+        let (Some(session), Some(call_id)) = (context.session, context.call_id) else {
+            return worker
+                .run(
+                    &context.cancellation(),
+                    self.inner.call_with_context(context, request),
+                )
+                .await;
+        };
         let script = request.script.clone();
-        let job_limits = job_limits(self.limits, &request);
+        let job_limits = job_limits(self.limits, &mut request);
 
         // The call runs under a token that either the turn or the job can
         // signal: the turn's cancellation is what `Escape` reaches, and the
         // job's is what `/jobs stop` and `Ctrl-C` reach. Linking them one way -
         // turn to job and not back: is what keeps stopping a job from stopping
         // a turn while leaving a running call cancellable the way it always was.
-        let cancel = Arc::new(Cancellation::new());
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
-        let (detached_tx, detached_rx) = tokio::sync::oneshot::channel::<()>();
-        link_cancellation(
-            Arc::clone(&cancel),
-            context.cancellation(),
-            done_rx,
-            detached_rx,
-        );
+        let (cancel, done_tx, detached_tx) = link_cancellation(context.cancellation());
 
         // A call that asked to be detached is a job from the start, so the job
         // exists before the process has written anything. One that did not is a
@@ -201,7 +179,7 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
             engine: context.progress(),
             jobs: Arc::clone(&self.jobs),
             steering: Arc::clone(&self.steering),
-            service: Arc::clone(&self.service),
+            reports: Arc::clone(&self.reports),
             session,
             call_id,
             script,
@@ -238,20 +216,24 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
         let detaches = Arc::clone(&self.detaches);
         let runner_token = Arc::clone(&token);
         tokio::spawn(async move {
-            let outcome = inner.call_with_context(&scoped, request).await;
-            let was_detached = outcome.as_ref().is_ok_and(detached);
-            runner_sink.set_terminal_result(if was_detached {
-                None
-            } else {
-                outcome.as_ref().ok()
-            });
-            if !was_detached {
-                runner_sink.closed.store(true, Ordering::Release);
-            }
-            let _ = done_tx.send(());
-            detaches.release(session, &runner_token);
-            runner_sink.finish();
-            let _ = outcome_tx.send(outcome);
+            worker
+                .run(&cancel, async {
+                    let outcome = inner.call_with_context(&scoped, request).await;
+                    let was_detached = outcome.as_ref().is_ok_and(detached);
+                    runner_sink.set_terminal_result(if was_detached {
+                        None
+                    } else {
+                        outcome.as_ref().ok()
+                    });
+                    if !was_detached {
+                        runner_sink.closed.store(true, Ordering::Release);
+                    }
+                    let _ = done_tx.send(());
+                    detaches.release(session, &runner_token);
+                    runner_sink.finish();
+                    let _ = outcome_tx.send(outcome);
+                })
+                .await;
         });
 
         if eager && let Some(id) = id.as_ref() {
@@ -312,21 +294,36 @@ async fn await_or_detach(
 }
 
 fn link_cancellation(
-    cancel: Arc<Cancellation>,
     turn: Cancellation,
-    done: tokio::sync::oneshot::Receiver<()>,
-    detached: tokio::sync::oneshot::Receiver<()>,
+) -> (
+    Arc<Cancellation>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Sender<()>,
 ) {
+    let cancel = Arc::new(Cancellation::new());
+    let target = Arc::clone(&cancel);
+    let (done_tx, done) = tokio::sync::oneshot::channel();
+    let (detached_tx, detached) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         tokio::select! {
-            () = turn.cancelled() => cancel.cancel(),
+            () = turn.cancelled() => target.cancel(),
             _ = done => {}
             _ = detached => {}
         }
     });
+    (cancel, done_tx, detached_tx)
 }
 
-fn job_limits(limits: ShellLimits, request: &ShellRequest) -> JobLimits {
+fn job_limits(limits: ShellLimits, request: &mut ShellRequest) -> JobLimits {
+    // No bound only means anything for a call nobody waits for. A request
+    // that asks for one and does not detach is asking to run forever while
+    // the turn is held, which is the one shape the host refuses: it gets the
+    // host's default instead, exactly as it did when the two shells had
+    // different limits.
+    if !request.detach && request.timeout_ms == Some(0) {
+        request.timeout_ms = None;
+    }
+
     let timeout = match request.timeout_ms {
         Some(0) if limits.allow_indefinite => None,
         None | Some(0) => Some(limits.default_timeout),
@@ -388,9 +385,8 @@ struct ShellProgress {
     engine: Option<Arc<dyn ProgressSink>>,
     jobs: Arc<JobRegistry>,
     steering: Arc<Steering>,
-    /// The service, so a finished job can start a turn of its own when the
-    /// flag is on. Read once per job end, not per chunk.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
+    /// Shell-only reporting interface. The host owns any follow-up turn policy.
+    reports: Slot<dyn JobReports>,
     session: SessionId,
     call_id: CallId,
     script: String,
@@ -432,36 +428,27 @@ impl ShellProgress {
             .clone()
     }
 
-    fn emit_service_event(&self, kind: ServerEventKind) {
-        let service = self
-            .service
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(service) = service {
-            service.emit_delegation(ServerEvent {
-                request_id: 0,
-                session: Some(SessionKey::new(self.session.to_string())),
-                kind,
-            });
-        }
-    }
-
     fn started(&self, job_id: &str) {
-        self.emit_service_event(ServerEventKind::JobStarted(norte_code_wire::JobInfo {
-            id: job_id.to_owned(),
-            label: self.script.clone(),
-            tool_call_id: self.call_id.to_string(),
-            started_at: u64::try_from(norte_code_protocol::time::now_millis()).unwrap_or(u64::MAX),
-            limits: Some(self.job_limits.clone()),
-            state: norte_code_wire::JobState::Running,
-            exit_code: None,
-            timed_out: false,
-            elapsed_ms: 0,
-            output: String::new(),
-            dropped: false,
-            output_bytes_total: 0,
-        }));
+        if let Some(reports) = connected(&self.reports) {
+            reports.started(
+                self.session,
+                norte_code_wire::JobInfo {
+                    id: job_id.to_owned(),
+                    label: self.script.clone(),
+                    tool_call_id: self.call_id.to_string(),
+                    started_at: u64::try_from(norte_code_core::time::now_millis())
+                        .unwrap_or(u64::MAX),
+                    limits: Some(self.job_limits.clone()),
+                    state: norte_code_wire::JobState::Running,
+                    exit_code: None,
+                    timed_out: false,
+                    elapsed_ms: 0,
+                    output: String::new(),
+                    dropped: false,
+                    output_bytes_total: 0,
+                },
+            );
+        }
     }
 
     /// Registers the job for a call that was not one when it started.
@@ -562,15 +549,17 @@ impl ProgressSink for ShellProgress {
             if is_job {
                 if let Some(index) = self.jobs.write(self.call_id, &text)
                     && let Some(job_id) = self.job_id()
+                    && let Some(reports) = connected(&self.reports)
                 {
-                    self.emit_service_event(ServerEventKind::JobProgressDelta(
+                    reports.progress(
+                        self.session,
                         norte_code_wire::JobProgressDelta {
                             job_id,
                             stream: super::mapping::stream_label(progress.stream),
                             delta: text,
                             index,
                         },
-                    ));
+                    );
                 }
             } else {
                 self.record_foreground(progress.stream, &text);
@@ -617,38 +606,31 @@ impl ShellProgress {
         let Some(job) = self.jobs.get(&id) else {
             return;
         };
-        let service = self
-            .service
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let reserved_turn = service
-            .as_ref()
-            .and_then(|service| service.reserve_job_auto_turn(self.session, &job_info(&job)));
-        let report = report(
-            &job.id,
-            &self.script,
-            job.state.clone(),
-            job.exit_code,
-            job.timed_out,
-            job.dropped,
-            &job.output,
-        );
-        let steered = Steered::new(format!("job:{id}"), report, Vec::new(), Vec::new())
-            .from(norte_code_wire::MessageOrigin::Job { job_id: id.clone() });
-        if let Some(service) = service {
-            service.complete_background_job(
-                self.session,
-                Arc::clone(&self.steering),
-                steered,
-                job_info(&job),
-                reserved_turn,
-                job.state != JobState::Killed,
-            );
+        if let Some(reports) = connected(&self.reports) {
+            reports.finished(&job, &self.script);
         } else {
-            self.steering.push(self.session, steered);
+            self.steering
+                .push(job.session, shell_result(&job, &self.script));
         }
     }
+}
+
+/// The registry's completed job determines both attribution and message origin.
+pub(super) fn shell_result(job: &JobSummary, script: &str) -> Steered {
+    let report = report(
+        &job.id,
+        script,
+        job.state.clone(),
+        job.exit_code,
+        job.timed_out,
+        job.dropped,
+        &job.output,
+    );
+    Steered::new(format!("job:{}", job.id), report, Vec::new(), Vec::new()).from(
+        norte_code_wire::MessageOrigin::Job {
+            job_id: job.id.clone(),
+        },
+    )
 }
 
 fn shell_terminal_result(output: &ToolOutput) -> (Option<i32>, bool) {

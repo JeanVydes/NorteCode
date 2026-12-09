@@ -1,7 +1,7 @@
 use norte::{MediaKind, Part, ToolOutput};
 
 use super::kind_of_mime;
-use crate::service::turn_helpers::is_detached;
+use crate::service::turn::parts::is_detached;
 
 /// A shell result as the tool renders it, for the code the caller names.
 fn shell_result(code: &str) -> ToolOutput {

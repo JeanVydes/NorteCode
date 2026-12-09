@@ -1,14 +1,11 @@
 //! A list and Markdown preview of saved plans.
-
-use std::any::Any;
-
+use super::markdown::{Markdown, open_link};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use serde::Serialize;
+use std::any::Any;
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
-
-use super::markdown::{Markdown, open_link};
 
 #[path = "plan_overlay_document.rs"]
 mod document;
@@ -137,7 +134,9 @@ impl PlanOverlay {
                         .list_body
                         .contains(Position::new(mouse.column, mouse.row)) =>
                 {
-                    let index = self.list_offset + usize::from(mouse.row - self.list_body.y);
+                    let index = self
+                        .list_offset
+                        .saturating_add(usize::from(mouse.row.saturating_sub(self.list_body.y)));
                     if self.plans.as_ref().is_some_and(|plans| index < plans.len()) {
                         self.list_selected = index;
                         self.open_selected();
@@ -163,13 +162,13 @@ impl PlanOverlay {
 
     fn handle_click(&mut self, mouse: MouseEvent) -> Outcome {
         if !self.body.contains(Position::new(mouse.column, mouse.row))
-            || mouse.column < self.body.x + 7
+            || mouse.column < self.body.x.saturating_add(7)
             || mouse.column >= self.body.right().saturating_sub(2)
         {
             return Outcome::Ignored;
         }
-        let row = usize::from(mouse.row - self.body.y);
-        let column = usize::from(mouse.column - self.body.x - 7);
+        let row = usize::from(mouse.row.saturating_sub(self.body.y));
+        let column = usize::from(mouse.column.saturating_sub(self.body.x).saturating_sub(7));
         let doc_row = row.saturating_add(usize::from(self.scroll));
         if let Some(url) = self.doc.link_at(doc_row, column) {
             open_link(url);
@@ -206,7 +205,7 @@ impl PlanOverlay {
 
     fn scroll_page(&mut self, down: bool) {
         let rows = i16::try_from(self.body.height.saturating_sub(1).max(1)).unwrap_or(i16::MAX);
-        self.scroll_document(if down { rows } else { -rows });
+        self.scroll_document(if down { rows } else { rows.saturating_neg() });
     }
 
     fn handle_preview_key(&mut self, key: &KeyEvent) -> Outcome {

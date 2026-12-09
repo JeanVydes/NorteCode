@@ -32,30 +32,33 @@ impl Service {
         pinned: bool,
     ) -> Result<Vec<String>, ServiceError> {
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if pinned {
-                let fresh = turn_ids
-                    .iter()
-                    .filter(|id| !record.pinned_turn_ids.contains(id.as_str()))
-                    .count();
-                if record.pinned_turn_ids.len() + fresh > MAX_PINNED_TURNS {
-                    // All or nothing: pinning the new turns would grow the
-                    // set past the cap, so none of them are pinned.
-                    return Err(ServiceError::History(
-                        "PAYLOAD_TOO_LARGE: too many pinned turns".to_owned(),
-                    ));
-                }
-                for id in turn_ids {
-                    record.pinned_turn_ids.insert(id.clone());
-                }
-            } else {
-                for id in turn_ids {
-                    record.pinned_turn_ids.remove(id);
-                }
-            }
+            self.sessions
+                .require_mut(key, |record| -> Result<_, ServiceError> {
+                    if pinned {
+                        let fresh = turn_ids
+                            .iter()
+                            .filter(|id| !record.durable.pinned_turn_ids.contains(id.as_str()))
+                            .count();
+                        if record.durable.pinned_turn_ids.len().saturating_add(fresh)
+                            > MAX_PINNED_TURNS
+                        {
+                            // All or nothing: pinning the new turns would grow the
+                            // set past the cap, so none of them are pinned.
+                            return Err(ServiceError::History(
+                                "PAYLOAD_TOO_LARGE: too many pinned turns".to_owned(),
+                            ));
+                        }
+                        for id in turn_ids {
+                            record.durable.pinned_turn_ids.insert(id.clone());
+                        }
+                    } else {
+                        for id in turn_ids {
+                            record.durable.pinned_turn_ids.remove(id);
+                        }
+                    }
+
+                    Ok(())
+                })??;
         }
         self.persist(key).await?;
         Ok(self.pinned_turns(key))
@@ -64,11 +67,13 @@ impl Service {
     /// The pinned turns for `key`, sorted.
     #[must_use]
     pub fn pinned_turns(&self, key: &SessionKey) -> Vec<String> {
-        let sessions = self.lock_sessions();
-        sessions.get(key).map_or_else(Vec::new, |record| {
-            let mut pins: Vec<String> = record.pinned_turn_ids.iter().cloned().collect();
-            pins.sort();
-            pins
+        self.sessions.inspect(|sessions| {
+            sessions.get(key).map_or_else(Vec::new, |record| {
+                let mut pins: Vec<String> =
+                    record.durable.pinned_turn_ids.iter().cloned().collect();
+                pins.sort();
+                pins
+            })
         })
     }
 }

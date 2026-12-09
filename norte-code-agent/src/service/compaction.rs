@@ -4,20 +4,21 @@
 //! fresh Norte session with it, so the context keeps fitting the window.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::runtime::EngineEvent;
-use async_trait::async_trait;
-use norte::{
-    Continuation, Layer, LayerContext, Message, MessageStatus, ModelRequest, ModelStream, Role,
-    ShortCircuitReason,
-};
+use norte::Message;
+use norte::MessageStatus;
+use norte::Role;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
+use super::compaction_mechanism::{
+    estimate_context, pinned_turn_indices, recent_start, used_context,
+};
 use super::mapping::{emit, reported_cost, single};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
+
+mod binding;
 
 impl Service {
     /// Checks whether the session has crossed the automatic compaction
@@ -30,13 +31,14 @@ impl Service {
         spec: &ModelSpec,
         nid: norte::SessionId,
     ) -> Result<bool, ServiceError> {
-        if !self.config().compaction.enabled {
+        let settings = self.profile_for_session(key)?.compaction;
+        if !settings.enabled {
             return Ok(false);
         }
         if self
-            .lock_sessions()
-            .get(key)
-            .is_none_or(|record| record.compacting)
+            .sessions
+            .read(key, |record| record.live.compacting)
+            .unwrap_or(true)
         {
             return Ok(false);
         }
@@ -49,17 +51,16 @@ impl Service {
             return Ok(false);
         }
         let history = engine.history(nid).await?;
-        let baseline = self
-            .lock_sessions()
-            .get(key)
-            .map_or(0, |record| record.compaction_baseline);
-        if history.len() <= baseline
-            || history.len() <= self.config().compaction.keep_recent.saturating_add(1)
-        {
+        let baseline = self.sessions.inspect(|records| {
+            records
+                .get(key)
+                .map_or(0, |record| record.durable.compaction_baseline)
+        });
+        if history.len() <= baseline || history.len() <= settings.keep_recent.saturating_add(1) {
             return Ok(false);
         }
         let used = used_context(&history);
-        Ok(used as f64 >= max_context as f64 * self.config().compaction.threshold)
+        Ok(used as f64 >= max_context as f64 * settings.threshold)
     }
 
     /// Runs one compaction and reports its events, including a failure.
@@ -70,7 +71,7 @@ impl Service {
         &self,
         request_id: u64,
         key: &SessionKey,
-        reason: &str,
+        reason: CompactionReason,
         sender: Option<&tokio::sync::mpsc::Sender<ServerEvent>>,
     ) -> Result<Vec<ServerEvent>, ServiceError> {
         let _guard = CompactionGuard::begin(self, key).ok_or_else(|| {
@@ -79,12 +80,7 @@ impl Service {
         let started = ServerEvent::new(
             request_id,
             Some(key.clone()),
-            ServerEventKind::CompactionStarted(norte_code_wire::CompactionStarted {
-                reason: match reason {
-                    "manual" => CompactionReason::Manual,
-                    _ => CompactionReason::Threshold,
-                },
-            }),
+            ServerEventKind::CompactionStarted(norte_code_wire::CompactionStarted { reason }),
         );
         let mut events = Vec::new();
         if let Some(sender) = sender {
@@ -132,21 +128,21 @@ impl Service {
     }
 
     fn begin_compaction(&self, key: &SessionKey) -> bool {
-        let mut sessions = self.lock_sessions();
-        let Some(record) = sessions.get_mut(key) else {
-            return false;
-        };
-        if record.compacting {
-            return false;
-        }
-        record.compacting = true;
-        true
+        self.sessions
+            .edit(key, |record| {
+                if record.live.compacting {
+                    return false;
+                }
+                record.live.compacting = true;
+                true
+            })
+            .unwrap_or(false)
     }
 
     fn end_compaction(&self, key: &SessionKey) {
-        if let Some(record) = self.lock_sessions().get_mut(key) {
-            record.compacting = false;
-        }
+        self.sessions.edit(key, |record| {
+            record.live.compacting = false;
+        });
     }
 }
 
@@ -178,9 +174,13 @@ impl Service {
         key: SessionKey,
     ) -> Result<super::EventStream, ServiceError> {
         self.require_record(&key)?;
-        let events = self
-            .perform_compaction(request_id, &key, "manual", None)
-            .await?;
+        let _owner = self.turns.try_admit(&key)?;
+        let deadline = self.turns.deadline();
+        let events = tokio::select! {
+            biased;
+            () = deadline.cancelled() => return Err(ServiceError::TurnGateClosed),
+            result = self.perform_compaction(request_id, &key, CompactionReason::Manual, None) => result?,
+        };
         Ok(Box::pin(futures_util::stream::iter(events)))
     }
 
@@ -243,11 +243,11 @@ impl Service {
     /// guessing at it.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn compact_core(&self, key: &SessionKey) -> Result<Compaction, ServiceError> {
+        let settings = self.profile_for_session(key)?;
         let cancellation = self
-            .lock_cancels()
-            .get(key)
-            .map(|registration| registration.token.clone())
-            .unwrap_or_default();
+            .turns
+            .cancellation(key)
+            .ok_or(ServiceError::TurnGateClosed)?;
         let (old, spec, _) = self.require_record(key)?;
         let spec = spec.ok_or(ServiceError::NoModelConfigured)?;
         let engine = self.engine(&spec, Some(key))?;
@@ -264,16 +264,22 @@ impl Service {
         // graph and the history disagree on the conversation, nothing is
         // pinned rather than guessing at which message is which.
         let (boundaries, pinned) = {
-            let sessions = self.lock_sessions();
-            sessions.get(key).map_or_else(
-                || (Vec::new(), Vec::new()),
-                |record| {
-                    (
-                        record.turn_boundaries.clone(),
-                        record.pinned_turn_ids.iter().cloned().collect::<Vec<_>>(),
-                    )
-                },
-            )
+            self.sessions.inspect(|sessions| {
+                sessions.get(key).map_or_else(
+                    || (Vec::new(), Vec::new()),
+                    |record| {
+                        (
+                            record.durable.turn_boundaries.clone(),
+                            record
+                                .durable
+                                .pinned_turn_ids
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>(),
+                        )
+                    },
+                )
+            })
         };
         let pinned_turns: Vec<u64> = pinned
             .iter()
@@ -335,7 +341,7 @@ impl Service {
             .await?;
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
-            &self.config().reasoning.default,
+            &settings.reasoning.default,
             &spec.capabilities.reasoning,
         )?;
         let turn = summary_engine
@@ -366,8 +372,8 @@ impl Service {
                 "the model returned an empty summary".to_owned(),
             ));
         }
-        let start = recent_start(&conversation, self.config().compaction.keep_recent);
-        let recent = conversation[start..].to_vec();
+        let start = recent_start(&conversation, settings.compaction.keep_recent);
+        let recent = conversation.get(start..).unwrap_or_default().to_vec();
         let fresh = engine.create().await?;
         let mut seed = vec![Message::system(self.system_prompt.clone())];
         seed.push(Message::user(format!(
@@ -392,22 +398,18 @@ impl Service {
                 "the summary request was cancelled; the original session is unchanged".to_owned(),
             ));
         }
+        self.commit_compaction(key, old, fresh.id, seeded, context_used)
+            .await?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.id = fresh.id;
-            record.compacted_from = Some(old);
-            record.billed = seeded;
-            record.compaction_baseline = seeded;
-            record.context_used = context_used;
-            record.phase = norte_code_wire::Phase::Idle;
-            self.approval_rules
-                .load_session(fresh.id, &record.denied_tools, &record.allowed_tools);
+            self.sessions.read(key, |record| {
+                self.approval_rules.load_session(
+                    record.id(),
+                    &record.durable.denied_tools,
+                    &record.durable.allowed_tools,
+                );
+            });
         }
         self.todo.carry(old, fresh.id);
-        self.persist(key).await?;
         Ok(Compaction {
             fresh: fresh.id,
             summary,
@@ -430,24 +432,40 @@ impl Service {
         }
         let cost = reported_cost(&origin.usage);
         let index = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.requests += 1;
-            record.cost += cost.unwrap_or(0.0);
-            if cost.is_none() {
-                record.unpriced += 1;
-            }
-            record.input_tokens += origin.usage.input_tokens.unwrap_or(0);
-            record.output_tokens += origin.usage.output_tokens.unwrap_or(0);
-            // The summary request is a request like any other, so its prompt
-            // cache counts with the session's. It was the one counter this path
-            // did not carry, and the two paths that write the record have to
-            // agree or the session's cache share depends on which ran last.
-            record.cache_read_tokens += origin.usage.cache_read_tokens.unwrap_or(0);
-            record.cache_write_tokens += origin.usage.cache_write_tokens.unwrap_or(0);
-            record.requests
+            self.sessions.require_mut(key, |record| {
+                record.durable.accounting.requests =
+                    record.durable.accounting.requests.saturating_add(1);
+                record.durable.accounting.cost += cost.unwrap_or(0.0);
+                if cost.is_none() {
+                    record.durable.accounting.unpriced =
+                        record.durable.accounting.unpriced.saturating_add(1);
+                }
+                record.durable.accounting.input_tokens = record
+                    .durable
+                    .accounting
+                    .input_tokens
+                    .saturating_add(origin.usage.input_tokens.unwrap_or(0));
+                record.durable.accounting.output_tokens = record
+                    .durable
+                    .accounting
+                    .output_tokens
+                    .saturating_add(origin.usage.output_tokens.unwrap_or(0));
+                // The summary request is a request like any other, so its prompt
+                // cache counts with the session's. It was the one counter this path
+                // did not carry, and the two paths that write the record have to
+                // agree or the session's cache share depends on which ran last.
+                record.durable.accounting.cache_read_tokens = record
+                    .durable
+                    .accounting
+                    .cache_read_tokens
+                    .saturating_add(origin.usage.cache_read_tokens.unwrap_or(0));
+                record.durable.accounting.cache_write_tokens = record
+                    .durable
+                    .accounting
+                    .cache_write_tokens
+                    .saturating_add(origin.usage.cache_write_tokens.unwrap_or(0));
+                record.durable.accounting.requests
+            })?
         };
         let ledger = CostRecord {
             session: key.to_string(),
@@ -462,7 +480,7 @@ impl Service {
             cost_usd: cost,
             recorded_at: chrono::Utc::now(),
         };
-        self.directory.record_cost(&ledger).await?;
+        self.ledger.record_cost(&ledger).await?;
         self.persist(key).await?;
         Ok(())
     }
@@ -477,6 +495,7 @@ fn empty_history_page(request_id: u64, key: SessionKey) -> super::EventStream {
         ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
             items: Vec::new(),
             has_more: false,
+            next: None,
         }),
     )
 }
@@ -495,164 +514,6 @@ pub(super) struct Compaction {
     pub(super) fresh: norte::SessionId,
     /// The summary the model produced.
     pub(super) summary: String,
-}
-
-pub(super) const COMPACTION_SAFE_POINT: &str = "norte-code: compaction safe point";
-
-/// The context a session currently occupies, in tokens.
-///
-/// The provider's last prompt count plus its answer is authoritative. Only when
-/// no request reported usage do we fall back to a bytes/4 estimate.
-pub(super) fn used_context(history: &[Message]) -> u64 {
-    if let Some(used) = history
-        .iter()
-        .rev()
-        .find_map(|message| message.origin.as_ref())
-        .map(|origin| {
-            origin.usage.input_tokens.unwrap_or(0) + origin.usage.output_tokens.unwrap_or(0)
-        })
-        .filter(|used| *used > 0)
-    {
-        return used;
-    }
-    estimate_context(history)
-}
-
-/// Estimates a history that has not yet been sent to the active model.
-fn estimate_context(history: &[Message]) -> u64 {
-    serde_json::to_vec(history).map_or(0, |bytes| bytes.len() as u64 / 4)
-}
-
-/// The positions in `chain` (root first) of the messages of the pinned turns.
-///
-/// Every boundary names the last message of its turn; the messages of a
-/// pinned turn are everything after the previous boundary of the same
-/// session, up to that turn's own boundary. A boundary from another session
-/// (a compaction ancestor) is skipped, as is one whose head is not in the
-/// chain.
-fn pinned_turn_indices(
-    chain: &[norte::NodeId],
-    boundaries: &[super::session_record::TurnBoundary],
-    pinned: &[u64],
-    session: norte::SessionId,
-) -> Vec<usize> {
-    let mut marks: Vec<(usize, u64)> = boundaries
-        .iter()
-        .filter(|boundary| boundary.session == session)
-        .filter_map(|boundary| {
-            let head = boundary.head?;
-            chain
-                .iter()
-                .position(|id| *id == head)
-                .map(|position| (position, boundary.turn))
-        })
-        .collect();
-    marks.sort_by_key(|(position, _)| *position);
-    let mut indices = Vec::new();
-    let mut start = 0_usize;
-    for (end, turn) in marks {
-        if pinned.contains(&turn) {
-            indices.extend(start..=end);
-        }
-        start = end + 1;
-    }
-    indices
-}
-
-/// Where a verbatim suffix may start without orphaning tool results.
-pub(super) fn recent_start(messages: &[Message], keep: usize) -> usize {
-    let mut start = messages.len().saturating_sub(keep);
-    while start > 0
-        && messages
-            .get(start)
-            .is_some_and(|message| message.role == Role::Tool)
-    {
-        start -= 1;
-    }
-    start
-}
-
-/// Whether the next request is over the compaction threshold.
-///
-/// The service updates it from the provider-reported usage as each request is
-/// settled; the layer reads it just before the next request. It is shared by
-/// every engine built for the turn and dropped after an eager compaction.
-pub(super) struct CompactionGate {
-    max_context: u64,
-    threshold: f64,
-    keep_recent: usize,
-    due: AtomicBool,
-}
-
-impl CompactionGate {
-    pub(super) fn new(max_context: u64, threshold: f64, keep_recent: usize) -> Self {
-        Self {
-            max_context,
-            threshold,
-            keep_recent,
-            due: AtomicBool::new(false),
-        }
-    }
-
-    #[allow(clippy::cast_precision_loss)]
-    pub(super) fn update(&self, used: u64) {
-        let due = used as f64 >= self.max_context as f64 * self.threshold;
-        self.due.store(due, Ordering::Relaxed);
-    }
-
-    pub(super) fn due(&self) -> bool {
-        self.due.load(Ordering::Relaxed)
-    }
-}
-
-/// Aborts a model request at a safe point instead of sending it, so the
-/// service can compact the idle session and restart the turn on the new one.
-pub(super) struct CompactionLayer {
-    pub(super) gate: Arc<CompactionGate>,
-}
-
-#[async_trait]
-impl Layer for CompactionLayer {
-    fn name(&self) -> &'static str {
-        "compaction"
-    }
-
-    async fn wrap(
-        &self,
-        context: &LayerContext,
-        request: ModelRequest,
-        next: &dyn Continuation,
-    ) -> norte::Result<ModelStream> {
-        if self.gate.due() && request.messages.len() > self.gate.keep_recent.saturating_add(1) {
-            let detail = format!(
-                "used context reached the {} threshold of the model window; \
-                 compacting before the next request",
-                self.gate.threshold
-            );
-            // The layer names the refusal; the harness puts it in the audit
-            // trail as `LayerShortCircuited` before propagating this.
-            return Err(norte::Error::ShortCircuited {
-                layer: self.name().to_owned(),
-                reason: ShortCircuitReason::Custom {
-                    name: "compaction_due".to_owned(),
-                    detail: format!("{COMPACTION_SAFE_POINT}: {detail}"),
-                },
-            });
-        }
-        next.call(context, request).await
-    }
-}
-
-/// Whether an engine error is the compaction layer stopping before a request.
-pub(super) fn is_compaction_abort(event: &EngineEvent) -> bool {
-    matches!(
-        event,
-        EngineEvent::Error { message, .. } if is_compaction_message(message)
-    )
-}
-
-pub(super) fn is_compaction_message(message: &str) -> bool {
-    message.contains(COMPACTION_SAFE_POINT)
 }
 
 #[cfg(test)]

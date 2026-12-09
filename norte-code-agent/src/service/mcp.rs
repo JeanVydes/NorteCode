@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use norte::AnyFunction;
-use norte_code_protocol::config::McpServerConfig;
+use norte_code_config::McpServerConfig;
 use norte_mcp::{
     ClientCapabilities, ClientOptions, Implementation, McpClient, RemoteTool, StdioTransport,
 };
@@ -61,14 +61,6 @@ pub(super) struct McpServers {
 }
 
 impl McpServers {
-    /// An empty set, for a service built without the asynchronous startup.
-    pub(super) fn none() -> Self {
-        Self {
-            servers: Vec::new(),
-            failures: Vec::new(),
-        }
-    }
-
     /// Connects every enabled server in `configured`.
     ///
     /// A server that fails to start is reported and skipped, never fatal: one
@@ -145,7 +137,7 @@ impl McpServers {
         let transport = transport_for(config, root)?;
         let client = Arc::new(
             McpClient::connect(
-                Arc::new(transport),
+                transport,
                 ClientOptions {
                     client_info: Implementation {
                         name: "norte-code".to_owned(),
@@ -155,6 +147,7 @@ impl McpServers {
                     },
                     capabilities: ClientCapabilities::default(),
                     request_timeout: Some(request_timeout),
+                    ..ClientOptions::default()
                 },
             )
             .await
@@ -234,7 +227,7 @@ impl McpServers {
     pub(super) fn secrets(configured: &BTreeMap<String, McpServerConfig>) -> Vec<String> {
         configured
             .values()
-            .flat_map(|server| server.env.values().cloned())
+            .flat_map(|server| server.env.values().chain(server.headers.values()).cloned())
             .filter(|value| !value.is_empty())
             .collect()
     }

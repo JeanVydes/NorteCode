@@ -61,35 +61,32 @@ fn main() -> Result<(), String> {
 }
 
 fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), String> {
-    let args = args.to_vec();
-    let base = args
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "http://127.0.0.1:8841".to_owned());
-    let session = flag(&args, "--session");
-    let prompt = prompt.to_owned();
-    let agent = flag(&args, "--agent").unwrap_or_else(|| "norte-code".to_owned());
+    let base = args.first().map_or("http://127.0.0.1:8841", String::as_str);
+    let session = flag(args, "--session");
+    let agent = flag(args, "--agent").unwrap_or_else(|| "norte-code".to_owned());
 
     let runtime = tokio::runtime::Runtime::new().map_err(|error| format!("runtime: {error}"))?;
     runtime.block_on(async move {
         let client = reqwest::Client::new();
-        let base = base.trim_end_matches('/').to_owned();
+        let base = base.trim_end_matches('/');
         let session_id = match session {
             Some(id) => id,
-            None => create_session(&client, &base).await?,
+            None => create_session(&client, base).await?,
         };
         println!("session {session_id}");
 
-        let stream = open_stream(&client, &base, &session_id, &agent).await?;
+        let stream = open_stream(&client, base, &session_id, &agent).await?;
         let mut events = EventReader::new(stream);
-        send_prompt(&client, &base, &session_id, &prompt).await?;
+        send_prompt(&client, base, &session_id, prompt).await?;
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let deadline = tokio::time::Instant::now()
+            .checked_add(Duration::from_secs(90))
+            .ok_or("invalid smoke deadline")?;
         let mut seen = Counts::default();
-        while tokio::time::Instant::now() < deadline {
-            let Some(frame) = events.next().await else {
-                break;
-            };
+        while let Some(frame) = tokio::time::timeout_at(deadline, events.next())
+            .await
+            .map_err(|_| "event stream timed out")?
+        {
             seen.observe(&frame);
             // finishes twice: the first end is not the one worth stopping at.
             let job_turn_pending = expected.job_turn && seen.accepted < 2;
@@ -98,13 +95,11 @@ fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), Str
             }
         }
         seen.report();
-        if args.iter().any(|argument| argument == "--scenario")
-            && flag(&args, "--scenario").as_deref() == Some("export")
-        {
-            export_and_import(&client, &base, &session_id).await?;
+        if flag(args, "--scenario").as_deref() == Some("export") {
+            export_and_import(&client, base, &session_id).await?;
         }
         check(
-            seen.user_input_accepted,
+            seen.accepted != 0,
             "the server never accepted the input".to_owned(),
         )?;
         if expected.text {
@@ -164,8 +159,9 @@ fn check(ok: bool, message: String) -> Result<(), String> {
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    let index = args.iter().position(|argument| argument == name)?;
-    args.get(index + 1).cloned()
+    let mut arguments = args.iter();
+    arguments.find(|argument| *argument == name)?;
+    arguments.next().cloned()
 }
 
 /// What a scenario has to prove.
@@ -200,7 +196,6 @@ impl Expectations {
 
 #[derive(Default)]
 struct Counts {
-    user_input_accepted: bool,
     /// How many inputs the host accepted: a finished job injects a second one.
     accepted: usize,
     /// Answer deltas that arrived after the job's injected message.
@@ -218,31 +213,35 @@ struct Counts {
 
 impl Counts {
     fn observe(&mut self, frame: &Value) {
-        let kind = frame["type"].as_str().unwrap_or_default();
+        let increment = |count: &mut usize| *count = count.saturating_add(1);
+        let kind = frame
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         match kind {
-            "USER_INPUT_ACCEPTED" => {
-                self.user_input_accepted = true;
-                self.accepted += 1;
-            }
+            "USER_INPUT_ACCEPTED" => increment(&mut self.accepted),
             "TOKEN_DELTA" => {
-                self.token_deltas += 1;
+                increment(&mut self.token_deltas);
                 if self.accepted >= 2 {
-                    self.deltas_after_job += 1;
+                    increment(&mut self.deltas_after_job);
                 }
             }
-            "TOOL_CALL_STARTED" => self.tool_started += 1,
-            "TOOL_CALL_FINISHED" => self.tool_finished += 1,
+            "TOOL_CALL_STARTED" => increment(&mut self.tool_started),
+            "TOOL_CALL_FINISHED" => increment(&mut self.tool_finished),
             "TURN_STATE_CHANGED" => {
-                let state = frame["payload"]["state"].as_str().unwrap_or_default();
+                let state = frame
+                    .pointer("/payload/state")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 self.states.push(state.to_owned());
                 if matches!(state, "COMPLETED" | "FAILED" | "STOPPED" | "CANCELLED") {
                     self.finished = true;
                 }
             }
-            _ if kind.ends_with("session_todos") => self.todos += 1,
-            "JOB_STARTED" => self.jobs_started += 1,
-            "JOB_PROGRESS_DELTA" => self.job_progress += 1,
-            _ if kind.ends_with("request_completed") => self.usage += 1,
+            _ if kind.ends_with("session_todos") => increment(&mut self.todos),
+            "JOB_STARTED" => increment(&mut self.jobs_started),
+            "JOB_PROGRESS_DELTA" => increment(&mut self.job_progress),
+            _ if kind.ends_with("request_completed") => increment(&mut self.usage),
             _ => {}
         }
     }
@@ -250,7 +249,7 @@ impl Counts {
     fn report(&self) {
         println!(
             "accepted={} ({}) deltas_after_job={} deltas={} tools={}/{} todos={} jobs={}/{} usage={} finished={} states={:?}",
-            self.user_input_accepted,
+            self.accepted != 0,
             self.accepted,
             self.deltas_after_job,
             self.token_deltas,
@@ -295,12 +294,13 @@ async fn export_and_import(
         .json::<Value>()
         .await
         .map_err(|error| format!("export reply: {error}"))?;
-    let export_id = reply["events"]
-        .as_array()
+    let export_id = reply
+        .get("events")
+        .and_then(Value::as_array)
         .and_then(|events| {
             events
                 .iter()
-                .find_map(|event| event["payload"]["export_id"].as_str())
+                .find_map(|event| event.pointer("/payload/export_id").and_then(Value::as_str))
         })
         .ok_or_else(|| format!("no export id in {reply}"))?;
     let bundle = client
@@ -325,8 +325,9 @@ async fn export_and_import(
         .json::<Value>()
         .await
         .map_err(|error| format!("import reply: {error}"))?;
-    let import_id = imported["import_id"]
-        .as_str()
+    let import_id = imported
+        .get("import_id")
+        .and_then(Value::as_str)
         .ok_or_else(|| format!("no import id in {imported}"))?
         .to_owned();
     let committed = client
@@ -353,11 +354,11 @@ async fn create_session(client: &reqwest::Client, base: &str) -> Result<String, 
         .json::<Value>()
         .await
         .map_err(|error| format!("session json: {error}"))?;
-    let id = response["session_id"]
-        .as_str()
-        .ok_or_else(|| format!("no session id in {response}"))?
-        .to_owned();
-    Ok(id)
+    response
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("no session id in {response}"))
 }
 
 async fn open_stream(
@@ -366,15 +367,14 @@ async fn open_stream(
     session_id: &str,
     agent: &str,
 ) -> Result<reqwest::Response, String> {
-    let response = client
+    client
         .get(format!(
             "{base}/raep/v1/sessions/{session_id}/events?agent_id={agent}"
         ))
         .header("accept", "text/event-stream")
         .send()
         .await
-        .map_err(|error| format!("open stream: {error}"))?;
-    Ok(response)
+        .map_err(|error| format!("open stream: {error}"))
 }
 
 async fn send_prompt(
@@ -402,7 +402,7 @@ async fn send_prompt(
         .await
         .map_err(|error| format!("reply json: {error}"))?;
     check(
-        reply["accepted"].as_bool() == Some(true),
+        reply.get("accepted").and_then(Value::as_bool) == Some(true),
         format!("the host refused the input: {reply}"),
     )
 }
@@ -426,16 +426,16 @@ impl EventReader {
     /// buffer does not hold a whole one.
     async fn next(&mut self) -> Option<Value> {
         loop {
-            if let Some(end) = self.buffer.find("\n\n") {
-                let frame = self.buffer[..end].to_owned();
-                self.buffer.drain(..end + 2);
-                if let Some(payload) = frame
+            if let Some((frame, rest)) = self.buffer.split_once("\n\n") {
+                let consumed = self.buffer.len().saturating_sub(rest.len());
+                let payload = frame
                     .lines()
                     .filter_map(|line| line.strip_prefix("data:"))
                     .map(str::trim_start)
-                    .find_map(|data| serde_json::from_str::<Value>(data).ok())
-                {
-                    return Some(payload);
+                    .find_map(|data| serde_json::from_str::<Value>(data).ok());
+                self.buffer.drain(..consumed);
+                if payload.is_some() {
+                    return payload;
                 }
                 continue;
             }

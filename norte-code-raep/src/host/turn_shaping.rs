@@ -47,7 +47,7 @@ impl TurnShaping {
         // concept in the service, so a model override here is rejected.
         let (override_reasoning, override_model) = match &input.overrides {
             Some(value) => {
-                let decoded = decode_override(value);
+                let decoded = decode_override(value)?;
                 validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
                 decoded
             }

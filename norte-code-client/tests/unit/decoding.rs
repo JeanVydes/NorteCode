@@ -604,3 +604,62 @@ fn a_canonical_turn_state_row_decodes_as_the_host_writes_it() {
         })
     ));
 }
+
+#[test]
+fn unhandled_and_malformed_payloads_have_different_replay_contracts() {
+    let mut input = concat!(
+        "data: {\"seq\":3,\"payload\":{\"event\":\"output_part_started\",\"turn\":1,\"part_id\":\"p1\",\"index\":0,\"modality\":\"image\",\"streamed\":true}}\n\n",
+        "data: {\"seq\":4,\"payload\":{\"event\":\"session_stats\",\"input_tokens\":\"invalid\"}}\n\n",
+        "data: {\"seq\":5,\"payload\":{\"event\":\"session_deleted\"}}\n\n",
+    ).as_bytes().to_vec();
+    let events = take_sse_events(&mut input);
+    assert_eq!(events.len(), 2);
+    assert!(
+        matches!(&events[0].event.kind, norte_code_wire::ServerEventKind::Error(e) if e.code == norte_code_wire::ErrorCode::Internal)
+    );
+    assert_eq!(
+        events[0].seq,
+        Some(3),
+        "an unsupported but recognized event does not wedge replay"
+    );
+    assert!(
+        matches!(&events[1].event.kind, norte_code_wire::ServerEventKind::Error(e) if e.code == norte_code_wire::ErrorCode::ReplayUnavailable)
+    );
+    assert_eq!(
+        events[1].seq, None,
+        "a malformed payload cannot advance replay"
+    );
+}
+
+#[test]
+fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
+    for (id, expected) in [
+        ("17", Some(17)),
+        ("turn_17", Some(17)),
+        ("client-request-a", None),
+    ] {
+        let mut stop = frame(
+            FrameType::Standard(StandardFrameType::TurnStateChanged),
+            "s",
+            serde_json::json!({"state":"CANCELLED", "stop_reason":"cancelled"}),
+        );
+        stop.turn_id = raep_types::TurnId::new(id).ok();
+        let event = server_event_from_frame(&stop)
+            .expect("standard stop")
+            .expect("event");
+        assert!(
+            matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == expected)
+        );
+    }
+    let stopped = frame(
+        FrameType::Extension("norte_code.turn_state_changed".to_owned()),
+        "s",
+        serde_json::json!({"event":"turn_state_changed","turn":21,"state":{"state":"stopped","reason":"cancelled"}}),
+    );
+    let event = server_event_from_frame(&stopped)
+        .expect("canonical stop")
+        .expect("event");
+    assert!(
+        matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == Some(21))
+    );
+}

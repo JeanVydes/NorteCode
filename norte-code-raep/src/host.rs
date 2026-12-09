@@ -1,7 +1,7 @@
 //! Runtime-independent RAEP host adapter.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use norte_code_agent::Service;
 use norte_code_wire::{ClientRequestKind, SessionKey};
@@ -12,11 +12,12 @@ use serde_json::json;
 use tokio::sync::{Mutex, Semaphore, broadcast};
 
 use crate::payloads::payload;
-use crate::plugin_host::PluginHostAdapter;
+use norte_code_plugin_host::PluginHostAdapter;
 
 mod agents;
 mod artifact_error;
 mod artifacts;
+mod attachment_registry;
 pub(crate) mod attachments;
 mod bounded_map;
 mod bundle_store;
@@ -24,6 +25,8 @@ mod bundle_validation;
 pub(crate) mod capabilities;
 mod config_accessors;
 mod configuration;
+mod create_session;
+mod emission;
 mod emit;
 mod event_mapping;
 mod exports;
@@ -33,6 +36,7 @@ mod history;
 mod host_config;
 mod host_error;
 mod imports;
+mod telemetry;
 
 pub use artifact_error::ArtifactError;
 pub use frame_extension::FrameExtension;
@@ -42,20 +46,19 @@ pub(crate) use host_config::env_limit;
 pub use host_error::{HostError, ServiceFailure};
 mod input;
 mod input_validation;
-mod modalities;
-#[cfg(test)]
-pub(crate) use history::order_history;
 mod jobs;
+mod modalities;
 mod overrides;
 pub(crate) mod payloads;
+mod plugin_commands;
 mod queue;
-pub(crate) mod replay;
 mod replay_access;
+mod request_cache;
 mod requests;
 mod service_events;
 mod session_artifacts;
 mod session_attach;
-mod session_keys;
+pub(crate) mod session_keys;
 mod session_routing;
 mod sessions;
 pub(crate) mod stores;
@@ -75,23 +78,21 @@ pub(crate) use jobs::job_finished_payload;
 #[cfg(test)]
 pub(crate) use jobs::job_output_from_index;
 pub(crate) use modalities::*;
-pub(crate) use norte_code_protocol::time::now_millis;
+pub(crate) use norte_code_core::time::now_millis;
 pub(crate) use norte_code_wire::{
     ExportRequest, ForkRequest, HistoryGetRequest, JobListRequest, RewindRequest,
 };
 pub(crate) use overrides::*;
+pub(crate) use request_cache::RequestCache;
 pub(crate) use requests::*;
 
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use capabilities::*;
-use norte_code_protocol::uploads::UploadIndex;
+use norte_code_core::uploads::UploadIndex;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use payloads::*;
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use replay::*;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use stores::*;
@@ -112,15 +113,17 @@ pub(crate) struct QueuedTurnStatePayload {
 }
 
 /// A Norte Code service exposed through the RAEP wire.
+#[derive(Clone)]
 pub struct NorteCodeRaepHost {
-    service: Arc<Service>,
-    services: HashMap<String, Arc<Service>>,
-    config: HostConfig,
-    state: Mutex<HostState>,
-    pub(crate) create_session_lock: Mutex<()>,
+    runtime: Arc<crate::runtime::AgentRuntime>,
+    config: Arc<HostConfig>,
+    principals: Arc<Mutex<PrincipalDirectory>>,
+    transfers: Arc<Mutex<BundleTransfers>>,
+    leases: Arc<attachment_registry::AttachmentRegistry>,
+    state: Arc<Mutex<ProtocolJournal>>,
     events: broadcast::Sender<Envelope<Value>>,
-    replay: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
-    emission_locks: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
+    writers: Arc<emission::Writers>,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
     upload_index: Option<Arc<dyn UploadIndex>>,
     connections: Arc<Semaphore>,
@@ -158,11 +161,19 @@ pub(crate) fn summarize_plugin_updates(
 impl NorteCodeRaepHost {
     /// Creates a host around the server-owned Norte Code service.
     ///
+    /// `replay` is the journal the composition root chose: this adapter never
+    /// opens a backend of its own, so a host cannot end up with two replay
+    /// files for the same sessions.
+    ///
     /// # Errors
     ///
     /// Returns an error when the configured agent identifier is empty or the
     /// replay capacity is zero.
-    pub fn new(service: Arc<Service>, config: HostConfig) -> Result<Self, HostError> {
+    pub fn new(
+        runtime: crate::runtime::AgentRuntime,
+        config: HostConfig,
+        replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
+    ) -> Result<Self, HostError> {
         if config.agent_id.is_empty() {
             return Err(HostError::InvalidFrame(
                 "agent_id must not be empty".to_owned(),
@@ -188,54 +199,27 @@ impl NorteCodeRaepHost {
                 "export size and TTL limits must be positive".to_owned(),
             ));
         }
-        service.configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
+        runtime
+            .service
+            .configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
-        let replay = FileReplayJournal::new(config.replay_dir.clone(), config.replay_bytes);
         Ok(Self {
-            services: HashMap::from([(config.agent_id.clone(), Arc::clone(&service))]),
-            service,
-            config,
-            state: Mutex::new(HostState::default()),
-            create_session_lock: Mutex::new(()),
+            runtime: Arc::new(runtime),
+            config: Arc::new(config),
+            principals: Arc::default(),
+            transfers: Arc::default(),
+            leases: Arc::default(),
+            state: Arc::new(Mutex::new(ProtocolJournal::default())),
             events,
-            replay: Arc::new(replay),
-            emission_locks: std::sync::Mutex::new(HashMap::new()),
+            replay,
+            writers: Arc::default(),
             artifact_store: None,
             upload_index: None,
             connections: Arc::new(Semaphore::new(max_connections)),
             turn_handles: Arc::new(turn_handles::TurnHandles::default()),
             plugin_host: None,
         })
-    }
-
-    /// Creates a host exposing several named agent services.
-    ///
-    /// The entry named by `config.agent_id` is the default used by
-    /// connection-scoped requests and by clients that do not name an agent.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the configured default agent is not present.
-    pub fn with_agents(
-        services: HashMap<String, Arc<Service>>,
-        config: HostConfig,
-    ) -> Result<Self, HostError> {
-        let service = services.get(&config.agent_id).cloned().ok_or_else(|| {
-            HostError::InvalidFrame(format!(
-                "no service configured for agent `{}`",
-                config.agent_id
-            ))
-        })?;
-        let mut host = Self::new(service, config)?;
-        for service in services.values() {
-            service.configure_job_limits(
-                host.config.max_concurrent_jobs,
-                host.config.job_output_retention_s,
-            );
-        }
-        host.services = services;
-        Ok(host)
     }
 
     /// Gives plugins a way to ask this host about the current session.
@@ -251,14 +235,27 @@ impl NorteCodeRaepHost {
             return;
         };
         let weak_resolver_host = Arc::downgrade(self);
+        let weak_reader_host = Arc::downgrade(self);
         let weak_steerer_host = Arc::downgrade(self);
         let runtime = tokio::runtime::Handle::current();
-        plugin_host.set_steering_handler(
+        plugin_host.set_session_access(norte_code_plugin_host::SessionAccess::new(
             move |engine_session| {
                 weak_resolver_host
                     .upgrade()?
                     .service_session_for_engine_id(engine_session)
                     .map(|(_, session)| session)
+            },
+            move |session| {
+                let Some(host) = weak_reader_host.upgrade() else {
+                    return norte_code_plugin_host::SessionView::default();
+                };
+                let Ok(service) = host.service_for_session(session.as_str()) else {
+                    return norte_code_plugin_host::SessionView::default();
+                };
+                norte_code_plugin_host::SessionView {
+                    title: service.session_title(session),
+                    context_usage: service.session_context(session),
+                }
             },
             move |session, text| {
                 let Some(host) = weak_steerer_host.upgrade() else {
@@ -293,34 +290,17 @@ impl NorteCodeRaepHost {
                 });
                 true
             },
-        );
+        ));
     }
 
     fn service_session_for_engine_id(
         &self,
         engine_session: norte::SessionId,
     ) -> Option<(Arc<Service>, norte_code_wire::SessionKey)> {
-        let mut fallback = None;
-        for (agent_id, service) in &self.services {
-            let Some(session) = service.session_key_for_engine_id(engine_session) else {
-                continue;
-            };
-            if service.stored_agent_profile(&session).flatten().as_deref() == Some(agent_id) {
-                return Some((Arc::clone(service), session));
-            }
-            fallback.get_or_insert_with(|| (Arc::clone(service), session));
-        }
-        fallback
-    }
-
-    /// Moves the replay log to another directory.
-    #[must_use]
-    pub fn with_replay_log(
-        mut self,
-        log: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
-    ) -> Self {
-        self.replay = log;
-        self
+        let service = Arc::clone(&self.runtime.service);
+        service
+            .session_key_for_engine_id(engine_session)
+            .map(|session| (service, session))
     }
 
     /// Enables durable storage for client-uploaded artifacts.
@@ -338,82 +318,25 @@ impl NorteCodeRaepHost {
     }
 
     /// Returns a receiver for live frames emitted by any attached connection.
+    #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<Envelope<Value>> {
         self.events.subscribe()
     }
 
-    pub(crate) fn track_turn(
+    /// Closes admission of HTTP turn streams and waits for their forwarding tasks to stop.
+    pub async fn shutdown_turn_streams(&self) {
+        self.turn_handles.shutdown().await;
+    }
+
+    pub(crate) fn spawn_http_turn(
         &self,
-        key: turn_handles::TurnKey,
-        handle: tokio::task::JoinHandle<()>,
+        work: impl std::future::Future<Output = ()> + Send + 'static,
     ) {
-        self.turn_handles.insert(key, handle);
+        self.turn_handles.spawn(work);
     }
 
-    pub(crate) fn finish_tracked_turn(&self, key: &turn_handles::TurnKey) {
-        self.turn_handles.finish(key);
-    }
-
-    pub(crate) async fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
-        let mut state = self.state.lock().await;
-        if let Some(attachments) = state.attachments.get_mut(session) {
-            attachments.close(attachment);
-            if attachments.current().is_none() {
-                state.attachments.remove(session);
-            }
-        }
-    }
-
-    /// Spawns the drain from the service's delegation events into this
-    /// host's frame broadcast (RFC 8.2.10).
-    ///
-    /// The service emits `ChildSessionStarted/Updated` and
-    /// `DelegatorStateChanged` on its own broadcast when a child is spawned
-    /// or its delegator is suspended; the host turns each one into the
-    /// standard frame on the parent's stream, with the same `seq` ordering
-    /// as every other frame of that session. Without this drain the events
-    /// would sit in the service's channel with no reader.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the delegation receiver has already been taken:
-    /// the host takes it exactly once, at startup.
-    pub fn spawn_delegation_drain(self: &Arc<Self>) -> Result<(), HostError> {
-        let receiver = self.service.delegation_rx_take().ok_or_else(|| {
-            HostError::InvalidFrame("delegation receiver already taken".to_owned())
-        })?;
-        let host = Arc::clone(self);
-        tokio::spawn(async move {
-            let mut receiver = receiver;
-            loop {
-                match receiver.recv().await {
-                    Ok(event) => {
-                        let session_id = event
-                            .session
-                            .as_ref()
-                            .map_or_else(String::new, |key| key.as_str().to_owned());
-                        if session_id.is_empty() {
-                            continue;
-                        }
-                        let turn_ended = host.track_detached_turn_event(&session_id, &event).await;
-                        if let Err(error) = host.emit_event(&session_id, event).await {
-                            tracing::warn!(%error, session = %session_id, "delegation event could not be emitted");
-                        }
-                        if turn_ended
-                            && let Some(next) = host.reserve_next_queued_turn(&session_id).await
-                            && let Err(error) = host.start_queued_turn(&session_id, next).await
-                        {
-                            tracing::warn!(%error, session = %session_id, "queued turn could not start after detached turn");
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
-                        tracing::warn!(lost, "delegation event stream lagged; frames were dropped");
-                    }
-                }
-            }
-        });
-        Ok(())
+    pub(crate) fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
+        self.leases.release(session, attachment);
     }
 
     async fn current_seq(&self, session_id: &str) -> u64 {

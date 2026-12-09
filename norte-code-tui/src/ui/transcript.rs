@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::scroll_drag::Scrollbar;
 use crate::diff::LineKind;
+use crate::history_paging::{HistoryQuery, OlderPage};
 use crate::tool_kind::ToolKind;
 use serde::Serialize;
 
@@ -28,11 +29,22 @@ use terminalui::components::scroll::{Scroll, ScrollbarStyle, render_scrollbar};
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
 const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+fn spinner(frame: usize) -> &'static str {
+    SPINNER_FRAMES
+        .get(frame.checked_rem(SPINNER_FRAMES.len()).unwrap_or(0))
+        .copied()
+        .unwrap_or("·")
+}
 const BLOCK_GAP: u16 = 1;
+mod history;
 #[path = "transcript/notice.rs"]
 mod notice;
+mod text_paint;
 #[path = "transcript/tool.rs"]
 mod tool;
+mod viewport;
+use text_paint::{paint_assistant, paint_doc, paint_user};
+use viewport::RowIndex;
 
 use notice::NoticeRow;
 use tool::{ToolHeader, ToolLayout, ToolPaint, has_body, tool_body};
@@ -101,6 +113,8 @@ pub(crate) enum Tone {
 pub(crate) enum Item {
     /// The user asked.
     User {
+        /// Exact local submission; absent on authoritative history rows.
+        request: Option<u64>,
         /// The raw text.
         text: String,
         /// The turn this message belongs to, when known.
@@ -215,7 +229,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
             let needed = if cells == 0 {
                 word_cells
             } else {
-                cells + 1 + word_cells
+                cells.saturating_add(1).saturating_add(word_cells)
             };
             if needed > width && cells > 0 {
                 lines.push(std::mem::take(&mut current));
@@ -226,12 +240,12 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
                 let mut chunk_cells = 0usize;
                 for character in word.chars() {
                     let size = char_width(character);
-                    if chunk_cells + size > width && !chunk.is_empty() {
+                    if chunk_cells.saturating_add(size) > width && !chunk.is_empty() {
                         lines.push(std::mem::take(&mut chunk));
                         chunk_cells = 0;
                     }
                     chunk.push(character);
-                    chunk_cells += size;
+                    chunk_cells = chunk_cells.saturating_add(size);
                 }
                 current = chunk;
                 cells = chunk_cells;
@@ -239,10 +253,10 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
             }
             if cells > 0 {
                 current.push(' ');
-                cells += 1;
+                cells = cells.saturating_add(1);
             }
             current.push_str(word);
-            cells += word_cells;
+            cells = cells.saturating_add(word_cells);
         }
         lines.push(current);
     }
@@ -278,17 +292,19 @@ pub(crate) struct Transcript {
     #[serde(skip)]
     retention: RetentionConfig,
     #[serde(skip)]
-    first_visible: u16,
+    first_visible: usize,
     #[serde(skip)]
     view_height: u16,
     #[serde(skip)]
     heights: Vec<u16>,
     #[serde(skip)]
-    content_height: u16,
+    content_height: usize,
+    #[serde(skip)]
+    rows: RowIndex,
     #[serde(skip)]
     heights_width: u16,
     #[serde(skip)]
-    dirty: bool,
+    dirty_from: Option<usize>,
     /// Time spent in the current thinking phase; `None` when idle.
     #[serde(skip)]
     thinking: Option<Duration>,
@@ -318,6 +334,10 @@ pub(crate) struct Transcript {
     /// The page before the oldest item, once the reader nears the top.
     #[serde(skip)]
     older: OlderPage,
+    #[serde(skip)]
+    archive: Option<history::Archive>,
+    #[serde(skip)]
+    assembling_page: bool,
     /// The transcript's area; mouse hit-testing is meaningless without it.
     #[serde(skip)]
     area: Rect,
@@ -341,7 +361,7 @@ pub(crate) struct Transcript {
     scrollbar: Option<Scrollbar>,
     /// Whether the user is dragging the scrollbar thumb.
     #[serde(skip)]
-    dragging_thumb: bool,
+    thumb_grab: Option<u16>,
     /// The open message menu, if any.
     #[serde(skip)]
     menu: Option<MessageMenu>,
@@ -368,39 +388,6 @@ pub(crate) struct Transcript {
     /// The one clipboard all copy paths write to.
     #[serde(skip)]
     clipboard: Arc<dyn crate::clipboard::Clipboard>,
-}
-
-/// The older page the reader scrolled back to, asked for once.
-#[derive(Default)]
-struct OlderPage {
-    /// Whether a page was already asked for and has not arrived.
-    requested: bool,
-    /// The turn that page ends before, waiting for the app to send it.
-    before: Option<String>,
-}
-
-impl OlderPage {
-    fn request(&mut self, oldest: Option<String>) {
-        if self.requested {
-            return;
-        }
-        if let Some(turn) = oldest {
-            self.requested = true;
-            self.before = Some(turn);
-        }
-    }
-
-    fn take(&mut self) -> Option<String> {
-        let turn = self.before.take();
-        if turn.is_none() {
-            self.requested = false;
-        }
-        turn
-    }
-
-    fn arrived(&mut self) {
-        self.requested = false;
-    }
 }
 
 #[derive(Default)]
@@ -484,12 +471,13 @@ impl Transcript {
             items: Vec::new(),
             welcome: super::welcome::Welcome::default(),
             retention,
-            first_visible: u16::MAX,
+            first_visible: usize::MAX,
             view_height: 0,
             heights: Vec::new(),
             content_height: 0,
+            rows: RowIndex::default(),
             heights_width: 0,
-            dirty: true,
+            dirty_from: Some(0),
             thinking: None,
             last_tick: None,
             clock: Duration::ZERO,
@@ -504,7 +492,7 @@ impl Transcript {
             painted_user: Vec::new(),
             row_map: Vec::new(),
             scrollbar: None,
-            dragging_thumb: false,
+            thumb_grab: None,
             menu: None,
             focused_item: None,
             message_actions: Vec::new(),
@@ -515,6 +503,8 @@ impl Transcript {
             doc_theme: None,
             follow_tail: true,
             older: OlderPage::default(),
+            archive: None,
+            assembling_page: false,
             clipboard: crate::clipboard::system(),
         }
     }
@@ -535,7 +525,7 @@ impl Transcript {
     pub(crate) fn set_diff_mode(&mut self, mode: crate::diff::DiffMode) {
         if self.diff_mode != mode {
             self.diff_mode = mode;
-            self.dirty = true;
+            self.dirty_from = Some(0);
         }
     }
 
@@ -574,7 +564,7 @@ impl Transcript {
                 );
             }
         }
-        self.dirty = true;
+        self.dirty_from = Some(0);
     }
 
     fn reset_render_cache(&mut self) {
@@ -587,14 +577,32 @@ impl Transcript {
         self.content_height = 0;
         self.heights_width = 0;
         self.doc_theme = None;
-        self.dirty = true;
+        self.dirty_from = Some(0);
     }
 
     fn trim_items(&mut self) {
-        if self.items.len() < self.retention.transcript_max_items {
+        if self.assembling_page || self.items.len() < self.retention.transcript_max_items {
             return;
         }
-        let skip = self.items.len() - self.retention.transcript_keep_items;
+        let skip = self
+            .items
+            .len()
+            .saturating_sub(self.retention.transcript_keep_items);
+        // Align eviction to a numbered turn whenever the host supplied one.
+        // The next backwards RPC excludes the boundary turn in its entirety.
+        let position = self
+            .items
+            .iter()
+            .enumerate()
+            .skip(skip)
+            .find_map(|(i, item)| match item {
+                Item::User { turn: Some(n), .. } => Some((i, *n)),
+                _ => None,
+            });
+        let skip = position.map_or(skip, |(i, turn)| {
+            self.older.reset(Some(format!("turn_{turn}")), true, false);
+            i
+        });
         self.items.drain(..skip);
         self.focused_item = self.focused_item.and_then(|item| item.checked_sub(skip));
         if let Some(menu) = self.menu.as_mut() {
@@ -610,16 +618,26 @@ impl Transcript {
     }
 
     pub(crate) fn clear_all(&mut self) {
+        self.archive = None;
+        self.older = OlderPage::default();
         self.items.clear();
         self.thinking = None;
         self.streaming = None;
         self.reset_render_cache();
-        self.first_visible = u16::MAX;
+        self.first_visible = usize::MAX;
         self.follow_tail = true;
     }
 
     /// Replace the stream with a history page; scroll pins to the bottom.
-    pub(crate) fn replace_history(&mut self, items: Vec<norte_code_wire::HistoryItem>) {
+    pub(crate) fn replace_history(&mut self, page: norte_code_wire::HistoryPage) {
+        self.archive = None;
+        let cursor = page
+            .next
+            .or_else(|| page.items.iter().find_map(|item| item.turn_id.clone()));
+        self.older
+            .reset(cursor, page.has_more, page.items.is_empty());
+        let items = page.items;
+        self.assembling_page = items.iter().any(|i| i.turn_id.is_some());
         self.items.clear();
         self.thinking = None;
         self.reset_render_cache();
@@ -628,8 +646,9 @@ impl Transcript {
             self.append_history_item(item, &mut pending_calls);
         }
         self.trim_items();
-        self.dirty = true;
-        self.first_visible = u16::MAX;
+        self.assembling_page = false;
+        self.dirty_from = Some(0);
+        self.first_visible = usize::MAX;
         self.follow_tail = true;
     }
 
@@ -646,6 +665,7 @@ impl Transcript {
                     None => item.content,
                 };
                 self.push(Item::User {
+                    request: None,
                     text,
                     turn: parse_turn(item.turn_id.as_deref()),
                 });
@@ -813,6 +833,7 @@ impl Transcript {
 
     /// Append an item; the view stays pinned to the bottom while following the tail.
     pub(crate) fn push(&mut self, mut item: Item) {
+        let previous_tail = self.items.len().saturating_sub(1);
         match &mut item {
             Item::Tool {
                 name,
@@ -845,9 +866,9 @@ impl Transcript {
                     }
                     self.items.push(item);
                 }
-                self.dirty = true;
+                self.invalidate_from(previous_tail);
                 if self.follow_tail {
-                    self.first_visible = u16::MAX;
+                    self.first_visible = usize::MAX;
                 }
                 return;
             }
@@ -861,9 +882,9 @@ impl Transcript {
                     self.items.push(item);
                     self.thinking = None;
                 }
-                self.dirty = true;
+                self.invalidate_from(previous_tail);
                 if self.follow_tail {
-                    self.first_visible = u16::MAX;
+                    self.first_visible = usize::MAX;
                 }
                 return;
             }
@@ -872,9 +893,9 @@ impl Transcript {
         }
         self.items.push(item);
         self.trim_items();
-        self.dirty = true;
+        self.invalidate_from(previous_tail);
         if self.follow_tail {
-            self.first_visible = u16::MAX;
+            self.first_visible = usize::MAX;
         }
     }
 
@@ -889,7 +910,7 @@ impl Transcript {
         {
             *current = text;
             *current_tone = tone;
-            self.dirty = true;
+            self.dirty_from = Some(0);
             return;
         }
         self.push(Item::Retry { text, tone });
@@ -942,7 +963,7 @@ impl Transcript {
                 }
             }
         });
-        self.dirty = true;
+        self.dirty_from = Some(0);
     }
 
     /// Moves the tool row a job belongs to to the state the job is in now.
@@ -967,7 +988,7 @@ impl Transcript {
             }
         });
         if changed {
-            self.dirty = true;
+            self.dirty_from = Some(0);
         }
         changed
     }
@@ -993,7 +1014,7 @@ impl Transcript {
             }
         });
         if appended {
-            self.dirty = true;
+            self.dirty_from = Some(0);
         }
         appended
     }
@@ -1065,7 +1086,7 @@ impl Transcript {
         if finished {
             set_activity_status(&mut self.items, ActivityStatus::Thinking);
             self.thinking = Some(Duration::ZERO);
-            self.dirty = true;
+            self.dirty_from = Some(0);
         }
     }
 
@@ -1082,9 +1103,10 @@ impl Transcript {
         let assistant = self
             .items
             .iter_mut()
+            .enumerate()
             .rev()
-            .find_map(|item| match item {
-                Item::Assistant { text, .. } => Some(Some(text)),
+            .find_map(|(index, item)| match item {
+                Item::Assistant { text, .. } => Some(Some((index, text))),
                 Item::Reasoning { .. } => None,
                 Item::Activity { entries, .. }
                     if entries
@@ -1096,9 +1118,9 @@ impl Transcript {
                 _ => Some(None),
             })
             .flatten();
-        if let Some(existing) = assistant {
+        if let Some((index, existing)) = assistant {
             existing.push_str(text);
-            self.dirty = true;
+            self.invalidate_from(index);
             return;
         }
         self.push(Item::Assistant {
@@ -1114,22 +1136,23 @@ impl Transcript {
         let current = self
             .items
             .iter_mut()
+            .enumerate()
             .rev()
-            .find_map(|item| match item {
-                Item::Reasoning { text, .. } => Some(Some(text)),
+            .find_map(|(index, item)| match item {
+                Item::Reasoning { text, .. } => Some(Some((index, text))),
                 Item::Assistant { .. } => None,
                 Item::Activity { entries, .. } => {
                     entries.iter_mut().next_back().map(|entry| match entry {
-                        Item::Reasoning { text, .. } => Some(text),
+                        Item::Reasoning { text, .. } => Some((index, text)),
                         _ => None,
                     })
                 }
                 _ => Some(None),
             })
             .flatten();
-        if let Some(existing) = current {
+        if let Some((index, existing)) = current {
             existing.push_str(text);
-            self.dirty = true;
+            self.invalidate_from(index);
             return;
         }
         self.push(Item::Reasoning {
@@ -1147,7 +1170,7 @@ impl Transcript {
         {
             *current = status;
             *expanded = true;
-            self.dirty = true;
+            self.dirty_from = Some(0);
             return;
         }
         self.items.push(Item::Activity {
@@ -1156,7 +1179,7 @@ impl Transcript {
             expanded: true,
             status,
         });
-        self.dirty = true;
+        self.dirty_from = Some(0);
     }
 
     fn close_activity(&mut self) {
@@ -1175,7 +1198,7 @@ impl Transcript {
                     *expanded = false;
                 }
             }
-            self.dirty = true;
+            self.invalidate_from(self.items.len().saturating_sub(1));
         }
         self.thinking = None;
     }
@@ -1199,7 +1222,7 @@ impl Transcript {
             Item::Retry { text, tone } => NoticeRow::compact(width, *tone).height(text),
             Item::Reasoning { expanded, .. } => {
                 if *expanded {
-                    u16::try_from(doc_lines.unwrap_or(1) + 1)
+                    u16::try_from(doc_lines.unwrap_or(1).saturating_add(1))
                         .unwrap_or(u16::MAX)
                         .saturating_add(BLOCK_GAP)
                 } else {
@@ -1274,135 +1297,95 @@ impl Transcript {
         }
     }
 
+    fn invalidate_from(&mut self, index: usize) {
+        self.dirty_from = Some(self.dirty_from.map_or(index, |prior| prior.min(index)));
+    }
+
     fn compute_heights(&mut self, width: u16, theme: Theme) {
-        if !self.dirty && self.heights_width == width && self.doc_theme == Some(theme) {
+        let from = if self.heights_width != width || self.doc_theme != Some(theme) {
+            0
+        } else if let Some(index) = self.dirty_from {
+            index
+                .min(self.items.len())
+                .min(self.docs.len())
+                .min(self.heights.len())
+        } else {
             return;
-        }
-        let cells = usize::from(width);
-        self.docs = self
-            .items
-            .iter()
-            .map(|item| match item {
-                Item::User { text, .. } => Some(super::markdown::Markdown::render(
-                    text,
-                    u16::try_from(cells.saturating_sub(1)).unwrap_or(u16::MAX),
-                    &theme,
-                )),
-                Item::Assistant { text, .. } => {
-                    Some(super::markdown::Markdown::render(text, width, &theme))
-                }
-                Item::Reasoning { text, .. } => Some(super::markdown::Markdown::render(
-                    text,
-                    u16::try_from(cells.saturating_sub(2)).unwrap_or(u16::MAX),
-                    &theme,
-                )),
+        };
+        self.docs.truncate(from);
+        self.heights.truncate(from);
+        for item in self.items.iter().skip(from) {
+            let markdown = match item {
+                Item::User { text, .. } => Some((text, width.saturating_sub(1))),
+                Item::Assistant { text, .. } => Some((text, width)),
+                Item::Reasoning { text, .. } => Some((text, width.saturating_sub(2))),
                 _ => None,
-            })
-            .collect();
-        self.heights = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let lines = self
-                    .docs
-                    .get(index)
-                    .and_then(Option::as_ref)
-                    .map(|doc| doc.lines.len());
-                Self::item_height(item, cells, self.diff_mode, lines)
-            })
-            .collect();
-        self.content_height = self
-            .heights
-            .iter()
-            .fold(0u16, |total, height| total.saturating_add(*height));
+            };
+            let doc = markdown
+                .map(|(text, width)| super::markdown::Markdown::render(text, width, &theme));
+            let lines = doc.as_ref().map(|doc| doc.lines.len());
+            self.heights.push(Self::item_height(
+                item,
+                usize::from(width),
+                self.diff_mode,
+                lines,
+            ));
+            self.docs.push(doc);
+        }
+        self.rows.refresh(&self.heights, from);
+        self.content_height = self.rows.total();
         self.heights_width = width;
         self.doc_theme = Some(theme);
-        self.dirty = false;
+        self.dirty_from = None;
         let max = self.max_offset();
         if self.follow_tail {
             self.first_visible = max;
             return;
         }
-        if self.first_visible == u16::MAX || self.first_visible > max {
+        if self.first_visible == usize::MAX || self.first_visible > max {
             self.first_visible = max;
         }
     }
 
-    fn max_offset(&self) -> u16 {
-        self.content_height.saturating_sub(self.view_height)
+    fn max_offset(&self) -> usize {
+        self.content_height
+            .saturating_sub(usize::from(self.view_height))
     }
 
-    /// Flip the expansion of the reasoning block at `row`, when that row is one.
-    pub(crate) fn toggle_reasoning_at(&mut self, row: u16) -> bool {
+    fn toggle_at(
+        &mut self,
+        row: usize,
+        toggle: fn(&mut Item, u16, usize, crate::diff::DiffMode) -> bool,
+    ) -> bool {
         let theme = self.doc_theme.unwrap_or_default();
         self.compute_heights(self.heights_width.max(1), theme);
-        let mut top = 0u16;
-        for (index, height) in self.heights.iter().enumerate() {
-            let end = top.saturating_add(*height);
-            if row >= top && row < end {
-                if toggle_reasoning_in_item(
-                    &mut self.items[index],
-                    row - top,
-                    usize::from(self.heights_width.max(1)),
-                    self.diff_mode,
-                ) {
-                    self.dirty = true;
-                    return true;
-                }
-                return false;
-            }
-            top = end;
+        let Some((index, top)) = self.rows.item(row) else {
+            return false;
+        };
+        let Some(item) = self.items.get_mut(index) else {
+            return false;
+        };
+        let offset = u16::try_from(row.saturating_sub(top)).unwrap_or(u16::MAX);
+        if !toggle(
+            item,
+            offset,
+            usize::from(self.heights_width.max(1)),
+            self.diff_mode,
+        ) {
+            return false;
         }
-        false
+        self.invalidate_from(index);
+        true
     }
 
-    /// Flip the expansion of the shell output at `row`, when that row has one.
-    pub(crate) fn toggle_console_at(&mut self, row: u16) -> bool {
-        let theme = self.doc_theme.unwrap_or_default();
-        self.compute_heights(self.heights_width.max(1), theme);
-        let mut top = 0u16;
-        for (index, height) in self.heights.iter().enumerate() {
-            let end = top.saturating_add(*height);
-            if row >= top && row < end {
-                if toggle_console_in_item(
-                    &mut self.items[index],
-                    row - top,
-                    usize::from(self.heights_width.max(1)),
-                    self.diff_mode,
-                ) {
-                    self.dirty = true;
-                    return true;
-                }
-                return false;
-            }
-            top = end;
-        }
-        false
+    pub(crate) fn toggle_reasoning_at(&mut self, row: usize) -> bool {
+        self.toggle_at(row, toggle_reasoning_in_item)
     }
-
-    /// Flip the details of a tool call at its header row.
-    pub(crate) fn toggle_tool_at(&mut self, row: u16) -> bool {
-        let theme = self.doc_theme.unwrap_or_default();
-        self.compute_heights(self.heights_width.max(1), theme);
-        let mut top = 0_u16;
-        for (index, height) in self.heights.iter().enumerate() {
-            let end = top.saturating_add(*height);
-            if row >= top && row < end {
-                if toggle_tool_in_item(
-                    &mut self.items[index],
-                    row - top,
-                    usize::from(self.heights_width.max(1)),
-                    self.diff_mode,
-                ) {
-                    self.dirty = true;
-                    return true;
-                }
-                return false;
-            }
-            top = end;
-        }
-        false
+    pub(crate) fn toggle_console_at(&mut self, row: usize) -> bool {
+        self.toggle_at(row, toggle_console_in_item)
+    }
+    pub(crate) fn toggle_tool_at(&mut self, row: usize) -> bool {
+        self.toggle_at(row, toggle_tool_in_item)
     }
 
     /// Paint one tool row with its diff or its live console underneath.
@@ -1565,13 +1548,13 @@ impl Transcript {
                 if paint.focused {
                     buf.set_style(rect, Style::default().bg(theme.secondary));
                 }
-                paint_user(buf, rect, paint.doc, paint.clip, theme);
+                paint_user(buf, rect, paint.doc, paint.clip, 0, theme);
             }
             Item::Assistant { .. } => {
                 if paint.focused {
                     buf.set_style(rect, Style::default().bg(theme.secondary));
                 }
-                paint_assistant(buf, rect, paint.doc, paint.clip, paint.streaming, theme);
+                paint_assistant(buf, rect, paint.doc, paint.clip, paint.streaming, 0, theme);
             }
             Item::Tool { .. } => {
                 Self::paint_tool_item(item, rect, buf, cx, paint);
@@ -1600,14 +1583,14 @@ impl Transcript {
         for row in 0..rows {
             for column in 0..content.width {
                 let Some(cell) = source.cell(ratatui::layout::Position::new(
-                    content.x + column,
-                    first_row + row,
+                    content.x.saturating_add(column),
+                    first_row.saturating_add(row),
                 )) else {
                     continue;
                 };
                 if let Some(dst) = target.cell_mut(ratatui::layout::Position::new(
-                    content.x + column,
-                    screen_y + row,
+                    content.x.saturating_add(column),
+                    screen_y.saturating_add(row),
                 )) {
                     *dst = cell.clone();
                 }
@@ -1626,8 +1609,8 @@ impl Transcript {
         let Some((start, end)) = Self::ordered_selection(selection) else {
             return;
         };
-        for offset in 0..=(end.row - start.row) {
-            let row = start.row + offset;
+        for offset in 0..=end.row.saturating_sub(start.row) {
+            let row = start.row.saturating_add(offset);
             let row_index = usize::from(row);
             if !self
                 .painted_copyable
@@ -1643,7 +1626,7 @@ impl Transcript {
             let text_end = line
                 .iter()
                 .rposition(|symbol| !symbol.trim().is_empty())
-                .map_or(0, |column| column + 1);
+                .map_or(0, |column| column.saturating_add(1));
             if text_end == 0 {
                 continue;
             }
@@ -1669,10 +1652,10 @@ impl Transcript {
             if from >= to {
                 continue;
             }
-            let y = area.y + row;
+            let y = area.y.saturating_add(row);
             for x in from..to {
                 let position = ratatui::layout::Position::new(
-                    area.x + u16::try_from(x).unwrap_or(u16::MAX),
+                    area.x.saturating_add(u16::try_from(x).unwrap_or(u16::MAX)),
                     y,
                 );
                 if let Some(cell) = buf.cell_mut(position)
@@ -1691,42 +1674,51 @@ impl Transcript {
         if self.heights.len() != self.items.len() {
             return map;
         }
-        let mut top = 0u16;
-        let visible_start = self.first_visible;
-        let visible_end = visible_start.saturating_add(self.area.height);
-        for (index, height) in self.heights.iter().enumerate() {
-            let end = top.saturating_add(*height);
-            let start = top.max(visible_start);
-            let stop = end.min(visible_end);
-            for row in start..stop {
-                map[usize::from(row - visible_start)] = Some(PaintedRow {
-                    item: index,
-                    offset: row - top,
-                });
+        let start = self.first_visible;
+        for index in self.rows.visible(start, self.area.height) {
+            let top = self.rows.top(index);
+            let Some(height) = self.heights.get(index) else {
+                break;
+            };
+            let end = top.saturating_add(usize::from(*height));
+            let local = top.saturating_sub(start)..end.saturating_sub(start).min(map.len());
+            if let Some(cells) = map.get_mut(local.clone()) {
+                for (offset, cell) in cells.iter_mut().enumerate() {
+                    let row = start.saturating_add(local.start).saturating_add(offset);
+                    *cell = Some(PaintedRow {
+                        item: index,
+                        offset: u16::try_from(row.saturating_sub(top)).unwrap_or(u16::MAX),
+                    });
+                }
             }
-            top = end;
         }
         map
     }
 
     /// Remember the painted lines for clipboard extraction.
     fn capture_painted(&mut self, area: Rect, buf: &Buffer, row_map: &[Option<PaintedRow>]) {
-        self.painted.clear();
+        self.painted.resize_with(usize::from(area.height), Vec::new);
         self.painted_copyable.clear();
         self.painted_user.clear();
-        for y in area.y..area.y + area.height {
-            let row = usize::from(y - area.y);
-            let mut line = Vec::with_capacity(area.width as usize);
-            for x in 0..area.width {
-                if let Some(cell) = buf.cell(ratatui::layout::Position::new(area.x + x, y)) {
-                    line.push(cell.symbol().to_owned());
-                }
+        for (row, line) in self.painted.iter_mut().enumerate() {
+            line.resize_with(usize::from(area.width), String::new);
+            let y = area
+                .y
+                .saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
+            for (column, value) in line.iter_mut().enumerate() {
+                let x = area
+                    .x
+                    .saturating_add(u16::try_from(column).unwrap_or(u16::MAX));
+                buf.cell((x, y))
+                    .map_or("", |cell| cell.symbol())
+                    .clone_into(value);
             }
+        }
+        for row in 0..usize::from(area.height) {
             let source = row_map.get(row).copied().flatten();
             let copyable = source.is_some_and(|row| self.row_is_copyable(row));
             let user = source
                 .is_some_and(|row| matches!(self.items.get(row.item), Some(Item::User { .. })));
-            self.painted.push(line);
             self.painted_copyable.push(copyable);
             self.painted_user.push(user);
         }
@@ -1735,7 +1727,11 @@ impl Transcript {
     fn row_is_copyable(&self, row: PaintedRow) -> bool {
         match self.items.get(row.item) {
             Some(Item::Activity { expanded: true, .. }) => {
-                row.offset != 0 && row.offset < self.heights[row.item].saturating_sub(BLOCK_GAP)
+                row.offset != 0
+                    && self
+                        .heights
+                        .get(row.item)
+                        .is_some_and(|h| row.offset < h.saturating_sub(BLOCK_GAP))
             }
             Some(
                 Item::User { .. }
@@ -1797,7 +1793,7 @@ impl Transcript {
                 to = to.min(usize::from(bar.x.saturating_sub(self.area.x)));
             }
             if from < to {
-                let slice = cells[from..to].concat();
+                let slice = cells.get(from..to).unwrap_or_default().concat();
                 let text = slice.trim_matches(' ');
                 if !text.is_empty() {
                     selected_lines.push(text.to_owned());
@@ -1812,9 +1808,9 @@ impl Transcript {
         use crossterm::event::{MouseButton, MouseEventKind};
 
         let inside = mouse.row >= self.area.y
-            && mouse.row < self.area.y + self.area.height
+            && mouse.row < self.area.bottom()
             && mouse.column >= self.area.x
-            && mouse.column < self.area.x + self.area.width;
+            && mouse.column < self.area.right();
         let mut pos = Pos {
             row: mouse.row.saturating_sub(self.area.y),
             col: mouse.column.saturating_sub(self.area.x),
@@ -1826,6 +1822,18 @@ impl Transcript {
                 .col
                 .min(bar.x.saturating_sub(self.area.x).saturating_sub(1));
         }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && let Some(bar) = bar.filter(|bar| mouse.column == bar.x)
+        {
+            let local = mouse.row.saturating_sub(self.area.y);
+            if bar.thumb_contains(local) {
+                self.thumb_grab = Some(local.saturating_sub(bar.top));
+            } else {
+                let page = isize::try_from(self.view_height.max(1)).unwrap_or(isize::MAX);
+                self.scroll(bar.page(local).saturating_mul(page));
+            }
+            return Outcome::Consumed;
+        }
         match mouse.kind {
             // The tree hands a mouse event to every widget, so a wheel over
             // the rail would scroll the stream too: only the widget under the
@@ -1836,19 +1844,6 @@ impl Transcript {
             }
             MouseEventKind::ScrollDown if inside => {
                 self.scroll(1);
-                Outcome::Consumed
-            }
-            MouseEventKind::Down(MouseButton::Left)
-                if let Some(bar) = bar
-                    && mouse.column == bar.x =>
-            {
-                let local = mouse.row.saturating_sub(self.area.y);
-                if bar.thumb_contains(local) {
-                    self.dragging_thumb = true;
-                } else {
-                    let page = isize::try_from(self.view_height.max(1)).unwrap_or(isize::MAX);
-                    self.scroll(bar.page(local) * page);
-                }
                 Outcome::Consumed
             }
             // Right click opens the per-message menu at the pointer.
@@ -1880,10 +1875,9 @@ impl Transcript {
                     super::markdown::open_link(url);
                     return Outcome::Consumed;
                 }
-                let row = mouse
-                    .row
-                    .saturating_sub(self.origin_y)
-                    .saturating_add(self.first_visible);
+                let row = self
+                    .first_visible
+                    .saturating_add(usize::from(mouse.row.saturating_sub(self.origin_y)));
                 if self.toggle_tool_at(row)
                     || self.toggle_reasoning_at(row)
                     || self.toggle_console_at(row)
@@ -1892,11 +1886,13 @@ impl Transcript {
                 }
                 self.start_selection(true, pos)
             }
-            MouseEventKind::Up(MouseButton::Left | MouseButton::Right) if self.dragging_thumb => {
-                self.dragging_thumb = false;
+            MouseEventKind::Up(MouseButton::Left | MouseButton::Right)
+                if self.thumb_grab.is_some() =>
+            {
+                self.thumb_grab = None;
                 Outcome::Consumed
             }
-            MouseEventKind::Drag(MouseButton::Left) if self.dragging_thumb => {
+            MouseEventKind::Drag(MouseButton::Left) if self.thumb_grab.is_some() => {
                 if let Some(bar) = bar {
                     self.drag_thumb(bar, mouse.row.saturating_sub(self.area.y));
                 }
@@ -1920,13 +1916,13 @@ impl Transcript {
         };
         let rect = Rect {
             x: menu.column,
-            y: menu.row + 1,
+            y: menu.row.saturating_add(1),
             width: 26,
             height: 2,
         };
         // Cover the text under the menu so the buttons stay readable.
-        for y in rect.y..rect.y + rect.height {
-            for x in rect.x..rect.x + rect.width {
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
                 if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
                     cell.set_symbol(" ");
                     cell.set_style(Style::default().bg(theme.secondary));
@@ -1935,7 +1931,9 @@ impl Transcript {
         }
         for index in 0..3 {
             let button = Self::menu_button_rect(menu, index);
-            let label = ["fork", "copy", "rewind"][index];
+            let Some(label) = ["fork", "copy", "rewind"].get(index).copied() else {
+                continue;
+            };
             buf.set_stringn(
                 button.x,
                 button.y,
@@ -1951,11 +1949,17 @@ impl Transcript {
 
     /// Take the message actions queued by the floating menu.
     pub(crate) fn take_message_actions(&mut self) -> Vec<MessageAction> {
+        if let Some(a) = self.archive.as_mut() {
+            return a.page.take_message_actions();
+        }
         std::mem::take(&mut self.message_actions)
     }
 
     /// Take the toast requests queued by copy actions.
     pub(crate) fn take_toasts(&mut self) -> Vec<ToastRequest> {
+        if let Some(a) = self.archive.as_mut() {
+            return a.page.take_toasts();
+        }
         std::mem::take(&mut self.toasts)
     }
 
@@ -1985,11 +1989,12 @@ impl Transcript {
         }
         let doc = self.docs.get(row.item)?.as_ref()?;
         let text_x = match item_data {
-            Item::User { .. } | Item::Reasoning { .. } => self.area.x + 2,
-            _ => self.area.x + 1,
+            Item::User { .. } => self.area.x.saturating_add(3),
+            Item::Reasoning { .. } => self.area.x.saturating_add(4),
+            _ => self.area.x.saturating_add(2),
         };
         let line = line.saturating_sub(usize::from(matches!(item_data, Item::Reasoning { .. })));
-        let local = usize::from(column.saturating_sub(text_x));
+        let local = usize::from(column.checked_sub(text_x)?);
         doc.link_at(line, local)
     }
 
@@ -2000,7 +2005,7 @@ impl Transcript {
             .map(|item| MessageMenu {
                 item,
                 column,
-                row: local_row + self.area.y,
+                row: local_row.saturating_add(self.area.y),
             });
     }
 
@@ -2051,8 +2056,10 @@ impl Transcript {
 
     fn menu_button_rect(menu: MessageMenu, index: usize) -> Rect {
         Rect {
-            x: menu.column + u16::try_from(index).unwrap_or(0) * 8,
-            y: menu.row + 1,
+            x: menu
+                .column
+                .saturating_add(u16::try_from(index).unwrap_or(0).saturating_mul(8)),
+            y: menu.row.saturating_add(1),
             width: 8,
             height: 1,
         }
@@ -2074,6 +2081,13 @@ impl Transcript {
             .get(menu.item)
             .and_then(Option::as_ref)
             .map_or(source, rendered_text);
+        if button != 1 && turn.is_none() {
+            self.toasts.push(ToastRequest {
+                text: "A confirmed turn is required for this action".into(),
+                tone: Tone::Warn,
+            });
+            return;
+        }
         match button {
             0 => self.message_actions.push(MessageAction::Fork { turn }),
             1 => self.copy_text(&text, "message text"),
@@ -2096,31 +2110,18 @@ impl Transcript {
     }
 
     fn drag_thumb(&mut self, bar: Scrollbar, local: u16) {
-        self.first_visible = bar.offset_for_drag(local, self.max_offset());
+        self.first_visible = Scroll::new(usize::from(self.view_height), self.content_height)
+            .with_offset(self.first_visible)
+            .rail(bar.height)
+            .offset_for_drag(local, self.thumb_grab.unwrap_or_default());
         self.follow_tail = self.first_visible >= self.max_offset();
+        if self.first_visible == 0 {
+            self.request_older_page();
+        }
     }
 
-    /// The turn of the oldest item on screen, the cursor for the page before it.
-    pub(crate) fn oldest_turn(&self) -> Option<String> {
-        self.items.iter().find_map(|item| match item {
-            Item::User { turn, .. } | Item::Assistant { turn, .. } => {
-                turn.map(|turn| format!("turn_{turn}"))
-            }
-            _ => None,
-        })
-    }
-
-    /// Asks for the page before the oldest item, once.
-    ///
-    /// The reader is near the top, so the page is fetched now and is there
-    /// when they arrive. The app takes the request and sends it.
     fn request_older_page(&mut self) {
-        self.older.request(self.oldest_turn());
-    }
-
-    /// Takes the turn the reader scrolled back past, if any.
-    pub(crate) fn take_requested_before(&mut self) -> Option<String> {
-        self.older.take()
+        self.older.request();
     }
 
     /// Flips the reading position and reports whether it landed on the top.
@@ -2128,57 +2129,22 @@ impl Transcript {
     /// The caller asks for an older page when it did: the whole history is not
     /// fetched up front, only as far back as the reader goes.
     pub(crate) fn scroll(&mut self, delta: isize) -> bool {
-        let max = i64::from(self.max_offset());
-        let next = i64::from(self.first_visible) + i64::try_from(delta).unwrap_or(0);
-        self.first_visible = u16::try_from(next.clamp(0, max)).unwrap_or(u16::MAX);
+        if let Some(near) = self.archive_scroll(delta) {
+            return near;
+        }
+        self.first_visible = self
+            .first_visible
+            .saturating_add_signed(delta)
+            .min(self.max_offset());
         self.follow_tail = self.first_visible >= self.max_offset();
         // Near enough to the top that the next wheel notch would hit it: the
         // older page is asked for now, so it is there when the reader arrives.
-        let near = self.first_visible <= self.view_height.max(1);
-        if near {
+        let near = self.first_visible <= usize::from(self.view_height.max(1));
+        if near && delta < 0 {
+            self.follow_tail = false;
             self.request_older_page();
         }
         near
-    }
-
-    /// Adds an older page above what is shown, keeping the reader where they were.
-    ///
-    /// The page comes oldest first, as the host sends it, so it is prepended in
-    /// order. The view is shifted down by the height the page adds, so the line
-    /// the reader was looking at stays where it is.
-    pub(crate) fn prepend_history(&mut self, items: Vec<norte_code_wire::HistoryItem>) {
-        // The request is done, whatever came back: an empty page means the
-        // reader reached the start, and a short scroll there asks again only
-        // when a new request is made.
-        self.older.arrived();
-        if items.is_empty() {
-            return;
-        }
-        let mut older = Transcript::with_retention(self.retention);
-        let mut pending_calls = VecDeque::<(Option<String>, Option<String>, String)>::new();
-        for item in items {
-            older.append_history_item(item, &mut pending_calls);
-        }
-        let added = older.items.len();
-        older.items.append(&mut self.items);
-        self.items = older.items;
-        self.reset_render_cache();
-        // The reader stays on the same line: everything above grew by the page.
-        let theme = self.doc_theme.unwrap_or_default();
-        self.compute_heights(self.heights_width.max(1), theme);
-        let grew = self
-            .heights
-            .iter()
-            .take(added)
-            .fold(0u16, |total, height| total.saturating_add(*height));
-        // Keep the reader on the same line, and still near the top if they
-        // were: the page they asked for is now above them.
-        self.first_visible = self
-            .first_visible
-            .saturating_add(grew)
-            .min(self.max_offset());
-        self.trim_items();
-        self.dirty = true;
     }
 
     fn paint_items(
@@ -2190,26 +2156,33 @@ impl Transcript {
         docs: &[Option<super::markdown::Markdown>],
         theme: &Theme,
     ) {
-        let bottom = area.y + area.height;
+        let bottom = area.bottom();
         let skip = self.first_visible;
         let item_count = self.items.len();
         let streaming = self.streaming;
-        let mut row: u16 = 0;
-        for (index, item) in self.items.iter_mut().enumerate() {
-            let height = self.heights[index];
-            let top = row;
-            row = row.saturating_add(height);
-            if top == row || row <= skip || top >= skip.saturating_add(area.height) {
+        for index in self.rows.visible(skip, area.height) {
+            let (Some(item), Some(&height)) = (self.items.get_mut(index), self.heights.get(index))
+            else {
+                break;
+            };
+            let top = self.rows.top(index);
+            let screen_y = area
+                .y
+                .saturating_add(u16::try_from(top.saturating_sub(skip)).unwrap_or(u16::MAX));
+            let scrolled = u16::try_from(skip.saturating_sub(top)).unwrap_or(u16::MAX);
+            let visible = height
+                .saturating_sub(scrolled)
+                .min(bottom.saturating_sub(screen_y));
+            if visible == 0 {
                 continue;
             }
-            let screen_y = area.y + top.saturating_sub(skip);
-            let scrolled = skip.saturating_sub(top);
-            let visible = (row - top).saturating_sub(scrolled).min(area.height);
             let paint = ItemPaint {
                 clip: bottom,
                 diff_mode: self.diff_mode,
                 focused: self.focused_item == Some(index),
-                streaming: (index + 1 == item_count).then_some(streaming).flatten(),
+                streaming: (index.saturating_add(1) == item_count)
+                    .then_some(streaming)
+                    .flatten(),
                 thinking: self.thinking,
                 clock: Some(self.clock),
                 doc: docs.get(index).and_then(Option::as_ref),
@@ -2227,6 +2200,31 @@ impl Transcript {
                     cx,
                     &paint,
                 );
+                continue;
+            }
+            if matches!(item, Item::Assistant { .. } | Item::User { .. }) {
+                let rect = Rect {
+                    y: screen_y,
+                    height: visible,
+                    ..content
+                };
+                if paint.focused {
+                    buf.set_style(rect, Style::default().bg(theme.secondary));
+                }
+                match item {
+                    Item::User { .. } => {
+                        paint_user(buf, rect, paint.doc, bottom, usize::from(scrolled), theme);
+                    }
+                    _ => paint_assistant(
+                        buf,
+                        rect,
+                        paint.doc,
+                        bottom,
+                        paint.streaming,
+                        usize::from(scrolled),
+                        theme,
+                    ),
+                }
                 continue;
             }
             let scratch_height = height.min(scrolled.saturating_add(area.height));
@@ -2589,7 +2587,43 @@ impl View for Transcript {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
+        if let Some(archive) = self.archive.as_mut() {
+            let inset = u16::from(area.height >= 3);
+            let body = Rect::new(
+                area.x,
+                area.y.saturating_add(inset),
+                area.width,
+                area.height.saturating_sub(inset),
+            );
+            if inset > 0 {
+                buf.set_stringn(
+                    area.x,
+                    area.y,
+                    "History · PgUp/PgDn browse · Ctrl+End live",
+                    usize::from(area.width),
+                    Style::default().fg(theme.muted),
+                );
+            }
+            return archive.page.render(body, buf, cx, theme);
+        }
         buf.set_style(area, Style::default().bg(theme.background));
+        let show_status = (self.first_visible == 0 || self.items.is_empty()) && area.height >= 3;
+        let area = if let Some(message) = self.older.feedback().filter(|_| show_status) {
+            buf.set_stringn(
+                area.x,
+                area.y,
+                message,
+                usize::from(area.width),
+                Style::default().fg(theme.muted),
+            );
+            Rect {
+                y: area.y.saturating_add(1),
+                height: area.height.saturating_sub(1),
+                ..area
+            }
+        } else {
+            area
+        };
         let _ = cx.is_focused();
         self.view_height = area.height;
         self.origin_y = area.y;
@@ -2618,19 +2652,19 @@ impl View for Transcript {
             paint_activity_footer(buf, content, self.turn, self.phase, thinking, theme);
         }
 
-        if self.content_height > area.height {
+        if self.content_height > usize::from(area.height) {
             let scroll_style = ScrollbarStyle {
                 track_color: Some(theme.background),
                 ..ScrollbarStyle::default()
             };
             let scroll = Scroll {
-                offset: usize::from(self.first_visible),
+                offset: self.first_visible,
                 viewport: usize::from(area.height),
-                total: usize::from(self.content_height),
+                total: self.content_height,
             };
-            let (top, size) = scroll.thumb();
+            let (top, size) = scroll.rail(area.height).thumb();
             self.scrollbar = Some(Scrollbar::new(
-                area.x + area.width.saturating_sub(1),
+                area.x.saturating_add(area.width.saturating_sub(1)),
                 area.y,
                 area.height,
                 top,
@@ -2639,7 +2673,7 @@ impl View for Transcript {
             render_scrollbar(buf, area, &scroll_style, theme, &scroll);
         } else {
             self.scrollbar = None;
-            self.dragging_thumb = false;
+            self.thumb_grab = None;
         }
 
         self.capture_painted(area, buf, &row_map);
@@ -2649,6 +2683,30 @@ impl View for Transcript {
     }
 
     fn handle_event(&mut self, event: &InputEvent, cx: &mut Context) -> Outcome {
+        if self.archive.is_some() {
+            use crossterm::event::MouseEventKind;
+            if let InputEvent::Mouse(mouse) = event
+                && self
+                    .archive
+                    .as_ref()
+                    .is_some_and(|a| a.page.area.contains(Position::new(mouse.column, mouse.row)))
+            {
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => {
+                        self.scroll(-1);
+                        return Outcome::Consumed;
+                    }
+                    MouseEventKind::ScrollDown => {
+                        self.scroll(1);
+                        return Outcome::Consumed;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(a) = self.archive.as_mut() {
+                return a.page.handle_event(event, cx);
+            }
+        }
         let focused = cx.is_focused();
         match event {
             InputEvent::Key(key) => {
@@ -2666,7 +2724,7 @@ impl View for Transcript {
                         Outcome::Consumed
                     }
                     KeyCode::PageUp => {
-                        self.scroll(-half);
+                        self.scroll(half.saturating_neg());
                         Outcome::Consumed
                     }
                     KeyCode::PageDown => {
@@ -2675,11 +2733,12 @@ impl View for Transcript {
                     }
                     KeyCode::Home => {
                         self.first_visible = 0;
+                        self.follow_tail = false;
+                        self.request_older_page();
                         Outcome::Consumed
                     }
                     KeyCode::End => {
-                        self.first_visible = self.max_offset();
-                        self.follow_tail = true;
+                        self.jump_live();
                         Outcome::Consumed
                     }
                     _ => Outcome::Ignored,
@@ -2692,109 +2751,6 @@ impl View for Transcript {
 
     fn focusable(&self) -> bool {
         true
-    }
-}
-
-fn paint_user(
-    buf: &mut Buffer,
-    area: Rect,
-    doc: Option<&super::markdown::Markdown>,
-    clip: u16,
-    theme: &Theme,
-) {
-    let text = Rect {
-        x: area.x.saturating_add(1),
-        width: area.width.saturating_sub(2),
-        ..area
-    };
-    buf.set_style(text, Style::default().bg(theme.secondary));
-    paint_doc(buf, text, doc, clip);
-    for y in area.y..(area.y + area.height).min(clip) {
-        buf.set_stringn(
-            area.x,
-            y,
-            "▌",
-            1,
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        );
-    }
-}
-
-fn paint_assistant(
-    buf: &mut Buffer,
-    area: Rect,
-    doc: Option<&super::markdown::Markdown>,
-    clip: u16,
-    streaming: Option<Duration>,
-    theme: &Theme,
-) {
-    paint_doc(buf, area, doc, clip);
-    let Some(elapsed) = streaming else {
-        return;
-    };
-    let Some(line) = doc.and_then(|doc| doc.lines.iter().rev().find(|line| !line.spans.is_empty()))
-    else {
-        return;
-    };
-    let row = doc
-        .and_then(|doc| doc.lines.iter().rposition(|line| !line.spans.is_empty()))
-        .unwrap_or(0);
-    let Some(y) = area.y.checked_add(u16::try_from(row).unwrap_or(u16::MAX)) else {
-        return;
-    };
-    if y >= clip || y >= area.y.saturating_add(area.height) {
-        return;
-    }
-    let width = line
-        .spans
-        .iter()
-        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
-        .sum::<usize>();
-    if width >= usize::from(area.width) {
-        return;
-    }
-    let x = area
-        .x
-        .saturating_add(u16::try_from(width).unwrap_or(u16::MAX));
-    let color = if elapsed.as_millis() / 450 % 2 == 0 {
-        theme.accent
-    } else {
-        theme.muted
-    };
-    buf.set_stringn(
-        x,
-        y,
-        "▍",
-        1,
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    );
-}
-
-fn paint_doc(buf: &mut Buffer, area: Rect, doc: Option<&super::markdown::Markdown>, clip: u16) {
-    let Some(doc) = doc else {
-        return;
-    };
-    for (row, line) in doc.lines.iter().enumerate() {
-        let y = area.y + u16::try_from(row).unwrap_or(u16::MAX);
-        if y >= clip || y >= area.y.saturating_add(area.height) {
-            break;
-        }
-        let mut column = 0u16;
-        for span in &line.spans {
-            if column >= area.width {
-                break;
-            }
-            buf.set_stringn(
-                area.x + column,
-                y,
-                span.content.as_ref(),
-                usize::from(area.width.saturating_sub(column)),
-                span.style,
-            );
-            column = column.saturating_add(u16::try_from(span.content.width()).unwrap_or(u16::MAX));
-        }
     }
 }
 
@@ -2851,12 +2807,11 @@ fn paint_activity_header(
         (false, _) => "[+]",
     };
     let marker_width = u16::try_from(marker.len()).unwrap_or_default();
-    let marker_x = area.right() - marker_width;
+    let marker_x = area.right().saturating_sub(marker_width);
     let mut column = area.x;
     if running && column < marker_x {
         let elapsed = paint.thinking.unwrap_or_default();
-        let frame = SPINNER_FRAMES
-            [usize::try_from(elapsed.as_millis() / 80).unwrap_or(0) % SPINNER_FRAMES.len()];
+        let frame = spinner(usize::try_from(elapsed.as_millis() / 80).unwrap_or(0));
         buf.set_stringn(column, area.y, frame, 1, Style::default().fg(color));
         column = column.saturating_add(2);
     }
@@ -2920,7 +2875,7 @@ fn clip_cells(text: &str, width: usize) -> String {
             break;
         }
         clipped.push(character);
-        cells += character_width;
+        cells = cells.saturating_add(character_width);
     }
     clipped.push('…');
     clipped
@@ -2939,7 +2894,7 @@ fn paint_diff(
         return;
     }
     paint_diff_frame(buf, area, diff, path, clip, theme);
-    let inner_x = area.x + 2;
+    let inner_x = area.x.saturating_add(2);
     let inner_w = area.width.saturating_sub(4);
     match mode {
         crate::diff::DiffMode::Split => {
@@ -2976,14 +2931,20 @@ fn paint_diff_frame(
         "─".repeat(usize::from(area.width.saturating_sub(head_len)))
     );
     let border = Style::default().fg(theme.border);
-    buf.set_stringn(area.x, area.y, top, usize::from(area.width - 1), border);
-    buf.set_stringn(area.right() - 1, area.y, "╮", 1, border);
-    for row in 1..area.height - 1 {
-        let y = area.y + row;
+    buf.set_stringn(
+        area.x,
+        area.y,
+        top,
+        usize::from(area.width.saturating_sub(1)),
+        border,
+    );
+    buf.set_stringn(area.right().saturating_sub(1), area.y, "╮", 1, border);
+    for row in 1..area.height.saturating_sub(1) {
+        let y = area.y.saturating_add(row);
         if y < clip {
             buf.set_stringn(area.x, y, "│", 1, Style::default().fg(theme.border));
             buf.set_stringn(
-                area.right() - 1,
+                area.right().saturating_sub(1),
                 y,
                 "│",
                 1,
@@ -2991,14 +2952,14 @@ fn paint_diff_frame(
             );
         }
     }
-    if area.y + area.height - 1 < clip {
+    if area.bottom().saturating_sub(1) < clip {
         let bottom = format!(
             "╰{}╯",
             "─".repeat(usize::from(area.width.saturating_sub(2)))
         );
         buf.set_stringn(
             area.x,
-            area.y + area.height - 1,
+            area.bottom().saturating_sub(1),
             &bottom,
             usize::from(area.width),
             Style::default().fg(theme.border),
@@ -3017,8 +2978,11 @@ fn paint_diff_unified(
 ) {
     let digits = diff.number_width();
     for (offset, line) in diff.lines.iter().enumerate() {
-        let y = area.y + 1 + u16::try_from(offset).unwrap_or(u16::MAX);
-        if y >= area.bottom() - 1 || y >= clip {
+        let y = area
+            .y
+            .saturating_add(1)
+            .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
+        if y >= area.bottom().saturating_sub(1) || y >= clip {
             return;
         }
         let numbers = if line.old_number.is_some() || line.new_number.is_some() {
@@ -3030,7 +2994,11 @@ fn paint_diff_unified(
         } else if line.kind == LineKind::Context {
             String::new()
         } else {
-            format!("{:width$}", "", width = digits * 2 + 1)
+            format!(
+                "{:width$}",
+                "",
+                width = digits.saturating_mul(2).saturating_add(1)
+            )
         };
         paint_diff_line(buf, Rect::new(x, y, width, 1), line, &numbers, theme);
     }
@@ -3045,13 +3013,15 @@ fn paint_diff_split(
     clip: u16,
     theme: &Theme,
 ) {
-    let mut y = area.y + 1;
+    let mut y = area.y.saturating_add(1);
     let mut index = 0usize;
     let half = width.saturating_sub(1) / 2;
-    let right_width = width.saturating_sub(half + 1);
+    let right_width = width.saturating_sub(half.saturating_add(1));
     let digits = diff.number_width();
-    while index < diff.lines.len() && y < area.bottom() - 1 && y < clip {
-        let line = &diff.lines[index];
+    while index < diff.lines.len() && y < area.bottom().saturating_sub(1) && y < clip {
+        let Some(line) = diff.lines.get(index) else {
+            break;
+        };
         if line.kind == LineKind::Context {
             if line.old_number.is_none() && line.new_number.is_none() {
                 paint_diff_line(buf, Rect::new(x, y, width, 1), line, "", theme);
@@ -3066,15 +3036,19 @@ fn paint_diff_split(
                     theme,
                 );
             }
-            y += 1;
-            index += 1;
+            y = y.saturating_add(1);
+            index = index.saturating_add(1);
             continue;
         }
         let start = index;
-        while index < diff.lines.len() && diff.lines[index].kind != LineKind::Context {
-            index += 1;
+        while diff
+            .lines
+            .get(index)
+            .is_some_and(|l| l.kind != LineKind::Context)
+        {
+            index = index.saturating_add(1);
         }
-        let run = &diff.lines[start..index];
+        let run = diff.lines.get(start..index).unwrap_or_default();
         let mut removed = run
             .iter()
             .filter(|line| line.kind == LineKind::Removed)
@@ -3084,7 +3058,7 @@ fn paint_diff_split(
             .filter(|line| line.kind == LineKind::Added)
             .peekable();
         while (removed.peek().is_some() || added.peek().is_some())
-            && y < area.bottom() - 1
+            && y < area.bottom().saturating_sub(1)
             && y < clip
         {
             paint_diff_pair(
@@ -3096,7 +3070,7 @@ fn paint_diff_split(
                 digits,
                 theme,
             );
-            y += 1;
+            y = y.saturating_add(1);
         }
     }
 }
@@ -3127,7 +3101,7 @@ fn paint_diff_pair(
         Style::default().fg(theme.border),
     );
     if let Some(line) = new {
-        let right = Rect::new(left.right() + 1, left.y, right_width, 1);
+        let right = Rect::new(left.right().saturating_add(1), left.y, right_width, 1);
         paint_diff_line(
             buf,
             right,
@@ -3159,7 +3133,11 @@ fn paint_diff_line(
 ) {
     let (sign, color) = sign_and_color(line.kind, theme);
     let gutter = u16::try_from(numbers.len()).unwrap_or(u16::MAX);
-    let gutter = if gutter + 3 < area.width { gutter } else { 0 };
+    let gutter = if gutter.saturating_add(3) < area.width {
+        gutter
+    } else {
+        0
+    };
     let style = Style::default().fg(color).bg(theme.secondary);
     if gutter > 0 {
         buf.set_stringn(
@@ -3170,33 +3148,38 @@ fn paint_diff_line(
             Style::default().fg(theme.muted).bg(theme.secondary),
         );
     }
-    let sign_offset = if gutter == 0 { 0 } else { gutter + 1 };
+    let sign_offset = if gutter == 0 {
+        0
+    } else {
+        gutter.saturating_add(1)
+    };
     if sign_offset < area.width {
-        buf.set_stringn(area.x + sign_offset, area.y, sign, 1, style);
+        buf.set_stringn(area.x.saturating_add(sign_offset), area.y, sign, 1, style);
     }
-    let text_offset = sign_offset + 2;
+    let text_offset = sign_offset.saturating_add(2);
     if text_offset < area.width {
         let mut text = String::new();
         let mut columns = 0;
         for ch in line.text.chars() {
             if ch == '\t' {
-                let spaces = 4 - columns % 4;
+                let spaces = 4usize.saturating_sub(columns % 4);
                 text.extend(std::iter::repeat_n(' ', spaces));
-                columns += spaces;
+                columns = columns.saturating_add(spaces);
             } else {
                 let ch = if ch.is_control() { '�' } else { ch };
                 text.push(ch);
-                columns += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                columns =
+                    columns.saturating_add(unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0));
             }
-            if columns > usize::from(area.width - text_offset) {
+            if columns > usize::from(area.width.saturating_sub(text_offset)) {
                 break;
             }
         }
         buf.set_stringn(
-            area.x + text_offset,
+            area.x.saturating_add(text_offset),
             area.y,
             text,
-            usize::from(area.width - text_offset),
+            usize::from(area.width.saturating_sub(text_offset)),
             style,
         );
     }
@@ -3222,7 +3205,7 @@ fn paint_reasoning(
         let label = format!("▸ ◌ thought · {line_count} lines · ");
         let label_width = u16::try_from(label.width()).unwrap_or(u16::MAX);
         buf.set_stringn(
-            area.x + 2,
+            area.x.saturating_add(2),
             area.y,
             &label,
             usize::from(area.width.saturating_sub(2)),
@@ -3231,9 +3214,9 @@ fn paint_reasoning(
                 .add_modifier(Modifier::ITALIC),
         );
         let preview = Rect::new(
-            area.x + 2 + label_width,
+            area.x.saturating_add(2).saturating_add(label_width),
             area.y,
-            area.width.saturating_sub(label_width + 2),
+            area.width.saturating_sub(label_width.saturating_add(2)),
             1,
         );
         if doc.is_some() {
@@ -3258,7 +3241,7 @@ fn paint_reasoning(
     }
     let header = "▾ ◌ thought";
     buf.set_stringn(
-        area.x + 2,
+        area.x.saturating_add(2),
         area.y,
         header,
         header.chars().count(),
@@ -3267,8 +3250,8 @@ fn paint_reasoning(
             .add_modifier(Modifier::ITALIC),
     );
     let body = Rect::new(
-        area.x + 2,
-        area.y + 1,
+        area.x.saturating_add(2),
+        area.y.saturating_add(1),
         area.width.saturating_sub(2),
         area.height.saturating_sub(1),
     );
@@ -3284,7 +3267,7 @@ fn paint_activity_footer(
     elapsed: Duration,
     theme: &Theme,
 ) {
-    let y = area.y + area.height.saturating_sub(1);
+    let y = area.y.saturating_add(area.height.saturating_sub(1));
     let secs = elapsed.as_secs();
     // The provider's phase is finer than the turn's own word: it is what the
     // footer shows while a turn is active. A row started without either (a
@@ -3297,13 +3280,23 @@ fn paint_activity_footer(
         },
     };
     let label = format!("{word} {secs}s");
-    let frame = SPINNER_FRAMES
-        [usize::try_from(elapsed.as_millis() / 80).unwrap_or(0) % SPINNER_FRAMES.len()];
+    let frame = spinner(usize::try_from(elapsed.as_millis() / 80).unwrap_or(0));
     buf.set_stringn(area.x, y, frame, 1, Style::default().fg(theme.accent));
-    let sweep_span = u128::try_from(label.chars().count()).unwrap_or(0) + 12;
-    let sweep = i64::try_from((elapsed.as_millis() / 90) % sweep_span).unwrap_or(0) - 6;
+    let sweep_span = u128::try_from(label.chars().count())
+        .unwrap_or(0)
+        .saturating_add(12);
+    let sweep = i64::try_from(
+        (elapsed.as_millis() / 90)
+            .checked_rem(sweep_span)
+            .unwrap_or_default(),
+    )
+    .unwrap_or(0)
+    .saturating_sub(6);
     for (index, ch) in label.chars().enumerate() {
-        let distance = (i64::try_from(index).unwrap_or(0) - sweep).abs();
+        let distance = i64::try_from(index)
+            .unwrap_or(0)
+            .saturating_sub(sweep)
+            .abs();
         let style = if distance <= 3 {
             Style::default()
                 .fg(theme.accent)
@@ -3312,7 +3305,9 @@ fn paint_activity_footer(
             Style::default().fg(theme.muted)
         };
         buf.set_stringn(
-            area.x + 2 + u16::try_from(index).unwrap_or(u16::MAX),
+            area.x
+                .saturating_add(2)
+                .saturating_add(u16::try_from(index).unwrap_or(u16::MAX)),
             y,
             ch.to_string(),
             1,

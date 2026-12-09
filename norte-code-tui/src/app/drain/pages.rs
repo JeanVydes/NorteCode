@@ -112,12 +112,7 @@ fn send_plugin_op(
     if let Some(commands) = commands {
         let _ = commands.try_send(UiCommand::Plugin(op));
     }
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.push(ui::Item::Notice {
-            text: summary,
-            tone: ui::Tone::Neutral,
-        });
-    }
+    super::super::event_fold::notice(tree, summary, ui::Tone::Neutral);
 }
 
 /// Drain the settings page's pending plugin actions into the client.
@@ -252,7 +247,8 @@ pub(in crate::app) fn drain_config_actions(
                 }
                 Setting::ChartDensity | Setting::ChartContrast => {}
                 Setting::ChartDotSize => {
-                    model.preferences.chart_dot_size = (model.preferences.chart_dot_size + 1) % 3;
+                    model.preferences.chart_dot_size =
+                        model.preferences.chart_dot_size.saturating_add(1) % 3;
                 }
             },
         }

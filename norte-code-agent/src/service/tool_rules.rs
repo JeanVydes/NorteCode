@@ -6,21 +6,18 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use crate::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
+use crate::tools::{GrepTool, TodoTool};
 use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
-use norte_code_protocol::skills::{
-    SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool,
-};
-use norte_code_protocol::tools::{GrepTool, TodoTool};
 use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
 use norte_code_wire::{PluginId, SessionKey};
 
-use super::subagent_runner::SubagentRunnerImpl;
 use crate::ServiceError;
 
 use self::environment::ToolEnvironment;
 
-use self::subagents::{SubagentRunner, SubagentTool};
+use self::subagents::SubagentTool;
 use background::ShellCalls;
 use confined_runner::ConfinedRunner;
 use effects::journalled;
@@ -71,15 +68,14 @@ impl Service {
     pub(super) fn tool_selection_for(&self, session: Option<&SessionKey>) -> ToolSelection {
         session
             .and_then(|key| {
-                self.lock_sessions()
-                    .get(key)
-                    .map(|record| record.tool_selection.clone())
+                self.sessions
+                    .read(key, |record| record.durable.tool_selection.clone())
             })
             .unwrap_or_else(|| self.configured_tool_selection())
     }
 
     pub(super) fn configured_tool_selection(&self) -> ToolSelection {
-        ToolSelection::from(&self.config().tools)
+        super::tool_selection::configured(&self.config().tools)
     }
 }
 
@@ -115,15 +111,16 @@ impl Service {
         &self,
         tools: &mut ToolRegistry,
         selection: &ToolSelection,
+        config: &Config,
     ) -> Result<(), ServiceError> {
         let environment = ToolEnvironment::from_process();
         let env = environment.variables();
         // One set of limits for both shapes: the host's config decides whether
         // a requested zero is granted, and the detached job reports that same
         // decision in its limits.
-        let configured = self.config().tools.shell_limits;
+        let configured = &config.tools.shell_limits;
         let limits = ShellLimits {
-            max_model_bytes: self.config().tools.command_max_model_bytes,
+            max_model_bytes: config.tools.command_max_model_bytes,
             allow_indefinite: configured.allow_indefinite,
             default_timeout: Duration::from_millis(configured.default_timeout_ms),
             max_timeout: Duration::from_millis(configured.max_timeout_ms),
@@ -146,10 +143,10 @@ impl Service {
             // the inner runner: the confine decides whether the process may
             // start there, and the sandbox decides what it can reach.
             let runner: Arc<dyn norte_tools::CommandRunner> =
-                if self.config().tools.confinement.sandbox.enabled {
+                if config.tools.confinement.sandbox.enabled {
                     Arc::new(SandboxRunner::new(
                         &self.workspace_root,
-                        &self.config().tools.confinement.sandbox,
+                        &config.tools.confinement.sandbox,
                     ))
                 } else {
                     Arc::new(norte_tools::LocalRunner)
@@ -158,7 +155,7 @@ impl Service {
                 .with_runner(Arc::new(ConfinedRunner::new(
                     runner,
                     self.workspace_root.clone(),
-                    self.config().tools.confinement.workspace_only,
+                    config.tools.confinement.workspace_only,
                 )))
                 .into_declaration()
         };
@@ -175,7 +172,7 @@ impl Service {
             Arc::clone(&self.jobs),
             Arc::clone(&self.steering),
             Arc::clone(&self.detaches),
-            Arc::clone(&self.job_host),
+            Arc::clone(&self.delegation_ports.jobs),
         );
         self.register_tool(tools, selection, command)?;
         self.register_tool(
@@ -196,46 +193,43 @@ impl Service {
         use subagents::{
             AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
         };
-        let children = Arc::clone(&self.children);
+
         self.register_tool(
             tools,
             selection,
-            InspectAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            InspectAgent::new(Arc::clone(&self.delegation_ports.commands.inspect))
+                .into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            MessageAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            MessageAgent::new(Arc::clone(&self.delegation_ports.commands.message))
+                .into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            StopAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            StopAgent::new(Arc::clone(&self.delegation_ports.commands.stop)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            DeleteAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            DeleteAgent::new(Arc::clone(&self.delegation_ports.commands.delete)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            WaitAgent::new(
-                Arc::clone(&children),
-                Arc::clone(&self.job_host),
-                Arc::clone(&self.detaches),
-            )
-            .into_declaration(),
+            WaitAgent::new(Arc::clone(&self.delegation_ports.commands.wait)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            ListAgents::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            ListAgents::new(Arc::clone(&self.delegation_ports.commands.list)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            AskDelegator::new(Arc::clone(&self.job_host)).into_declaration(),
+            AskDelegator::new(Arc::clone(&self.delegation_ports.commands.ask)).into_declaration(),
         )?;
         Ok(())
     }
@@ -252,7 +246,11 @@ impl Service {
     #[allow(clippy::too_many_lines)]
     pub fn tools(&self, session: Option<&SessionKey>) -> Result<ToolRegistry, ServiceError> {
         let selection = self.tool_selection_for(session);
-        self.tools_with(&selection, session)
+        let config = session
+            .map(|key| self.profile_for_session(key))
+            .transpose()?
+            .unwrap_or_else(|| self.config());
+        self.tools_with(&selection, session, &config)
     }
 
     /// The registry a tool selection produces.
@@ -270,9 +268,10 @@ impl Service {
         &self,
         selection: &ToolSelection,
         session: Option<&SessionKey>,
+        config: &Config,
     ) -> Result<ToolRegistry, ServiceError> {
         let mut tools = ToolRegistry::new();
-        let read_limits = self.config().tools.read_limits;
+        let read_limits = &config.tools.read_limits;
         let limits = ReadLimits {
             max_file_bytes: usize::try_from(read_limits.max_file_bytes).unwrap_or(usize::MAX),
             max_output_bytes: usize::try_from(read_limits.max_output_bytes).unwrap_or(usize::MAX),
@@ -284,10 +283,15 @@ impl Service {
         // image becomes a user message the model can see, or a failed call.
         let capabilities = session
             .and_then(|key| {
-                self.lock_sessions()
-                    .get(key)
-                    .and_then(|record| record.spec.as_ref())
-                    .map(|spec| spec.capabilities.clone())
+                self.sessions
+                    .read(key, |record| {
+                        record
+                            .durable
+                            .spec
+                            .as_ref()
+                            .map(|spec| spec.capabilities.clone())
+                    })
+                    .flatten()
             })
             .unwrap_or_default();
         // One file system for the three file tools: the same confines decide
@@ -296,7 +300,7 @@ impl Service {
         let files: Arc<dyn norte_tools::files::FileSystem> =
             Arc::new(confined_files::ConfinedFileSystem::local(
                 self.workspace_root.clone(),
-                self.config().tools.confinement.workspace_only,
+                config.tools.confinement.workspace_only,
             ));
         let read = image_read::ImageReadTool::new(
             &limits,
@@ -328,14 +332,14 @@ impl Service {
             selection,
             PlanTool::new(Arc::clone(&self.plans)).into_declaration(),
         )?;
-        self.register_shell(&mut tools, selection)?;
+        self.register_shell(&mut tools, selection, config)?;
         self.register_tool(
             &mut tools,
             selection,
             GrepTool::new(&self.workspace_root)
-                .with_workspace(norte_code_protocol::tools::Workspace::new(
+                .with_workspace(crate::tools::Workspace::new(
                     self.workspace_root.clone(),
-                    self.config().tools.confinement.workspace_only,
+                    config.tools.confinement.workspace_only,
                 ))
                 .into_declaration(),
         )?;
@@ -344,19 +348,12 @@ impl Service {
             selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
         )?;
-        let runner: Arc<dyn SubagentRunner> = self
-            .subagent_runner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or_else(|| Arc::new(SubagentRunnerImpl::new(None)) as Arc<dyn SubagentRunner>);
-        let subagent = SubagentTool::with_children(
-            runner,
+        let subagent = SubagentTool::with_gate(
+            self.delegation_ports.runner.clone(),
             Arc::clone(&self.jobs),
             Arc::clone(&self.steering),
             Arc::clone(&self.detaches),
-            Arc::clone(&self.children),
-            Arc::clone(&self.job_host),
+            Arc::clone(&self.delegation_ports.spawn),
             Arc::clone(&self.subagent_gate),
         );
         self.register_tool(
@@ -366,9 +363,13 @@ impl Service {
         )?;
         self.register_delegator_tools(&mut tools, selection)?;
 
-        if self.config().skills.enabled {
-            let limits = self.config().skills.limits;
-            let skills = self.skills();
+        if config.skills.enabled {
+            let limits = config.skills.limits;
+            let skills = if config.id == self.profiles.default(|p| p.id.clone()) {
+                self.skills()
+            } else {
+                Arc::new(super::skills::discover_skills(config, &self.workspace_root))
+            };
             self.register_tool(
                 &mut tools,
                 selection,
@@ -379,7 +380,7 @@ impl Service {
                 selection,
                 SkillResourceTool::new(Arc::clone(&skills)).into_declaration(),
             )?;
-            if self.config().skills.allow_scripts {
+            if config.skills.allow_scripts {
                 self.register_tool(
                     &mut tools,
                     selection,
@@ -394,10 +395,12 @@ impl Service {
 
         // The MCP tools were wrapped when the servers connected; registering
         // them here is what puts them in front of the model.
-        let mcp_tools: Vec<Arc<dyn AnyFunction>> = self
+        let mcp_tools = self
             .mcp_servers
             .read()
-            .map(|servers| servers.tools())
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&config.id)
+            .map(mcp::McpServers::tools)
             .unwrap_or_default();
         for tool in mcp_tools {
             // An MCP tool is named by its server: `server__tool`: and the
@@ -422,7 +425,7 @@ impl Service {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let policy = PluginMessagePolicy::new(&self.config());
+        let policy = PluginMessagePolicy::new(config);
         for tool in plugin_tools {
             if !selection.allows(tool.name()) {
                 continue;
@@ -460,20 +463,27 @@ impl Service {
         // A session that is not open has no session rules, and asking for them
         // is not an error: the list is what the *next* call meets, and a session
         // that was never opened has none.
-        let session_id =
-            session.and_then(|key| self.lock_sessions().get(key).map(|record| record.id));
+        let session_id = session.and_then(|key| {
+            self.sessions
+                .read(key, super::session_index::SessionRecord::id)
+        });
         let session_id = session_id.unwrap_or_default();
         // The list a client is shown is the one the session it is on was made
         // with, so `/tools` and the gate agree about what the model can reach.
         let Ok(tools) = self.tools(session) else {
             return Vec::new();
         };
+        let profile = session
+            .and_then(|key| self.profile_for_session(key).ok())
+            .and_then(|config| self.approval_profile(&config));
         let mut statuses: Vec<ToolStatus> = tools
             .specs()
             .into_iter()
             .map(|spec| {
                 let name = spec.name.to_string();
-                let (allowed, scope) = self.approval_rules.status(session_id, &name);
+                let (allowed, scope) =
+                    self.approval_rules
+                        .status(session_id, &name, profile.as_deref());
                 ToolStatus {
                     name,
                     allowed,
@@ -510,7 +520,12 @@ impl Service {
             ));
         }
         if global {
-            self.remember_global_rule(tool, allow)?;
+            let profile = session
+                .map(|key| self.profile_for_session(key))
+                .transpose()?
+                .unwrap_or_else(|| self.config());
+            self.edit_profile_approval(&profile.id, tool, allow.into())
+                .await?;
             return Ok(());
         }
         let session = session.ok_or_else(|| {
@@ -520,17 +535,18 @@ impl Service {
         })?;
         let (nid, _, _) = self.require_record(session)?;
         {
-            let mut records = self.lock_sessions();
-            let record = records
-                .get_mut(session)
-                .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-            record.denied_tools.retain(|denied| denied != tool);
-            record.allowed_tools.retain(|allowed| allowed != tool);
-            if allow {
-                record.allowed_tools.push(tool.to_owned());
-            } else {
-                record.denied_tools.push(tool.to_owned());
-            }
+            self.sessions.require_mut(session, |record| {
+                record.durable.denied_tools.retain(|denied| denied != tool);
+                record
+                    .durable
+                    .allowed_tools
+                    .retain(|allowed| allowed != tool);
+                if allow {
+                    record.durable.allowed_tools.push(tool.to_owned());
+                } else {
+                    record.durable.denied_tools.push(tool.to_owned());
+                }
+            })?;
         }
         if allow {
             self.approval_rules.allow_session(nid, tool);
@@ -564,7 +580,13 @@ impl Service {
             ));
         }
         if global {
-            return self.forget_global_rule(tool);
+            let profile = session
+                .map(|key| self.profile_for_session(key))
+                .transpose()?
+                .unwrap_or_else(|| self.config());
+            return self
+                .edit_profile_approval(&profile.id, tool, norte_code_config::ApprovalEdit::Forget)
+                .await;
         }
         let session = session.ok_or_else(|| {
             ServiceError::Approval(
@@ -573,61 +595,15 @@ impl Service {
         })?;
         let (nid, _, _) = self.require_record(session)?;
         {
-            let mut records = self.lock_sessions();
-            let record = records
-                .get_mut(session)
-                .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-            record.denied_tools.retain(|denied| denied != tool);
-            record.allowed_tools.retain(|allowed| allowed != tool);
+            self.sessions.require_mut(session, |record| {
+                record.durable.denied_tools.retain(|denied| denied != tool);
+                record
+                    .durable
+                    .allowed_tools
+                    .retain(|allowed| allowed != tool);
+            })?;
         }
         self.approval_rules.forget_session(nid, tool);
         self.persist(session).await
-    }
-    /// Writes one tool-wide rule to the user config and applies it in memory.
-    pub(super) fn remember_global_rule(&self, tool: &str, allow: bool) -> Result<(), ServiceError> {
-        let path = self
-            .config_path
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .or_else(norte_code_protocol::config::user_config_path)
-            .ok_or_else(|| {
-                ServiceError::Approval(
-                    "no user config path; set --config before choosing a global rule".to_owned(),
-                )
-            })?;
-        norte_code_protocol::config::update_user_approval(&path, tool, allow)?;
-        if allow {
-            self.approval_rules.allow_global(tool);
-        } else {
-            self.approval_rules.deny_global(tool);
-        }
-        Ok(())
-    }
-    /// Removes one tool-wide rule from the user config and forgets it in memory.
-    ///
-    /// It is what "ask again" means: the rule is dropped from the file and from
-    /// the live registry together, so a call to the tool is decided by the mode
-    /// from the next turn on and the rule does not come back at the next start.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ServiceError::Approval`] when there is no config path to write
-    /// to, which is the same condition a global rule has.
-    pub(super) fn forget_global_rule(&self, tool: &str) -> Result<(), ServiceError> {
-        let path = self
-            .config_path
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .or_else(norte_code_protocol::config::user_config_path)
-            .ok_or_else(|| {
-                ServiceError::Approval(
-                    "no user config path; set --config before choosing a global rule".to_owned(),
-                )
-            })?;
-        norte_code_protocol::config::forget_user_approval(&path, tool)?;
-        self.approval_rules.forget_global(tool);
-        Ok(())
     }
 }

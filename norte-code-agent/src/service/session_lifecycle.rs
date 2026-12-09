@@ -1,11 +1,10 @@
 //! Loading, persisting and creating sessions.
 
-use std::sync::PoisonError;
-
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey};
 
+use super::SessionRecord;
 use super::mapping::to_phase;
-use super::session_record::{SessionRecord, imported_history_nodes, record_from};
+use super::session_record::record_from;
 use super::session_stats::StoredStats;
 use super::{Service, ServiceError, StoredSession};
 
@@ -23,12 +22,19 @@ impl Service {
                 .ensure_session_folder(&key)
                 .await
                 .map_err(ServiceError::Plan)?;
-            let spec = match self.default_spec_for(
-                &self.lock_config(),
-                &catalog,
-                &entry.provider,
-                &entry.model,
-            ) {
+            let profile = entry
+                .stats
+                .as_ref()
+                .and_then(|stats| stats.agent_profile.as_deref());
+            let config = match profile {
+                Some(id) => self
+                    .configured_profile(id)
+                    .ok_or_else(|| ServiceError::UnknownProfile(id.to_owned())),
+                None => Ok(self.config()),
+            };
+            let spec = match config.and_then(|config| {
+                self.default_spec_for(&config, &catalog, &entry.provider, &entry.model)
+            }) {
                 Ok(spec) => Some(spec),
                 Err(error) => {
                     tracing::warn!(
@@ -54,12 +60,12 @@ impl Service {
             // session itself, and its `updated_at` is what the conversation
             // last touched — a real signal, not the pretense this used to
             // emit.
-            if record.activity_at_ms.is_none()
-                && let Ok(session) = self.store.load(record.id).await
+            if record.live.activity_at_ms.is_none()
+                && let Ok(session) = self.store.load(record.id()).await
             {
-                record.activity_at_ms = Some(session.updated_at.timestamp_millis());
-                if record.last_interaction_at_ms.is_none() {
-                    record.last_interaction_at_ms = record.activity_at_ms;
+                record.live.activity_at_ms = Some(session.updated_at.timestamp_millis());
+                if record.live.last_interaction_at_ms.is_none() {
+                    record.live.last_interaction_at_ms = record.live.activity_at_ms;
                 }
             }
             records.push((key.clone(), record));
@@ -68,9 +74,8 @@ impl Service {
             }
         }
         {
-            let mut sessions = self.lock_sessions();
             for (key, record) in records {
-                sessions.insert(key, record);
+                self.sessions.register(key, record)?;
             }
         }
         for key in &repaired {
@@ -222,51 +227,48 @@ impl Service {
     }
 
     /// The row the store keeps for one session.
-    fn stored_session(
+    pub(super) fn stored_session(
         record: &SessionRecord,
         key: &SessionKey,
         workdir: String,
-    ) -> Result<StoredSession, ServiceError> {
-        Ok(StoredSession {
+    ) -> StoredSession {
+        StoredSession {
             key: key.to_string(),
-            norte: record.id,
-            title: record.title.clone(),
-            title_source: record.title_source,
+            norte: record.id(),
+            title: record.durable.title.clone(),
+            title_source: record.durable.title_source,
             model: record
+                .durable
                 .spec
                 .as_ref()
                 .map(|s| s.model.clone())
                 .unwrap_or_default(),
             provider: record
+                .durable
                 .spec
                 .as_ref()
                 .map(|s| s.provider.clone())
                 .unwrap_or_default(),
-            created_at: record.created_at,
-            phase: record.phase,
-            stats: StoredStats::from_record(record)
-                .value()
-                .map_err(|error| ServiceError::History(error.to_string()))?,
-            denied_tools: record.denied_tools.clone(),
-            allowed_tools: record.allowed_tools.clone(),
-            compacted_from: record.compacted_from,
+            created_at: record.durable.created_at,
+            phase: record.phase(),
+            stats: Some(StoredStats::from(record)),
+            denied_tools: record.durable.denied_tools.clone(),
+            allowed_tools: record.durable.allowed_tools.clone(),
+            compacted_from: record.durable.compacted_from,
             // Where the process is working, which is where the tools read and
             // write: a session is about a tree, and resuming it from another
             // directory would point every tool at the wrong one.
             workdir: Some(workdir),
-        })
+        }
     }
 
     /// Writes one session back to the directory.
     pub(super) async fn persist(&self, key: &SessionKey) -> Result<(), ServiceError> {
+        let _writer = self.sessions.writer(key).await?;
         let workdir = self.workspace_root.display().to_string();
-        let stored = {
-            let sessions = self.lock_sessions();
-            sessions
-                .get(key)
-                .map(|record| Self::stored_session(record, key, workdir.clone()))
-                .transpose()?
-        };
+        let stored = self
+            .sessions
+            .read(key, |record| Self::stored_session(record, key, workdir));
         if let Some(stored) = stored {
             self.plans
                 .ensure_session_folder(&SessionKey::new(stored.key.clone()))
@@ -282,100 +284,47 @@ impl Service {
         &self,
         title: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
-        let spec = self
-            .default_spec
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        self.create_session_with_settings(
-            title,
-            &self.system_prompt,
-            spec,
-            self.configured_tool_selection(),
-            Some(self.config().id),
-        )
-        .await
+        self.start_session_for(self.config().id, title).await
     }
 
-    /// Creates a new, suspended session containing imported plain-text
-    /// user/assistant history.
+    /// Starts a new session under one agent profile.
     ///
-    /// Imported items retain their roles and carry provenance in node
-    /// metadata. System prompts, tool calls, and media are intentionally not
-    /// accepted by this path.
+    /// The profile decides the model a new session opens on, its tool
+    /// selection and its prompts; the session is otherwise the same session,
+    /// served by the same runtime.
     ///
     /// # Errors
     ///
-    /// Returns an error for unsupported roles, oversized input, or failures
-    /// creating/persisting the session history.
-    pub async fn import_plain_history(
+    /// Returns [`ServiceError::UnknownSession`] when the profile is not
+    /// configured, or the error of resolving its model or recording the
+    /// session.
+    pub async fn start_session_for(
         &self,
+        profile: String,
         title: Option<String>,
-        items: Vec<super::ImportedHistoryItem>,
-        imported_from: norte_code_wire::ImportedFrom,
-        usage_total: Option<norte_code_wire::usage::UsageTotal>,
     ) -> Result<SessionKey, ServiceError> {
-        const MAX_ITEMS: usize = 100_000;
-        const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
-        let text_bytes = items
-            .iter()
-            .try_fold(0_usize, |total, item| total.checked_add(item.content.len()));
-        if items.len() > MAX_ITEMS || text_bytes.is_none_or(|size| size > MAX_TEXT_BYTES) {
-            return Err(ServiceError::History(
-                "import history exceeds the item or text limit".to_owned(),
-            ));
-        }
-        let key = self.create_session(title).await?;
-        let session_id = self
-            .lock_sessions()
-            .get(&key)
-            .map(|record| record.id)
-            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-        let current = self.store.load(session_id).await?;
-        let (nodes, parent, boundaries, current_turn) =
-            imported_history_nodes(session_id, current.head, items);
-        // The commit's head must be one of its own nodes. A bundle that
-        // carries no history has nothing to commit, and committing an empty
-        // node list with the session's existing head is rejected by the store
-        //: so an export without messages could never be imported back.
-        let existing_messages = match current.head {
-            Some(head) => self.store.ancestors(head).await?.len(),
-            None => 0,
-        };
-        let billed = existing_messages.saturating_add(nodes.len());
-        if !nodes.is_empty() {
-            self.store
-                .commit(crate::runtime::Commit {
-                    session_id,
-                    expected_version: Some(current.version),
-                    nodes,
-                    head: parent,
-                    phase: crate::runtime::Phase::Idle,
-                    turn: current.turn,
-                    metadata: None,
-                })
-                .await?;
-        }
-        {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(&key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.turn_boundaries = boundaries;
-            record.last_turn = current_turn;
-            record.imported_from = Some(imported_from);
-            record.imported_suspended = true;
-            record.billed = billed;
-            if let Some(usage) = usage_total {
-                record.input_tokens = usage.input_tokens.unwrap_or(0);
-                record.output_tokens = usage.output_tokens.unwrap_or(0);
-                record.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
-                record.cost = usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
-                record.requests = usage.extra.requests.unwrap_or(0);
-                record.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
+        let config = self
+            .profiles
+            .named(&profile)
+            .ok_or_else(|| ServiceError::UnknownProfile(profile.clone()))?;
+        let default_profile = config.id == self.profiles.default(|p| p.id.clone());
+        let spec = self.configured_profile_spec(&config)?;
+        let system_prompt = config.system_prompt.as_deref().unwrap_or_else(|| {
+            if default_profile {
+                &self.system_prompt
+            } else {
+                crate::DEFAULT_SYSTEM_PROMPT
             }
-        }
-        self.persist(&key).await?;
+        });
+        let key = self
+            .create_session_with_settings(
+                title,
+                system_prompt,
+                spec,
+                super::tool_selection::configured(&config.tools),
+                Some(profile),
+            )
+            .await?;
         Ok(key)
     }
 }

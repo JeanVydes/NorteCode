@@ -135,7 +135,7 @@ impl Harness {
         cancellation: &CancellationToken,
     ) -> Result<Option<Message>> {
         let mut last = None;
-        let mut generations = 0;
+        let mut generations = 0usize;
         let mut stopped = false;
         loop {
             match session.phase {
@@ -203,7 +203,7 @@ impl Harness {
                     if cancellation.is_cancelled() {
                         return Ok(last);
                     }
-                    generations += 1;
+                    generations = generations.saturating_add(1);
                     let (message, interrupted) = self
                         .generate(session, history, options, sender, cancellation)
                         .await?;
@@ -482,17 +482,17 @@ impl Harness {
         sender: &mpsc::Sender<EngineEvent>,
     ) -> Result<Session> {
         let node = Node::message(message, session.head);
-        let head = node.id;
-        let previous_phase = session.phase;
         let committed = self
             .commit(
                 Commit {
                     session_id: session.id,
                     expected_version: Some(session.version),
+                    head: Some(node.id),
                     nodes: vec![node],
-                    head: Some(head),
                     phase: Phase::Running,
-                    turn: session.turn + 1,
+                    turn: session.turn.checked_add(1).ok_or_else(|| {
+                        Error::InvalidInput("session turn number exhausted".into())
+                    })?,
                     metadata: None,
                 },
                 sender,
@@ -502,7 +502,7 @@ impl Harness {
             sender,
             EngineEvent::PhaseChanged {
                 session: session.id,
-                from: previous_phase,
+                from: session.phase,
                 to: Phase::Running,
             },
         )

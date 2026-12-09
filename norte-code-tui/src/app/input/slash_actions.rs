@@ -238,9 +238,7 @@ fn queue_service_command(
         | SlashCommand::ListPlugins
         | SlashCommand::Host
         | SlashCommand::ClearData
-        | SlashCommand::Preference(_) => {
-            unreachable!("local slash commands are handled before a service command is queued")
-        }
+        | SlashCommand::Preference(_) => return None,
         SlashCommand::Plugin { command, arguments } => {
             let session = active_command_session(tree, model)?;
             commands.try_send(UiCommand::RunCommand {

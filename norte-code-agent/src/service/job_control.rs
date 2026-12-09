@@ -21,7 +21,7 @@ impl Service {
         session: &SessionKey,
         job_id: &str,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.sessions.read(session, SessionRecord::id)?;
         self.jobs
             .get_for_session(session_id, job_id)
             .map(|job| job_info(&job))
@@ -33,7 +33,7 @@ impl Service {
         session: &SessionKey,
         job_id: &str,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.sessions.read(session, SessionRecord::id)?;
         self.jobs
             .get_for_session_with_retention(session_id, job_id)
             .map(|job| job_info(&job))
@@ -57,7 +57,10 @@ impl Service {
     /// Sets the session's policy for turns caused by detached job results.
     #[must_use]
     pub fn set_job_turn_policy(&self, session: &SessionKey, policy: JobTurnPolicy) -> bool {
-        let Some(session_id) = self.lock_sessions().get(session).map(|record| record.id) else {
+        let Some(session_id) = self
+            .sessions
+            .read(session, super::session_index::SessionRecord::id)
+        else {
             return false;
         };
         self.job_turn_policies
@@ -65,42 +68,6 @@ impl Service {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(session_id, policy);
         true
-    }
-    /// Whether a session's finished job reserved a new turn.
-    #[must_use]
-    pub fn session_job_triggered_new_turn(
-        &self,
-        session: &SessionKey,
-        job_id: &str,
-    ) -> Option<bool> {
-        self.session_job(session, job_id)?;
-        Some(
-            self.job_auto_turns
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains_key(job_id),
-        )
-    }
-    /// Waits for the turn reserved by a job to start, or returns `None` if it
-    /// could not be started.
-    pub async fn session_job_new_turn_id(&self, session: &SessionKey, job_id: &str) -> Option<u64> {
-        self.session_job(session, job_id)?;
-        loop {
-            let notified = self.job_auto_turn_changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let state = self
-                .job_auto_turns
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(job_id)
-                .copied();
-            match state {
-                Some(Some(turn)) => return Some(turn),
-                Some(None) => notified.await,
-                None => return None,
-            }
-        }
     }
     /// Cancels a job belonging to `session` and waits for its runner to settle.
     ///
@@ -121,7 +88,7 @@ impl Service {
         job_id: &str,
         grace: Option<Duration>,
     ) -> Option<norte_code_wire::JobInfo> {
-        let session_id = self.lock_sessions().get(session)?.id;
+        let session_id = self.sessions.read(session, SessionRecord::id)?;
         let mut terminal = self.jobs.terminal_for_session(session_id, job_id)?;
         let _ = self
             .jobs

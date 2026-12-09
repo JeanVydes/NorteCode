@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use norte::{NodeId, SessionId};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 use tokio::sync::RwLock;
 
 /// The graph as the store holds it.

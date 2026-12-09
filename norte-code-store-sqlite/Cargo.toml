@@ -10,7 +10,7 @@ authors.workspace = true
 
 [dependencies]
 norte = { workspace = true }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 
 async-trait = { workspace = true }
@@ -21,6 +21,8 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+norte-code-store-memory = { path = "../norte-code-store-memory" }
+norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-testing = { workspace = true }
 raep-types = { workspace = true }
 tokio = { workspace = true }

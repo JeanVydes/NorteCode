@@ -7,17 +7,24 @@
 
 mod agent_edit;
 mod approvals;
+mod auto_turns;
 mod background;
 mod cancellation;
 mod compaction;
+mod compaction_mechanism;
 mod config_state;
 mod confined_files;
 mod confined_runner;
 mod construction;
+mod ephemeral_agent;
+mod profiles;
+pub use profiles::ServiceProfiles;
 mod data_clear;
 mod delegation;
 mod delegation_settings;
 mod delegator;
+mod delegator_protocol;
+mod delegator_state;
 mod detach;
 mod dispatch;
 mod effects;
@@ -31,9 +38,10 @@ mod mcp;
 mod mcp_control;
 mod media_wire;
 mod models;
-pub use models::ReasoningError;
+pub use crate::runtime::reasoning::ReasoningError;
 mod plans;
 pub use plans::PlanError;
+mod history_import;
 pub mod pins;
 mod plugin_message_interceptor;
 mod plugin_message_provenance;
@@ -45,7 +53,9 @@ mod session_artifacts;
 mod session_children;
 mod session_cleanup;
 mod session_export;
+mod session_index;
 mod session_lifecycle;
+mod session_parts;
 mod session_record;
 mod session_rewind;
 mod session_state;
@@ -63,44 +73,35 @@ use tool_selection::ToolSelection;
 mod image_read;
 pub(crate) mod telemetry_overview;
 mod tooling;
-mod turn_context;
-mod turn_events;
-mod turn_helpers;
-mod turn_history;
-mod turn_media;
-mod turn_run;
-mod turn_start;
-mod turn_telemetry;
+mod turn;
+mod turn_coordinator;
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
-use futures_util::StreamExt;
+use crate::skills::SkillRegistry;
+use crate::tools::TodoState;
 use norte::BlobStore;
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{SessionDirectory, StoredSession};
-use norte_code_protocol::skills::SkillRegistry;
-use norte_code_protocol::tools::TodoState;
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{SessionDirectory, StoredSession};
 use tokio::sync::Mutex as AsyncMutex;
-use tokio_util::sync::CancellationToken;
 
-use norte_code_protocol::catalog::Catalog;
-use norte_code_protocol::config::Config;
+use norte_code_config::Config;
+use norte_code_core::catalog::Catalog;
 use norte_code_wire::catalog::{Models, Providers};
-use norte_code_wire::{JobTurnPolicy, Phase, ServerEvent, ServerEventKind, SessionKey};
+use norte_code_wire::{JobTurnPolicy, ServerEvent, ServerEventKind, SessionKey};
 
 use crate::ServiceError;
 use crate::provider::{ModelFactory, ModelSpec};
 use crate::telemetry::Telemetry;
 
-use self::session_record::SessionRecord;
+use self::session_index::SessionRecord;
 use self::steering::{Steered, Steering};
-use self::subagents::SubagentRunner;
 use approvals::ApprovalRules;
 use delegator::SharedChildren;
 use detach::DetachRegistry;
@@ -120,7 +121,7 @@ pub use models::{effective_reasoning, model_list};
 #[cfg(test)]
 use norte_code_wire::Reasoning;
 pub use prompt::PromptSize;
-use types::{CANCEL_CLOSE_GRACE, CancelRegistration, Stats};
+use types::{CANCEL_CLOSE_GRACE, Stats};
 pub use types::{EventStream, ImportedHistoryItem, McpServerStatus, ReloadedConfig, SteerOutcome};
 
 /// The Norte Code service.
@@ -132,8 +133,8 @@ pub struct Service {
     /// wire) instead of growing `pending_steers` without bound.
     max_queued_inputs: AtomicUsize,
     session_archiver_started: AtomicBool,
-    config: RwLock<Config>,
-    agent_profiles: RwLock<BTreeMap<String, Config>>,
+    profiles: profiles::ProfileRegistry,
+    profile_edit: tokio::sync::Mutex<()>,
     catalog: RwLock<Arc<Catalog>>,
     plugin_catalogue: RwLock<(Providers, Models)>,
     /// Tools contributed by server-loaded plugins, registered per engine.
@@ -162,12 +163,11 @@ pub struct Service {
     subagent_gate: Arc<subagents::Gate>,
     secrets: RwLock<Vec<String>>,
     directory: Arc<dyn SessionDirectory>,
+    ledger: Arc<dyn norte_code_core::directory::RequestLedger>,
     effects: Arc<EffectJournal>,
     activity: Arc<ToolActivity>,
     plans: Arc<PlanRepository>,
-    sessions: Mutex<BTreeMap<SessionKey, SessionRecord>>,
-    cancels: Mutex<BTreeMap<SessionKey, CancelRegistration>>,
-    next_cancel_generation: AtomicU64,
+    sessions: session_index::SessionRegistry,
     /// The steering messages the running turns have not reached.
     steering: Arc<Steering>,
     /// The shell calls running in the background, by job id.
@@ -178,32 +178,22 @@ pub struct Service {
     /// every turn.
     interceptors: Vec<Arc<dyn TurnInterceptor>>,
     /// The MCP servers that connected, and the tools they published.
-    mcp_servers: RwLock<McpServers>,
-    /// The runner the `subagent` tool asks, set once the service is built.
-    subagent_runner: RwLock<Option<Arc<dyn SubagentRunner>>>,
+    mcp_servers: RwLock<BTreeMap<String, McpServers>>,
+    mcp_refresh: tokio::sync::Mutex<()>,
     /// Delegation events outbound to clients (RFC 8.2.10): the RAEP host
     /// subscribes and emits the `CHILD_SESSION_*` frames on the parent's
     /// stream. Events carry no request id (0); the host only reads `kind`
     /// and `session`.
     delegation_events: Arc<tokio::sync::broadcast::Sender<ServerEvent>>,
     delegation_rx: Arc<Mutex<Option<tokio::sync::broadcast::Receiver<ServerEvent>>>>,
-    /// The service reference the shell calls hold, so a finished job can
-    /// start a turn of its own when the flag is on. Set the same way the
-    /// subagent runner is.
-    job_host: Arc<RwLock<Option<Arc<Service>>>>,
-    /// Sessions with an auto-turn already running, so a second job end for the
-    /// same session does not start a duplicate one at the same time.
-    auto_turns: Mutex<BTreeSet<SessionKey>>,
-    /// The turn currently running for each session, when one has started.
-    active_turns: Mutex<BTreeMap<SessionKey, u64>>,
-    /// Jobs whose terminal result reserved a new turn.
-    job_auto_turns: Mutex<HashMap<String, Option<u64>>>,
-    job_auto_turn_changed: tokio::sync::Notify,
+    /// Narrow, late-bound ports for shell reports and child operations.
+    delegation_ports: delegation::ports::Ports,
+    /// The turns jobs and the automatic turn reserved, and what they became.
+    auto_turns: auto_turns::AutoTurns,
+    /// The one authority over the turn running in each session.
+    turns: turn_coordinator::TurnCoordinator,
     /// Per-session job turn policies. Unset sessions use the configured default.
     job_turn_policies: Mutex<HashMap<norte::SessionId, JobTurnPolicy>>,
-    /// Serializes durable turn boundaries for each session. Steering does not
-    /// take this lock; it is deliberately allowed to reach the turn in flight.
-    turn_locks: Mutex<BTreeMap<SessionKey, Arc<AsyncMutex<()>>>>,
     /// Serializes child creation against recursive deletion of a session tree.
     session_tree_lock: AsyncMutex<()>,
     /// The request ids handed to auto-turns, so their events are not mistaken
@@ -227,30 +217,15 @@ pub use norte_code_wire::ChildSessionSummary;
 pub type ChildSessionState = norte_code_wire::ChildState;
 
 impl Service {
-    pub(super) fn profile_for_session(&self, key: &SessionKey) -> Config {
-        let profile_id = self
-            .lock_sessions()
-            .get(key)
-            .and_then(|record| record.agent_profile.clone());
-        profile_id
-            .and_then(|id| {
-                self.agent_profiles
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(&id)
-                    .cloned()
-            })
-            .unwrap_or_else(|| self.config())
-    }
-
-    /// Returns the gate that serializes turn starts for one session.
-    pub(super) fn turn_lock(&self, key: &SessionKey) -> Arc<AsyncMutex<()>> {
-        self.turn_locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone()
+    pub(super) fn profile_for_session(&self, key: &SessionKey) -> Result<Config, ServiceError> {
+        match self.stored_agent_profile(key) {
+            None => Err(ServiceError::UnknownSession(key.to_string())),
+            Some(None) => Ok(self.config()),
+            Some(Some(id)) => self
+                .profiles
+                .named(&id)
+                .ok_or(ServiceError::UnknownProfile(id)),
+        }
     }
 
     /// Measures the static prompt material: the system prompt and the tool
@@ -274,18 +249,6 @@ impl Service {
             project_chars: self.project_chars,
             project_path: self.project_path.clone(),
         })
-    }
-
-    /// Replaces the configuration.
-    ///
-    /// The caller rebuilds what was derived from it; this only swaps the value.
-    pub(super) fn replace_config(&self, next: Config) {
-        *self.config.write().unwrap_or_else(PoisonError::into_inner) = next;
-    }
-
-    /// The config lock, for reads that must not copy the whole value.
-    pub(super) fn lock_config(&self) -> std::sync::RwLockReadGuard<'_, Config> {
-        self.config.read().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

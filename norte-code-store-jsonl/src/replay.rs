@@ -1,11 +1,15 @@
 //! The replay journal kept as one JSON Lines file per session.
+//!
+//! The file is the log: an append is one synced line, a trim rewrites the
+//! kept half through a temporary file and a rename, and a read reports what it
+//! could not parse instead of pretending the line was never written.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
 use raep_types::Envelope;
 
 /// A replay journal backed by files under one root.
@@ -13,11 +17,11 @@ use raep_types::Envelope;
 /// Each session has one append-only file, capped by bytes: when it outgrows
 /// the cap its newest half is kept, and a window that starts before what is
 /// left says it was truncated.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct JsonlReplayJournal {
     root: PathBuf,
     max_bytes: u64,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
 }
 
 impl JsonlReplayJournal {
@@ -27,46 +31,53 @@ impl JsonlReplayJournal {
         Self {
             root: root.into(),
             max_bytes: max_bytes.max(1),
-            lock: Mutex::new(()),
+            lock: Arc::new(Mutex::new(())),
         }
     }
 
     /// The file of one session.
     fn path(&self, session: &str) -> PathBuf {
-        let mut safe = String::with_capacity(session.len());
-        for byte in session.bytes() {
-            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
-                safe.push(char::from(byte));
-            } else {
-                use std::fmt::Write as _;
-                let _ = write!(safe, "%{byte:02X}");
-            }
-        }
-        self.root.join(format!("{safe}.jsonl"))
+        self.root.join(format!("{}.jsonl", file_stem(session)))
     }
 
-    /// Runs `work` with the journal locked.
-    fn locked<T>(&self, work: impl FnOnce() -> T) -> T {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        work()
+    /// The lock outlives a cancelled waiter, along with its file operation.
+    async fn locked<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, ReplayError> + Send + 'static,
+    ) -> Result<T, ReplayError> {
+        let journal = self.clone();
+        norte_code_core::offload::offload(move || {
+            let _guard = journal
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            work(&journal)
+        })
+        .await
+        .map_err(|error| ReplayError::Backend(error.to_string()))?
     }
 
     /// The frames one session's file holds, in order.
-    fn frames(&self, session: &str) -> Vec<ReplayFrame> {
-        let Ok(text) = std::fs::read_to_string(self.path(session)) else {
-            return Vec::new();
+    ///
+    /// A file that does not exist has no frames. A line that cannot be read or
+    /// parsed is an error: it is a frame the client would otherwise never learn
+    /// it lost, and the port's answer is a `Result` for exactly this.
+    fn frames(&self, session: &str) -> Result<Vec<ReplayFrame>, ReplayError> {
+        let text = match std::fs::read_to_string(self.path(session)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(ReplayError::Backend(format!("replay read: {error}"))),
         };
         text.lines()
             .filter(|line| !line.trim().is_empty())
-            .filter_map(|line| match serde_json::from_str::<Envelope>(line) {
-                Ok(envelope) => Some(ReplayFrame {
+            .map(|line| {
+                let envelope = serde_json::from_str::<Envelope>(line).map_err(|error| {
+                    ReplayError::Backend(format!("replay line is corrupt: {error}"))
+                })?;
+                Ok(ReplayFrame {
                     session: session.to_owned(),
                     envelope,
-                }),
-                Err(_) => None,
+                })
             })
             .collect()
     }
@@ -94,13 +105,43 @@ impl JsonlReplayJournal {
             text.push('\n');
         }
         let path = self.path(session);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| ReplayError::Backend(format!("replay directory: {error}")))?;
-        }
-        std::fs::write(&path, text)
-            .map_err(|error| ReplayError::Backend(format!("replay trim: {error}")))
+        write_atomic(&path, text.as_bytes())
     }
+}
+
+/// A session id as a file name: only the bytes a path can hold safely.
+///
+/// Session ids come from the protocol, not the filesystem, so anything outside
+/// the safe set is percent-encoded: an id can never leave the journal root.
+fn file_stem(session: &str) -> String {
+    let mut safe = String::with_capacity(session.len());
+    for byte in session.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+            safe.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(safe, "%{byte:02X}");
+        }
+    }
+    safe
+}
+
+/// Writes `bytes` beside `path` and renames them over it.
+///
+/// A trim never truncates the file it is replacing: a crash halfway through
+/// leaves the old journal whole, not the half of the new one that was written.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ReplayError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| ReplayError::Backend(format!("replay directory: {error}")))?;
+    }
+    let temporary = path.with_extension("jsonl.tmp");
+    std::fs::write(&temporary, bytes)
+        .map_err(|error| ReplayError::Backend(format!("replay trim: {error}")))?;
+    std::fs::rename(&temporary, path).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        ReplayError::Backend(format!("replay rotate: {error}"))
+    })
 }
 
 #[async_trait]
@@ -113,8 +154,9 @@ impl ReplayJournal for JsonlReplayJournal {
         }
         let mut line = serde_json::to_vec(&frame.envelope)?;
         line.push(b'\n');
-        self.locked(|| {
-            let path = self.path(&frame.session);
+        let session = frame.session.clone();
+        self.locked(move |journal| {
+            let path = journal.path(&session);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| ReplayError::Backend(format!("replay directory: {error}")))?;
@@ -126,22 +168,28 @@ impl ReplayJournal for JsonlReplayJournal {
                 .map_err(|error| ReplayError::Backend(format!("replay file: {error}")))?;
             file.write_all(&line)
                 .map_err(|error| ReplayError::Backend(format!("replay append: {error}")))?;
+            // The frame is already promised to the client: a crash after this
+            // answer must not lose it.
+            file.sync_data()
+                .map_err(|error| ReplayError::Backend(format!("replay sync: {error}")))?;
             let size = file
                 .metadata()
                 .map_err(|error| ReplayError::Backend(format!("replay metadata: {error}")))?
                 .len();
             drop(file);
-            if size > self.max_bytes {
-                let mut frames: VecDeque<ReplayFrame> = self.frames(&frame.session).into();
-                self.trim(&frame.session, &mut frames)?;
+            if size > journal.max_bytes {
+                let mut frames: VecDeque<ReplayFrame> = journal.frames(&session)?.into();
+                journal.trim(&session, &mut frames)?;
             }
             Ok(())
         })
+        .await
     }
 
     async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
-        Ok(self.locked(|| {
-            let frames = self.frames(session);
+        let session = session.to_owned();
+        self.locked(move |journal| {
+            let frames = journal.frames(&session)?;
             let first = frames.iter().find_map(ReplayFrame::seq);
             let truncated = first.is_some_and(|first| after.saturating_add(1) < first);
             let kept: Vec<ReplayFrame> = frames
@@ -149,48 +197,81 @@ impl ReplayJournal for JsonlReplayJournal {
                 .filter(|frame| frame.seq().is_some_and(|seq| seq > after))
                 .collect();
             let to_seq = kept.last().and_then(ReplayFrame::seq).unwrap_or(after);
-            ReplayWindow {
+            Ok(ReplayWindow {
                 frames: kept,
                 meta: norte_code_wire::ReplayMeta::after(after, to_seq, truncated),
-            }
-        }))
+            })
+        })
+        .await
     }
 
     async fn last_seq(&self, session: &str) -> Result<Option<u64>, ReplayError> {
-        Ok(self.locked(|| self.frames(session).iter().rev().find_map(ReplayFrame::seq)))
+        let session = session.to_owned();
+        self.locked(move |journal| {
+            Ok(journal
+                .frames(&session)?
+                .iter()
+                .rev()
+                .find_map(ReplayFrame::seq))
+        })
+        .await
     }
 
     async fn total(&self) -> Result<(u64, u64), ReplayError> {
-        Ok(self.locked(|| {
-            let Ok(entries) = std::fs::read_dir(&self.root) else {
-                return (0, 0);
+        self.locked(move |journal| {
+            let entries = match std::fs::read_dir(&journal.root) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+                Err(error) => {
+                    return Err(ReplayError::Backend(format!("replay directory: {error}")));
+                }
             };
-            let mut frames = 0;
-            let mut bytes = 0;
-            for entry in entries.flatten() {
+            let mut frames = 0_u64;
+            let mut bytes = 0_u64;
+            for entry in entries {
+                let entry = entry
+                    .map_err(|error| ReplayError::Backend(format!("replay entry: {error}")))?;
                 let path = entry.path();
                 if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
                     continue;
                 }
-                bytes += entry.metadata().map(|meta| meta.len()).unwrap_or_default();
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    frames += text.lines().filter(|line| !line.trim().is_empty()).count() as u64;
-                }
+                bytes = bytes.saturating_add(
+                    entry
+                        .metadata()
+                        .map_err(|error| ReplayError::Backend(format!("replay metadata: {error}")))?
+                        .len(),
+                );
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(ReplayError::Backend(format!("replay read: {error}")));
+                    }
+                };
+                frames = frames.saturating_add(
+                    text.lines().filter(|line| !line.trim().is_empty()).count() as u64,
+                );
             }
-            (frames, bytes)
-        }))
+            Ok((frames, bytes))
+        })
+        .await
     }
 
     async fn remove(&self, session: &str) -> Result<(), ReplayError> {
-        self.locked(|| {
-            let _ = std::fs::remove_file(self.path(session));
-        });
-        Ok(())
+        let session = session.to_owned();
+        self.locked(
+            move |journal| match std::fs::remove_file(journal.path(&session)) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(ReplayError::Backend(format!("replay removal: {error}"))),
+            },
+        )
+        .await
     }
 
     async fn clear(&self) -> Result<(), ReplayError> {
-        self.locked(|| {
-            let entries = match std::fs::read_dir(&self.root) {
+        self.locked(move |journal| {
+            let entries = match std::fs::read_dir(&journal.root) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 Err(error) => {
@@ -212,5 +293,6 @@ impl ReplayJournal for JsonlReplayJournal {
             }
             Ok(())
         })
+        .await
     }
 }

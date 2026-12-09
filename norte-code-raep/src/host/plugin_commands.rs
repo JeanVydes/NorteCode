@@ -1,0 +1,190 @@
+//! RAEP projection of host-owned plugin administration and command replies.
+
+use super::{
+    Envelope, HostError, NorteCodeRaepHost, ServiceFailure, Value, summarize_plugin_updates,
+};
+use norte_code_plugin_host::{install_all_plugins, install_plugin, plugin_info, update_plugins};
+use norte_code_wire::{
+    ClientRequest, ClientRequestKind, ServerEvent, ServerEventKind, plugin_widgets::PluginSelection,
+};
+
+impl NorteCodeRaepHost {
+    pub(crate) async fn plugin_command(
+        &self,
+        session_id: &str,
+        request: ClientRequest,
+    ) -> Result<Vec<Envelope<Value>>, HostError> {
+        let event = match request.kind {
+            ClientRequestKind::ListPlugins => {
+                ServerEventKind::PluginList(norte_code_wire::PluginList {
+                    plugins: plugin_info(),
+                })
+            }
+            ClientRequestKind::RunCommand {
+                command, arguments, ..
+            } => {
+                self.run_plugin_command(session_id, command, arguments)
+                    .await?
+            }
+            ClientRequestKind::InstallPlugin { url, package, all } => {
+                self.install_plugin(session_id, url, package, all).await?
+            }
+            ClientRequestKind::UpdatePlugins { name } => self.update_plugins(name).await?,
+            ClientRequestKind::RemovePlugin { name } => remove_plugin(name).await?,
+            ClientRequestKind::SetPluginEnabled { name, enabled } => {
+                set_plugin_enabled(name, enabled).await?
+            }
+            other => {
+                return Err(HostError::InvalidFrame(format!(
+                    "UNSUPPORTED_REQUEST: {other:?}"
+                )));
+            }
+        };
+        self.emit_event(
+            session_id,
+            ServerEvent {
+                request_id: request.request_id,
+                session: None,
+                kind: event,
+            },
+        )
+        .await
+        .map(|frame| vec![frame])
+    }
+
+    async fn install_plugin(
+        &self,
+        session_id: &str,
+        url: String,
+        package: Option<String>,
+        all: bool,
+    ) -> Result<ServerEventKind, HostError> {
+        let (steps, mut progress) = tokio::sync::mpsc::unbounded_channel();
+        let report = move |step: usize, total: usize, stage: &str| {
+            let _ = steps.send((step, total, stage.to_owned()));
+        };
+        let work = tokio::task::spawn_blocking(move || {
+            if all {
+                install_all_plugins(&url, &report).map(|names| names.join(", "))
+            } else {
+                install_plugin(&url, package.as_deref(), &report)
+            }
+        });
+        while let Some((step, total, stage)) = progress.recv().await {
+            self.emit_event(
+                session_id,
+                crate::host::plugin_progress_event(
+                    norte_code_wire::PluginProgressOperation::Install,
+                    step,
+                    total,
+                    &stage,
+                ),
+            )
+            .await?;
+        }
+        let result = work
+            .await
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+        Ok(ServerEventKind::PluginChanged(
+            norte_code_wire::PluginChanged {
+                operation: norte_code_wire::PluginChangeOperation::Installed,
+                name: result,
+            },
+        ))
+    }
+
+    async fn update_plugins(&self, name: Option<String>) -> Result<ServerEventKind, HostError> {
+        let result = tokio::task::spawn_blocking(move || update_plugins(name.as_deref()))
+            .await
+            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+        let updated = summarize_plugin_updates(result)
+            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+        Ok(ServerEventKind::PluginChanged(
+            norte_code_wire::PluginChanged {
+                operation: norte_code_wire::PluginChangeOperation::Updated,
+                name: updated,
+            },
+        ))
+    }
+
+    async fn run_plugin_command(
+        &self,
+        session_id: &str,
+        command: String,
+        arguments: Vec<String>,
+    ) -> Result<ServerEventKind, HostError> {
+        let plugin_host = self
+            .plugin_host
+            .as_ref()
+            .ok_or_else(|| {
+                HostError::Service(ServiceFailure::message("plugin commands are unavailable"))
+            })?
+            .clone();
+        let session = norte_code_wire::SessionKey::new(session_id);
+        let service = self.service_for_session(session_id).ok();
+        let invocation = service.as_ref().and_then(|service| {
+            let spec = service.session_spec(&session)?;
+            let view = norte_code_plugin_host::SessionView {
+                title: service.session_title(&session),
+                context_usage: service.session_context(&session),
+            };
+            Some(norte_code_plugin_host::invocation(
+                PluginSelection {
+                    session: Some(session),
+                    provider: Some(spec.provider),
+                    model: Some(spec.model),
+                },
+                view,
+            ))
+        });
+        let command_for_run = command.clone();
+        let output = tokio::task::spawn_blocking(move || {
+            plugin_host.execute_command(&command_for_run, &arguments, invocation.as_ref())
+        })
+        .await
+        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
+        Ok(ServerEventKind::PluginCommandCompleted(
+            norte_code_wire::PluginCommandCompleted {
+                command,
+                message: output.message,
+            },
+        ))
+    }
+}
+
+async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
+    tokio::task::spawn_blocking({
+        let name = name.clone();
+        move || norte_code_plugin_host::remove_plugin(&name)
+    })
+    .await
+    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+    Ok(ServerEventKind::PluginChanged(
+        norte_code_wire::PluginChanged {
+            operation: norte_code_wire::PluginChangeOperation::Removed,
+            name,
+        },
+    ))
+}
+
+async fn set_plugin_enabled(name: String, enabled: bool) -> Result<ServerEventKind, HostError> {
+    tokio::task::spawn_blocking({
+        let name = name.clone();
+        move || norte_code_plugin_host::set_plugin_enabled(&name, enabled)
+    })
+    .await
+    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
+    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
+    let operation = if enabled {
+        norte_code_wire::PluginChangeOperation::Enabled
+    } else {
+        norte_code_wire::PluginChangeOperation::Disabled
+    };
+    Ok(ServerEventKind::PluginChanged(
+        norte_code_wire::PluginChanged { operation, name },
+    ))
+}

@@ -171,7 +171,7 @@ pub(crate) fn session_agent_summary(
             id: spec.model.clone(),
             version: String::new(),
         }),
-        profile: Some(agent_profile_summary(service)),
+        profile: service.configured_profile(id).map(agent_profile_summary),
     }
 }
 
@@ -179,9 +179,8 @@ pub(crate) fn session_agent_summary(
 /// prompts, filesystem paths, process arguments, credentials or environment
 /// values. This is shared by the agent discovery and session attach payloads.
 pub(crate) fn agent_profile_summary(
-    service: &norte_code_agent::Service,
+    config: norte_code_config::Agent,
 ) -> norte_code_wire::AgentProfileSummary {
-    let config = service.config();
     let tools = &config.tools;
     let shell = tools.shell_limits;
     let sandbox = &tools.confinement.sandbox;
@@ -284,38 +283,26 @@ fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
 /// settings before a session exists; opening a session will report the missing
 /// credential through the normal request error.
 pub(crate) fn configured_agent_model_refs(
-    service: &norte_code_agent::Service,
+    profile: &norte_code_config::Agent,
+    spec: Option<&norte_code_agent::ModelSpec>,
 ) -> (
     Option<norte_code_wire::AgentRef>,
     Option<norte_code_wire::AgentRef>,
 ) {
-    if let Some(spec) = service.default_spec() {
-        return (
-            Some(norte_code_wire::AgentRef {
-                id: spec.provider,
-                version: String::new(),
-            }),
-            Some(norte_code_wire::AgentRef {
-                id: spec.model,
-                version: String::new(),
-            }),
-        );
-    }
-
-    let config = service.config();
-    match (config.default_provider, config.default_model) {
-        (Some(provider), Some(model)) => (
-            Some(norte_code_wire::AgentRef {
-                id: provider,
-                version: String::new(),
-            }),
-            Some(norte_code_wire::AgentRef {
-                id: model,
-                version: String::new(),
-            }),
-        ),
-        _ => (None, None),
-    }
+    let selection = spec.map(|spec| (&spec.provider, &spec.model)).or_else(|| {
+        profile
+            .default_provider
+            .as_ref()
+            .zip(profile.default_model.as_ref())
+    });
+    let reference = |id: &String| norte_code_wire::AgentRef {
+        id: id.clone(),
+        version: String::new(),
+    };
+    (
+        selection.map(|(id, _)| reference(id)),
+        selection.map(|(_, id)| reference(id)),
+    )
 }
 
 pub(crate) fn agent_capabilities(

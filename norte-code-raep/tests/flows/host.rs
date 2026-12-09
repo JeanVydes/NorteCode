@@ -1,10 +1,11 @@
 use super::*;
-use norte_code_protocol::config::RaepLimitsConfig;
-use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
-use norte_code_protocol::uploads::{MemoryUploadIndex, UploadRecord};
-use norte_code_store_memory::InMemoryStore;
+use crate::runtime::AgentRuntime;
+use norte_code_config::RaepLimitsConfig;
+use norte_code_core::replay::{ReplayFrame, ReplayJournal};
+use norte_code_core::uploads::{MemoryUploadIndex, UploadRecord};
+use norte_code_store_memory::{InMemoryStore, MemoryReplayJournal};
 use norte_code_wire::events::*;
-use norte_code_wire::{MessageRole, ServerEvent, ServerEventKind};
+use norte_code_wire::{ServerEvent, ServerEventKind};
 use raep_types::{FrameType, SessionAttach, TurnId};
 
 use raep_types::FrameId;
@@ -13,16 +14,41 @@ use std::collections::{HashMap, HashSet};
 use axum::{body::Body, http::Request};
 use tower::ServiceExt;
 
+/// A service with the default configuration and no model.
+fn plain_service() -> Arc<Service> {
+    Arc::new(
+        Service::new(
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    )
+}
+
+/// A profile with the given id: the default agent carries `norte-code`, so a
+/// map of defaults would be one agent under several names.
+fn named_profile(id: &str) -> norte_code_config::Agent {
+    norte_code_config::Agent {
+        id: id.to_owned(),
+        ..norte_code_config::Agent::default()
+    }
+}
+
 #[test]
 fn agent_summary_keeps_configured_model_visible_without_credentials() {
-    let config = norte_code_protocol::config::Config {
+    let config = norte_code_config::Config {
         default_provider: Some("nvidia".to_owned()),
         default_model: Some("nvidia/model".to_owned()),
-        ..norte_code_protocol::config::Config::default()
+        ..norte_code_config::Config::default()
     };
     let service = Service::new(
         config,
-        Arc::new(norte_code_protocol::catalog::Catalog::default()),
+        Arc::new(norte_code_core::catalog::Catalog::default()),
         None,
         Arc::new(norte_code_agent::VendorModels),
         Arc::new(InMemoryStore::new()),
@@ -31,7 +57,8 @@ fn agent_summary_keeps_configured_model_visible_without_credentials() {
     )
     .expect("service");
 
-    let (provider, model) = configured_agent_model_refs(&service);
+    let (provider, model) =
+        configured_agent_model_refs(&service.config(), service.default_spec().as_ref());
 
     assert_eq!(provider.expect("provider").id, "nvidia");
     assert_eq!(model.expect("model").id, "nvidia/model");
@@ -61,7 +88,6 @@ fn host_config_from_limits_applies_service_and_env_limits() {
         config.replay_capacity,
         super::env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity)
     );
-    assert_eq!(config.replay_bytes, limits.replay_bytes);
     assert_eq!(config.max_concurrent_jobs, limits.max_concurrent_jobs);
     assert_eq!(config.job_output_retention_s, limits.job_output_retention_s);
     assert_eq!(config.idempotency_capacity, limits.idempotency_capacity);
@@ -232,8 +258,8 @@ async fn upload_index_keeps_session_and_owner_boundaries() {
 async fn generated_audio_output_is_durable_and_owner_scoped() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -243,12 +269,24 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
         .expect("service"),
     );
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
-    let host = NorteCodeRaepHost::new(service, HostConfig::default())
-        .expect("host")
-        .with_artifact_store(Arc::new(BlobArtifactStore::new(
-            Arc::clone(&blobs) as Arc<dyn BlobStore>
-        )))
-        .with_upload_index(Arc::new(MemoryUploadIndex::default()));
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host")
+    .with_artifact_store(Arc::new(BlobArtifactStore::new(
+        Arc::clone(&blobs) as Arc<dyn BlobStore>
+    )))
+    .with_upload_index(Arc::new(MemoryUploadIndex::default()));
     let session = host
         .create_session("", None, None, "alice")
         .await
@@ -293,8 +331,8 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
 async fn generated_output_http_download_supports_ranges_and_auth() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -306,7 +344,15 @@ async fn generated_output_http_download_supports_ranges_and_auth() {
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
     let host = Arc::new(
         NorteCodeRaepHost::new(
-            service,
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig {
                 auth_principals: HashMap::from([
                     ("token-a".to_owned(), "alice".to_owned()),
@@ -314,6 +360,7 @@ async fn generated_output_http_download_supports_ranges_and_auth() {
                 ]),
                 ..HostConfig::default()
             },
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host")
         .with_artifact_store(Arc::new(BlobArtifactStore::new(
@@ -441,7 +488,6 @@ fn history_items_keep_rewound_turn_identity() {
         timestamp: 1,
         rewound: true,
         origin: None,
-        max_content_bytes: None,
         call_id: None,
     });
     assert_eq!(item.turn_id.as_deref(), Some("turn_3"));
@@ -456,7 +502,7 @@ fn replay_dir() -> std::path::PathBuf {
 #[tokio::test]
 async fn replay_log_round_trips_frames_after_a_sequence() {
     let dir = replay_dir();
-    let log = FileReplayJournal::new(&dir, 64 * 1024);
+    let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
     for seq in 1..=3 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -491,7 +537,7 @@ async fn replay_log_round_trips_frames_after_a_sequence() {
 #[tokio::test]
 async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
     let dir = replay_dir();
-    let log = FileReplayJournal::new(&dir, 700);
+    let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 700);
     for seq in 1..=20 {
         let mut frame = Envelope::new(
             standard(StandardFrameType::TokenDelta),
@@ -525,7 +571,7 @@ async fn replay_log_trims_to_the_byte_cap_and_reports_truncation() {
 async fn replay_log_survives_a_reopen_with_its_sequence() {
     let dir = replay_dir();
     {
-        let log = FileReplayJournal::new(&dir, 64 * 1024);
+        let log = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
         let mut frame = Envelope::new(standard(StandardFrameType::TokenDelta), json!({}), 1);
         frame.session_id = "session-a".to_owned();
         frame.seq = Some(9);
@@ -536,7 +582,7 @@ async fn replay_log_survives_a_reopen_with_its_sequence() {
         .await
         .expect("append");
     }
-    let reopened = FileReplayJournal::new(&dir, 64 * 1024);
+    let reopened = norte_code_store_jsonl::JsonlReplayJournal::open(&dir, 64 * 1024);
     assert_eq!(
         reopened.last_seq("session-a").await.expect("last seq"),
         Some(9)
@@ -546,24 +592,24 @@ async fn replay_log_survives_a_reopen_with_its_sequence() {
 
 #[tokio::test]
 async fn service_turn_events_keep_the_client_turn_id() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            plain_service(),
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
         )
-        .expect("service"),
-    );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let client_turn_id = TurnId::new("turn_from_client").expect("turn id");
     let queued_turn_id = TurnId::new("queued_turn").expect("queued turn id");
     {
         let mut state = host.state.lock().await;
-        state.turns.pending_push("session", client_turn_id.clone());
         state.turns.enqueue(
             "session",
             QueuedTurn {
@@ -579,8 +625,39 @@ async fn service_turn_events_keep_the_client_turn_id() {
             false,
         );
     }
+    let events = client_turn_events();
+    let frames = host
+        .collect_turn_events(
+            "session",
+            Box::pin(futures_util::stream::iter(events)),
+            Some(client_turn_id.clone()),
+            &[],
+        )
+        .await
+        .expect("turn events");
+    assert_eq!(frames.len(), 7);
+    assert_eq!(frames[0].payload["state"], "STARTED");
+    assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
+    assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
+    assert_eq!(
+        frames[3].kind,
+        standard(StandardFrameType::ToolCallFinished)
+    );
+    assert_eq!(frames[4].payload["state"], "CALLING_PROVIDER");
+    assert_eq!(frames[5].payload["state"], "CANCELLED");
+    assert_eq!(frames[5].payload["stop_reason"], "cancelled");
+    assert!(
+        frames[..6]
+            .iter()
+            .all(|frame| frame.turn_id.as_ref() == Some(&client_turn_id))
+    );
+    assert_eq!(frames[6].turn_id.as_ref(), Some(&queued_turn_id));
+    assert_eq!(frames[6].payload["state"], "FAILED");
+}
+
+fn client_turn_events() -> Vec<ServerEvent> {
     let session = SessionKey::new("session");
-    let events = vec![
+    vec![
         ServerEvent {
             request_id: 0,
             session: Some(session.clone()),
@@ -617,32 +694,11 @@ async fn service_turn_events_keep_the_client_turn_id() {
             request_id: 0,
             session: Some(session),
             kind: ServerEventKind::TurnStopped(TurnStopped {
+                turn: None,
                 reason: "cancelled".to_owned(),
             }),
         },
-    ];
-    let frames = host
-        .collect_service_events("session", Box::pin(futures_util::stream::iter(events)))
-        .await
-        .expect("turn events");
-    assert_eq!(frames.len(), 7);
-    assert_eq!(frames[0].payload["state"], "STARTED");
-    assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
-    assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
-    assert_eq!(
-        frames[3].kind,
-        standard(StandardFrameType::ToolCallFinished)
-    );
-    assert_eq!(frames[4].payload["state"], "CALLING_PROVIDER");
-    assert_eq!(frames[5].payload["state"], "CANCELLED");
-    assert_eq!(frames[5].payload["stop_reason"], "cancelled");
-    assert!(
-        frames[..6]
-            .iter()
-            .all(|frame| frame.turn_id.as_ref() == Some(&client_turn_id))
-    );
-    assert_eq!(frames[6].turn_id.as_ref(), Some(&queued_turn_id));
-    assert_eq!(frames[6].payload["state"], "FAILED");
+    ]
 }
 
 #[tokio::test]
@@ -650,8 +706,8 @@ async fn service_turn_events_keep_the_client_turn_id() {
 async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -661,11 +717,20 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
         .expect("service"),
     );
     let host = NorteCodeRaepHost::new(
-        service,
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             max_queued_inputs: 1,
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
     let attach = Envelope::new(
@@ -696,7 +761,8 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
         Err(HostError::InvalidFrame(message)) if message.contains("turn_id")
     ));
 
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
@@ -796,7 +862,20 @@ async fn scripted_plugin_host(
         "echo-plugin".to_owned(),
     )]));
     let host = Arc::new(
-        NorteCodeRaepHost::new(Arc::clone(&service), HostConfig::default()).expect("host"),
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                Arc::clone(&service),
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
+            HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
     );
     let session_id = attach_session(&host).await;
     (host, service, session_id)
@@ -809,7 +888,7 @@ fn scripted_spec() -> norte_code_agent::ModelSpec {
         provider: "test".to_owned(),
         model: "scripted".to_owned(),
         endpoint: "https://example.invalid/v1".to_owned(),
-        api_key: norte_code_protocol::config::ApiKey::new("test"),
+        api_key: norte_code_config::ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
         capabilities: norte::Capabilities::builder()
@@ -818,7 +897,7 @@ fn scripted_spec() -> norte_code_agent::ModelSpec {
             .output(norte::Modality::Text)
             .build(),
         headers: std::collections::BTreeMap::new(),
-        http: norte_code_protocol::config::ProviderHttpConfig::default(),
+        http: norte_code_config::ProviderHttpConfig::default(),
     }
 }
 
@@ -835,8 +914,8 @@ fn test_service<F: norte_code_agent::ModelFactory + 'static>(
         Arc::new(norte_testing::ScriptedModel::new(reference).turn_text("Generated title"));
     Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             spec,
             Arc::new(factory),
             Arc::new(InMemoryStore::new()),
@@ -855,7 +934,22 @@ async fn scripted_host(
 ) -> (Arc<NorteCodeRaepHost>, String) {
     let model_dyn: Arc<dyn norte::Model> = model;
     let service = test_service(Some(scripted_spec()), SingleModel(model_dyn));
-    let host = Arc::new(NorteCodeRaepHost::new(service, config).expect("host"));
+    let host = Arc::new(
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
+            config,
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
+    );
     let session_id = attach_session(&host).await;
     (host, session_id)
 }
@@ -863,7 +957,20 @@ async fn scripted_host(
 /// A host with no model configured, with one attached session.
 async fn vendor_host(config: HostConfig) -> (NorteCodeRaepHost, String) {
     let service = test_service(None, norte_code_agent::VendorModels);
-    let host = NorteCodeRaepHost::new(service, config).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        config,
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let session_id = attach_session(&host).await;
     (host, session_id)
 }
@@ -906,11 +1013,12 @@ async fn a_steer_on_an_occupied_session_is_accepted_without_queueing() {
     let (host, session_id) = scripted_host(model, HostConfig::default()).await;
     // The host's book says a turn is in flight, which is what the steer
     // consults before it asks the service to start one.
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        .reserve(&session_id, TurnId::new("active_turn").expect("turn id"));
     let steer = user_input(
         &session_id,
         "steer_turn",
@@ -993,7 +1101,7 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         },
     )
     .await;
-    host.state.lock().await.turns.reserve(
+    let _anchor = host.state.lock().await.turns.reserve(
         &session_id,
         TurnId::new("steer_turn_anchor").expect("turn id"),
     );
@@ -1016,7 +1124,7 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         Err(HostError::SessionBusy)
     ));
     for (timestamp, turn_id) in [(4, "steer_one"), (5, "steer_two")] {
-        host.state.lock().await.turns.reserve(
+        let _anchor = host.state.lock().await.turns.reserve(
             &session_id,
             TurnId::new("steer_turn_anchor").expect("turn id"),
         );
@@ -1041,11 +1149,12 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
 #[tokio::test]
 async fn a_steer_the_service_cannot_run_reports_it_and_clears_the_retry() {
     let (host, session_id) = vendor_host(HostConfig::default()).await;
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        .reserve(&session_id, TurnId::new("active_turn").expect("turn id"));
     let steer = || {
         user_input(
             &session_id,
@@ -1093,6 +1202,34 @@ impl norte_code_agent::runtime::TurnInterceptor for PauseBeforeTestTool {
     }
 }
 
+fn intercepted_host(
+    model: Arc<norte_testing::ScriptedModel>,
+    gate: &Arc<PauseBeforeTestTool>,
+) -> Arc<NorteCodeRaepHost> {
+    let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
+    let service = Arc::new(
+        Arc::into_inner(configured_service)
+            .expect("test owns service")
+            .with_interceptor(gate.clone()),
+    );
+    Arc::new(
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
+            HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
+    )
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
@@ -1108,13 +1245,7 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     );
     let model_handle = Arc::clone(&model);
     let gate = Arc::new(PauseBeforeTestTool::default());
-    let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
-    let service = Arc::new(
-        Arc::into_inner(configured_service)
-            .expect("test owns service")
-            .with_interceptor(gate.clone()),
-    );
-    let host = Arc::new(NorteCodeRaepHost::new(service, HostConfig::default()).expect("host"));
+    let host = intercepted_host(model, &gate);
     let session_id = attach_session(&host).await;
 
     // The first input holds the turn lock while the interceptor pauses its tool.
@@ -1171,11 +1302,78 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
 }
 
 #[tokio::test]
+async fn queued_input_wakes_after_a_local_turn_finishes_outside_raep() {
+    let reference = norte::ModelRef::new(
+        norte::ProviderId::new("test").expect("provider"),
+        norte::ModelId::new("scripted").expect("model"),
+    );
+    let model = Arc::new(
+        norte_testing::ScriptedModel::new(reference)
+            .turn_tool_call(norte::CallId::new(), "todo", &json!({"todos":[]}))
+            .turn_text("local complete")
+            .turn_text("queued complete"),
+    );
+    let gate = Arc::new(PauseBeforeTestTool::default());
+    let host = intercepted_host(model, &gate);
+    let session = attach_session(&host).await;
+    let local = host
+        .service()
+        .submit(norte_code_wire::ClientRequest {
+            request_id: 0,
+            kind: ClientRequestKind::SendMessage {
+                session: Some(SessionKey::new(&session)),
+                text: "local".into(),
+                attachments: vec![],
+                reasoning: None,
+                metadata: None,
+                output: vec![],
+                response_format: None,
+                replay: false,
+            },
+        })
+        .await
+        .expect("local dispatch");
+    let local = tokio::spawn(async move {
+        use futures_util::StreamExt;
+        local.collect::<Vec<_>>().await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.arrived.notified())
+        .await
+        .expect("local tool paused");
+    let mut events = host.subscribe();
+    let queued = host
+        .handle(user_input(
+            &session,
+            "queued",
+            2,
+            json!({"prompt":"next", "queue_policy":"queue"}),
+        ))
+        .await
+        .expect("queue");
+    assert_eq!(queued[0].payload["position"], 1);
+    gate.release.notify_one();
+    local.await.expect("local stream");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let frame = events.recv().await.expect("RAEP event");
+            if frame.turn_id.as_ref().map(TurnId::as_str) == Some("queued")
+                && frame.payload["state"] == "COMPLETED"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("RAEP turn drained without a RAEP terminal event for the local turn");
+    host.shutdown_turn_streams().await;
+}
+
+#[tokio::test]
 async fn connection_limit_is_enforced_without_waiting() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -1185,11 +1383,20 @@ async fn connection_limit_is_enforced_without_waiting() {
         .expect("service"),
     );
     let host = NorteCodeRaepHost::new(
-        service,
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             max_connections: 1,
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
     let permit = host.try_connection().expect("first connection");
@@ -1202,8 +1409,8 @@ async fn connection_limit_is_enforced_without_waiting() {
 async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -1212,7 +1419,20 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -1276,50 +1496,13 @@ async fn history_get_uses_turn_cursor_and_rejects_bad_requests() {
     ));
 }
 
-#[test]
-fn history_keeps_a_message_without_a_turn_after_the_turn_it_follows() {
-    let entry = |turn: Option<u64>, role: MessageRole, text: &str, timestamp: i64| {
-        let mut item = norte_code_wire::HistoryItemPayload {
-            turn_id: turn.map(|turn| format!("turn_{turn}")),
-            role: Some(role),
-            kind: Some(norte_code_wire::HistoryItemKind::User),
-            content: norte_code_wire::HistoryContentPayload::Text(text.to_owned()),
-            timestamp,
-            ..Default::default()
-        };
-        if role == MessageRole::Assistant {
-            item.kind = Some(norte_code_wire::HistoryItemKind::Assistant);
-        }
-        (item, false)
-    };
-    let entries: Vec<_> = vec![
-        entry(Some(1), MessageRole::User, "primero", 10),
-        entry(Some(1), MessageRole::Assistant, "respuesta", 20),
-        entry(None, MessageRole::User, "un job termino", 30),
-    ];
-
-    let ordered = order_history(entries);
-
-    assert_eq!(
-        ordered
-            .iter()
-            .map(|(item, _)| match &item.content {
-                norte_code_wire::HistoryContentPayload::Text(text) => text.as_str(),
-                norte_code_wire::HistoryContentPayload::Structured(details) => {
-                    details.content.as_str()
-                }
-            })
-            .collect::<Vec<_>>(),
-        vec!["primero", "respuesta", "un job termino"]
-    );
-}
-
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one flow, read top to bottom.
 async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -1328,7 +1511,20 @@ async fn text_bundle_export_is_bounded_and_not_advertised_as_full_portability() 
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let info = host.info();
     let capabilities = info["capabilities"].as_array().expect("capability list");
     let capability_names = capabilities
@@ -1428,7 +1624,8 @@ fn command_frame(
 
 #[tokio::test]
 async fn cancel_reaches_the_service_of_the_sessions_agent() {
-    use norte_code_protocol::{catalog::Catalog, config::Config};
+    use norte_code_config::Config;
+    use norte_code_core::catalog::Catalog;
 
     let build = |name: &str| {
         Arc::new(
@@ -1448,21 +1645,37 @@ async fn cancel_reaches_the_service_of_the_sessions_agent() {
         )
     };
     let default_service = build("norte-code");
-    let other_service = build("other-agent");
+    let other_profile = norte_code_config::Agent {
+        description: Some("secondary profile".to_owned()),
+        ..named_profile("other-agent")
+    };
     let host = Arc::new(
-        NorteCodeRaepHost::with_agents(
-            HashMap::from([
-                ("norte-code".to_owned(), default_service),
-                ("other-agent".to_owned(), other_service),
-            ]),
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                default_service,
+                std::collections::BTreeMap::from([
+                    ("norte-code".to_owned(), named_profile("norte-code")),
+                    ("other-agent".to_owned(), other_profile),
+                ]),
+                "norte-code",
+            )
+            .expect("runtime"),
             HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
+    );
+    let detail = host
+        .agent("other-agent", "tester")
+        .expect("configured agent");
+    assert_eq!(
+        detail["agent"]["profile"]["description"],
+        "secondary profile"
     );
     let key = host
         .service_for_agent("other-agent")
         .expect("other service")
-        .start_session(None)
+        .start_session_for("other-agent".to_owned(), None)
         .await
         .expect("session")
         .to_string();
@@ -1617,8 +1830,8 @@ fn session_job_turn_policy_is_parsed_and_unknown_options_are_rejected() {
 async fn context_pin_pins_and_unpins_turns() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -1627,7 +1840,20 @@ async fn context_pin_pins_and_unpins_turns() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attach = Envelope::new(
         standard(StandardFrameType::SessionAttach),
         payload(SessionAttach {
@@ -1770,4 +1996,82 @@ async fn a_plugin_tool_is_listed_sent_to_the_model_and_returns_output() {
             && frame.payload["tool_name"] == "plugin_echo"
             && frame.payload["result_summary"] == "plugin says hi"
     }));
+}
+
+#[tokio::test]
+async fn persisted_turns_page_end_to_end_with_stable_items_and_bounded_attach_preview() {
+    use norte_code_agent::service::ImportedHistoryItem;
+    use norte_code_wire::{HistoryContentPayload, HistoryPagePayload, ImportedFrom, TextRole};
+    let (host, _) = vendor_host(HostConfig::default()).await;
+    let items = (0..32)
+        .map(|n| ImportedHistoryItem {
+            role: TextRole::User,
+            content: format!("message-{n}"),
+            turn_id: Some(if n < 4 { "first" } else { "second" }.to_owned()),
+            timestamp: Some(n),
+            origin: None,
+        })
+        .collect();
+    let session = host
+        .runtime
+        .service
+        .import_plain_history(
+            "norte-code".to_owned(),
+            None,
+            items,
+            ImportedFrom {
+                exporter: None,
+                session_id: "fixture".to_owned(),
+                exported_at: 0,
+            },
+            None,
+        )
+        .await
+        .expect("store history");
+    let mut attach = Envelope::new(
+        standard(StandardFrameType::SessionAttach),
+        json!({"agent_id":"norte-code"}),
+        1,
+    );
+    attach.session_id = session.to_string();
+    let attached = host.handle(attach).await.expect("attach existing session");
+    let summary = attached
+        .iter()
+        .find_map(|event| event.payload.get("history_summary"))
+        .and_then(Value::as_array)
+        .expect("bounded preview");
+    assert_eq!(summary.len(), 20);
+    assert_eq!(
+        summary
+            .first()
+            .and_then(|row| row.get("content"))
+            .and_then(Value::as_str),
+        Some("message-12")
+    );
+    let mut ids = HashSet::new();
+    let mut cursor = None;
+    for (start, end, more) in [(4, 32, true), (0, 4, false)] {
+        let mut get = Envelope::new(
+            standard(StandardFrameType::HistoryGet),
+            json!({"before_turn_id":cursor, "limit":3}),
+            2,
+        );
+        get.session_id = session.to_string();
+        let response = host.handle(get).await.expect("history");
+        let page = serde_json::from_value::<HistoryPagePayload>(
+            response.first().expect("page").payload.clone(),
+        )
+        .expect("wire page");
+        assert_eq!(page.has_more, more);
+        assert_eq!(page.next.is_some(), more);
+        assert_eq!(page.items.len(), end - start);
+        for (n, item) in (start..end).zip(page.items) {
+            assert!(ids.insert(item.id.expect("persisted part identity")));
+            assert!(
+                matches!(item.content, HistoryContentPayload::Text(text) if text == format!("message-{n}"))
+            );
+        }
+        cursor = page.next;
+    }
+    assert_eq!(ids.len(), 32);
 }

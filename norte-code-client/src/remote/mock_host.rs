@@ -5,6 +5,7 @@
 //! A small HTTP server built on the runtime keeps the client free of a test
 //! dependency.
 
+use raep_types::StandardFrameType;
 use std::fmt::Write as _;
 use std::sync::{
     Arc,
@@ -62,6 +63,10 @@ pub(crate) async fn start_with_sequence_reset() -> MockHost {
     serve(Answer::SequenceReset).await
 }
 
+pub(crate) async fn start_with_corrupt_frame() -> MockHost {
+    serve(Answer::Corrupt).await
+}
+
 /// What the mock host answers.
 #[derive(Clone, Copy)]
 enum Answer {
@@ -76,6 +81,7 @@ enum Answer {
     Gap,
     TruncatedGap,
     SequenceReset,
+    Corrupt,
 }
 
 async fn serve(answer: Answer) -> MockHost {
@@ -101,7 +107,7 @@ async fn serve(answer: Answer) -> MockHost {
                 let request = read_request(&mut stream).await;
                 if matches!(
                     answer,
-                    Answer::Gap | Answer::TruncatedGap | Answer::SequenceReset
+                    Answer::Gap | Answer::TruncatedGap | Answer::SequenceReset | Answer::Corrupt
                 ) && request.contains("/events")
                 {
                     let count = attaches.fetch_add(1, Ordering::SeqCst);
@@ -117,9 +123,11 @@ async fn serve(answer: Answer) -> MockHost {
                     };
                     let mut body = String::new();
                     for seq in seqs {
-                        use raep_types::StandardFrameType;
+                        if matches!(answer, Answer::Corrupt) && count == 0 && *seq == 3 {
+                            body.push_str("data: {invalid}\n\n");
+                        }
                         let (kind, payload) = if reset && *seq == 1 {
-                            (StandardFrameType::SessionAttached, serde_json::Value::Null)
+                            (StandardFrameType::SessionAttached, serde_json::json!({}))
                         } else {
                             (
                                 StandardFrameType::TokenDelta,
@@ -151,7 +159,7 @@ async fn serve(answer: Answer) -> MockHost {
                 }
                 let answer = if request.contains("SESSION_ATTACH") {
                     attaches.fetch_add(1, Ordering::SeqCst);
-                    response(200, r#"{"events":[]}"#)
+                    response(200, r#"{"accepted":true,"events":[]}"#)
                 } else if request.contains("JOB_LIST") {
                     response(200, &job_list())
                 } else if request.contains("CANCEL_JOB") {
@@ -161,7 +169,7 @@ async fn serve(answer: Answer) -> MockHost {
                     if matches!(answer, Answer::RefuseAlways) || seen == 0 {
                         response(422, &not_attached())
                     } else {
-                        response(200, r#"{"events":[]}"#)
+                        response(200, r#"{"accepted":true,"events":[]}"#)
                     }
                 };
                 let _ = stream.write_all(&answer).await;
@@ -175,6 +183,7 @@ async fn serve(answer: Answer) -> MockHost {
 /// The job list the host answers.
 fn job_list() -> String {
     serde_json::json!({
+        "accepted": true,
         "events": [{
             "version": "1.0",
             "id": "frame-1",
@@ -196,6 +205,7 @@ fn job_list() -> String {
 /// The finished job the host answers.
 fn job_finished() -> String {
     serde_json::json!({
+        "accepted": true,
         "events": [{
             "version": "1.0",
             "id": "frame-2",
@@ -244,7 +254,7 @@ async fn stream_events(stream: &mut TcpStream) {
     // stays open so a finished turn cannot close the stream.
     let headers = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nContent-Length: {}\r\n\r\n",
-        body.len() + 1
+        body.len().checked_add(1).expect("fixture size")
     );
     let _ = stream.write_all(headers.as_bytes()).await;
     let _ = stream.write_all(body.as_bytes()).await;
@@ -275,7 +285,7 @@ async fn read_request(stream: &mut TcpStream) -> String {
                 .find_map(|line| line.strip_prefix("content-length:"))
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .unwrap_or(0);
-            if buffer.len() >= headers_end + 4 + length {
+            if buffer.len().saturating_sub(headers_end.saturating_add(4)) >= length {
                 break;
             }
         }
