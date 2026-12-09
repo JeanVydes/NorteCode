@@ -1,11 +1,10 @@
 //! Loading, persisting and creating sessions.
 
-use std::sync::PoisonError;
-
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey};
 
+use super::SessionRecord;
 use super::mapping::to_phase;
-use super::session_record::{SessionRecord, imported_history_nodes, record_from};
+use super::session_record::{imported_history_nodes, record_from};
 use super::session_stats::StoredStats;
 use super::{Service, ServiceError, StoredSession};
 
@@ -23,12 +22,19 @@ impl Service {
                 .ensure_session_folder(&key)
                 .await
                 .map_err(ServiceError::Plan)?;
-            let spec = match self.default_spec_for(
-                &self.lock_config(),
-                &catalog,
-                &entry.provider,
-                &entry.model,
-            ) {
+            let profile = entry
+                .stats
+                .as_ref()
+                .and_then(|stats| stats.agent_profile.as_deref());
+            let config = match profile {
+                Some(id) => self
+                    .configured_profile(id)
+                    .ok_or_else(|| ServiceError::UnknownProfile(id.to_owned())),
+                None => Ok(self.config()),
+            };
+            let spec = match config.and_then(|config| {
+                self.default_spec_for(&config, &catalog, &entry.provider, &entry.model)
+            }) {
                 Ok(spec) => Some(spec),
                 Err(error) => {
                     tracing::warn!(
@@ -68,9 +74,8 @@ impl Service {
             }
         }
         {
-            let mut sessions = self.lock_sessions();
             for (key, record) in records {
-                sessions.insert(key, record);
+                self.sessions.register(key, record)?;
             }
         }
         for key in &repaired {
@@ -222,12 +227,12 @@ impl Service {
     }
 
     /// The row the store keeps for one session.
-    fn stored_session(
+    pub(super) fn stored_session(
         record: &SessionRecord,
         key: &SessionKey,
         workdir: String,
-    ) -> Result<StoredSession, ServiceError> {
-        Ok(StoredSession {
+    ) -> StoredSession {
+        StoredSession {
             key: key.to_string(),
             norte: record.id(),
             title: record.durable.title.clone(),
@@ -246,9 +251,7 @@ impl Service {
                 .unwrap_or_default(),
             created_at: record.durable.created_at,
             phase: record.phase(),
-            stats: StoredStats::from_record(record)
-                .value()
-                .map_err(|error| ServiceError::History(error.to_string()))?,
+            stats: Some(StoredStats::from(record)),
             denied_tools: record.durable.denied_tools.clone(),
             allowed_tools: record.durable.allowed_tools.clone(),
             compacted_from: record.durable.compacted_from,
@@ -256,19 +259,16 @@ impl Service {
             // write: a session is about a tree, and resuming it from another
             // directory would point every tool at the wrong one.
             workdir: Some(workdir),
-        })
+        }
     }
 
     /// Writes one session back to the directory.
     pub(super) async fn persist(&self, key: &SessionKey) -> Result<(), ServiceError> {
+        let _writer = self.sessions.writer(key).await?;
         let workdir = self.workspace_root.display().to_string();
-        let stored = {
-            let sessions = self.lock_sessions();
-            sessions
-                .get(key)
-                .map(|record| Self::stored_session(record, key, workdir.clone()))
-                .transpose()?
-        };
+        let stored = self
+            .sessions
+            .read(key, |record| Self::stored_session(record, key, workdir));
         if let Some(stored) = stored {
             self.plans
                 .ensure_session_folder(&SessionKey::new(stored.key.clone()))
@@ -304,46 +304,27 @@ impl Service {
         title: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
         let config = self
-            .agent_profiles
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&profile)
-            .cloned()
-            .ok_or_else(|| {
-                ServiceError::UnknownSession(format!("unknown agent profile `{profile}`"))
-            })?;
-        let spec = match (&config.default_provider, &config.default_model) {
-            (Some(provider), Some(model)) => {
-                Some(self.default_spec_for(&config, &self.catalog(), provider, model)?)
+            .profiles
+            .named(&profile)
+            .ok_or_else(|| ServiceError::UnknownProfile(profile.clone()))?;
+        let default_profile = config.id == self.profiles.default(|p| p.id.clone());
+        let spec = self.configured_profile_spec(&config)?;
+        let system_prompt = config.system_prompt.as_deref().unwrap_or_else(|| {
+            if default_profile {
+                &self.system_prompt
+            } else {
+                crate::DEFAULT_SYSTEM_PROMPT
             }
-            _ => self
-                .default_spec
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-        };
-        let system_prompt = config
-            .system_prompt
-            .clone()
-            .unwrap_or_else(|| self.system_prompt.clone());
+        });
         let key = self
             .create_session_with_settings(
                 title,
-                &system_prompt,
+                system_prompt,
                 spec,
-                super::ToolSelection::from(&config.tools),
+                super::tool_selection::configured(&config.tools),
                 Some(profile),
             )
             .await?;
-        // The profile is the session's own agent from the start: a summary or
-        // a child lookup that reads it before the first turn must see the
-        // agent that made it, not the runtime's default.
-        debug_assert_eq!(
-            self.stored_agent_profile(&key).flatten().as_deref(),
-            self.lock_sessions()
-                .get(&key)
-                .and_then(|record| record.durable.agent_profile.as_deref())
-        );
         Ok(key)
     }
 
@@ -360,6 +341,7 @@ impl Service {
     /// creating/persisting the session history.
     pub async fn import_plain_history(
         &self,
+        profile: String,
         title: Option<String>,
         items: Vec<super::ImportedHistoryItem>,
         imported_from: norte_code_wire::ImportedFrom,
@@ -375,11 +357,10 @@ impl Service {
                 "import history exceeds the item or text limit".to_owned(),
             ));
         }
-        let key = self.create_session(title).await?;
+        let key = self.start_session_for(profile, title).await?;
         let session_id = self
-            .lock_sessions()
-            .get(&key)
-            .map(super::session_record::SessionRecord::id)
+            .sessions
+            .read(&key, super::session_index::SessionRecord::id)
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         let current = self.store.load(session_id).await?;
         let (nodes, parent, boundaries, current_turn) =
@@ -407,24 +388,22 @@ impl Service {
                 .await?;
         }
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(&key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.durable.turn_boundaries = boundaries;
-            record.live.last_turn = current_turn;
-            record.durable.imported_from = Some(imported_from);
-            record.durable.imported_suspended = true;
-            record.durable.accounting.billed = billed;
-            if let Some(usage) = usage_total {
-                record.durable.accounting.input_tokens = usage.input_tokens.unwrap_or(0);
-                record.durable.accounting.output_tokens = usage.output_tokens.unwrap_or(0);
-                record.durable.accounting.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
-                record.durable.accounting.cost =
-                    usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
-                record.durable.accounting.requests = usage.extra.requests.unwrap_or(0);
-                record.durable.accounting.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
-            }
+            self.sessions.require_mut(&key, |record| {
+                record.durable.turn_boundaries = boundaries;
+                record.live.last_turn = current_turn;
+                record.durable.imported_from = Some(imported_from);
+                record.durable.imported_suspended = true;
+                record.durable.accounting.billed = billed;
+                if let Some(usage) = usage_total {
+                    record.durable.accounting.input_tokens = usage.input_tokens.unwrap_or(0);
+                    record.durable.accounting.output_tokens = usage.output_tokens.unwrap_or(0);
+                    record.durable.accounting.cache_read_tokens = usage.cached_tokens.unwrap_or(0);
+                    record.durable.accounting.cost =
+                        usage.cost.as_ref().map_or(0.0, |cost| cost.amount);
+                    record.durable.accounting.requests = usage.extra.requests.unwrap_or(0);
+                    record.durable.accounting.unpriced = usage.extra.unpriced_requests.unwrap_or(0);
+                }
+            })?;
         }
         self.persist(&key).await?;
         Ok(key)

@@ -172,20 +172,22 @@ async fn spawned_job(
 
 async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
     let (service, _, child) = service_with_child_session().await;
+    let mut profile = service.config();
+    profile.delegation.child_idle_ttl_s = 60;
     service
-        .config
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .delegation
-        .child_idle_ttl_s = 60;
+        .profiles
+        .replace(profile, service.profiles.snapshot());
     let now = chrono::Utc::now().timestamp_millis();
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&child).expect("child record");
-        record.durable.created_at =
-            chrono::DateTime::from_timestamp_millis(now - 86_400_000).expect("yesterday");
-        record.live.activity_at_ms = Some(now - 86_400_000);
-        record.live.last_interaction_at_ms = Some(now);
+        service
+            .sessions
+            .edit(&child, |record| {
+                record.durable.created_at =
+                    chrono::DateTime::from_timestamp_millis(now - 86_400_000).expect("yesterday");
+                record.live.activity_at_ms = Some(now - 86_400_000);
+                record.live.last_interaction_at_ms = Some(now);
+            })
+            .expect("record");
     }
 
     assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 0);
@@ -199,11 +201,11 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
     );
 
     service
-        .lock_sessions()
-        .get_mut(&child)
-        .expect("child record")
-        .live
-        .last_interaction_at_ms = Some(now - 61_000);
+        .sessions
+        .require_mut(&child, |r| {
+            r.live.last_interaction_at_ms = Some(now - 61_000)
+        })
+        .expect("child record");
     assert_eq!(service.archive_expired_child_sessions().await.unwrap(), 1);
     assert!(
         service
@@ -232,12 +234,10 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
 
     let (service, parent, _) = service_with_child_session().await;
     let parent_id = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent record")
-        .durable
-        .id;
-    let runner = SubagentRunnerImpl::new(Some(Arc::clone(&service)));
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
+    let runner = SubagentRunnerImpl::new(Some(Arc::downgrade(&service)));
     let request = || SubagentRequest {
         prompt: "return the scripted answer".to_owned(),
         title: None,
@@ -276,11 +276,9 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
 async fn delegator_question_requires_and_consumes_its_correlation_id() {
     let (service, parent, child, question_id) = asked_delegator_question().await;
     let parent_session = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent record")
-        .durable
-        .id;
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
     let parent_context = ToolContext::new()
         .with_session(parent_session)
         .with_call(CallId::new());
@@ -309,9 +307,13 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
     );
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
+            .sessions
+            .read(&child, |record| record
+                .live
+                .pending_delegator_question_id
+                .clone())
+            .flatten()
+            .as_deref(),
         Some(question_id.as_str()),
         "a rejected response leaves the question pending"
     );
@@ -336,9 +338,13 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
     );
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
+            .sessions
+            .read(&child, |record| record
+                .live
+                .pending_delegator_question_id
+                .clone())
+            .flatten()
+            .as_deref(),
         None,
         "an accepted response consumes the pending question"
     );
@@ -357,11 +363,9 @@ async fn inspect_agent_events_returns_bounded_replay_events() {
     .await;
     assert!(!outcome.is_error, "child turn completed: {outcome:?}");
     let parent_id = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent record")
-        .durable
-        .id;
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
     let inspector = super::super::super::subagents::InspectAgent::new(
         Arc::clone(&service.children),
         Arc::clone(&service.job_host),
@@ -505,14 +509,12 @@ async fn list_agents_names_each_child_with_its_title_phase_and_result() {
 
     let (service, parent, child) = service_with_child_session().await;
     let parent_id = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent record")
-        .durable
-        .id;
-    if let Some(record) = service.lock_sessions().get_mut(&child) {
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
+    service.sessions.edit(&child, |record| {
         record.durable.title = Some("research the parser".to_owned());
-    }
+    });
     let output = service
         .tools(Some(&parent))
         .expect("tools")
@@ -547,17 +549,15 @@ async fn wait_agent_stops_when_the_childs_registered_turn_is_cancelled() {
 
     let (service, parent, child) = service_with_child_session().await;
     let parent_id = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent")
-        .durable
-        .id;
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
     // A turn of the child is running, and its token is registered.
-    let token = tokio_util::sync::CancellationToken::new();
-    service.register_cancel(child.clone(), token.clone());
-    if let Some(record) = service.lock_sessions().get_mut(&child) {
+    let admission = service.turns.admit(&child).await.expect("admission");
+    let token = admission.cancellation();
+    service.sessions.edit(&child, |record| {
         record.live.phase = norte_code_wire::Phase::Running;
-    }
+    });
     let canceller = tokio::spawn({
         let token = token.clone();
         async move {
@@ -593,11 +593,9 @@ async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
 
     let (service, parent, child) = service_with_child_session().await;
     let parent_id = service
-        .lock_sessions()
-        .get(&parent)
-        .expect("parent")
-        .durable
-        .id;
+        .sessions
+        .read(&parent, SessionRecord::id)
+        .expect("record");
     // No registered turn: the handle the child's record holds is the only one,
     // which is the case once the wait outlives the registration.
     let cancel = service
@@ -605,9 +603,9 @@ async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
         .get(&parent, &child)
         .and_then(|child| child.cancel)
         .expect("the child record holds its cancellation");
-    if let Some(record) = service.lock_sessions().get_mut(&child) {
+    service.sessions.edit(&child, |record| {
         record.live.phase = norte_code_wire::Phase::Running;
-    }
+    });
     let canceller = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         cancel.cancel();
@@ -710,10 +708,7 @@ async fn detaching_a_call_answers_nothing_and_keeps_the_turn() {
     // own finished event says it was let go of.
     assert!(events.is_empty(), "a detach ends no turn: {events:?}");
     assert_eq!(
-        service
-            .lock_sessions()
-            .get(&key)
-            .map(|record| record.live.phase),
+        service.sessions.read(&key, |record| record.live.phase),
         Some(norte_code_wire::Phase::Idle),
         "the session's phase is untouched by a detach"
     );

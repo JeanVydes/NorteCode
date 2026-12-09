@@ -17,6 +17,7 @@
 - [CLI](reference/cli.md)
 - [Configuration](reference/configuration.md)
 - [Protocol](reference/protocol.md)
+- [Runtime ownership](reference/runtime.md)
 - [Events](reference/events.md)
 - [Glossary](reference/glossary.md)
 

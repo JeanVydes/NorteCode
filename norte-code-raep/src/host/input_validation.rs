@@ -120,7 +120,7 @@ pub(crate) fn validate_user_input(input: &AcceptedUserInput) -> Result<(), HostE
             || output
                 .iter()
                 .enumerate()
-                .any(|(index, modality)| output[..index].contains(modality)))
+                .any(|(index, modality)| output.iter().take(index).any(|prior| prior == modality)))
     {
         return Err(HostError::InvalidFrame(
             "output must contain unique modalities".to_owned(),

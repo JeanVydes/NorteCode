@@ -139,7 +139,7 @@ impl Gate {
             }
             match self.running.compare_exchange_weak(
                 running,
-                running + 1,
+                running.saturating_add(1),
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
@@ -158,7 +158,7 @@ impl Gate {
         while running > 0 {
             match self.running.compare_exchange_weak(
                 running,
-                running - 1,
+                running.saturating_sub(1),
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
@@ -278,10 +278,7 @@ fn emit_child_update(
         if was_terminal {
             return;
         }
-        let awaiting_parent_answer = service
-            .lock_sessions()
-            .get(child)
-            .is_some_and(|record| record.live.pending_delegator_question_id.is_some());
+        let awaiting_parent_answer = service.pending_question(child).is_some();
         // The detail the parent reads in `reason`: the provider error kept by
         // the last run, when it failed. In memory only.
         if outcome.is_error {

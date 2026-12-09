@@ -32,15 +32,15 @@ impl Service {
             .parse::<u64>()
             .map_err(|_| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
         let (session_id, phase, boundaries) = {
-            let sessions = self.lock_sessions();
-            let record = sessions
-                .get(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            (
-                record.id(),
-                record.phase(),
-                record.durable.turn_boundaries.clone(),
-            )
+            self.sessions
+                .read(key, |record| {
+                    (
+                        record.id(),
+                        record.phase(),
+                        record.durable.turn_boundaries.clone(),
+                    )
+                })
+                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?
         };
         if phase != ProtocolPhase::Idle {
             if !cancel_pending || !self.cancel_turn(key) {
@@ -165,27 +165,25 @@ impl Service {
             })
             .await?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.durable.turn_boundaries = boundaries
-                .iter()
-                .filter(|boundary| boundary.turn <= kept_turn)
-                .filter_map(|boundary| {
-                    let old_head = boundary.head?;
-                    let head = remapped
-                        .iter()
-                        .find_map(|(old, new)| (*old == old_head).then_some(*new))?;
-                    Some(TurnBoundary {
-                        turn: boundary.turn,
-                        session: session_id,
-                        head: Some(head),
+            self.sessions.require_mut(key, |record| {
+                record.durable.turn_boundaries = boundaries
+                    .iter()
+                    .filter(|boundary| boundary.turn <= kept_turn)
+                    .filter_map(|boundary| {
+                        let old_head = boundary.head?;
+                        let head = remapped
+                            .iter()
+                            .find_map(|(old, new)| (*old == old_head).then_some(*new))?;
+                        Some(TurnBoundary {
+                            turn: boundary.turn,
+                            session: session_id,
+                            head: Some(head),
+                        })
                     })
-                })
-                .collect();
-            record.durable.rewound_history.extend(archived);
-            record.durable.compacted_from = None;
+                    .collect();
+                record.durable.rewound_history.extend(archived);
+                record.durable.compacted_from = None;
+            })?;
         }
         self.persist(key).await?;
         Ok(rewound_ids)
@@ -204,26 +202,27 @@ impl Service {
         key: &SessionKey,
         turn_ids: &[String],
     ) -> Vec<norte_code_wire::SideEffect> {
-        let sessions = self.lock_sessions();
-        let Some(record) = sessions.get(key) else {
-            return Vec::new();
-        };
-        record
-            .durable
-            .rewound_history
-            .iter()
-            .filter(|(turn, _, kind, _, _, _)| {
-                *kind == norte_code_wire::ReplayedKind::ToolCall
-                    && turn_ids.contains(&format!("turn_{turn}"))
-            })
-            .map(|(_, _, _, text, _, _)| {
-                let (name, arguments) = text.split_once(' ').unwrap_or((text.as_str(), ""));
-                norte_code_wire::SideEffect {
-                    tool_call_id: String::new(),
-                    tool_name: name.trim().to_owned(),
-                    side_effects: arguments.trim().to_owned(),
-                }
-            })
-            .collect()
+        self.sessions.inspect(|sessions| {
+            let Some(record) = sessions.get(key) else {
+                return Vec::new();
+            };
+            record
+                .durable
+                .rewound_history
+                .iter()
+                .filter(|(turn, _, kind, _, _, _)| {
+                    *kind == norte_code_wire::ReplayedKind::ToolCall
+                        && turn_ids.contains(&format!("turn_{turn}"))
+                })
+                .map(|(_, _, _, text, _, _)| {
+                    let (name, arguments) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    norte_code_wire::SideEffect {
+                        tool_call_id: String::new(),
+                        tool_name: name.trim().to_owned(),
+                        side_effects: arguments.trim().to_owned(),
+                    }
+                })
+                .collect()
+        })
     }
 }

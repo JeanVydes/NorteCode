@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use norte_code_config::Agent;
 use norte_code_core::catalog::Catalog;
-use norte_code_core::directory::SessionDirectory;
+use norte_code_core::directory::DirectoryBackend;
 use norte_code_plugin_host::PluginTools;
 use norte_code_wire::catalog::{Models, Providers};
 
@@ -34,7 +34,7 @@ pub struct RuntimeParts<'a> {
     /// The bytes a media part is stored in.
     pub blobs: Arc<dyn norte::BlobStore>,
     /// The session records' durable home.
-    pub directory: Arc<dyn SessionDirectory>,
+    pub directory: Arc<dyn DirectoryBackend>,
     /// The catalogue the loaded plugins contribute.
     pub plugin_catalogue: &'a PluginCatalogue,
     /// The tools the loaded plugins contribute.

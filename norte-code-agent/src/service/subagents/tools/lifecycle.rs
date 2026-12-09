@@ -120,7 +120,11 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
             }
             service.cancel_turn(&child);
         } else if !registered.is_finished() {
-            let deadline = tokio::time::Instant::now() + timeout;
+            let deadline = tokio::time::Instant::now()
+                .checked_add(timeout)
+                .ok_or_else(|| {
+                    norte::Error::InvalidInput("timeout exceeds the clock range".to_owned())
+                })?;
             while self
                 .children
                 .state(&parent_key, &child)
@@ -154,7 +158,11 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         // The registration said Stopped only once the child no longer runs:
         // signalling a cancel is not the same as the turn being over, and a
         // child reported stopped while it still works has no owner.
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| {
+                norte::Error::InvalidInput("timeout exceeds the clock range".to_owned())
+            })?;
         while phase_of(&service, &child).is_some_and(|phase| phase != norte_code_wire::Phase::Idle)
             && tokio::time::Instant::now() < deadline
         {
@@ -164,13 +172,7 @@ impl FnExecutor<StopArgs, ToolOutput> for StopAgent {
         // A question the child asked can no longer be answered once it is
         // stopped; leaving it pending would make its next turn refuse new
         // questions with DELEGATOR_QUESTION_PENDING.
-        let had_question = {
-            let mut sessions = service.lock_sessions();
-            sessions
-                .get_mut(&child)
-                .and_then(|record| record.live.pending_delegator_question_id.take())
-                .is_some()
-        };
+        let had_question = service.take_pending_question(&child).is_some();
         if had_question {
             let _ = service.persist(&child).await;
         }
@@ -275,7 +277,11 @@ impl FnExecutor<WaitArgs, ToolOutput> for WaitAgent {
             WaitTarget::Finished => WaitUntil::Finished,
         };
         let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(300));
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| {
+                norte::Error::InvalidInput("timeout exceeds the clock range".to_owned())
+            })?;
         let changed = Arc::clone(&child_record.changed);
         // The token this call watches: published so Ctrl-G can let it go, and
         // released however the wait ends.

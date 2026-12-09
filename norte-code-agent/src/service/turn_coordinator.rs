@@ -1,129 +1,268 @@
-//! Who owns the running turn of each session, and how it ends.
-//!
-//! One authority answers every question about a session's execution: is one
-//! running, which one, may a new one start, and what closed it. The pieces it
-//! owns used to be separate maps that every method had to update in the right
-//! order - an active turn, a cancellation token with its generation, an
-//! admission permit - and a bug was one of them being left behind.
-//!
-//! A turn is identified by its session and its number. Everything that ends a
-//! turn - the engine, a person cancelling, a watchdog - names that identity,
-//! so a late decision about an old turn can never be applied to a new one.
+//! Admission, cancellation and terminal publication for one live execution.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
+use norte_code_wire::SessionKey;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::{
+    sync::CancellationToken,
+    task::{TaskTracker, task_tracker::TaskTrackerToken},
+};
 
-/// One registered turn, with what cancellation reaches.
-#[derive(Debug)]
-pub(super) struct CancelRegistration {
-    pub(super) generation: u64,
-    pub(super) token: CancellationToken,
-}
+use crate::ServiceError;
 
-/// The running turn of every session.
+mod retirement;
+use retirement::Retirement;
+
 #[derive(Default)]
 pub(super) struct TurnCoordinator {
-    /// Which turn is running, by session.
-    active: Mutex<BTreeMap<norte_code_wire::SessionKey, u64>>,
-    /// What cancels it, with a generation so an old registration is not
-    /// removed by a new turn's cleanup.
-    cancels: Mutex<BTreeMap<norte_code_wire::SessionKey, CancelRegistration>>,
-    next_generation: AtomicU64,
-    /// One turn at a time per session: a permit, not a lock, because the turn
-    /// owns it for as long as it runs.
-    gates: Mutex<BTreeMap<norte_code_wire::SessionKey, Arc<Semaphore>>>,
+    slots: Mutex<BTreeMap<SessionKey, Slot>>,
+    drain: TaskTracker,
+    stopping: CancellationToken,
+    deadline: CancellationToken,
+}
+
+struct Slot {
+    gate: Arc<Semaphore>,
+    owner: Weak<Admission>,
+    retiring: bool,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            gate: Arc::new(Semaphore::new(1)),
+            owner: Weak::new(),
+            retiring: false,
+        }
+    }
+}
+
+/// Every path out of preflight and execution drops the same ownership token.
+/// The slot references it weakly, so cancelling the caller's future releases it.
+pub(super) struct Admission {
+    _permit: OwnedSemaphorePermit,
+    _tracked: TaskTrackerToken,
+    cancel: CancellationToken,
+    state: Mutex<Execution>,
+}
+
+enum Execution {
+    Preparing,
+    Running(u64),
+    Publishing(u64),
+    Finished,
+}
+
+impl Admission {
+    pub(super) fn cancellation(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    pub(super) fn start(&self, turn: u64) {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Running(turn);
+    }
+
+    fn active(&self) -> Option<u64> {
+        match *self.state.lock().unwrap_or_else(PoisonError::into_inner) {
+            Execution::Preparing | Execution::Finished => None,
+            Execution::Running(id) | Execution::Publishing(id) => Some(id),
+        }
+    }
+
+    fn claim(self: Arc<Self>, turn: u64) -> Option<Publication> {
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !matches!(*state, Execution::Running(id) if id == turn) {
+                return None;
+            }
+            *state = Execution::Publishing(turn);
+        }
+        Some(Publication(self))
+    }
+}
+
+/// Exactly one publisher may settle a turn. Its owner remains visible and the
+/// successor remains gated until the terminal event has been handed off.
+pub(super) struct Publication(Arc<Admission>);
+
+impl Drop for Publication {
+    fn drop(&mut self) {
+        *self.0.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Finished;
+    }
 }
 
 impl TurnCoordinator {
-    /// The admission gate of `session`.
-    pub(super) fn gate(&self, session: &norte_code_wire::SessionKey) -> Arc<Semaphore> {
-        self.gates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session.clone())
-            .or_insert_with(|| Arc::new(Semaphore::new(1)))
-            .clone()
-    }
-
-    /// Registers `token` as what cancels the turn of `session`.
-    pub(super) fn register(
-        &self,
-        session: norte_code_wire::SessionKey,
-        token: CancellationToken,
-    ) -> u64 {
-        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
-        self.cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, CancelRegistration { generation, token });
-        generation
-    }
-
-    /// Removes the registration `generation` made, if it is still the one.
-    pub(super) fn remove(&self, session: &norte_code_wire::SessionKey, generation: u64) {
-        let mut cancels = self.cancels.lock().unwrap_or_else(PoisonError::into_inner);
-        if cancels
-            .get(session)
-            .is_some_and(|registration| registration.generation == generation)
+    fn gate(&self, session: &SessionKey) -> Result<Arc<Semaphore>, ServiceError> {
         {
-            cancels.remove(session);
-        }
-    }
-
-    /// The token that cancels the turn of `session`, if one is registered.
-    pub(super) fn cancellation(
-        &self,
-        session: &norte_code_wire::SessionKey,
-    ) -> Option<CancellationToken> {
-        self.cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(session)
-            .map(|registration| registration.token.clone())
-    }
-
-    /// Signals the turn of `session`, if one is registered.
-    pub(super) fn cancel(&self, session: &norte_code_wire::SessionKey) -> bool {
-        let cancels = self.cancels.lock().unwrap_or_else(PoisonError::into_inner);
-        match cancels.get(session) {
-            Some(registration) => {
-                registration.token.cancel();
-                true
+            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.drain.is_closed() {
+                return Err(ServiceError::TurnGateClosed);
             }
-            None => false,
+            let slot = slots.entry(session.clone()).or_default();
+            if slot.retiring {
+                return Err(ServiceError::TurnGateClosed);
+            }
+            Ok(Arc::clone(&slot.gate))
         }
     }
 
-    /// The turn running for `session`.
-    pub(super) fn active(&self, session: &norte_code_wire::SessionKey) -> Option<u64> {
-        self.active
+    pub(super) async fn wait_slot(&self, session: &SessionKey) -> Result<(), ServiceError> {
+        self.gate(session)?
+            .acquire_owned()
+            .await
+            .map(drop)
+            .map_err(|_| ServiceError::TurnGateClosed)
+    }
+
+    pub(super) async fn admit(&self, session: &SessionKey) -> Result<Arc<Admission>, ServiceError> {
+        let permit = self
+            .gate(session)?
+            .acquire_owned()
+            .await
+            .map_err(|_| ServiceError::TurnGateClosed)?;
+        self.install(session, permit)
+    }
+
+    pub(super) fn try_admit(&self, session: &SessionKey) -> Result<Arc<Admission>, ServiceError> {
+        let permit = self
+            .gate(session)?
+            .try_acquire_owned()
+            .map_err(|error| match error {
+                tokio::sync::TryAcquireError::NoPermits => ServiceError::SessionBusy,
+                tokio::sync::TryAcquireError::Closed => ServiceError::TurnGateClosed,
+            })?;
+        self.install(session, permit)
+    }
+
+    fn install(
+        &self,
+        session: &SessionKey,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<Arc<Admission>, ServiceError> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.drain.is_closed() {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let Some(slot) = slots.get_mut(session) else {
+            return Err(ServiceError::TurnGateClosed);
+        };
+        if slot.retiring || !Arc::ptr_eq(&slot.gate, permit.semaphore()) {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let owner = Arc::new(Admission {
+            _tracked: self.drain.token(),
+            _permit: permit,
+            cancel: self.stopping.child_token(),
+            state: Mutex::new(Execution::Preparing),
+        });
+        slot.owner = Arc::downgrade(&owner);
+        Ok(owner)
+    }
+
+    pub(super) fn retire(&self, key: &SessionKey) -> Result<Retirement<'_>, ServiceError> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.drain.is_closed() {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let slot = slots.entry(key.clone()).or_default();
+        if slot.retiring {
+            return Err(ServiceError::SessionBusy);
+        }
+        slot.retiring = true;
+        if let Some(owner) = slot.owner.upgrade() {
+            owner.cancel.cancel();
+        }
+        Ok(Retirement {
+            table: self,
+            key: key.clone(),
+            gate: Arc::clone(&slot.gate),
+            permit: None,
+        })
+    }
+
+    pub(super) fn deadline(&self) -> CancellationToken {
+        self.deadline.clone()
+    }
+
+    pub(super) async fn shutdown(&self) {
+        {
+            let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            self.drain.close();
+            for slot in slots.values() {
+                slot.gate.close();
+            }
+        }
+        self.stopping.cancel();
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(super::types::CANCEL_CLOSE_GRACE),
+            self.drain.wait(),
+        )
+        .await
+        .is_err()
+        {
+            // A blocked client or provider must not hold the host open forever.
+            self.deadline.cancel();
+            self.drain.wait().await;
+        }
+    }
+
+    fn owner(&self, session: &SessionKey) -> Option<Arc<Admission>> {
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)?
+            .owner
+            .upgrade()
+    }
+
+    pub(super) fn busy(&self, session: &SessionKey) -> bool {
+        self.slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(session)
-            .copied()
+            .is_some_and(|slot| slot.gate.available_permits() == 0)
     }
 
-    /// Records `turn` as the running one of `session`.
-    pub(super) fn set_active(&self, session: norte_code_wire::SessionKey, turn: u64) {
-        self.active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, turn);
+    pub(super) fn cancellation(&self, session: &SessionKey) -> Option<CancellationToken> {
+        self.owner(session).map(|owner| owner.cancellation())
     }
 
-    /// Forgets `turn` if it is still the running one, answering whether it was.
-    ///
-    /// A later turn is never removed by an earlier turn's end.
-    pub(super) fn take_active(&self, session: &norte_code_wire::SessionKey, turn: u64) -> bool {
-        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if active.get(session) != Some(&turn) {
-            return false;
+    /// Both signalling and any later watchdog refer to this exact admission,
+    /// including cancellation before the engine has assigned a turn number.
+    pub(super) fn cancel(&self, session: &SessionKey) -> Option<Cancelled> {
+        let owner = self.owner(session)?;
+        owner.cancel.cancel();
+        Some(Cancelled(Arc::downgrade(&owner)))
+    }
+
+    pub(super) fn cancel_active(&self, session: &SessionKey, turn: u64) -> Option<Cancelled> {
+        let owner = self.owner(session)?;
+        if !matches!(*owner.state.lock().unwrap_or_else(PoisonError::into_inner), Execution::Running(id) if id == turn)
+        {
+            return None;
         }
-        active.remove(session);
-        true
+        owner.cancel.cancel();
+        Some(Cancelled(Arc::downgrade(&owner)))
+    }
+
+    pub(super) fn active(&self, session: &SessionKey) -> Option<u64> {
+        self.owner(session)?.active()
+    }
+
+    pub(super) fn publish(&self, session: &SessionKey, turn: u64) -> Option<Publication> {
+        self.owner(session)?.claim(turn)
+    }
+}
+
+/// Sleeping watchdogs do not hold an admission permit.
+pub(super) struct Cancelled(Weak<Admission>);
+
+impl Cancelled {
+    pub(super) fn claim(&self) -> Option<(u64, Publication)> {
+        let owner = self.0.upgrade()?;
+        let turn = owner.active()?;
+        Some((turn, owner.claim(turn)?))
     }
 }

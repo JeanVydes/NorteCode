@@ -81,9 +81,9 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                 let state = registered_child_state(&registered, phase);
                 let reason = child_state_reason(&registered, phase);
                 let title = service
-                    .lock_sessions()
-                    .get(&child)
-                    .and_then(|record| record.durable.title.clone())
+                    .sessions
+                    .read(&child, |record| record.durable.title.clone())
+                    .flatten()
                     .unwrap_or_default();
                 Ok(ToolOutput::text(answer(&InspectView::Status {
                     child_session_id: child.as_str(),

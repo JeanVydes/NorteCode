@@ -16,7 +16,6 @@ use norte_code_wire::{JobInfo, JobTurnPolicy, Phase, ServerEvent, SessionKey};
 
 use super::Service;
 use super::delegation::job_policy_allows_turn;
-use super::session_index;
 
 /// One turn a job asked for.
 #[derive(Clone, Debug)]
@@ -117,7 +116,7 @@ impl AutoTurns {
 impl Service {
     /// The turn running in a session, by the engine's session id.
     pub(crate) fn active_turn_id(&self, session: norte::SessionId) -> Option<u64> {
-        let key = session_index::key_in(&self.lock_sessions(), session)?;
+        let key = self.sessions.key_for(session)?;
         self.turns.active(&key)
     }
 
@@ -157,11 +156,11 @@ impl Service {
         if !job_policy_allows_turn(policy, job) {
             return None;
         }
-        let key = session_index::key_in(&self.lock_sessions(), session)?;
+        let key = self.sessions.key_for(session)?;
         if self
-            .lock_sessions()
-            .get(&key)
-            .is_none_or(|record| record.phase() != Phase::Idle)
+            .sessions
+            .read(&key, |record| record.phase() != Phase::Idle)
+            .unwrap_or(true)
         {
             return None;
         }
@@ -262,13 +261,13 @@ impl Service {
         if !self.config().tools.auto_turn_on_job_end {
             return;
         }
-        let Some(key) = session_index::key_in(&self.lock_sessions(), session) else {
+        let Some(key) = self.sessions.key_for(session) else {
             return;
         };
         if self
-            .lock_sessions()
-            .get(&key)
-            .is_none_or(|record| record.phase() != Phase::Idle)
+            .sessions
+            .read(&key, |record| record.phase() != Phase::Idle)
+            .unwrap_or(true)
         {
             return;
         }

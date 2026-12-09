@@ -8,17 +8,25 @@ use norte::{CallId, Result, SessionId};
 use norte_code_wire::Phase;
 
 use norte_code_core::costs::CostRecord;
-use norte_code_core::directory::{PendingEffect, SessionDirectory, StoredSession};
+use norte_code_core::directory::{
+    EffectLog, PendingEffect, RequestLedger, SessionDirectory, StoredSession,
+};
 use norte_code_core::request_query_memory::{compare, keeps};
 use norte_code_core::request_record::RequestRecord;
 
 /// A directory that keeps everything in memory, for tests and one-shot runs.
 #[derive(Debug, Default)]
 pub struct InMemoryDirectory {
-    sessions: Mutex<BTreeMap<String, StoredSession>>,
-    effects: Mutex<BTreeMap<(SessionId, CallId), EffectEntry>>,
-    costs: Mutex<BTreeMap<(String, u64), CostRecord>>,
-    requests: Mutex<BTreeMap<String, RequestRecord>>,
+    state: Mutex<DirectoryState>,
+}
+
+/// Directory rows, telemetry and effect intents change together on deletion.
+#[derive(Debug, Default)]
+struct DirectoryState {
+    sessions: BTreeMap<String, StoredSession>,
+    effects: BTreeMap<(SessionId, CallId), EffectEntry>,
+    costs: BTreeMap<(String, u64), CostRecord>,
+    requests: BTreeMap<String, RequestRecord>,
 }
 
 #[derive(Debug)]
@@ -30,6 +38,10 @@ struct EffectEntry {
 }
 
 impl InMemoryDirectory {
+    fn state(&self) -> std::sync::MutexGuard<'_, DirectoryState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// An empty directory.
     #[must_use]
     pub fn new() -> Self {
@@ -40,66 +52,37 @@ impl InMemoryDirectory {
 #[async_trait]
 impl SessionDirectory for InMemoryDirectory {
     async fn sessions(&self) -> Result<Vec<StoredSession>> {
-        let mut sessions: Vec<StoredSession> = self
-            .sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
+        let mut sessions: Vec<StoredSession> = self.state().sessions.values().cloned().collect();
         sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
         Ok(sessions)
     }
 
     async fn save_session(&self, session: &StoredSession) -> Result<()> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.state()
+            .sessions
             .insert(session.key.clone(), session.clone());
         Ok(())
     }
 
     async fn delete_session(&self, key: &str) -> Result<()> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(key);
-        // The contract is that a session takes its telemetry and cost with it:
-        // a backend that kept them would differ from the others in what a
-        // restart shows.
-        self.costs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(session, _), _| session != key);
-        self.requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|_, record| record.session != key);
+        let mut state = self.state();
+        let removed = state.sessions.remove(key);
+        state.costs.retain(|(session, _), _| session != key);
+        state.requests.retain(|_, record| record.session != key);
+        if let Some(removed) = removed {
+            state.effects.retain(|(id, _), _| *id != removed.norte);
+        }
         Ok(())
     }
 
     async fn clear_data(&self) -> Result<()> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.effects
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.costs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        *self.state() = DirectoryState::default();
         Ok(())
     }
 
     async fn repair_interrupted(&self) -> Result<usize> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state();
+        let sessions = &mut state.sessions;
         let mut repaired: usize = 0;
         for session in sessions.values_mut() {
             if session.phase == Phase::Running {
@@ -109,17 +92,20 @@ impl SessionDirectory for InMemoryDirectory {
         }
         Ok(repaired)
     }
+}
 
+#[async_trait]
+impl RequestLedger for InMemoryDirectory {
     async fn record_cost(&self, record: &CostRecord) -> Result<()> {
-        self.costs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.state()
+            .costs
             .insert((record.session.clone(), record.index), record.clone());
         Ok(())
     }
 
     async fn costs(&self, session: Option<&str>) -> Result<Vec<CostRecord>> {
-        let costs = self.costs.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.state();
+        let costs = &state.costs;
         let mut records: Vec<CostRecord> = costs
             .values()
             .filter(|record| session.is_none_or(|key| record.session == key))
@@ -136,15 +122,15 @@ impl SessionDirectory for InMemoryDirectory {
     }
 
     async fn record_request(&self, record: &RequestRecord) -> Result<()> {
-        self.requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.state()
+            .requests
             .insert(record.id.clone(), record.clone());
         Ok(())
     }
 
     async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
-        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.state();
+        let requests = &state.requests;
         let mut records: Vec<RequestRecord> = requests
             .values()
             .filter(|record| session.is_none_or(|key| record.session == key))
@@ -160,7 +146,8 @@ impl SessionDirectory for InMemoryDirectory {
         &self,
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<Vec<RequestRecord>> {
-        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.state();
+        let requests = &state.requests;
         let mut records: Vec<RequestRecord> = requests
             .values()
             .filter(|record| query.filters.iter().all(|filter| keeps(record, filter)))
@@ -186,7 +173,8 @@ impl SessionDirectory for InMemoryDirectory {
     }
 
     async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
-        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.state();
+        let requests = &state.requests;
         let mut records: Vec<RequestRecord> = requests
             .values()
             .filter(|record| {
@@ -199,7 +187,10 @@ impl SessionDirectory for InMemoryDirectory {
         });
         Ok(records)
     }
+}
 
+#[async_trait]
+impl EffectLog for InMemoryDirectory {
     async fn effect_started(
         &self,
         session: SessionId,
@@ -207,17 +198,14 @@ impl SessionDirectory for InMemoryDirectory {
         tool: &str,
         _epoch: &str,
     ) -> Result<()> {
-        self.effects
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                (session, call_id),
-                EffectEntry {
-                    tool: tool.to_owned(),
-                    done: false,
-                    is_error: None,
-                },
-            );
+        self.state().effects.insert(
+            (session, call_id),
+            EffectEntry {
+                tool: tool.to_owned(),
+                done: false,
+                is_error: None,
+            },
+        );
         Ok(())
     }
 
@@ -227,12 +215,7 @@ impl SessionDirectory for InMemoryDirectory {
         call_id: CallId,
         is_error: bool,
     ) -> Result<()> {
-        if let Some(entry) = self
-            .effects
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(&(session, call_id))
-        {
+        if let Some(entry) = self.state().effects.get_mut(&(session, call_id)) {
             entry.done = true;
             entry.is_error = Some(is_error);
         }
@@ -241,9 +224,8 @@ impl SessionDirectory for InMemoryDirectory {
 
     async fn unfinished_effects(&self) -> Result<Vec<PendingEffect>> {
         Ok(self
+            .state()
             .effects
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|(_, entry)| !entry.done)
             .map(|((session, call_id), entry)| PendingEffect {

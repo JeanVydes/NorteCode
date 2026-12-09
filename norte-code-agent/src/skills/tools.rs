@@ -443,7 +443,7 @@ where
             break;
         }
         if bytes.len() < limit {
-            let take = (limit - bytes.len()).min(read);
+            let take = limit.saturating_sub(bytes.len()).min(read);
             bytes.extend_from_slice(buffer.get(..take).unwrap_or_default());
             if take < read {
                 truncated = true;

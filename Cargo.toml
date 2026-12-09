@@ -29,12 +29,12 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
-norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "4a0707a2f9941d548705fe4fef2b8bc384a7e66d", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
+norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "4a0707a2f9941d548705fe4fef2b8bc384a7e66d" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "462d687c65903face0507422eddbdce8c58a92ec", package = "raep-types" }
-norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
-norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
-norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
+norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "4a0707a2f9941d548705fe4fef2b8bc384a7e66d" }
+norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "4a0707a2f9941d548705fe4fef2b8bc384a7e66d" }
+norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "4a0707a2f9941d548705fe4fef2b8bc384a7e66d" }
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }
@@ -73,6 +73,14 @@ missing_docs = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
 
 # Line tables are enough to debug a development build, and they are a fraction
 # of the binary and link time full debug info costs. The test profile carries no

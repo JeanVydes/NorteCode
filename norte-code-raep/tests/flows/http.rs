@@ -172,6 +172,7 @@ async fn text_bundle_preview_commit_restores_history_as_a_new_session() {
     let service = test_service();
     let source_key = service
         .import_plain_history(
+            service.config().id,
             Some("source".to_owned()),
             vec![
                 norte_code_agent::service::ImportedHistoryItem {

@@ -2,6 +2,7 @@
 
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
+use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
@@ -38,25 +39,35 @@ impl NorteCodeRaepHost {
     /// configuration restricts to another principal is not advertised.
     #[must_use]
     pub fn agents(&self, principal: &str) -> Vec<Value> {
-        let service = &self.runtime.service;
         self.runtime
             .agent_ids()
             .into_iter()
-            .filter(|id| self.principal_may_use_agent(principal, id))
-            .map(|id| {
-                let (provider, model) = configured_agent_model_refs(service);
-                let spec = service.default_spec();
-                payload(norte_code_wire::AgentSummary {
-                    id,
-                    version: self.config.server_version.clone(),
-                    capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
-                    provider,
-                    model,
-                    profile: Some(agent_profile_summary(service)),
-                })
-            })
+            .filter_map(|id| self.agent_summary(&id, principal).map(payload))
             .collect()
     }
+
+    fn agent_summary(&self, id: &str, principal: &str) -> Option<norte_code_wire::AgentSummary> {
+        if !self.principal_may_use_agent(principal, id) {
+            return None;
+        }
+        let profile = self.runtime.profile(id).ok()?;
+        let spec = self
+            .runtime
+            .service
+            .configured_profile_spec(&profile)
+            .ok()
+            .flatten();
+        let (provider, model) = configured_agent_model_refs(&profile, spec.as_ref());
+        Some(norte_code_wire::AgentSummary {
+            id: id.to_owned(),
+            version: self.config.server_version.clone(),
+            capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
+            profile: Some(agent_profile_summary(profile)),
+            provider,
+            model,
+        })
+    }
+
     /// Whether a principal may use an agent.
     ///
     /// The host has one trust domain today, so every authenticated principal
@@ -70,22 +81,8 @@ impl NorteCodeRaepHost {
     /// agent is unknown.
     #[must_use]
     pub fn agent(&self, agent_id: &str, principal: &str) -> Option<Value> {
-        if !self.principal_may_use_agent(principal, agent_id) {
-            return None;
-        }
-        self.runtime.profile(agent_id).ok()?;
-        let service = &self.runtime.service;
-        let spec = service.default_spec();
-        let (provider, model) = configured_agent_model_refs(service);
         Some(payload(AgentDetail {
-            agent: norte_code_wire::AgentSummary {
-                id: agent_id.to_owned(),
-                version: self.config.server_version.clone(),
-                capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
-                provider,
-                model,
-                profile: Some(agent_profile_summary(service)),
-            },
+            agent: self.agent_summary(agent_id, principal)?,
             latest_version: AgentVersion {
                 version: &self.config.server_version,
                 created_at: 0,
@@ -303,10 +300,12 @@ impl NorteCodeRaepHost {
         let mut duration_samples = 0_u64;
         let mut cost_usd = 0.0_f64;
         for row in &records {
-            input_tokens += row.input_tokens.unwrap_or(0);
-            output_tokens += row.output_tokens.unwrap_or(0);
-            cache_read_tokens += row.cache_read_tokens.unwrap_or(0);
-            cache_write_tokens += row.cache_write_tokens.unwrap_or(0);
+            input_tokens = input_tokens.saturating_add(row.input_tokens.unwrap_or(0));
+            output_tokens = output_tokens.saturating_add(row.output_tokens.unwrap_or(0));
+            cache_read_tokens =
+                cache_read_tokens.saturating_add(row.cache_read_tokens.unwrap_or(0));
+            cache_write_tokens =
+                cache_write_tokens.saturating_add(row.cache_write_tokens.unwrap_or(0));
             if row
                 .metadata
                 .get("source")
@@ -317,12 +316,9 @@ impl NorteCodeRaepHost {
                 duration_samples = duration_samples.saturating_add(1);
             }
             cost_usd += row.cost_usd.unwrap_or(0.0);
-            match row.status {
-                norte_code_core::request_record::RequestStatus::Error => errors += 1,
-                norte_code_core::request_record::RequestStatus::Cancelled => cancelled += 1,
-                norte_code_core::request_record::RequestStatus::Ok
-                | norte_code_core::request_record::RequestStatus::Reconstructed => {}
-            }
+            errors = errors.saturating_add(u64::from(matches!(row.status, RequestStatus::Error)));
+            cancelled =
+                cancelled.saturating_add(u64::from(matches!(row.status, RequestStatus::Cancelled)));
         }
         let request_count = records.len();
         Ok(payload(norte_code_wire::TelemetryReport {

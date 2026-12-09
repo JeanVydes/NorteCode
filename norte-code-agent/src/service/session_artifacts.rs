@@ -58,17 +58,16 @@ impl Service {
     async fn artifact_parts(&self, key: &SessionKey) -> Result<Vec<StoredPart>, ServiceError> {
         let (current, _, _) = self.require_record(key)?;
         let historical = self
-            .lock_sessions()
-            .get(key)
-            .into_iter()
-            .flat_map(|record| {
+            .sessions
+            .read(key, |record| {
                 record
                     .durable
                     .turn_boundaries
                     .iter()
                     .map(|boundary| boundary.session)
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         let mut sessions = vec![current];
         sessions.extend(historical.into_iter().rev());
         sessions.extend(compaction_ancestors(self.directory.as_ref(), current).await);

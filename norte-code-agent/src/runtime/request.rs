@@ -45,8 +45,8 @@ fn context_safe_output(
         return Some(requested);
     };
     let prompt_bytes = serde_json::to_vec(&(messages, tools)).unwrap_or_default();
-    let estimated_prompt = (prompt_bytes.len() as u64).div_ceil(4);
-    let available = max_context.saturating_sub(estimated_prompt + CONTEXT_SAFETY_MARGIN);
+    let budget = max_context.saturating_sub(CONTEXT_SAFETY_MARGIN);
+    let available = budget.saturating_sub((prompt_bytes.len() as u64).div_ceil(4));
     // The prompt estimate is intentionally approximate. Near or beyond the
     // context limit, do not turn that estimate into a tiny output cap that can
     // make an otherwise usable continuation fail at the provider.

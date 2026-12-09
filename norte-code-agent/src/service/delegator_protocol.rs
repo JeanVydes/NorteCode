@@ -17,9 +17,9 @@ use super::steering::Steered;
 impl Service {
     /// Whether `key`'s delegator is suspended.
     pub fn delegator_suspended(&self, key: &SessionKey) -> bool {
-        self.lock_sessions()
-            .get(key)
-            .is_some_and(|record| record.live.delegator_suspended)
+        self.sessions
+            .read(key, |record| record.live.delegator_suspended)
+            .unwrap_or(false)
     }
 
     /// Suspends or releases `key`'s delegator (RFC 8.2.11), returning the
@@ -37,21 +37,19 @@ impl Service {
         suspended: bool,
     ) -> Result<(bool, usize), ServiceError> {
         let (parent, nid, held) = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.live.delegator_suspended = suspended;
-            let held = if suspended {
-                Vec::new()
-            } else {
-                std::mem::take(&mut record.live.delegator_queue)
-            };
-            (
-                record.durable.delegation.parent_client.clone(),
-                record.id(),
-                held,
-            )
+            self.sessions.require_mut(key, |record| {
+                record.live.delegator_suspended = suspended;
+                let held = if suspended {
+                    Vec::new()
+                } else {
+                    std::mem::take(&mut record.live.delegator_queue)
+                };
+                (
+                    record.durable.delegation.parent_client.clone(),
+                    record.id(),
+                    held,
+                )
+            })?
         };
         let queued = held.len();
         if let Some(parent) = &parent {
@@ -64,9 +62,9 @@ impl Service {
                         .as_ref()
                         .map_or_else(String::new, ToString::to_string),
                 });
-            if let Some(record) = self.lock_sessions().get_mut(key) {
+            self.sessions.edit(key, |record| {
                 record.live.pending_steers.push(message.clone());
-            }
+            });
             self.steering.push(nid, message);
         }
         self.persist(key).await?;
@@ -85,11 +83,9 @@ impl Service {
         child: &SessionKey,
     ) -> Result<(), ServiceError> {
         let pending = self.children.pending_messages(parent, child);
-        if let Some(record) = self.lock_sessions().get_mut(child) {
+        self.sessions.require_mut(child, |record| {
             record.live.pending_delegator_messages = pending;
-        } else {
-            return Err(ServiceError::UnknownSession(child.to_string()));
-        }
+        })?;
         self.persist(child).await
     }
 
@@ -106,36 +102,36 @@ impl Service {
         key: &SessionKey,
         text: String,
     ) -> Result<usize, ServiceError> {
-        let max_held = self.delegation_limits().max_held_messages;
+        let max_held = self.profile_for_session(key)?.delegation.max_held_messages;
         let (parent, held) = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.live.delegator_queue.len() >= max_held {
-                return Err(ServiceError::Delegation(format!(
-                    "DELEGATOR_SUSPENDED: at most {max_held} messages may be queued"
-                )));
-            }
-            record.live.delegator_queue.push(text.clone());
-            (
-                record.durable.delegation.parent_client.clone(),
-                record.live.delegator_queue.len(),
-            )
+            self.sessions
+                .require_mut(key, |record| -> Result<_, ServiceError> {
+                    if record.live.delegator_queue.len() >= max_held {
+                        return Err(ServiceError::Delegation(format!(
+                            "DELEGATOR_SUSPENDED: at most {max_held} messages may be queued"
+                        )));
+                    }
+                    record.live.delegator_queue.push(text.clone());
+                    Ok((
+                        record.durable.delegation.parent_client.clone(),
+                        record.live.delegator_queue.len(),
+                    ))
+                })??
         };
         if let Some(parent) = &parent {
             let _ = self.children.hold(parent, key, text.clone());
         }
         if let Err(error) = self.persist(key).await {
-            if let Some(record) = self.lock_sessions().get_mut(key)
-                && record
+            self.sessions.edit(key, |record| {
+                if record
                     .live
                     .delegator_queue
                     .last()
                     .is_some_and(|message| message == &text)
-            {
-                record.live.delegator_queue.pop();
-            }
+                {
+                    record.live.delegator_queue.pop();
+                }
+            });
             if let Some(parent) = &parent {
                 self.children.unhold_last(parent, key, &text);
             }

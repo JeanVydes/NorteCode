@@ -37,7 +37,7 @@ impl Service {
         key: &SessionKey,
         record: &norte_code_core::request_record::RequestRecord,
     ) {
-        if let Err(error) = self.directory.record_request(record).await {
+        if let Err(error) = self.ledger.record_request(record).await {
             tracing::warn!(session = %key, %error, "could not record request telemetry");
         }
     }

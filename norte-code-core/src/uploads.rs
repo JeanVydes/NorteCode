@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use norte_code_wire::{ArtifactId, ArtifactOrigin, SessionArtifact};
 use thiserror::Error;
-use tokio::sync::Mutex;
+mod memory;
+pub use memory::MemoryUploadIndex;
 
 use crate::time::now_millis;
 
@@ -19,6 +20,9 @@ pub enum UploadError {
     /// The backing index could not be read or written.
     #[error("upload index failed: {0}")]
     Index(String),
+    /// No session ownership was granted to the caller.
+    #[error("session ownership claim rejected")]
+    ClaimRejected,
     /// The requested upload does not exist, or is not visible to the caller.
     #[error("upload not found: {0}")]
     NotFound(String),
@@ -118,24 +122,20 @@ pub trait UploadIndex: Send + Sync {
     /// Returns [`UploadError`] when the index rejects the write.
     async fn insert(&self, record: UploadRecord) -> Result<(), UploadError>;
 
-    /// Persists the principal bound to a session.
+    /// Atomically binds the first principal and accepts a repeat by that principal.
+    /// A different principal must receive an error without changing the claim.
     ///
     /// # Errors
     ///
     /// Returns [`UploadError`] when the ownership cannot be stored.
-    async fn claim_session(&self, session: &str, owner: &str) -> Result<(), UploadError> {
-        let _ = (session, owner);
-        Ok(())
-    }
+    async fn claim_session(&self, session: &str, owner: &str) -> Result<(), UploadError>;
 
     /// The principals already bound to sessions, for a restart.
     ///
     /// # Errors
     ///
     /// Returns [`UploadError`] when the ownership index cannot be read.
-    async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
-        Ok(HashMap::new())
-    }
+    async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError>;
 
     /// Stores a public artifact's bytes with its authenticated owner.
     ///
@@ -223,72 +223,4 @@ pub struct ArtifactRef {
     pub mime_type: String,
     /// Number of stored bytes.
     pub bytes: u64,
-}
-
-/// In-memory upload index, useful for embedded hosts and tests.
-#[derive(Default)]
-pub struct MemoryUploadIndex {
-    uploads: Mutex<HashMap<String, UploadRecord>>,
-}
-
-#[async_trait]
-impl UploadIndex for MemoryUploadIndex {
-    async fn insert(&self, record: UploadRecord) -> Result<(), UploadError> {
-        self.uploads.lock().await.insert(record.id.clone(), record);
-        Ok(())
-    }
-
-    async fn for_session(
-        &self,
-        session: &str,
-        owner: Option<&str>,
-    ) -> Result<Vec<UploadRecord>, UploadError> {
-        Ok(self
-            .uploads
-            .lock()
-            .await
-            .values()
-            .filter(|record| record.visible(session, owner))
-            .cloned()
-            .collect())
-    }
-
-    async fn delete_session(&self, session: &str) -> Result<Vec<String>, UploadError> {
-        let mut uploads = self.uploads.lock().await;
-        let removed: Vec<String> = uploads
-            .values()
-            .filter(|record| record.session_id == session)
-            .map(|record| record.blob_id.clone())
-            .collect();
-        uploads.retain(|_, record| record.session_id != session);
-        Ok(removed)
-    }
-
-    async fn get(&self, id: &str) -> Result<Option<UploadRecord>, UploadError> {
-        Ok(self.uploads.lock().await.get(id).cloned())
-    }
-
-    async fn mark_referenced(
-        &self,
-        session_id: &str,
-        owner: Option<&str>,
-        ids: &[String],
-    ) -> Result<(), UploadError> {
-        let mut uploads = self.uploads.lock().await;
-        for id in ids {
-            let record = uploads
-                .get_mut(id)
-                .filter(|record| {
-                    record.session_id == session_id && record.owner.as_deref() == owner
-                })
-                .ok_or_else(|| UploadError::NotFound(id.clone()))?;
-            record.referenced = true;
-        }
-        Ok(())
-    }
-
-    async fn clear(&self) -> Result<(), UploadError> {
-        self.uploads.lock().await.clear();
-        Ok(())
-    }
 }

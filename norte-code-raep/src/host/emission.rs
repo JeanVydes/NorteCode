@@ -24,6 +24,8 @@ const EMISSION_QUEUE: usize = 256;
 
 /// One frame to number, write and publish.
 pub(super) struct Emission {
+    // An accepted frame keeps this writer exclusive even if its waiting emitter is cancelled.
+    _writer: Arc<SessionWriter>,
     pub(super) frame: Envelope<Value>,
     pub(super) done: oneshot::Sender<Result<Envelope<Value>, String>>,
 }
@@ -101,7 +103,11 @@ impl Writer {
         let (done, answer) = oneshot::channel();
         self.inner
             .queue
-            .send(Emission { frame, done })
+            .send(Emission {
+                _writer: Arc::clone(&self.inner),
+                frame,
+                done,
+            })
             .await
             .map_err(|_| "the session's event writer is gone".to_owned())?;
         answer
@@ -148,7 +154,10 @@ async fn write_frame(
             .map_err(|error| error.to_string())?
             .unwrap_or(0)
     };
-    frame.seq = Some(current.saturating_add(1));
+    let next = current
+        .checked_add(1)
+        .ok_or_else(|| "session sequence exhausted".to_owned())?;
+    frame.seq = Some(next);
     let recorded = norte_code_core::replay::ReplayFrame {
         session: session_id.to_owned(),
         envelope: frame.clone(),
@@ -159,9 +168,7 @@ async fn write_frame(
         .map_err(|error| error.to_string())?;
     {
         let mut state = state.lock().await;
-        state
-            .sequences
-            .insert(session_id.to_owned(), frame.seq.unwrap_or(current));
+        state.sequences.insert(session_id.to_owned(), next);
         if let Some(turn_id) = &frame.turn_id {
             let key = (session_id.to_owned(), turn_id.clone());
             if state.turn_request_fingerprints.contains_key(&key) {

@@ -3,12 +3,12 @@
 //! A port is a trait; a backend is an adapter beside it. The types here are the
 //! domain shapes a port speaks, so an adapter never has to redefine them.
 
+use crate::session_stats::StoredStats;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use norte::{CallId, Result, SessionId};
 use norte_code_wire::{Phase, SessionTitleSource};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::costs::CostRecord;
 use crate::request_record::RequestRecord;
@@ -17,7 +17,7 @@ use crate::request_record::RequestRecord;
 ///
 /// The Norte session id is where the conversation lives; the rest is host
 /// bookkeeping a client needs to list and resume work.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredSession {
     /// The stable client-facing key.
     pub key: String,
@@ -41,9 +41,11 @@ pub struct StoredSession {
     pub created_at: DateTime<Utc>,
     /// The last phase Norte Code observed, as its protocol names it.
     pub phase: Phase,
-    /// Host counters (billed messages, reported cost), opaque to the store.
+    /// Durable counters and resume settings. Missing or null means this row
+    /// predates bookkeeping; an object records cumulative totals, including zero.
+    /// Malformed values fail decoding rather than resetting a session.
     #[serde(default)]
-    pub stats: Value,
+    pub stats: Option<StoredStats>,
     /// Tools this session refuses without asking again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub denied_tools: Vec<String>,
@@ -130,6 +132,11 @@ pub trait SessionDirectory: Send + Sync {
     ///
     /// Propagates a backend failure.
     async fn repair_interrupted(&self) -> Result<usize>;
+}
+
+/// Provider telemetry and accounting, ordered by the time of the request.
+#[async_trait]
+pub trait RequestLedger: Send + Sync {
     /// Records one model request in the cost ledger.
     ///
     /// The key is `(session, index)`, so recording the same request twice
@@ -182,6 +189,11 @@ pub trait SessionDirectory: Send + Sync {
         &self,
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<Vec<RequestRecord>>;
+}
+
+/// Durable intents and outcomes for journaled tools.
+#[async_trait]
+pub trait EffectLog: Send + Sync {
     /// Records that a journaled tool is about to run.
     ///
     /// The engine calls it from the tool-metadata callback, immediately before
@@ -215,4 +227,42 @@ pub trait SessionDirectory: Send + Sync {
     ///
     /// Propagates a backend failure.
     async fn unfinished_effects(&self) -> Result<Vec<PendingEffect>>;
+}
+
+/// The directory-side capabilities supplied together by storage composition.
+/// Domain consumers depend on the individual supertraits.
+pub trait DirectoryBackend: SessionDirectory + RequestLedger + EffectLog {}
+impl<T: SessionDirectory + RequestLedger + EffectLog> DirectoryBackend for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::StoredSession;
+    use serde_json::json;
+
+    #[test]
+    fn missing_stats_are_distinct_from_zero_and_corruption_is_an_error() {
+        let row = json!({
+            "key": "legacy", "norte": norte::SessionId::new(), "model": "local",
+            "created_at": "2020-01-01T00:00:00Z", "phase": "idle"
+        });
+        let load = |stats: Option<serde_json::Value>| {
+            let mut row = row.clone();
+            if let Some(stats) = stats {
+                row["stats"] = stats;
+            }
+            serde_json::from_value::<StoredSession>(row)
+        };
+        assert!(load(None).unwrap().stats.is_none());
+        assert!(load(Some(json!(null))).unwrap().stats.is_none());
+        let zero = load(Some(json!({"requests":0}))).unwrap().stats.unwrap();
+        assert_eq!(zero.requests, 0);
+        for invalid in [
+            json!(false),
+            json!([]),
+            json!({"requests":"0"}),
+            json!({"schema_version":"99"}),
+        ] {
+            assert!(load(Some(invalid)).is_err());
+        }
+    }
 }

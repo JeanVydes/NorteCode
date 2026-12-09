@@ -142,7 +142,7 @@ pub(super) async fn create_session(
     // One admission per principal and key, decided under the lock of the map
     // that holds them: a repeated key gets the session it made, a concurrent
     // one waits for it, and unrelated creations do not wait for each other.
-    if let Some(key) = &idempotency {
+    let _claim = if let Some(key) = &idempotency {
         loop {
             match host.admit_create(&principal, key).await {
                 CreateAdmission::Known(session) => {
@@ -153,11 +153,15 @@ pub(super) async fn create_session(
                 }
                 // A duplicate of a creation still running: wait for it and read
                 // the session it made, or try again if it failed.
-                CreateAdmission::InFlight(pending) => pending.notified().await,
-                CreateAdmission::Admitted => break,
+                CreateAdmission::InFlight(mut pending) => {
+                    let _ = pending.changed().await;
+                }
+                CreateAdmission::Admitted(claim) => break Some(claim),
             }
         }
-    }
+    } else {
+        None
+    };
     let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
     let agent_override = match body.get("agent_override").filter(|value| !value.is_null()) {
         Some(value) => {
@@ -174,12 +178,7 @@ pub(super) async fn create_session(
         .await
     {
         Ok(session) => session,
-        Err(error) => {
-            if let Some(key) = &idempotency {
-                host.release_create(&principal, key).await;
-            }
-            return invalid(&error.to_string());
-        }
+        Err(error) => return invalid(&error.to_string()),
     };
     if let Some(key) = &idempotency {
         host.remember_create_key(&principal, key, &session).await;

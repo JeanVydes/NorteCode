@@ -346,15 +346,13 @@ impl Service {
             // durable; `start_turn` applies it when the session is idle.
             Err(ServiceError::Unsupported(_)) => {
                 {
-                    let mut sessions = self.lock_sessions();
-                    let record = sessions
-                        .get_mut(&session)
-                        .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-                    record.durable.pending_model =
-                        Some(norte_code_core::pending_model::PendingModel {
-                            provider: provider.clone(),
-                            model: model.clone(),
-                        });
+                    self.sessions.require_mut(&session, |record| {
+                        record.durable.pending_model =
+                            Some(norte_code_core::pending_model::PendingModel {
+                                provider: provider.clone(),
+                                model: model.clone(),
+                            });
+                    })?;
                 }
                 self.persist(&session).await?;
                 Ok(single(
@@ -375,13 +373,12 @@ impl Service {
         provider: &str,
         model: &str,
     ) -> Result<ModelSpec, ServiceError> {
-        // The catalogue first, a configured provider second, which is how a run
-        // resolves the same pair. Going straight to the catalogue failed on
-        // every provider the catalogue does not list: `exa`, `river`, any
-        // private endpoint declared in the config and nowhere else: so
-        // `/model exa/…` said the provider was unknown while `--provider exa`
-        // worked.
-        let spec = self.default_spec_for(&self.lock_config(), &self.catalog(), provider, model)?;
+        let spec = self.default_spec_for(
+            &self.profile_for_session(session)?,
+            &self.catalog(),
+            provider,
+            model,
+        )?;
         self.ensure_model_supports_reasoning(session, &spec)?;
         Ok(spec)
     }
@@ -393,14 +390,14 @@ impl Service {
         spec: &ModelSpec,
     ) -> Result<(), ServiceError> {
         let (session_reasoning, pending_reasoning) = {
-            let sessions = self.lock_sessions();
-            let record = sessions
-                .get(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            (
-                record.durable.reasoning.clone(),
-                record.durable.pending_reasoning.clone(),
-            )
+            self.sessions
+                .read(key, |record| {
+                    (
+                        record.durable.reasoning.clone(),
+                        record.durable.pending_reasoning.clone(),
+                    )
+                })
+                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?
         };
         for setting in [session_reasoning.as_ref(), pending_reasoning.as_ref()]
             .into_iter()
@@ -408,7 +405,7 @@ impl Service {
         {
             resolve_reasoning(
                 Some(setting),
-                &self.config().reasoning.default,
+                &self.profile_for_session(key)?.reasoning.default,
                 &spec.capabilities.reasoning,
             )?;
         }
@@ -433,12 +430,10 @@ impl Service {
             ));
         }
         {
-            let mut lock = self.lock_sessions();
-            let record = lock
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.durable.spec = Some(spec);
-            record.durable.pending_model = None;
+            self.sessions.require_mut(key, |record| {
+                record.durable.spec = Some(spec);
+                record.durable.pending_model = None;
+            })?;
         }
         self.persist(key).await
     }
@@ -452,9 +447,9 @@ impl Service {
         key: &SessionKey,
     ) -> Result<Option<ServerEvent>, ServiceError> {
         let Some(norte_code_core::pending_model::PendingModel { provider, model }) = self
-            .lock_sessions()
-            .get(key)
-            .and_then(|record| record.durable.pending_model.clone())
+            .sessions
+            .read(key, |record| record.durable.pending_model.clone())
+            .flatten()
         else {
             return Ok(None);
         };
@@ -490,11 +485,15 @@ impl Service {
     /// Forgets a queued model switch.
     pub(super) async fn clear_pending_model(&self, key: &SessionKey) {
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(key) else {
+            if self
+                .sessions
+                .edit(key, |record| {
+                    record.durable.pending_model = None;
+                })
+                .is_none()
+            {
                 return;
-            };
-            record.durable.pending_model = None;
+            }
         }
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not store the dropped model switch");

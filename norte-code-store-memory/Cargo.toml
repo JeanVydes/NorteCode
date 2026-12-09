@@ -14,7 +14,6 @@ norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 
 async-trait = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 

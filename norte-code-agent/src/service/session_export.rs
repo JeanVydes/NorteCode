@@ -6,8 +6,9 @@ use norte_code_wire::{Phase as ProtocolPhase, SessionKey, SessionTitleSource};
 
 use crate::provider::ModelSpec as ProviderModelSpec;
 
+use super::SessionRecord;
 use super::session_parts::{Accounting, DelegationLinks, DurableSession, EphemeralSession};
-use super::session_record::{SessionRecord, TurnBoundary};
+use super::session_record::TurnBoundary;
 use super::{Service, ServiceError};
 
 impl Service {
@@ -17,67 +18,61 @@ impl Service {
         &self,
         key: &SessionKey,
     ) -> Option<norte_code_wire::usage::UsageTotal> {
-        let sessions = self.lock_sessions();
-        let record = sessions.get(key)?;
-        Some(norte_code_wire::usage::UsageTotal {
-            input_tokens: Some(record.durable.accounting.input_tokens),
-            output_tokens: Some(record.durable.accounting.output_tokens),
-            cached_tokens: Some(
-                record
-                    .durable
-                    .accounting
-                    .cache_read_tokens
-                    .saturating_add(record.durable.accounting.cache_write_tokens),
-            ),
-            reasoning_tokens: None,
-            tool_calls: None,
-            duration_ms: None,
-            cost: Some(norte_code_wire::usage::UsageCost {
-                amount: record.durable.accounting.cost.max(0.0),
-                currency: "USD".to_owned(),
-            }),
-            extra: norte_code_wire::usage::UsageExtra {
-                requests: Some(record.durable.accounting.requests),
-                unpriced_requests: Some(record.durable.accounting.unpriced),
-            },
+        self.sessions.inspect(|sessions| {
+            let record = sessions.get(key)?;
+            Some(norte_code_wire::usage::UsageTotal {
+                input_tokens: Some(record.durable.accounting.input_tokens),
+                output_tokens: Some(record.durable.accounting.output_tokens),
+                cached_tokens: Some(
+                    record
+                        .durable
+                        .accounting
+                        .cache_read_tokens
+                        .saturating_add(record.durable.accounting.cache_write_tokens),
+                ),
+                reasoning_tokens: None,
+                tool_calls: None,
+                duration_ms: None,
+                cost: Some(norte_code_wire::usage::UsageCost {
+                    amount: record.durable.accounting.cost.max(0.0),
+                    currency: "USD".to_owned(),
+                }),
+                extra: norte_code_wire::usage::UsageExtra {
+                    requests: Some(record.durable.accounting.requests),
+                    unpriced_requests: Some(record.durable.accounting.unpriced),
+                },
+            })
         })
     }
 
     /// Returns importer provenance stored with a portable session.
     #[must_use]
     pub fn session_imported_from(&self, key: &SessionKey) -> Option<norte_code_wire::ImportedFrom> {
-        self.lock_sessions()
-            .get(key)
-            .and_then(|record| record.durable.imported_from.clone())
+        self.sessions
+            .read(key, |record| record.durable.imported_from.clone())
+            .flatten()
     }
 
     /// Whether a portable session is waiting for its first controller attach.
     #[must_use]
     pub fn session_imported_suspended(&self, key: &SessionKey) -> bool {
-        self.lock_sessions()
-            .get(key)
-            .is_some_and(|record| record.durable.imported_suspended)
+        self.sessions
+            .read(key, |record| record.durable.imported_suspended)
+            .unwrap_or(false)
     }
 
     /// Activates an imported session when its first controller attaches.
     ///
     /// # Errors
     ///
-    /// Returns an error when the session is unknown or its directory record
-    /// cannot be updated.
-    /// Returns whether the imported session was activated.
-    ///
-    /// # Errors
-    /// Returns an error when the session is unknown.
+    /// Returns an error when the session is unknown or the directory write fails.
     pub async fn activate_imported_session(&self, key: &SessionKey) -> Result<bool, ServiceError> {
         let was_suspended = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            let was_suspended = record.durable.imported_suspended;
-            record.durable.imported_suspended = false;
-            was_suspended
+            self.sessions.require_mut(key, |record| {
+                let was_suspended = record.durable.imported_suspended;
+                record.durable.imported_suspended = false;
+                was_suspended
+            })?
         };
         if was_suspended {
             self.persist(key).await?;
@@ -94,10 +89,7 @@ impl Service {
         tool_selection: super::ToolSelection,
         agent_profile: Option<String>,
     ) -> Result<SessionKey, ServiceError> {
-        // A session can outlive the rest of the engine: it is nothing but a
-        // row and a system message. With no model there is no engine to build
-        // one with, so the session is committed directly and carries no
-        // history until a model is chosen.
+        // The system prompt is durable even when the profile has not selected a model.
         let session = if let Some(spec) = &stored_spec {
             let engine = self.engine(spec, None)?;
             let session = engine.create().await?;
@@ -110,12 +102,17 @@ impl Service {
             session
         } else {
             let session = crate::runtime::Session::new();
+            let root = crate::runtime::Node::message(
+                norte::Message::system(system_prompt.to_owned()),
+                None,
+            );
+            let head = root.id;
             self.store
                 .commit(crate::runtime::Commit {
                     session_id: session.id,
                     expected_version: None,
-                    nodes: Vec::new(),
-                    head: None,
+                    nodes: vec![root],
+                    head: Some(head),
                     phase: crate::runtime::Phase::Idle,
                     turn: 0,
                     metadata: None,
@@ -124,9 +121,9 @@ impl Service {
         };
         let key = SessionKey::new(uuid::Uuid::new_v4().to_string());
         let owner = agent_profile.unwrap_or_else(|| self.config().id.clone());
-        let record = SessionRecord {
-            durable: DurableSession {
-                id: session.id,
+        let record = SessionRecord::new(
+            session.id,
+            DurableSession {
                 title,
                 title_source: SessionTitleSource::User,
                 spec: stored_spec,
@@ -158,12 +155,12 @@ impl Service {
                 },
                 accounting: Accounting::default(),
             },
-            live: EphemeralSession {
+            EphemeralSession {
                 phase: ProtocolPhase::Idle,
                 ..EphemeralSession::default()
             },
-        };
-        self.lock_sessions().insert(key.clone(), record);
+        );
+        self.sessions.register(key.clone(), record)?;
         self.persist(&key).await?;
         Ok(key)
     }
@@ -188,30 +185,30 @@ impl Service {
             source_phase,
             usage,
         ) = {
-            let sessions = self.lock_sessions();
-            let record = sessions
-                .get(from)
-                .ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
-            (
-                record.id(),
-                record.durable.spec.clone(),
-                record.durable.agent_profile.clone(),
-                record.durable.tool_selection.clone(),
-                record.live.last_turn,
-                record.durable.turn_boundaries.clone(),
-                record.phase(),
-                (
-                    record.durable.accounting.billed,
-                    record.durable.accounting.requests,
-                    record.durable.accounting.cost,
-                    record.durable.accounting.unpriced,
-                    record.durable.accounting.input_tokens,
-                    record.durable.accounting.context_used,
-                    record.durable.accounting.output_tokens,
-                    record.durable.accounting.cache_read_tokens,
-                    record.durable.accounting.cache_write_tokens,
-                ),
-            )
+            self.sessions
+                .read(from, |record| {
+                    (
+                        record.id(),
+                        record.durable.spec.clone(),
+                        record.durable.agent_profile.clone(),
+                        record.durable.tool_selection.clone(),
+                        record.live.last_turn,
+                        record.durable.turn_boundaries.clone(),
+                        record.phase(),
+                        (
+                            record.durable.accounting.billed,
+                            record.durable.accounting.requests,
+                            record.durable.accounting.cost,
+                            record.durable.accounting.unpriced,
+                            record.durable.accounting.input_tokens,
+                            record.durable.accounting.context_used,
+                            record.durable.accounting.output_tokens,
+                            record.durable.accounting.cache_read_tokens,
+                            record.durable.accounting.cache_write_tokens,
+                        ),
+                    )
+                })
+                .ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?
         };
         let spec = spec.ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
         let requested_turn = match from_turn_id {
@@ -317,9 +314,9 @@ impl Service {
         } else {
             (0, 0, 0.0, 0, 0, 0, 0, 0, 0)
         };
-        let record = SessionRecord {
-            durable: DurableSession {
-                id: imported.id,
+        let record = SessionRecord::new(
+            imported.id,
+            DurableSession {
                 title,
                 title_source: SessionTitleSource::User,
                 spec: Some(spec),
@@ -362,13 +359,13 @@ impl Service {
                     context_used,
                 },
             },
-            live: EphemeralSession {
+            EphemeralSession {
                 phase: ProtocolPhase::Idle,
                 last_turn: effective_turn,
                 ..EphemeralSession::default()
             },
-        };
-        self.lock_sessions().insert(key.clone(), record);
+        );
+        self.sessions.register(key.clone(), record)?;
         self.persist(&key).await?;
         self.plans
             .copy_session(source, imported.id)

@@ -11,24 +11,28 @@ use mcp::McpServers;
 use super::*;
 
 impl Service {
-    fn mcp_request_timeout(&self) -> Duration {
-        Duration::from_millis(self.config().mcp_limits.request_timeout_ms)
-    }
-
-    /// Connects the configured MCP servers, once, at startup.
-    pub(super) async fn connect_mcp(&self) {
-        let root = self.workspace_root.clone();
-        // The servers are read before the first await: a `std` lock must not be
-        // held across one.
-        let configured = self.lock_config().mcp_servers.clone();
-        let request_timeout = self.mcp_request_timeout();
-        let connected = McpServers::connect(&configured, &root, request_timeout).await;
-        for (name, reason) in &connected.failures {
-            tracing::warn!(server = %name, %reason, "an MCP server could not be started");
-        }
-        if let Ok(mut slot) = self.mcp_servers.write() {
-            *slot = connected;
-        }
+    pub(crate) fn mcp_list_event(&self, request_id: u64, agent: &str) -> EventStream {
+        let servers = self
+            .profile_mcp_status(agent)
+            .into_iter()
+            .map(|server| norte_code_wire::McpInfo {
+                name: server.name,
+                command: server.command,
+                tools: server.tools,
+                filtered: server.filtered,
+                active: server.active,
+            })
+            .collect();
+        let failures = self
+            .profile_mcp_failures(agent)
+            .into_iter()
+            .map(|(name, reason)| norte_code_wire::McpFailure { name, reason })
+            .collect();
+        single(
+            request_id,
+            None,
+            ServerEventKind::McpList(norte_code_wire::McpList { servers, failures }),
+        )
     }
     /// The MCP servers that connected, for the startup line.
     ///
@@ -36,20 +40,26 @@ impl Service {
     /// says the server is up and the names are what a person needs to ask the
     /// model for one.
     pub fn mcp_status(&self) -> Vec<McpServerStatus> {
+        self.profile_mcp_status(&self.profiles.default(|p| p.id.clone()))
+    }
+    fn profile_mcp_status(&self, id: &str) -> Vec<McpServerStatus> {
         self.mcp_servers
             .read()
-            .map(|servers| {
-                servers
-                    .servers
-                    .iter()
-                    .map(|server| McpServerStatus {
-                        name: server.name.clone(),
-                        command: server.label(),
-                        tools: server.tool_names(),
-                        active: server.is_active(),
-                        filtered: server.filtered.clone(),
-                    })
-                    .collect()
+            .ok()
+            .and_then(|pool| {
+                pool.get(id).map(|servers| {
+                    servers
+                        .servers
+                        .iter()
+                        .map(|server| McpServerStatus {
+                            name: server.name.clone(),
+                            command: server.label(),
+                            tools: server.tool_names(),
+                            active: server.is_active(),
+                            filtered: server.filtered.clone(),
+                        })
+                        .collect()
+                })
             })
             .unwrap_or_default()
     }
@@ -61,14 +71,22 @@ impl Service {
     /// Returns the state the server is in afterwards, or `None` when no server
     /// by that name connected.
     pub fn set_mcp_active(&self, name: &str, active: bool) -> Option<bool> {
-        let mut servers = self.mcp_servers.write().ok()?;
-        servers.set_active(name, active)
+        let id = self.profiles.default(|p| p.id.clone());
+        self.mcp_servers
+            .write()
+            .ok()?
+            .get_mut(&id)?
+            .set_active(name, active)
     }
     /// The MCP servers that could not be started, for the startup line.
     pub fn mcp_failures(&self) -> Vec<(String, String)> {
+        self.profile_mcp_failures(&self.profiles.default(|p| p.id.clone()))
+    }
+    fn profile_mcp_failures(&self, id: &str) -> Vec<(String, String)> {
         self.mcp_servers
             .read()
-            .map(|servers| servers.failures.clone())
+            .ok()
+            .and_then(|pool| pool.get(id).map(|servers| servers.failures.clone()))
             .unwrap_or_default()
     }
     /// Retries the MCP servers that failed, returning how many answered.
@@ -80,12 +98,17 @@ impl Service {
         // A `std` lock must not be held across an await, so the config is read
         // and the retry runs without one; the lock is taken only to install the
         // result.
-        let configured = self.lock_config().mcp_servers.clone();
+        let _refresh = self.mcp_refresh.lock().await;
+        let config = self.config();
+        let configured = &config.mcp_servers;
         let pending = match self.mcp_servers.read() {
-            Ok(servers) => servers.failed_to_retry(&configured),
+            Ok(pool) => pool
+                .get(&config.id)
+                .map(|servers| servers.failed_to_retry(configured))
+                .unwrap_or_default(),
             Err(_) => return 0,
         };
-        let request_timeout = self.mcp_request_timeout();
+        let request_timeout = Duration::from_millis(config.mcp_limits.request_timeout_ms);
         let mut recovered = Vec::new();
         let mut still_failed = Vec::new();
         for (name, config) in pending {
@@ -95,7 +118,9 @@ impl Service {
             }
         }
         let count = recovered.len();
-        if let Ok(mut servers) = self.mcp_servers.write() {
+        if let Ok(mut pool) = self.mcp_servers.write()
+            && let Some(servers) = pool.get_mut(&config.id)
+        {
             servers.install(recovered, still_failed);
         }
         count
@@ -111,29 +136,37 @@ impl Service {
     ///
     /// Returns how many servers are up afterwards.
     pub async fn reload_mcp(&self) -> usize {
-        let root = self.workspace_root.clone();
-        let configured = self.lock_config().mcp_servers.clone();
-        let was_active = self
-            .mcp_servers
-            .read()
-            .map(|servers| servers.active_by_name())
-            .unwrap_or_default();
-        let request_timeout = self.mcp_request_timeout();
-        let mut connected = McpServers::connect(&configured, &root, request_timeout).await;
-        for (name, reason) in &connected.failures {
-            tracing::warn!(server = %name, %reason, "an MCP server could not be started");
+        let _refresh = self.mcp_refresh.lock().await;
+        let profiles = self.profiles.snapshot();
+        let mut connected = BTreeMap::new();
+        for (id, config) in profiles {
+            let timeout = Duration::from_millis(config.mcp_limits.request_timeout_ms);
+            let servers =
+                McpServers::connect(&config.mcp_servers, &self.workspace_root, timeout).await;
+            for (name, reason) in &servers.failures {
+                tracing::warn!(profile = %id, server = %name, %reason, "an MCP server could not be started");
+            }
+            connected.insert(id, servers);
         }
-        // The state a person set wins over the default the connection has: a
-        // server carried across the reload keeps whether it was on.
-        for server in &mut connected.servers {
-            if let Some(active) = was_active.get(&server.name) {
-                server.active = *active;
+        let default = self.profiles.default(|p| p.id.clone());
+        let up = connected
+            .get(&default)
+            .map_or(0, |servers| servers.servers.len());
+        let mut pool = self
+            .mcp_servers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (id, next) in &mut connected {
+            if let Some(previous) = pool.get(id) {
+                let active = previous.active_by_name();
+                for server in &mut next.servers {
+                    if let Some(state) = active.get(&server.name) {
+                        server.active = *state;
+                    }
+                }
             }
         }
-        let up = connected.servers.len();
-        if let Ok(mut slot) = self.mcp_servers.write() {
-            *slot = connected;
-        }
+        *pool = connected;
         up
     }
 }

@@ -16,6 +16,8 @@ mod config_state;
 mod confined_files;
 mod confined_runner;
 mod construction;
+mod profiles;
+pub use profiles::ServiceProfiles;
 mod data_clear;
 mod delegation;
 mod delegation_settings;
@@ -86,7 +88,6 @@ use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
 use norte_code_core::directory::{SessionDirectory, StoredSession};
 use tokio::sync::Mutex as AsyncMutex;
-use tokio_util::sync::CancellationToken;
 
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
@@ -97,7 +98,7 @@ use crate::ServiceError;
 use crate::provider::{ModelFactory, ModelSpec};
 use crate::telemetry::Telemetry;
 
-use self::session_record::SessionRecord;
+use self::session_index::SessionRecord;
 use self::steering::{Steered, Steering};
 use self::subagents::SubagentRunner;
 use approvals::ApprovalRules;
@@ -131,8 +132,8 @@ pub struct Service {
     /// wire) instead of growing `pending_steers` without bound.
     max_queued_inputs: AtomicUsize,
     session_archiver_started: AtomicBool,
-    config: RwLock<Config>,
-    agent_profiles: RwLock<BTreeMap<String, Config>>,
+    profiles: profiles::ProfileRegistry,
+    profile_edit: tokio::sync::Mutex<()>,
     catalog: RwLock<Arc<Catalog>>,
     plugin_catalogue: RwLock<(Providers, Models)>,
     /// Tools contributed by server-loaded plugins, registered per engine.
@@ -161,10 +162,11 @@ pub struct Service {
     subagent_gate: Arc<subagents::Gate>,
     secrets: RwLock<Vec<String>>,
     directory: Arc<dyn SessionDirectory>,
+    ledger: Arc<dyn norte_code_core::directory::RequestLedger>,
     effects: Arc<EffectJournal>,
     activity: Arc<ToolActivity>,
     plans: Arc<PlanRepository>,
-    sessions: Mutex<BTreeMap<SessionKey, SessionRecord>>,
+    sessions: session_index::SessionRegistry,
     /// The steering messages the running turns have not reached.
     steering: Arc<Steering>,
     /// The shell calls running in the background, by job id.
@@ -175,7 +177,8 @@ pub struct Service {
     /// every turn.
     interceptors: Vec<Arc<dyn TurnInterceptor>>,
     /// The MCP servers that connected, and the tools they published.
-    mcp_servers: RwLock<McpServers>,
+    mcp_servers: RwLock<BTreeMap<String, McpServers>>,
+    mcp_refresh: tokio::sync::Mutex<()>,
     /// The runner the `subagent` tool asks, set once the service is built.
     subagent_runner: RwLock<Option<Arc<dyn SubagentRunner>>>,
     /// Delegation events outbound to clients (RFC 8.2.10): the RAEP host
@@ -235,24 +238,17 @@ impl Service {
             .and_then(std::sync::Weak::upgrade)
     }
 
-    pub(super) fn profile_for_session(&self, key: &SessionKey) -> Config {
-        let profile_id = self
-            .lock_sessions()
-            .get(key)
-            .and_then(|record| record.durable.agent_profile.clone());
-        profile_id
-            .and_then(|id| {
-                self.agent_profiles
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(&id)
-                    .cloned()
-            })
-            .unwrap_or_else(|| self.config())
+    pub(super) fn profile_for_session(&self, key: &SessionKey) -> Result<Config, ServiceError> {
+        match self.stored_agent_profile(key) {
+            None => Err(ServiceError::UnknownSession(key.to_string())),
+            Some(None) => Ok(self.config()),
+            Some(Some(id)) => self
+                .profiles
+                .named(&id)
+                .ok_or(ServiceError::UnknownProfile(id)),
+        }
     }
 
-    /// Returns the gate that admits one turn at a time for one session.
-    ///
     /// Measures the static prompt material: the system prompt and the tool
     /// declarations.
     ///
@@ -274,31 +270,6 @@ impl Service {
             project_chars: self.project_chars,
             project_path: self.project_path.clone(),
         })
-    }
-
-    /// Replaces the configuration.
-    ///
-    /// The profile that carries the same id is replaced with it in the same
-    /// step: a session opened afterwards resolves its tools and prompts from
-    /// the profile, so a profile left behind would freeze the old settings
-    /// under the new configuration.
-    pub(super) fn replace_config(&self, next: Config) {
-        let id = next.id.clone();
-        {
-            let mut profiles = self
-                .agent_profiles
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(profile) = profiles.get_mut(&id) {
-                *profile = next.clone();
-            }
-        }
-        *self.config.write().unwrap_or_else(PoisonError::into_inner) = next;
-    }
-
-    /// The config lock, for reads that must not copy the whole value.
-    pub(super) fn lock_config(&self) -> std::sync::RwLockReadGuard<'_, Config> {
-        self.config.read().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

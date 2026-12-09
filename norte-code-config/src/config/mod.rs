@@ -35,8 +35,8 @@ mod tools;
 
 pub use agent::Agent;
 pub use agent_edit::{
-    ConfinementEdit, McpEdit, agent_config_path, edit_agent_mcp, set_agent_compaction,
-    set_agent_confinement,
+    ApprovalEdit, ConfinementEdit, McpEdit, agent_config_path, edit_agent_approval, edit_agent_mcp,
+    set_agent_compaction, set_agent_confinement,
 };
 pub use approvals::ApprovalsConfig;
 pub use delegation::{

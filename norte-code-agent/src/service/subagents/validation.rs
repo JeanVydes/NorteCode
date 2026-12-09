@@ -106,17 +106,18 @@ fn nested_schemas_supported(
     let properties_valid = object.get("properties").is_none_or(|value| {
         value.as_object().is_some_and(|properties| {
             properties.len() <= MAX_SCHEMA_ENTRIES
-                && properties
-                    .values()
-                    .all(|schema| output_schema_is_supported_at(schema, depth + 1, nodes))
+                && properties.values().all(|schema| {
+                    output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
+                })
         })
     });
     properties_valid
-        && object
-            .get("items")
-            .is_none_or(|schema| output_schema_is_supported_at(schema, depth + 1, nodes))
+        && object.get("items").is_none_or(|schema| {
+            output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
+        })
         && object.get("additionalProperties").is_none_or(|schema| {
-            schema.is_boolean() || output_schema_is_supported_at(schema, depth + 1, nodes)
+            schema.is_boolean()
+                || output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
         })
 }
 

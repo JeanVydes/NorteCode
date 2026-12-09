@@ -203,13 +203,8 @@ fn split_frontmatter(text: &str) -> std::result::Result<(String, &str), String> 
 }
 
 fn take_line(text: &str) -> (&str, &str) {
-    match text.find('\n') {
-        Some(index) => {
-            let line = text[..index].strip_suffix('\r').unwrap_or(&text[..index]);
-            (line, &text[index + 1..])
-        }
-        None => (text.strip_suffix('\r').unwrap_or(text), ""),
-    }
+    let (line, rest) = text.split_once('\n').unwrap_or((text, ""));
+    (line.strip_suffix('\r').unwrap_or(line), rest)
 }
 
 /// Validates a skill name and, when given, that it matches its directory.
@@ -314,12 +309,9 @@ pub(super) fn clip(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
     }
-    let mut end = max_bytes;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!(
-        "{}\n\n[truncated at {max_bytes} bytes; continue with a narrower request]",
-        &text[..end]
-    )
+    let prefix = (0..=max_bytes)
+        .rev()
+        .find_map(|end| text.get(..end))
+        .unwrap_or_default();
+    format!("{prefix}\n\n[truncated at {max_bytes} bytes; continue with a narrower request]")
 }

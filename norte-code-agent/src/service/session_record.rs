@@ -8,32 +8,11 @@ use norte_code_wire::{Phase as ProtocolPhase, SessionKey};
 
 use crate::provider::ModelSpec as ProviderModelSpec;
 
-use super::StoredSession;
 use super::session_parts::{Accounting, DelegationLinks, DurableSession, EphemeralSession};
-use super::session_stats::StoredStats;
 use super::subagents::ChildLifetime;
+use super::{SessionRecord, StoredSession};
 
-/// The immutable conversation head reached when one turn finished.
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(super) struct TurnBoundary {
-    pub(super) turn: u64,
-    pub(super) session: norte::SessionId,
-    pub(super) head: Option<norte::NodeId>,
-}
-
-/// Persisted terminal result of a child delegation.
-///
-/// The two terminal states of the protocol's `ChildState`, with their wire
-/// spelling derived rather than written out in three places: the persistence
-/// layer, the loader and the reader all used to spell `"failed"` themselves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum ChildTerminalState {
-    /// The child ended with an unrecoverable error.
-    Failed,
-    /// The child was stopped by its parent.
-    Stopped,
-}
+pub(super) use norte_code_core::session_stats::{ChildTerminalState, TurnBoundary};
 
 /// Parent-side metadata recorded when a child session is created.
 pub(super) struct ChildSessionMetadata {
@@ -45,32 +24,6 @@ pub(super) struct ChildSessionMetadata {
     pub(super) agent_profile: String,
     pub(super) system_prompt: String,
     pub(super) cancel: Arc<norte::Cancellation>,
-}
-
-/// What the service remembers about a session.
-///
-/// It is three parts by lifecycle: what a restart restores ([`DurableSession`]),
-/// what only a live run has ([`EphemeralSession`]), and the counters both
-/// read. The fields are reached through those parts, so it is visible which
-/// half a change belongs to.
-#[derive(Debug)]
-pub(super) struct SessionRecord {
-    /// What the session is, kept across a restart.
-    pub(super) durable: DurableSession,
-    /// What the running process adds to it.
-    pub(super) live: EphemeralSession,
-}
-
-impl SessionRecord {
-    /// The engine session the conversation lives in.
-    pub(super) fn id(&self) -> norte::SessionId {
-        self.durable.id
-    }
-
-    /// The phase a client observes.
-    pub(super) fn phase(&self) -> ProtocolPhase {
-        self.live.phase
-    }
 }
 
 /// Where a node came from, recorded beside its message.
@@ -90,17 +43,15 @@ pub(super) fn record_from(
     spec: Option<ProviderModelSpec>,
     phase: ProtocolPhase,
 ) -> SessionRecord {
-    let stats = StoredStats::read(&entry.stats).unwrap_or_else(|error| {
-        tracing::warn!(
-            session = %entry.key,
-            %error,
-            "stored session stats are not readable; starting from zero"
-        );
-        StoredStats::default()
-    });
-    SessionRecord {
-        durable: DurableSession {
-            id: entry.norte,
+    let mut stats = entry.stats.unwrap_or_default();
+    for (position, steer) in stats.pending_steers.iter_mut().enumerate() {
+        if steer.id.is_empty() {
+            steer.id = format!("legacy:{}:{position}", entry.norte);
+        }
+    }
+    SessionRecord::new(
+        entry.norte,
+        DurableSession {
             title: entry.title,
             title_source: entry.title_source,
             spec,
@@ -139,7 +90,7 @@ pub(super) fn record_from(
                 context_used: stats.context_used,
             },
         },
-        live: EphemeralSession {
+        EphemeralSession {
             phase,
             last_turn: stats.last_turn,
             activity_at_ms: stats.activity_at_ms,
@@ -156,7 +107,7 @@ pub(super) fn record_from(
             pending_delegator_question_id: stats.pending_delegator_question_id,
             ..EphemeralSession::default()
         },
-    }
+    )
 }
 
 pub(super) fn imported_history_nodes(

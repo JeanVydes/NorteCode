@@ -1,24 +1,7 @@
-//! Background jobs: work that is not waited for.
-//!
-//! A call is a job when nobody is left waiting for it, which happens two ways.
-//! It asked to be detached: `detach: true`, or a `Ctrl-G` on a call that was
-//! being waited for: and so answered before it had anything to show. A call
-//! nobody detached is not a job at all, and its result is its own answer.
-//!
-//! A job is whatever work can be left running: a shell process, a subagent's
-//! session converting. The registry does not know which. It is where a job's
-//! output is accumulated while it runs, so `manage_jobs` can read it, and
-//! where its cancellation token lives, so `Ctrl-C` and `/jobs stop` can end
-//! it. Nothing else needs to know whether a call was waited for.
-//!
-//! That is what makes the end of a job unambiguous: it ends when its runner
-//! settles, never when the call that started it finished: for a call that let
-//! go happens at the very start. For shell jobs, stream closure and the runner's
-//! terminal result together provide that settlement.
-//!
-//! There is no unbounded job: the executor that runs the work applies its
-//! own bound either way (a shell timeout, a subagent's max iterations), so
-//! a background job is killed at the same bound a waited one is.
+//! Detached jobs retain bounded output and a cancellation signal. A job settles
+//! only when its executor reports completion, not when a caller stops waiting.
+
+mod workers;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -40,9 +23,13 @@ const MAX_RETAINED_JOBS: usize = 256;
 const DEFAULT_JOB_OUTPUT_RETENTION_S: u64 = 86_400;
 
 #[derive(Debug, thiserror::Error)]
-#[error("SANDBOX_LIMIT_EXCEEDED: maximum concurrent jobs per session is {limit}")]
-pub(super) struct JobStartError {
-    limit: usize,
+pub(super) enum JobStartError {
+    #[error("SANDBOX_LIMIT_EXCEEDED: maximum concurrent jobs per session is {limit}")]
+    Limit { limit: usize },
+    #[error("runtime is shutting down")]
+    Closed,
+    #[error("job identifiers exhausted")]
+    Exhausted,
 }
 
 /// Where a job stands, as the wire names it.
@@ -110,6 +97,8 @@ impl Job {
 /// The jobs a service knows about, oldest last.
 pub(super) struct JobRegistry {
     jobs: Mutex<BTreeMap<String, Job>>,
+    tasks: tokio_util::task::TaskTracker,
+    stopping: tokio_util::sync::CancellationToken,
     next: AtomicU64,
     max_concurrent: AtomicUsize,
     output_retention_s: AtomicU64,
@@ -119,6 +108,8 @@ impl Default for JobRegistry {
     fn default() -> Self {
         Self {
             jobs: Mutex::new(BTreeMap::new()),
+            tasks: tokio_util::task::TaskTracker::new(),
+            stopping: tokio_util::sync::CancellationToken::new(),
             next: AtomicU64::new(0),
             max_concurrent: AtomicUsize::new(DEFAULT_MAX_CONCURRENT_JOBS),
             output_retention_s: AtomicU64::new(DEFAULT_JOB_OUTPUT_RETENTION_S),
@@ -147,15 +138,24 @@ impl JobRegistry {
         cancel: Arc<Cancellation>,
     ) -> Result<String, JobStartError> {
         let mut jobs = self.jobs();
+        if self.tasks.is_closed() {
+            return Err(JobStartError::Closed);
+        }
         let limit = self.max_concurrent.load(Ordering::Relaxed);
         let running = jobs
             .values()
             .filter(|job| job.summary.session == session && !job.terminal)
             .count();
         if running >= limit {
-            return Err(JobStartError { limit });
+            return Err(JobStartError::Limit { limit });
         }
-        let number = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        // Registration already owns the jobs lock, including allocation of its next id.
+        let number = self
+            .next
+            .load(Ordering::Relaxed)
+            .checked_add(1)
+            .ok_or(JobStartError::Exhausted)?;
+        self.next.store(number, Ordering::Relaxed);
         let id = format!("job-{number}");
         let summary = JobSummary {
             id: id.clone(),
@@ -342,9 +342,9 @@ impl JobRegistry {
     /// It is what `Ctrl-C` asks for, and what `/jobs stop` with no id asks for:
     /// the jobs of the work in hand, not every job the service holds.
     pub(super) fn cancel_session(&self, session: SessionId) -> usize {
-        let mut stopped = 0;
+        let mut stopped = 0usize;
         for id in self.running_of(session) {
-            stopped += usize::from(self.cancel(&id));
+            stopped = stopped.saturating_add(usize::from(self.cancel(&id)));
         }
         stopped
     }
@@ -442,7 +442,11 @@ impl JobRegistry {
                 .filter_map(|(id, job)| job.finished.map(|finished| (finished, id.clone())))
                 .collect();
             terminal.sort();
-            let excess = jobs.values().filter(|job| job.terminal).count() - MAX_RETAINED_JOBS;
+            let excess = jobs
+                .values()
+                .filter(|job| job.terminal)
+                .count()
+                .saturating_sub(MAX_RETAINED_JOBS);
             for (_, id) in terminal.into_iter().take(excess) {
                 jobs.remove(&id);
             }
@@ -476,7 +480,7 @@ fn millis(duration: std::time::Duration) -> u64 {
 /// Appends output while keeping only the newest bounded tail.
 fn append_output(job: &mut Job, text: &str) {
     job.summary.output.push_str(text);
-    job.bytes += text.len();
+    job.bytes = job.bytes.saturating_add(text.len());
     job.summary.output_bytes_total = job
         .summary
         .output_bytes_total
@@ -484,7 +488,7 @@ fn append_output(job: &mut Job, text: &str) {
     if job.bytes <= JOB_BUFFER_BYTES {
         return;
     }
-    let overflow = job.bytes - JOB_BUFFER_BYTES;
+    let overflow = job.bytes.saturating_sub(JOB_BUFFER_BYTES);
     let drop_to = job
         .summary
         .output
@@ -493,7 +497,7 @@ fn append_output(job: &mut Job, text: &str) {
         .find(|index| *index >= overflow)
         .unwrap_or(0);
     job.summary.output.drain(..drop_to);
-    job.bytes -= drop_to;
+    job.bytes = job.bytes.saturating_sub(drop_to);
     job.summary.dropped = true;
 }
 

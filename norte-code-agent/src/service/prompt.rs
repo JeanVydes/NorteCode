@@ -99,7 +99,7 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     }
     let mut block = String::from(norte_code_prompts::SKILLS_PREAMBLE);
     block.push('\n');
-    let mut listed = 0;
+    let mut listed = 0usize;
     // The count line is written after the loop and its length varies, so
     // reserve enough room for the largest count it could report.
     let total_skills = skills.len().to_string();
@@ -111,14 +111,14 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     let mut block_chars = block.chars().count();
     for name in skills {
         let line = format!("- `{name}`\n");
-        if block_chars + line.chars().count() > budget {
+        if block_chars.saturating_add(line.chars().count()) > budget {
             break;
         }
-        block_chars += line.chars().count();
+        block_chars = block_chars.saturating_add(line.chars().count());
         block.push_str(&line);
-        listed += 1;
+        listed = listed.saturating_add(1);
     }
-    let skipped = skills.len() - listed;
+    let skipped = skills.len().saturating_sub(listed);
     if skipped > 0 {
         let skipped = skipped.to_string();
         block.push_str(&norte_code_prompts::fill(

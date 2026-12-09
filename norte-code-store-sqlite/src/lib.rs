@@ -19,12 +19,13 @@ use async_trait::async_trait;
 use chrono::Utc;
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
 use norte_code_core::costs::CostRecord;
-use norte_code_core::directory::{PendingEffect, SessionDirectory, StoredSession};
+use norte_code_core::directory::{
+    EffectLog, PendingEffect, RequestLedger, SessionDirectory, StoredSession,
+};
 use norte_code_core::request_query::RequestQuerySql;
 use norte_code_core::request_record::{RequestRecord, RequestStatus};
 use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// A failure opening or configuring the database file.
@@ -39,6 +40,10 @@ pub enum SqliteError {
 }
 
 mod blobs;
+mod codec;
+use codec::{decode, decode_session, encode, encode_session, encode_text};
+mod directory;
+mod effects;
 pub mod entity;
 mod graph;
 mod replay;
@@ -89,7 +94,10 @@ impl SqliteStore {
         if let Some(parent) = path.as_ref().parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent)?;
+            let parent = parent.to_owned();
+            norte_code_core::offload::offload(move || std::fs::create_dir_all(parent))
+                .await
+                .map_err(std::io::Error::other)??;
         }
         let store =
             Self::connect(&format!("sqlite://{}?mode=rwc", path.as_ref().display())).await?;
@@ -372,44 +380,6 @@ impl From<Fault> for StoreError {
             fault => Self::Failure(fault.to_string()),
         }
     }
-}
-
-fn encode<T: Serialize>(value: &T, what: &str) -> std::result::Result<String, Fault> {
-    serde_json::to_string(value).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-fn decode<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> std::result::Result<T, Fault> {
-    serde_json::from_str(text).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-/// One closed-set value as the JSON text its column holds.
-fn encode_text<T: Serialize>(value: &T) -> std::result::Result<String, Fault> {
-    encode(value, "column value")
-}
-
-/// A session as stored.
-fn encode_session(session: &Session) -> std::result::Result<String, Fault> {
-    encode(session, "session")
-}
-
-/// A session as stored: either a bare session or a legacy envelope from when
-/// grants were stored beside the session.
-#[derive(Deserialize)]
-struct SessionEnvelope {
-    session: Session,
-}
-
-fn decode_session(text: &str) -> std::result::Result<Session, Fault> {
-    if let Ok(envelope) = decode::<SessionEnvelope>(text, "session envelope") {
-        return Ok(envelope.session);
-    }
-    decode::<Session>(text, "session")
 }
 
 /// The columns a request row selects.

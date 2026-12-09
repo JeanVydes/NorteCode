@@ -27,9 +27,6 @@ impl NorteCodeRaepHost {
     pub async fn remember_create_key(&self, principal: &str, key: &str, session_id: &str) {
         let key = create_key(principal, key);
         let mut state = self.state.lock().await;
-        if let Some(pending) = state.session_create_pending.remove(&key) {
-            pending.notify_waiters();
-        }
         state
             .session_create_keys
             .insert(key.clone(), session_id.to_owned());
@@ -48,36 +45,16 @@ impl NorteCodeRaepHost {
     /// each other, which a host-wide lock made them do.
     pub(crate) async fn admit_create(&self, principal: &str, key: &str) -> CreateAdmission {
         let key = create_key(principal, key);
-        let mut state = self.state.lock().await;
+        let state = self.state.lock().await;
         if let Some(session) = state.session_create_keys.get(&key) {
             return CreateAdmission::Known(session.clone());
         }
-        if let Some(pending) = state.session_create_pending.get(&key) {
-            return CreateAdmission::InFlight(Arc::clone(pending));
-        }
-        let pending = Arc::new(tokio::sync::Notify::new());
-        state
-            .session_create_pending
-            .insert(key.clone(), Arc::clone(&pending));
-        state.session_create_order.push_back(key);
-        CreateAdmission::Admitted
-    }
-    /// Releases a running request's key, waking whoever waits for it.
-    pub(crate) async fn release_idempotency(&self, key: &(String, raep_types::FrameId)) {
-        let pending = self.state.lock().await.requests.release(key);
-        if let Some(pending) = pending {
-            pending.notify_waiters();
+        match state.session_create_pending.claim(key) {
+            Ok(claim) => CreateAdmission::Admitted(claim),
+            Err(pending) => CreateAdmission::InFlight(pending),
         }
     }
 
-    /// Releases a key whose creation failed, so a retry may try again.
-    pub(crate) async fn release_create(&self, principal: &str, key: &str) {
-        let key = create_key(principal, key);
-        let pending = self.state.lock().await.session_create_pending.remove(&key);
-        if let Some(pending) = pending {
-            pending.notify_waiters();
-        }
-    }
     pub(crate) async fn restore_session_owners(
         &self,
         owners: std::collections::HashMap<String, String>,
@@ -89,22 +66,33 @@ impl NorteCodeRaepHost {
         session_id: &str,
         principal: &str,
     ) -> Result<(), HostError> {
-        let mut state = self.state.lock().await;
-        match state.session_owners.get(session_id) {
-            Some(owner) if owner != principal => Err(HostError::InvalidFrame(
-                "session belongs to another principal".to_owned(),
-            )),
-            Some(_) => Ok(()),
-            None => {
-                if let Some(index) = &self.upload_index {
-                    index.claim_session(session_id, principal).await?;
+        let _claim = loop {
+            let state = self.state.lock().await;
+            match state.session_owners.get(session_id) {
+                Some(owner) if owner != principal => {
+                    return Err(norte_code_core::uploads::UploadError::ClaimRejected.into());
                 }
-                state
-                    .session_owners
-                    .insert(session_id.to_owned(), principal.to_owned());
-                Ok(())
+                Some(_) => return Ok(()),
+                None => {}
             }
+            let claim = state.owner_claims.claim(session_id.to_owned());
+            drop(state);
+            match claim {
+                Ok(owner) => break owner,
+                Err(mut pending) => {
+                    let _ = pending.changed().await;
+                }
+            }
+        };
+        if let Some(index) = &self.upload_index {
+            index.claim_session(session_id, principal).await?;
         }
+        self.state
+            .lock()
+            .await
+            .session_owners
+            .insert(session_id.to_owned(), principal.to_owned());
+        Ok(())
     }
 }
 
@@ -119,13 +107,12 @@ fn create_key(principal: &str, key: &str) -> String {
 }
 
 /// What admitting a session creation decided.
-#[derive(Clone, Debug)]
 pub(crate) enum CreateAdmission {
     /// The key is new: this request creates the session.
-    Admitted,
+    Admitted(super::request_cache::Claim<String>),
     /// A session was already created for this principal and key.
     Known(String),
     /// Another request with the same principal and key is creating one now:
     /// waiting on the notification and asking again is how a duplicate joins it.
-    InFlight(Arc<tokio::sync::Notify>),
+    InFlight(tokio::sync::watch::Receiver<()>),
 }

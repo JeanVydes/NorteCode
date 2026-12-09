@@ -96,11 +96,14 @@ pub(crate) fn history_item_value(item: HistoryItemView) -> norte_code_wire::Hist
         norte_code_wire::ReplayedKind::Refusal => norte_code_wire::HistoryItemKind::Refusal,
     };
     let (content, truncated) = if let Some(max) = item.max_content_bytes {
-        let mut end = item.text.len().min(max);
-        while !item.text.is_char_boundary(end) {
-            end -= 1;
+        let mut content = item.text;
+        let mut end = max.min(content.len());
+        while !content.is_char_boundary(end) {
+            end = end.saturating_sub(1);
         }
-        (item.text[..end].to_owned(), end < item.text.len())
+        let truncated = end < content.len();
+        content.truncate(end);
+        (content, truncated)
     } else {
         (item.text, false)
     };

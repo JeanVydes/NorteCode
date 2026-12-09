@@ -68,17 +68,17 @@ pub(super) struct HostState {
     /// The answer of every request id already run, and the ones running now.
     pub(super) requests: RequestCache,
     pub(super) session_owners: HashMap<String, String>,
+    pub(super) owner_claims: super::request_cache::Claims<String>,
     pub(super) artifact_owners: HashSet<(String, String)>,
     pub(super) exports: HashMap<String, StoredExport>,
     pub(super) imports: HashMap<String, StoredImport>,
-    pub(super) session_agents: super::bounded_map::BoundedMap<String, String>,
     pub(super) session_create_keys: HashMap<String, String>,
     pub(super) session_create_order: VecDeque<String>,
     /// Keys whose creation is running, with what a duplicate waits on.
-    pub(super) session_create_pending:
-        std::collections::HashMap<String, std::sync::Arc<tokio::sync::Notify>>,
-    /// Everything about the turns themselves: running, queued and named.
+    pub(super) session_create_pending: super::request_cache::Claims<String>,
+    /// Protocol reservations, queued inputs and client-visible turn identities.
     pub(super) turns: super::turn_book::TurnBook,
+    pub(super) queue_wakes: super::request_cache::Claims<String>,
     pub(super) turn_request_fingerprints: HashMap<(String, TurnId), String>,
     pub(super) turn_request_frames: HashMap<(String, TurnId), Envelope<Value>>,
     pub(super) turn_request_order: VecDeque<(String, TurnId)>,
@@ -104,7 +104,7 @@ pub(crate) struct QueuedTurn {
 
 pub(super) struct CachedRequest {
     pub(super) fingerprint: String,
-    pub(super) response: Vec<Envelope<Value>>,
+    pub(super) response: Option<Vec<Envelope<Value>>>,
 }
 
 pub(super) struct StoredExport {

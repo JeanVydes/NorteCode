@@ -46,6 +46,9 @@ pub enum ServiceError {
     /// The named session is not known.
     #[error("session `{0}` is not known")]
     UnknownSession(String),
+    /// The session belongs to a profile that is unavailable in this runtime.
+    #[error("agent profile `{0}` is unavailable")]
+    UnknownProfile(String),
     /// A history operation could not resolve a terminal turn.
     #[error("history: {0}")]
     History(String),

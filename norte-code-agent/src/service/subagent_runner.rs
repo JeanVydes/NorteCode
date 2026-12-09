@@ -12,11 +12,11 @@ use super::subagents::{self, SubagentOutcome, SubagentRequest, SubagentRunner};
 /// history. The `subagent` alias is withheld; `spawn_agent` remains subject
 /// to the configured depth limit.
 pub(super) struct SubagentRunnerImpl {
-    service: Option<Arc<Service>>,
+    service: Option<std::sync::Weak<Service>>,
 }
 
 impl SubagentRunnerImpl {
-    pub(super) fn new(service: Option<Arc<Service>>) -> Self {
+    pub(super) fn new(service: Option<std::sync::Weak<Service>>) -> Self {
         Self { service }
     }
 }
@@ -41,7 +41,7 @@ impl SubagentRunner for SubagentRunnerImpl {
             delete_after,
             child_started,
         } = request;
-        let Some(service) = self.service.clone() else {
+        let Some(service) = self.service.as_ref().and_then(std::sync::Weak::upgrade) else {
             return SubagentOutcome {
                 text: "subagent: no runner installed".to_owned(),
                 is_error: true,
@@ -51,7 +51,7 @@ impl SubagentRunner for SubagentRunnerImpl {
         };
         // The parent's key lets the service resolve the configured child
         // model and tool policy. The session id is mapped back to that key.
-        let parent_key = super::session_index::key_in(&service.lock_sessions(), parent);
+        let parent_key = service.sessions.key_for(parent);
         let Some(parent_key) = parent_key else {
             return SubagentOutcome {
                 text: "subagent: parent session is unknown".to_owned(),
@@ -61,10 +61,9 @@ impl SubagentRunner for SubagentRunnerImpl {
             };
         };
         if let Some(existing_child) = service.child_for_tool_call(&parent_key, &tool_call_id) {
-            let existing = service
-                .lock_sessions()
-                .get(&existing_child)
-                .map(|record| (record.phase(), record.durable.delegation.child_terminal));
+            let existing = service.sessions.read(&existing_child, |record| {
+                (record.phase(), record.durable.delegation.child_terminal)
+            });
             let Some((phase, terminal)) = existing else {
                 return SubagentOutcome {
                     text: format!(
@@ -276,7 +275,7 @@ impl SubagentRunner for SubagentRunnerImpl {
         if delete_after
             && lifetime == subagents::ChildLifetime::Turn
             && let Ok(key) = service.resolve_key(&child_key)
-            && service.lock_sessions().contains_key(&key)
+            && service.sessions.read(&key, |_| ()).is_some()
             && let Err(error) = service.delete(&key).await
         {
             tracing::warn!(session = %key, %error, "could not delete a finished subagent");

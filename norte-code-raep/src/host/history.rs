@@ -97,7 +97,7 @@ impl NorteCodeRaepHost {
             .collect();
         let has_more = eligible.len() > limit;
         if has_more {
-            eligible.drain(..eligible.len() - limit);
+            eligible.drain(..eligible.len().saturating_sub(limit));
         }
         let items: Vec<norte_code_wire::HistoryItemPayload> = eligible
             .into_iter()

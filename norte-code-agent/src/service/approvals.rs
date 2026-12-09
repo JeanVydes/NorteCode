@@ -73,35 +73,64 @@ pub(super) struct ApprovalRules {
 #[derive(Debug, Default)]
 struct RuleTable {
     global: BTreeMap<String, Rule>,
+    profiles: BTreeMap<String, BTreeMap<String, Rule>>,
     session: BTreeMap<SessionId, BTreeMap<String, Rule>>,
 }
 
 impl RuleTable {
     /// Applies one rule list, deny last so a tool named in both is denied.
-    fn apply(&mut self, allow: &[String], deny: &[String]) {
-        for tool in allow {
-            self.global.insert(tool.clone(), Rule::Allow);
-        }
-        for tool in deny {
-            self.global.insert(tool.clone(), Rule::Deny);
-        }
+    fn configured(config: &ApprovalsConfig) -> BTreeMap<String, Rule> {
+        config
+            .allow
+            .iter()
+            .map(|name| (name.clone(), Rule::Allow))
+            .chain(config.deny.iter().map(|name| (name.clone(), Rule::Deny)))
+            .collect()
     }
 
-    fn decide(&self, session: SessionId, tool: &str) -> Option<(Rule, RuleScope)> {
+    fn decide(
+        &self,
+        session: SessionId,
+        tool: &str,
+        profile: Option<&str>,
+    ) -> Option<(Rule, RuleScope)> {
+        let global = match profile {
+            None => &self.global,
+            Some(id) => match self.profiles.get(id) {
+                Some(rules) => rules,
+                None => return Some((Rule::Deny, RuleScope::Global)),
+            },
+        };
         if let Some(rule) = self.session.get(&session).and_then(|rules| rules.get(tool)) {
             return Some((*rule, RuleScope::Session));
         }
-        self.global.get(tool).map(|rule| (*rule, RuleScope::Global))
+        global.get(tool).map(|rule| (*rule, RuleScope::Global))
     }
 }
 
 impl ApprovalRules {
     pub(super) fn new(config: &ApprovalsConfig) -> Self {
-        let mut table = RuleTable::default();
-        table.apply(&config.allow, &config.deny);
+        let table = RuleTable {
+            global: RuleTable::configured(config),
+            ..Default::default()
+        };
         Self {
             rules: Mutex::new(table),
         }
+    }
+
+    pub(super) fn replace_profiles(
+        &self,
+        default: &norte_code_config::Config,
+        profiles: &BTreeMap<String, norte_code_config::Config>,
+    ) {
+        let mut table = self.table();
+        table.global = RuleTable::configured(&default.approvals);
+        table.profiles = profiles
+            .iter()
+            .filter(|(id, _)| *id != &default.id)
+            .map(|(id, config)| (id.clone(), RuleTable::configured(&config.approvals)))
+            .collect();
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, RuleTable> {
@@ -112,27 +141,11 @@ impl ApprovalRules {
     ///
     /// A session rule overrides a global one for that session; with no rule at
     /// all the tool runs.
+    #[cfg(test)]
     pub(super) fn denies(&self, session: SessionId, tool: &str) -> bool {
         self.table()
-            .decide(session, tool)
+            .decide(session, tool, None)
             .is_some_and(|(rule, _)| rule == Rule::Deny)
-    }
-
-    fn set_global(&self, tool: &str, rule: Rule) {
-        self.table().global.insert(tool.to_owned(), rule);
-    }
-
-    pub(super) fn allow_global(&self, tool: &str) {
-        self.set_global(tool, Rule::Allow);
-    }
-
-    pub(super) fn deny_global(&self, tool: &str) {
-        self.set_global(tool, Rule::Deny);
-    }
-
-    /// Forgets the global rule a tool has.
-    pub(super) fn forget_global(&self, tool: &str) {
-        self.table().global.remove(tool);
     }
 
     fn set_session(&self, session: SessionId, tool: &str, rule: Rule) {
@@ -180,8 +193,13 @@ impl ApprovalRules {
     }
 
     /// Where a tool's rule comes from, and what it says.
-    pub(super) fn status(&self, session: SessionId, tool: &str) -> (bool, RuleScope) {
-        match self.table().decide(session, tool) {
+    pub(super) fn status(
+        &self,
+        session: SessionId,
+        tool: &str,
+        profile: Option<&str>,
+    ) -> (bool, RuleScope) {
+        match self.table().decide(session, tool, profile) {
             Some((rule, scope)) => (rule.allows(), scope),
             None => (true, RuleScope::Default),
         }
@@ -193,11 +211,20 @@ impl ApprovalRules {
 pub(super) struct ToolRuleInterceptor {
     rules: Arc<ApprovalRules>,
     activity: Arc<ToolActivity>,
+    profile: Option<String>,
 }
 
 impl ToolRuleInterceptor {
-    pub(super) fn new(rules: Arc<ApprovalRules>, activity: Arc<ToolActivity>) -> Self {
-        Self { rules, activity }
+    pub(super) fn new(
+        rules: Arc<ApprovalRules>,
+        activity: Arc<ToolActivity>,
+        profile: Option<String>,
+    ) -> Self {
+        Self {
+            rules,
+            activity,
+            profile,
+        }
     }
 }
 
@@ -211,7 +238,11 @@ impl TurnInterceptor for ToolRuleInterceptor {
         let ConsultationPoint::ToolCall { call } = &context.point else {
             return Ok(Interception::Continue);
         };
-        if self.rules.denies(context.session, call.name.as_str()) {
+        if !self
+            .rules
+            .status(context.session, call.name.as_str(), self.profile.as_deref())
+            .0
+        {
             let reason = format!(
                 "`{}` is denied by the approval rules; change the rule before calling it",
                 call.name

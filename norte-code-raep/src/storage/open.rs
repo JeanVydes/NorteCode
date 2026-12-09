@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use norte_code_core::Store;
-use norte_code_core::directory::SessionDirectory;
+use norte_code_core::directory::DirectoryBackend;
 use norte_code_core::replay::ReplayJournal;
 use norte_code_core::uploads::{MemoryUploadIndex, UploadIndex};
 use norte_code_store_sqlite::SqliteStore;
@@ -24,7 +24,7 @@ pub struct Storage {
     /// Content-addressed bytes.
     pub blobs: Arc<dyn norte::BlobStore>,
     /// Sessions, telemetry, costs and the effect journal.
-    pub directory: Arc<dyn SessionDirectory>,
+    pub directory: Arc<dyn DirectoryBackend>,
     /// The frames a client can resume from.
     pub replay: Arc<dyn ReplayJournal>,
     /// Upload metadata.
@@ -71,7 +71,11 @@ pub async fn open(
     if !backend.is_durable() {
         return Ok(memory());
     }
-    let root = data_root(data_dir)?;
+    let data_dir = data_dir.map(std::path::Path::to_owned);
+    let root = norte_code_core::offload::offload(move || {
+        data_root(data_dir.as_deref()).map_err(|error| error.to_string())
+    })
+    .await??;
     match backend {
         Backend::Memory => Ok(memory()),
         Backend::Sqlite => {
@@ -86,31 +90,34 @@ pub async fn open(
                 directory: store,
             })
         }
-        Backend::Jsonl => {
-            // Every port gets a durable adapter: a backend that keeps only
-            // the session records would come back after a restart with
-            // sessions pointing at a graph that is gone.
-            let directory = Arc::new(norte_code_store_jsonl::JsonlDirectory::open(
-                root.join("jsonl"),
-            )?);
-            Ok(Storage {
-                store: Arc::new(norte_code_store_jsonl::JsonlStore::open(
-                    root.join("jsonl").join("graph"),
-                )?),
-                blobs: Arc::new(norte_code_store_jsonl::JsonlBlobStore::open(
-                    root.join("jsonl").join("blobs"),
-                )?),
-                replay: Arc::new(norte_code_store_jsonl::JsonlReplayJournal::open(
-                    root.join("jsonl").join("replay"),
-                    REPLAY_BYTES,
-                )),
-                uploads: Arc::new(norte_code_store_jsonl::JsonlUploadIndex::open(
-                    root.join("jsonl").join("uploads"),
-                )?),
-                directory,
-            })
-        }
+        Backend::Jsonl => Ok(norte_code_core::offload::offload(move || {
+            open_jsonl(&root.join("jsonl")).map_err(|e| e.to_string())
+        })
+        .await??),
     }
+}
+
+/// Opens and replays the complete adapter set on one blocking worker.
+fn open_jsonl(root: &std::path::Path) -> Result<Storage, Box<dyn std::error::Error + Send + Sync>> {
+    let directory = Arc::new(norte_code_store_jsonl::JsonlDirectory::open(root)?);
+    let blobs = Arc::new(norte_code_store_jsonl::JsonlBlobStore::open(
+        root.join("blobs"),
+    )?);
+    Ok(Storage {
+        store: Arc::new(norte_code_store_jsonl::JsonlStore::open(
+            root.join("graph"),
+        )?),
+        blobs: blobs.clone(),
+        replay: Arc::new(norte_code_store_jsonl::JsonlReplayJournal::open(
+            root.join("replay"),
+            REPLAY_BYTES,
+        )),
+        uploads: Arc::new(norte_code_store_jsonl::JsonlUploadIndex::open(
+            root.join("uploads"),
+            blobs,
+        )?),
+        directory,
+    })
 }
 
 /// The ports a host gets when nothing is written to disk.

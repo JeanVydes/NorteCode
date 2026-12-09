@@ -4,14 +4,14 @@ use serde_json::json;
 use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use norte_code_store_memory::MemoryReplayJournal;
 
-fn frame(session: &str, seq: u64) -> ReplayFrame {
+fn frame(session: &str, seq: u32) -> ReplayFrame {
     let mut envelope = Envelope::new(
         FrameType::Standard(StandardFrameType::TokenDelta),
         json!({ "seq": seq }),
-        i64::try_from(seq).expect("test sequence fits in i64"),
+        i64::from(seq),
     );
     session.clone_into(&mut envelope.session_id);
-    envelope.seq = Some(seq);
+    envelope.seq = Some(u64::from(seq));
     ReplayFrame {
         session: session.to_owned(),
         envelope,

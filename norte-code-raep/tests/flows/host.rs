@@ -57,7 +57,8 @@ fn agent_summary_keeps_configured_model_visible_without_credentials() {
     )
     .expect("service");
 
-    let (provider, model) = configured_agent_model_refs(&service);
+    let (provider, model) =
+        configured_agent_model_refs(&service.config(), service.default_spec().as_ref());
 
     assert_eq!(provider.expect("provider").id, "nvidia");
     assert_eq!(model.expect("model").id, "nvidia/model");
@@ -610,7 +611,6 @@ async fn service_turn_events_keep_the_client_turn_id() {
     let queued_turn_id = TurnId::new("queued_turn").expect("queued turn id");
     {
         let mut state = host.state.lock().await;
-        state.turns.pending_push("session", client_turn_id.clone());
         state.turns.enqueue(
             "session",
             QueuedTurn {
@@ -626,8 +626,39 @@ async fn service_turn_events_keep_the_client_turn_id() {
             false,
         );
     }
+    let events = client_turn_events();
+    let frames = host
+        .collect_turn_events(
+            "session",
+            Box::pin(futures_util::stream::iter(events)),
+            Some(client_turn_id.clone()),
+            &[],
+        )
+        .await
+        .expect("turn events");
+    assert_eq!(frames.len(), 7);
+    assert_eq!(frames[0].payload["state"], "STARTED");
+    assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
+    assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
+    assert_eq!(
+        frames[3].kind,
+        standard(StandardFrameType::ToolCallFinished)
+    );
+    assert_eq!(frames[4].payload["state"], "CALLING_PROVIDER");
+    assert_eq!(frames[5].payload["state"], "CANCELLED");
+    assert_eq!(frames[5].payload["stop_reason"], "cancelled");
+    assert!(
+        frames[..6]
+            .iter()
+            .all(|frame| frame.turn_id.as_ref() == Some(&client_turn_id))
+    );
+    assert_eq!(frames[6].turn_id.as_ref(), Some(&queued_turn_id));
+    assert_eq!(frames[6].payload["state"], "FAILED");
+}
+
+fn client_turn_events() -> Vec<ServerEvent> {
     let session = SessionKey::new("session");
-    let events = vec![
+    vec![
         ServerEvent {
             request_id: 0,
             session: Some(session.clone()),
@@ -667,29 +698,7 @@ async fn service_turn_events_keep_the_client_turn_id() {
                 reason: "cancelled".to_owned(),
             }),
         },
-    ];
-    let frames = host
-        .collect_service_events("session", Box::pin(futures_util::stream::iter(events)))
-        .await
-        .expect("turn events");
-    assert_eq!(frames.len(), 7);
-    assert_eq!(frames[0].payload["state"], "STARTED");
-    assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
-    assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
-    assert_eq!(
-        frames[3].kind,
-        standard(StandardFrameType::ToolCallFinished)
-    );
-    assert_eq!(frames[4].payload["state"], "CALLING_PROVIDER");
-    assert_eq!(frames[5].payload["state"], "CANCELLED");
-    assert_eq!(frames[5].payload["stop_reason"], "cancelled");
-    assert!(
-        frames[..6]
-            .iter()
-            .all(|frame| frame.turn_id.as_ref() == Some(&client_turn_id))
-    );
-    assert_eq!(frames[6].turn_id.as_ref(), Some(&queued_turn_id));
-    assert_eq!(frames[6].payload["state"], "FAILED");
+    ]
 }
 
 #[tokio::test]
@@ -752,7 +761,8 @@ async fn user_inputs_require_turn_ids_and_queue_with_a_bounded_position() {
         Err(HostError::InvalidFrame(message)) if message.contains("turn_id")
     ));
 
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
@@ -1003,11 +1013,12 @@ async fn a_steer_on_an_occupied_session_is_accepted_without_queueing() {
     let (host, session_id) = scripted_host(model, HostConfig::default()).await;
     // The host's book says a turn is in flight, which is what the steer
     // consults before it asks the service to start one.
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        .reserve(&session_id, TurnId::new("active_turn").expect("turn id"));
     let steer = user_input(
         &session_id,
         "steer_turn",
@@ -1090,7 +1101,7 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         },
     )
     .await;
-    host.state.lock().await.turns.reserve(
+    let _anchor = host.state.lock().await.turns.reserve(
         &session_id,
         TurnId::new("steer_turn_anchor").expect("turn id"),
     );
@@ -1113,7 +1124,7 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
         Err(HostError::SessionBusy)
     ));
     for (timestamp, turn_id) in [(4, "steer_one"), (5, "steer_two")] {
-        host.state.lock().await.turns.reserve(
+        let _anchor = host.state.lock().await.turns.reserve(
             &session_id,
             TurnId::new("steer_turn_anchor").expect("turn id"),
         );
@@ -1138,11 +1149,12 @@ async fn a_steer_is_not_bounded_by_the_queue_capacity() {
 #[tokio::test]
 async fn a_steer_the_service_cannot_run_reports_it_and_clears_the_retry() {
     let (host, session_id) = vendor_host(HostConfig::default()).await;
-    host.state
+    let _anchor = host
+        .state
         .lock()
         .await
         .turns
-        .activate(&session_id, TurnId::new("active_turn").expect("turn id"));
+        .reserve(&session_id, TurnId::new("active_turn").expect("turn id"));
     let steer = || {
         user_input(
             &session_id,
@@ -1190,6 +1202,34 @@ impl norte_code_agent::runtime::TurnInterceptor for PauseBeforeTestTool {
     }
 }
 
+fn intercepted_host(
+    model: Arc<norte_testing::ScriptedModel>,
+    gate: &Arc<PauseBeforeTestTool>,
+) -> Arc<NorteCodeRaepHost> {
+    let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
+    let service = Arc::new(
+        Arc::into_inner(configured_service)
+            .expect("test owns service")
+            .with_interceptor(gate.clone()),
+    );
+    Arc::new(
+        NorteCodeRaepHost::new(
+            AgentRuntime::new(
+                service,
+                std::collections::BTreeMap::from([(
+                    "norte-code".to_owned(),
+                    named_profile("norte-code"),
+                )]),
+                "norte-code",
+            )
+            .expect("runtime"),
+            HostConfig::default(),
+            Arc::new(MemoryReplayJournal::new(64 * 1024)),
+        )
+        .expect("host"),
+    )
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
@@ -1205,28 +1245,7 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     );
     let model_handle = Arc::clone(&model);
     let gate = Arc::new(PauseBeforeTestTool::default());
-    let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
-    let service = Arc::new(
-        Arc::into_inner(configured_service)
-            .expect("test owns service")
-            .with_interceptor(gate.clone()),
-    );
-    let host = Arc::new(
-        NorteCodeRaepHost::new(
-            AgentRuntime::new(
-                service,
-                std::collections::BTreeMap::from([(
-                    "norte-code".to_owned(),
-                    named_profile("norte-code"),
-                )]),
-                "norte-code",
-            )
-            .expect("runtime"),
-            HostConfig::default(),
-            Arc::new(MemoryReplayJournal::new(64 * 1024)),
-        )
-        .expect("host"),
-    );
+    let host = intercepted_host(model, &gate);
     let session_id = attach_session(&host).await;
 
     // The first input holds the turn lock while the interceptor pauses its tool.
@@ -1280,6 +1299,73 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
         }),
         "the steered message joined the request in flight"
     );
+}
+
+#[tokio::test]
+async fn queued_input_wakes_after_a_local_turn_finishes_outside_raep() {
+    let reference = norte::ModelRef::new(
+        norte::ProviderId::new("test").expect("provider"),
+        norte::ModelId::new("scripted").expect("model"),
+    );
+    let model = Arc::new(
+        norte_testing::ScriptedModel::new(reference)
+            .turn_tool_call(norte::CallId::new(), "todo", &json!({"todos":[]}))
+            .turn_text("local complete")
+            .turn_text("queued complete"),
+    );
+    let gate = Arc::new(PauseBeforeTestTool::default());
+    let host = intercepted_host(model, &gate);
+    let session = attach_session(&host).await;
+    let local = host
+        .service()
+        .submit(norte_code_wire::ClientRequest {
+            request_id: 0,
+            kind: ClientRequestKind::SendMessage {
+                session: Some(SessionKey::new(&session)),
+                text: "local".into(),
+                attachments: vec![],
+                reasoning: None,
+                metadata: None,
+                output: vec![],
+                response_format: None,
+                replay: false,
+            },
+        })
+        .await
+        .expect("local dispatch");
+    let local = tokio::spawn(async move {
+        use futures_util::StreamExt;
+        local.collect::<Vec<_>>().await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.arrived.notified())
+        .await
+        .expect("local tool paused");
+    let mut events = host.subscribe();
+    let queued = host
+        .handle(user_input(
+            &session,
+            "queued",
+            2,
+            json!({"prompt":"next", "queue_policy":"queue"}),
+        ))
+        .await
+        .expect("queue");
+    assert_eq!(queued[0].payload["position"], 1);
+    gate.release.notify_one();
+    local.await.expect("local stream");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let frame = events.recv().await.expect("RAEP event");
+            if frame.turn_id.as_ref().map(TurnId::as_str) == Some("queued")
+                && frame.payload["state"] == "COMPLETED"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("RAEP turn drained without a RAEP terminal event for the local turn");
+    host.shutdown_turn_streams().await;
 }
 
 #[tokio::test]
@@ -1597,14 +1683,17 @@ async fn cancel_reaches_the_service_of_the_sessions_agent() {
         )
     };
     let default_service = build("norte-code");
-    let _other_service = build("other-agent");
+    let other_profile = norte_code_config::Agent {
+        description: Some("secondary profile".to_owned()),
+        ..named_profile("other-agent")
+    };
     let host = Arc::new(
         NorteCodeRaepHost::new(
             AgentRuntime::new(
                 default_service,
                 std::collections::BTreeMap::from([
                     ("norte-code".to_owned(), named_profile("norte-code")),
-                    ("other-agent".to_owned(), named_profile("other-agent")),
+                    ("other-agent".to_owned(), other_profile),
                 ]),
                 "norte-code",
             )
@@ -1613,6 +1702,13 @@ async fn cancel_reaches_the_service_of_the_sessions_agent() {
             Arc::new(MemoryReplayJournal::new(64 * 1024)),
         )
         .expect("host"),
+    );
+    let detail = host
+        .agent("other-agent", "tester")
+        .expect("configured agent");
+    assert_eq!(
+        detail["agent"]["profile"]["description"],
+        "secondary profile"
     );
     let key = host
         .service_for_agent("other-agent")

@@ -125,7 +125,7 @@ fn decode_seconds(record: &RequestRecord) -> Option<f64> {
         return None;
     }
     #[allow(clippy::cast_precision_loss)]
-    let seconds = (duration - ttft) as f64 / 1000.0;
+    let seconds = duration.saturating_sub(ttft) as f64 / 1000.0;
     Some(seconds)
 }
 
@@ -322,7 +322,7 @@ impl Acc {
                 {
                     // The same minimum window as the other rates: a few tokens
                     // over a millisecond is noise, not speed.
-                    let seconds = (last - first) as f64 / 1000.0;
+                    let seconds = last.saturating_sub(first) as f64 / 1000.0;
                     (seconds >= MIN_DECODE_S).then(|| {
                         #[allow(clippy::cast_precision_loss)]
                         {
@@ -414,7 +414,7 @@ impl Acc {
                 (duration, Some(ttft), Some(chunks)) if chunks >= 2 && duration > ttft =>
                 {
                     #[allow(clippy::cast_precision_loss)]
-                    Some((duration - ttft) as f64 / (chunks - 1) as f64)
+                    Some(duration.saturating_sub(ttft) as f64 / chunks.saturating_sub(1) as f64)
                 }
                 _ => None,
             },

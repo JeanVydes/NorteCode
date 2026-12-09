@@ -155,7 +155,10 @@ async fn seed(path: &Path) {
             model: "gpt".to_owned(),
             created_at: Utc::now(),
             phase: NortePhase::Idle,
-            stats: serde_json::json!({"cost": 0.5}),
+            stats: Some(norte_code_core::session_stats::StoredStats {
+                cost: 0.5,
+                ..Default::default()
+            }),
             denied_tools: vec!["command".to_owned()],
             allowed_tools: vec!["write".to_owned()],
             compacted_from: Some(SessionId::new()),

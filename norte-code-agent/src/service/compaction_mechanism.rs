@@ -112,7 +112,11 @@ pub(super) fn used_context(history: &[Message]) -> u64 {
         .rev()
         .find_map(|message| message.origin.as_ref())
         .map(|origin| {
-            origin.usage.input_tokens.unwrap_or(0) + origin.usage.output_tokens.unwrap_or(0)
+            origin
+                .usage
+                .input_tokens
+                .unwrap_or(0)
+                .saturating_add(origin.usage.output_tokens.unwrap_or(0))
         })
         .filter(|used| *used > 0)
     {
@@ -134,7 +138,7 @@ pub(super) fn recent_start(messages: &[Message], keep: usize) -> usize {
             .get(start)
             .is_some_and(|message| message.role == Role::Tool)
     {
-        start -= 1;
+        start = start.saturating_sub(1);
     }
     start
 }

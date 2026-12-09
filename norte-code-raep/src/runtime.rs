@@ -17,8 +17,6 @@ use norte_code_config::Agent;
 pub struct AgentRuntime {
     /// The service every session of every profile runs through.
     pub service: std::sync::Arc<norte_code_agent::Service>,
-    /// The profiles by id, the default first.
-    profiles: BTreeMap<String, Agent>,
     /// The id a request that names no agent gets.
     default: String,
 }
@@ -34,19 +32,17 @@ impl AgentRuntime {
         profiles: BTreeMap<String, Agent>,
         default: impl Into<String>,
     ) -> Result<Self, String> {
-        let default = default.into();
-        if !profiles.contains_key(&default) {
+        Self::from_service(service.with_agent_profiles(profiles), default.into())
+    }
+
+    pub(crate) fn from_service(
+        service: std::sync::Arc<norte_code_agent::Service>,
+        default: String,
+    ) -> Result<Self, String> {
+        if service.configured_profile(&default).is_none() {
             return Err(format!("no service configured for agent `{default}`"));
         }
-        // The service is the one that resolves a profile when it admits a turn,
-        // so it holds the same map this runtime serves: one source, installed
-        // once, instead of two copies that can disagree.
-        let service = service.with_agent_profiles(profiles.clone());
-        Ok(Self {
-            service,
-            profiles,
-            default,
-        })
+        Ok(Self { service, default })
     }
 
     /// The id a request that names no agent gets.
@@ -60,26 +56,20 @@ impl AgentRuntime {
     /// # Errors
     ///
     /// Returns the id that is not configured.
-    pub fn profile(&self, agent_id: &str) -> Result<&Agent, String> {
+    pub fn profile(&self, agent_id: &str) -> Result<Agent, String> {
         let requested = if agent_id.is_empty() {
             &self.default
         } else {
             agent_id
         };
-        self.profiles
-            .get(requested)
+        self.service
+            .configured_profile(requested)
             .ok_or_else(|| format!("unknown agent `{requested}`"))
     }
 
     /// Every configured profile id, sorted.
     #[must_use]
     pub fn agent_ids(&self) -> Vec<String> {
-        self.profiles.keys().cloned().collect()
-    }
-
-    /// The profiles themselves.
-    #[must_use]
-    pub fn profiles(&self) -> &BTreeMap<String, Agent> {
-        &self.profiles
+        self.service.configured_profile_ids()
     }
 }

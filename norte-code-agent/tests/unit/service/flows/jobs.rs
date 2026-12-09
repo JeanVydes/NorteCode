@@ -111,7 +111,8 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         .find_map(|event| event.session.clone())
         .expect("turn has a session");
     let session_id = service.require_record(&key).expect("session").0;
-    service.turns.set_active(key.clone(), 7);
+    let admission = service.turns.admit(&key).await.expect("admission");
+    admission.start(7);
 
     let steered = super::super::super::steering::Steered::new(
         "job:job-1".to_owned(),
@@ -173,7 +174,11 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
                 .into_iter()
                 .find(|stored| {
                     stored.key == key.as_str()
-                        && stored.stats["pending_steers"][0]["id"] == "job:job-1"
+                        && stored
+                            .stats
+                            .as_ref()
+                            .and_then(|s| s.pending_steers.first())
+                            .is_some_and(|message| message.id == "job:job-1")
                 })
             {
                 break stored;
@@ -183,7 +188,10 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
     })
     .await
     .expect("job result is durable before the model applies it");
-    assert_eq!(stored.stats["pending_steers"][0]["id"], "job:job-1");
+    assert_eq!(
+        stored.stats.expect("stats").pending_steers[0].id,
+        "job:job-1"
+    );
 }
 #[tokio::test]
 
@@ -1494,4 +1502,39 @@ async fn a_job_names_the_call_it_runs_for() {
         .expect("job");
 
     assert_eq!(info.tool_call_id, call_id.to_string());
+}
+
+#[tokio::test]
+async fn shutdown_refuses_new_jobs_and_waits_for_worker_cleanup() {
+    let service = service();
+    service.install_subagent_runner();
+    let weak = Arc::downgrade(&service);
+    let worker = service.jobs.admit_worker().expect("admit");
+    let cancel = Arc::new(norte::Cancellation::new());
+    let (cancelled, observed) = tokio::sync::oneshot::channel();
+    let (release, cleanup) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        worker
+            .run(&cancel, async {
+                cancel.cancelled().await;
+                let _ = cancelled.send(());
+                let _ = cleanup.await;
+            })
+            .await;
+    });
+    let shutdown = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.shutdown().await })
+    };
+    observed.await.expect("worker saw cancellation");
+    assert!(service.jobs.admit_worker().is_err());
+    assert!(!shutdown.is_finished(), "worker still cleaning up");
+    release.send(()).expect("release worker");
+    task.await.expect("worker joined");
+    shutdown.await.expect("shutdown joined").expect("drained");
+    drop(service);
+    assert!(
+        weak.upgrade().is_none(),
+        "installed delegate must not keep runtime alive"
+    );
 }

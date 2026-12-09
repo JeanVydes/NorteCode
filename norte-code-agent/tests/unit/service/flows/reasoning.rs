@@ -143,17 +143,20 @@ async fn reasoning_and_steering_survive_a_restart() {
     // A steer waiting for the next turn survives the restart the same way the
     // reasoning setting it rides with does.
     {
-        let mut sessions = first.lock_sessions();
-        let record = sessions.get_mut(&key).expect("session record");
-        record
-            .live
-            .pending_steers
-            .push(super::super::super::steering::Steered::new(
-                "t-steered".to_owned(),
-                "steered".to_owned(),
-                Vec::new(),
-                Vec::new(),
-            ));
+        first
+            .sessions
+            .edit(&key, |record| {
+                record
+                    .live
+                    .pending_steers
+                    .push(super::super::super::steering::Steered::new(
+                        "t-steered".to_owned(),
+                        "steered".to_owned(),
+                        Vec::new(),
+                        Vec::new(),
+                    ));
+            })
+            .expect("record");
     }
     first.persist(&key).await.expect("steer persisted");
     drop(first);

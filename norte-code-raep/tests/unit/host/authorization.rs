@@ -1,8 +1,8 @@
 //! What a principal is allowed to do, and what a host must never print.
 
 use super::HostConfig;
-use crate::NorteCodeRaepHost;
 use crate::runtime::AgentRuntime;
+use crate::{HostError, NorteCodeRaepHost};
 use norte_code_agent::Service;
 use std::sync::Arc;
 
@@ -102,23 +102,24 @@ async fn an_idempotency_key_is_scoped_by_its_principal() {
 async fn one_key_is_admitted_once_and_released_after_a_failure() {
     use crate::host::session_keys::CreateAdmission;
     let host = host(&[]);
-    assert!(matches!(
-        host.admit_create("alice", "k").await,
-        CreateAdmission::Admitted
-    ));
-    assert!(matches!(
-        host.admit_create("alice", "k").await,
-        CreateAdmission::InFlight(_)
-    ));
+    let CreateAdmission::Admitted(first) = host.admit_create("alice", "k").await else {
+        panic!("first request owns the key")
+    };
+    let CreateAdmission::InFlight(mut duplicate) = host.admit_create("alice", "k").await else {
+        panic!("duplicate waits")
+    };
     assert!(matches!(
         host.admit_create("bob", "k").await,
-        CreateAdmission::Admitted
+        CreateAdmission::Admitted(_)
     ));
-    host.release_create("alice", "k").await;
-    assert!(matches!(
-        host.admit_create("alice", "k").await,
-        CreateAdmission::Admitted
-    ));
+    drop(first);
+    assert!(
+        duplicate.changed().await.is_err(),
+        "a delayed waiter observes completion"
+    );
+    let CreateAdmission::Admitted(_retry) = host.admit_create("alice", "k").await else {
+        panic!("a cancelled owner releases its key")
+    };
     host.remember_create_key("alice", "k", "s").await;
     assert!(matches!(
         host.admit_create("alice", "k").await,
@@ -274,18 +275,25 @@ async fn installing_a_plugin_needs_the_admin_principal() {
     );
     frame.session_id = "session".to_owned();
 
+    let mut report = frame.clone();
+    report.payload = serde_json::to_value(ClientRequest {
+        request_id: 2,
+        kind: ClientRequestKind::ListTelemetryOverview {
+            window: norte_code_wire::overview::TelemetryWindow::default(),
+            recent: None,
+        },
+    })
+    .expect("report");
+    assert!(matches!(
+        host.handle_as(report, Some("alice")).await,
+        Err(HostError::Forbidden)
+    ));
     let refused = host.handle_as(frame.clone(), Some("alice")).await;
-    assert!(
-        matches!(refused, Err(ref error) if error.to_string().contains("admin")),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Err(HostError::Forbidden)), "{refused:?}");
     // The admin reaches the operation itself, which fails because the plugin
     // does not exist - not because of authorization.
     let allowed = host.handle_as(frame, Some("admin")).await;
-    assert!(
-        !matches!(allowed, Err(ref error) if error.to_string().contains("admin principal")),
-        "{allowed:?}"
-    );
+    assert!(!matches!(allowed, Err(HostError::Forbidden)), "{allowed:?}");
 }
 
 #[tokio::test]
@@ -413,4 +421,29 @@ async fn one_frame_id_runs_once_even_when_two_copies_arrive_together() {
         serde_json::to_value(&second).expect("second"),
         "the duplicate gets the answer of the one run"
     );
+}
+
+#[tokio::test]
+async fn completed_mutation_with_oversized_reply_is_not_run_again() {
+    let host = host(&[]);
+    let frame = raep_types::Envelope::new(
+        raep_types::FrameType::Extension("norte_code.command".to_owned()),
+        serde_json::to_value(norte_code_wire::ClientRequest {
+            request_id: 1,
+            kind: norte_code_wire::ClientRequestKind::CreateSession {
+                title: Some("a".repeat(1024 * 1024)),
+            },
+        })
+        .expect("request"),
+        0,
+    );
+    let response = host
+        .handle(frame.clone())
+        .await
+        .expect("first call succeeds");
+    assert!(serde_json::to_vec(&response).expect("encoded").len() > 1024 * 1024);
+    assert!(matches!(
+        host.handle(frame).await,
+        Err(HostError::ResponseNotRetained)
+    ));
 }

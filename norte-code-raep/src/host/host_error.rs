@@ -5,6 +5,9 @@ use thiserror::Error;
 /// Errors raised while translating or executing a RAEP frame.
 #[derive(Debug, Error)]
 pub enum HostError {
+    /// The authenticated principal lacks the required host capability.
+    #[error("not authorized for this operation")]
+    Forbidden,
     /// The frame is invalid or cannot be used in the current connection state.
     #[error("invalid frame: {0}")]
     InvalidFrame(String),
@@ -14,6 +17,9 @@ pub enum HostError {
     /// A frame id or turn id was reused for a different request.
     #[error("idempotency conflict: {0}")]
     IdempotencyConflict(String),
+    /// The mutation completed, but its response exceeded the reply-cache limit.
+    #[error("request already completed; its response was too large to retain")]
+    ResponseNotRetained,
     /// A turn was requested while the session was occupied under reject policy.
     #[error("session is busy")]
     SessionBusy,

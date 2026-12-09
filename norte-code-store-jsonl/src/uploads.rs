@@ -4,12 +4,14 @@
 //! truth and the maps are its decoded copy, so a change is persisted first and
 //! published second, and a reader never sees a value the file does not hold.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+mod codec;
+mod owners;
+use codec::{append_line, apply, decode, write_atomic};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use norte_code_core::time::now_millis;
 use norte_code_core::uploads::{ArtifactRef, UploadError, UploadIndex, UploadRecord};
 
 /// Takes the index's lock.
@@ -23,23 +25,24 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Everything the file holds, decoded.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Index {
     uploads: HashMap<String, UploadRecord>,
     owners: HashMap<String, String>,
-    globals: HashMap<String, String>,
+    globals: HashMap<String, HashSet<String>>,
 }
 
 /// An upload index backed by one JSON Lines file.
 ///
 /// A record is appended when it is written and the file is replayed on open,
 /// so the last line for an id is the one that counts.
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct JsonlUploadIndex {
     path: PathBuf,
+    blobs: Arc<dyn norte::BlobStore>,
     /// The decoded file and the lock every write holds across its own
     /// persist-then-publish step.
-    index: Mutex<Index>,
+    index: Arc<Mutex<Index>>,
 }
 
 /// One line of the file.
@@ -50,8 +53,12 @@ enum Record {
     Upload(UploadRecord),
     /// The principal bound to a session.
     Owner { session: String, owner: String },
+    /// Uploads retained after a message referenced them, as one durable batch.
+    Referenced { ids: Vec<String> },
     /// A public artifact's blob and owner.
     Global { blob_id: String, owner: String },
+    /// Adds an owner without replacing other grants on these same bytes.
+    Grant { blob_id: String, owner: String },
 }
 
 impl JsonlUploadIndex {
@@ -61,7 +68,10 @@ impl JsonlUploadIndex {
     ///
     /// Returns [`UploadError`] when the file cannot be read or holds a line
     /// this build cannot parse.
-    pub fn open(path: impl Into<PathBuf>) -> Result<Self, UploadError> {
+    pub fn open(
+        path: impl Into<PathBuf>,
+        blobs: Arc<dyn norte::BlobStore>,
+    ) -> Result<Self, UploadError> {
         let path = path.into();
         let index = match std::fs::read_to_string(&path) {
             Ok(text) => decode(&text)?,
@@ -70,8 +80,20 @@ impl JsonlUploadIndex {
         };
         Ok(Self {
             path,
-            index: Mutex::new(index),
+            blobs,
+            index: Arc::new(Mutex::new(index)),
         })
+    }
+
+    /// Runs each persist-and-publish operation under one blocking-pool guard.
+    async fn locked<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self, &mut Index) -> Result<T, UploadError> + Send + 'static,
+    ) -> Result<T, UploadError> {
+        let store = self.clone();
+        norte_code_core::offload::offload(move || work(&store, &mut lock(&store.index)))
+            .await
+            .map_err(|error| UploadError::Index(error.to_string()))?
     }
 
     /// Appends one record to the file.
@@ -92,123 +114,31 @@ impl JsonlUploadIndex {
     /// the same order.
     fn commit(&self, index: &mut Index, record: Record) -> Result<(), UploadError> {
         self.append(&record)?;
-        match record {
-            Record::Upload(upload) => {
-                index.uploads.insert(upload.id.clone(), upload);
-            }
-            Record::Owner { session, owner } => {
-                index.owners.insert(session, owner);
-            }
-            Record::Global { blob_id, owner } => {
-                index.globals.insert(blob_id, owner);
-            }
-        }
-        Ok(())
+        apply(index, record)
     }
-}
-
-/// Decodes every line, in order, so the last record for a key wins.
-fn decode(text: &str) -> Result<Index, UploadError> {
-    let mut index = Index::default();
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let record: Record = serde_json::from_str(line)
-            .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?;
-        match record {
-            Record::Upload(upload) => {
-                index.uploads.insert(upload.id.clone(), upload);
-            }
-            Record::Owner { session, owner } => {
-                index.owners.insert(session, owner);
-            }
-            Record::Global { blob_id, owner } => {
-                index.globals.insert(blob_id, owner);
-            }
-        }
-    }
-    Ok(index)
-}
-
-/// Appends one line, syncing it so a crash cannot lose an accepted record.
-fn append_line(path: &Path, line: &str) -> Result<(), UploadError> {
-    use std::io::Write as _;
-
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?;
-    writeln!(file, "{line}")
-        .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?;
-    file.sync_data()
-        .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))
-}
-
-/// Writes the whole index to a temporary file and renames it over the old one.
-fn write_atomic(path: &Path, index: &Index) -> Result<(), UploadError> {
-    let mut text = String::new();
-    for upload in index.uploads.values() {
-        push_record(&mut text, &Record::Upload(upload.clone()))?;
-    }
-    for (session, owner) in &index.owners {
-        push_record(
-            &mut text,
-            &Record::Owner {
-                session: session.clone(),
-                owner: owner.clone(),
-            },
-        )?;
-    }
-    for (blob_id, owner) in &index.globals {
-        push_record(
-            &mut text,
-            &Record::Global {
-                blob_id: blob_id.clone(),
-                owner: owner.clone(),
-            },
-        )?;
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?;
-    }
-    let temporary = path.with_extension("jsonl.tmp");
-    std::fs::write(&temporary, text)
-        .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?;
-    std::fs::rename(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        UploadError::Index(format!("jsonl uploads: {error}"))
-    })
-}
-
-fn push_record(text: &mut String, record: &Record) -> Result<(), UploadError> {
-    text.push_str(
-        &serde_json::to_string(record)
-            .map_err(|error| UploadError::Index(format!("jsonl uploads: {error}")))?,
-    );
-    text.push('\n');
-    Ok(())
 }
 
 #[async_trait]
 impl UploadIndex for JsonlUploadIndex {
     async fn insert(&self, record: UploadRecord) -> Result<(), UploadError> {
-        let mut index = lock(&self.index);
-        self.commit(&mut index, Record::Upload(record))
+        self.locked(move |store, index| store.commit(index, Record::Upload(record)))
+            .await
     }
 
     async fn claim_session(&self, session: &str, owner: &str) -> Result<(), UploadError> {
-        let mut index = lock(&self.index);
-        self.commit(
-            &mut index,
-            Record::Owner {
-                session: session.to_owned(),
-                owner: owner.to_owned(),
-            },
-        )
+        let (session, owner) = (session.to_owned(), owner.to_owned());
+        self.locked(move |store, index| {
+            if index.owners.get(&session).is_some_and(|old| old != &owner) {
+                return Err(UploadError::ClaimRejected);
+            }
+            owners::claim(&store.path, &session, &owner)
+        })
+        .await
     }
 
     async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
-        Ok(lock(&self.index).owners.clone())
+        self.locked(|store, index| owners::list(&store.path, index.owners.clone()))
+            .await
     }
 
     async fn store_global(
@@ -217,27 +147,34 @@ impl UploadIndex for JsonlUploadIndex {
         bytes: &[u8],
         owner: &str,
     ) -> Result<Option<ArtifactRef>, UploadError> {
-        let id = norte::BlobId::of(bytes).to_string();
-        let mut index = lock(&self.index);
-        self.commit(
-            &mut index,
-            Record::Global {
-                blob_id: id.clone(),
-                owner: owner.to_owned(),
-            },
-        )?;
-        Ok(Some(ArtifactRef {
-            id,
+        let artifact = ArtifactRef {
+            id: self
+                .blobs
+                .put(bytes)
+                .await
+                .map_err(|error| UploadError::Index(error.to_string()))?
+                .to_string(),
             mime_type: mime.to_owned(),
             bytes: bytes.len() as u64,
-        }))
+        };
+        let record = Record::Grant {
+            blob_id: artifact.id.clone(),
+            owner: owner.to_owned(),
+        };
+        self.locked(move |store, index| store.commit(index, record))
+            .await?;
+        Ok(Some(artifact))
     }
 
     async fn owns_global(&self, id: &str, owner: &str) -> Result<bool, UploadError> {
-        Ok(lock(&self.index)
-            .globals
-            .get(id)
-            .is_some_and(|stored| stored == owner))
+        let (id, owner) = (id.to_owned(), owner.to_owned());
+        self.locked(move |_, index| {
+            Ok(index
+                .globals
+                .get(&id)
+                .is_some_and(|owners| owners.contains(&owner)))
+        })
+        .await
     }
 
     async fn for_session(
@@ -245,34 +182,43 @@ impl UploadIndex for JsonlUploadIndex {
         session: &str,
         owner: Option<&str>,
     ) -> Result<Vec<UploadRecord>, UploadError> {
-        let now = now_millis();
-        Ok(lock(&self.index)
-            .uploads
-            .values()
-            .filter(|record| {
-                record.visible(session, owner) && (record.referenced || record.expires_at > now)
-            })
-            .cloned()
-            .collect())
+        let (session, owner) = (session.to_owned(), owner.map(str::to_owned));
+        self.locked(move |_, index| {
+            Ok(index
+                .uploads
+                .values()
+                .filter(|record| record.visible(&session, owner.as_deref()))
+                .cloned()
+                .collect())
+        })
+        .await
     }
 
     async fn delete_session(&self, session: &str) -> Result<Vec<String>, UploadError> {
-        let mut index = lock(&self.index);
-        let removed: Vec<String> = index
-            .uploads
-            .values()
-            .filter(|record| record.session_id == session)
-            .map(|record| record.blob_id.clone())
-            .collect();
-        index
-            .uploads
-            .retain(|_, record| record.session_id != session);
-        write_atomic(&self.path, &index)?;
-        Ok(removed)
+        let session = session.to_owned();
+        self.locked(move |store, index| {
+            let mut next = index.clone();
+            let mut removed = Vec::new();
+            next.uploads.retain(|_, record| {
+                if record.session_id != session {
+                    return true;
+                }
+                removed.push(record.blob_id.clone());
+                false
+            });
+            next.owners.remove(&session);
+            write_atomic(&store.path, &next)?;
+            owners::remove(&store.path, &session)?;
+            *index = next;
+            Ok(removed)
+        })
+        .await
     }
 
     async fn get(&self, id: &str) -> Result<Option<UploadRecord>, UploadError> {
-        Ok(lock(&self.index).uploads.get(id).cloned())
+        let id = id.to_owned();
+        self.locked(move |_, index| Ok(index.uploads.get(&id).cloned()))
+            .await
     }
 
     async fn mark_referenced(
@@ -281,35 +227,40 @@ impl UploadIndex for JsonlUploadIndex {
         owner: Option<&str>,
         ids: &[String],
     ) -> Result<(), UploadError> {
-        let mut index = lock(&self.index);
-        for id in ids {
-            let record = index
-                .uploads
-                .get(id)
-                .filter(|record| {
-                    record.session_id == session_id && record.owner.as_deref() == owner
-                })
-                .cloned()
-                .ok_or_else(|| UploadError::NotFound(id.clone()))?;
-            let marked = UploadRecord {
-                referenced: true,
-                ..record
-            };
-            self.commit(&mut index, Record::Upload(marked))?;
+        if ids.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let (session, owner, ids) = (
+            session_id.to_owned(),
+            owner.map(str::to_owned),
+            ids.to_vec(),
+        );
+        self.locked(move |store, index| {
+            for id in &ids {
+                if index
+                    .uploads
+                    .get(id)
+                    .is_none_or(|record| !record.visible(&session, owner.as_deref()))
+                {
+                    return Err(UploadError::NotFound(id.clone()));
+                }
+            }
+            store.commit(index, Record::Referenced { ids })
+        })
+        .await
     }
 
     async fn clear(&self) -> Result<(), UploadError> {
-        let mut index = lock(&self.index);
-        // The file goes first: a failed removal leaves the maps matching it,
-        // so the instance never claims records that a restart would bring back.
-        match std::fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(UploadError::Index(format!("jsonl uploads: {error}"))),
-        }
-        *index = Index::default();
-        Ok(())
+        self.locked(|store, index| {
+            match std::fs::remove_file(&store.path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(UploadError::Index(format!("jsonl uploads: {error}"))),
+            }
+            owners::clear(&store.path)?;
+            *index = Index::default();
+            Ok(())
+        })
+        .await
     }
 }

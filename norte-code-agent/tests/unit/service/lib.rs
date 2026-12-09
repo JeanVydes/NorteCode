@@ -13,7 +13,7 @@ use super::*;
 use crate::runtime::reasoning::parse_configured_reasoning;
 use norte::Model;
 use norte::{FinishReason, Role};
-use norte_code_core::directory::SessionDirectory;
+use norte_code_core::directory::{DirectoryBackend, EffectLog, RequestLedger, SessionDirectory};
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::events::*;
 use std::collections::BTreeSet;
@@ -126,7 +126,7 @@ impl Model for FlakyModel {
         let left = self.failures.load(std::sync::atomic::Ordering::SeqCst);
         if left > 0 {
             self.failures
-                .store(left - 1, std::sync::atomic::Ordering::SeqCst);
+                .store(left.saturating_sub(1), std::sync::atomic::Ordering::SeqCst);
             let mut error = norte::ProviderError::new(self.kind, "slow down");
             if let Some(after) = self.retry_after {
                 error = error.with_retry_after(after);
@@ -163,9 +163,9 @@ impl FailsPerRequest {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let left = plan.get(*seen).copied().unwrap_or(0);
         if left > 0 {
-            plan[*seen] -= 1;
+            plan[*seen] = plan[*seen].saturating_sub(1);
         } else {
-            *seen += 1;
+            *seen = seen.saturating_add(1);
         }
         left
     }
@@ -228,8 +228,7 @@ impl Model for StallingModel {
     async fn stream(&self, _request: ModelRequest) -> norte::Result<ModelStream> {
         let _probe = DropProbe(Arc::clone(&self.dropped));
         self.started.notify_one();
-        std::future::pending::<()>().await;
-        unreachable!("a pending future never resolves")
+        std::future::pending().await
     }
 }
 
@@ -1039,7 +1038,9 @@ async fn release_and_finish(gate: &PauseBeforeTool, mut stream: EventStream) -> 
     // The turn's task may hold the session's turn gate until it ends, so the
     // wait is on the stream's terminal event with a bound, not on a timeout
     // that would read a slow turn as a lost one.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now()
+        .checked_add(Duration::from_secs(30))
+        .expect("test deadline");
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         match tokio::time::timeout(remaining, stream.next()).await {
@@ -1070,7 +1071,7 @@ async fn sqlite_service(
     let store = Arc::new(SqliteStore::open(path).await.expect("open"));
     let session_store: Arc<dyn Store> = store.clone();
     let blobs: Arc<dyn BlobStore> = store.clone();
-    let directory: Arc<dyn SessionDirectory> = store.clone();
+    let directory: Arc<dyn DirectoryBackend> = store.clone();
     let service = Service::with_directory(
         config(),
         catalog(),
@@ -1336,11 +1337,9 @@ async fn asked_delegator_question() -> (
 ) {
     let (service, parent, child) = service_with_child_session().await;
     let child_session = service
-        .lock_sessions()
-        .get(&child)
-        .expect("child record")
-        .durable
-        .id;
+        .sessions
+        .read(&child, SessionRecord::id)
+        .expect("record");
     let child_context = ToolContext::new()
         .with_session(child_session)
         .with_call(CallId::new());
@@ -1365,9 +1364,13 @@ async fn asked_delegator_question() -> (
     let question_id = question["question_id"].as_str().expect("question id");
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.live.pending_delegator_question_id.as_deref()),
+            .sessions
+            .read(&child, |record| record
+                .live
+                .pending_delegator_question_id
+                .clone())
+            .flatten()
+            .as_deref(),
         Some(question_id)
     );
     (service, parent, child, question_id.to_owned())
@@ -1398,5 +1401,6 @@ async fn wait_for_title(service: &Arc<Service>, key: &SessionKey) -> Option<Stri
 
 mod confined_file_system;
 mod flows;
+
 #[path = "cancellation.rs"]
 mod watchdog;

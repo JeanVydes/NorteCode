@@ -41,7 +41,7 @@ impl Service {
             .subagent_runner
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(Arc::new(SubagentRunnerImpl::new(Some(Arc::clone(self)))) as _);
+            Some(Arc::new(SubagentRunnerImpl::new(Some(Arc::downgrade(self)))) as _);
         *self
             .job_host
             .write()
@@ -81,11 +81,8 @@ impl Service {
         // host dropped it: job start and progress never reached a client,
         // while job *finish* did, because that one already carries the key.
         if let Some(session) = event.session.as_ref()
-            && let Some(key) = self
-                .lock_sessions()
-                .iter()
-                .find(|(_, record)| record.id().to_string() == session.as_str())
-                .map(|(key, _)| key.clone())
+            && let Ok(id) = session.as_str().parse::<norte::SessionId>()
+            && let Some(key) = self.sessions.key_for(id)
         {
             event.session = Some(key);
         }

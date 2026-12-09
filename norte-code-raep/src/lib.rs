@@ -47,6 +47,8 @@ impl NorteCodeExtension {
     }
 }
 
+mod shutdown;
+
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
@@ -123,14 +125,13 @@ async fn build_runtime(
         }
     };
     let profiles: BTreeMap<String, Agent> = agents
-        .iter()
-        .cloned()
+        .into_iter()
         .map(|agent| (agent.id.clone(), agent))
         .collect();
     let default = default_agent.id.clone();
     let service = Arc::new(
         Service::with_directory(
-            default_agent,
+            (default_agent, profiles),
             Arc::clone(&catalog),
             default_spec,
             Arc::new(VendorModels),
@@ -140,8 +141,7 @@ async fn build_runtime(
             DEFAULT_SYSTEM_PROMPT,
         )
         .await?,
-    )
-    .with_agent_profiles(profiles.clone());
+    );
     service.set_plugin_catalogue(
         plugin_catalogue.providers.clone(),
         plugin_catalogue.models.clone(),
@@ -152,8 +152,8 @@ async fn build_runtime(
     if max_queued_inputs > 0 {
         service.configure_input_limit(max_queued_inputs);
     }
-    Ok(crate::runtime::AgentRuntime::new(
-        service, profiles, default,
+    Ok(crate::runtime::AgentRuntime::from_service(
+        service, default,
     )?)
 }
 
@@ -243,7 +243,6 @@ pub async fn run_server_at_with_data(
     backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = prepare_router_with(backend, data_dir).await?;
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -252,23 +251,23 @@ pub async fn run_server_at_with_data(
     };
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let actual_bind = listener.local_addr()?;
+    let (host, service) = prepare_host_with(backend, data_dir).await?;
     if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {
         std::fs::write(&path, actual_bind.to_string())?;
     }
     tracing::info!(address = %actual_bind, "RAEP server listening");
-    let served = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    served.await?;
-    Ok(())
+    shutdown::serve(listener, host, service).await
 }
-async fn prepare_router_with(
+async fn prepare_host_with(
     backend: storage::Backend,
     data_dir: Option<&std::path::Path>,
-) -> Result<axum::Router, Box<dyn std::error::Error>> {
+) -> Result<(Arc<NorteCodeRaepHost>, Arc<Service>), Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
     tracing::info!(workspace = %workspace.display(), "starting RAEP service");
     let project = project_config_path(&workspace);
     ensure_user_service_config()?;
-    let service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
+    let mut service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
+    service_config.agents = install_file_key_store(service_config.agents);
     let agent = service_config.default_agent()?;
     let agent_id = agent.id.clone();
     let raep_limits = service_config.raep_limits;
@@ -314,7 +313,7 @@ async fn prepare_router_with(
     let agent_count = service_config.agents.len();
     let runtime = build_runtime(runtime_parts::RuntimeParts {
         default_agent: agent,
-        profiles: install_file_key_store(service_config.agents),
+        profiles: service_config.agents,
         catalog,
         store: session_store,
         blobs: Arc::clone(&blobs),
@@ -348,6 +347,7 @@ async fn prepare_router_with(
     let upload_index = Arc::clone(&storage.uploads);
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
+    let service = Arc::clone(&runtime.service);
     let host = Arc::new(
         NorteCodeRaepHost::new(runtime, host_config, storage.replay)?
             .with_plugin_host(plugin_host)
@@ -356,43 +356,5 @@ async fn prepare_router_with(
     );
     host.bind_plugin_steering();
     host.restore_session_owners(session_owners).await;
-    // The service's delegation events are emitted on their own broadcast;
-    // this drain is what turns them into the standard RAEP frames on the
-    // parent's stream (RFC 8.2.10).
-    host.spawn_delegation_drain()?;
-    Ok(router(host))
-}
-
-/// Stops the server when the process is asked to stop.
-///
-/// The terminal asks with `Ctrl+C` and `kill` asks with `SIGTERM`, and both
-/// are handled here. Handling them matters for a server that was started in
-/// the background: the shell leaves `SIGINT` ignored in a background job, so
-/// without a handler of its own the server would ignore the signal that
-/// usually stops it.
-async fn shutdown_signal() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            eprintln!("norte-code: could not listen for Ctrl+C: {error}");
-        }
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(error) => {
-                eprintln!("norte-code: could not listen for SIGTERM: {error}");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = terminate => {}
-    }
-    eprintln!("norte-code: shutting down");
+    Ok((host, service))
 }

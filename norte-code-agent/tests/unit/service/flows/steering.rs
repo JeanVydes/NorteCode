@@ -107,11 +107,9 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     let (_, _, _) = service.require_record(&key).expect("record");
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.live.pending_steers.clone())
             .expect("record")
-            .live
-            .pending_steers
             .is_empty(),
         "the applied steer leaves no pending copy"
     );
@@ -198,11 +196,9 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
     );
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.live.pending_steers.clone())
             .expect("record")
-            .live
-            .pending_steers
             .is_empty(),
         "the applied steer leaves no pending copy"
     );
@@ -247,11 +243,9 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
     assert!(error.to_string().contains("was not found"), "{error}");
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.live.pending_steers.clone())
             .expect("record")
-            .live
-            .pending_steers
             .is_empty(),
         "nothing was queued"
     );

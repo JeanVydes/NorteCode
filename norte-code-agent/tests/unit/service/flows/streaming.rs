@@ -348,8 +348,6 @@ async fn history_preserves_turn_boundaries_in_storage() {
         .into_iter()
         .find(|stored| stored.key == key.to_string())
         .expect("stored session");
-    let boundaries: Vec<super::session_record::TurnBoundary> =
-        serde_json::from_value(stored.stats["turn_boundaries"].clone())
-            .expect("decode persisted boundaries");
+    let boundaries = stored.stats.expect("persisted stats").turn_boundaries;
     assert_eq!(boundaries.len(), 2);
 }

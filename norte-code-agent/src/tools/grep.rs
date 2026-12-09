@@ -102,7 +102,7 @@ impl FnExecutor<GrepArgs, ToolOutput> for GrepTool {
         let limit = cap(args.max_matches, DEFAULT_MAX_RESULTS, MAX_RESULTS);
         let offset = args.offset.unwrap_or(0);
         let mut matches = Vec::new();
-        let mut seen = 0usize;
+        let mut skip = offset;
         let mut truncated = false;
 
         let files: Box<dyn Iterator<Item = PathBuf>> = if root.is_file() {
@@ -149,14 +149,13 @@ impl FnExecutor<GrepArgs, ToolOutput> for GrepTool {
                 if !pattern.is_match(line) {
                     continue;
                 }
-                if seen < offset {
-                    seen += 1;
+                if let Some(remaining) = skip.checked_sub(1) {
+                    skip = remaining;
                     continue;
                 }
-                seen += 1;
                 matches.push(format!(
                     "{shown}:{}: {}",
-                    index + 1,
+                    index.saturating_add(1),
                     clip_line(line.trim_end())
                 ));
                 if matches.len() >= limit {
@@ -175,8 +174,7 @@ impl FnExecutor<GrepArgs, ToolOutput> for GrepTool {
             )));
         }
         let mut text = matches.join("\n");
-        if truncated {
-            let next = offset + matches.len();
+        if truncated && let Some(next) = offset.checked_add(matches.len()) {
             let _ = write!(
                 text,
                 "\n\n[showing {limit} matches from offset {offset}; continue with offset {next}]"

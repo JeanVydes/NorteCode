@@ -3,10 +3,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-use crate::host::{
-    ServiceFailure, attachments::AttachmentLifetime, turn_admission::TurnAdmission,
-    turn_handles::TurnKey,
-};
+use crate::host::{ServiceFailure, attachments::AttachmentLifetime, turn_admission::TurnAdmission};
 
 pub(super) async fn commands(
     State(host): State<Arc<NorteCodeRaepHost>>,
@@ -78,22 +75,11 @@ async fn start_http_turn(
 ) -> Response {
     let request_id = frame.id.clone();
     let session = frame.session_id.clone();
-    let key = TurnKey::new(session.clone(), request_id.clone());
-    let cleanup_key = key.clone();
     let (reply, admission) = tokio::sync::oneshot::channel();
-    let (start, registered) = tokio::sync::oneshot::channel();
-    let handle = tokio::spawn({
+    host.spawn_http_turn({
         let host = Arc::clone(&host);
-        async move {
-            // The task must be registered before it can finish and remove itself.
-            if registered.await.is_ok() {
-                run_http_turn(&host, frame, &principal, TurnAdmission::new(reply)).await;
-                host.finish_tracked_turn(&cleanup_key);
-            }
-        }
+        async move { run_http_turn(&host, frame, &principal, TurnAdmission::new(reply)).await }
     });
-    host.track_turn(key, handle);
-    let _ = start.send(());
     let result = tokio::time::timeout(host.command_timeout(), admission)
         .await
         .map(|reply| {

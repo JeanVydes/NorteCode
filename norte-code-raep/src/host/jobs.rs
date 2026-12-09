@@ -94,9 +94,12 @@ impl NorteCodeRaepHost {
             .find(|result| result.kind == standard(StandardFrameType::JobListResult))
         {
             let mut jobs: Vec<JobListEntry> =
-                serde_json::from_value(result.payload["jobs"].clone()).map_err(|error| {
-                    HostError::InvalidFrame(format!("JOB_LIST_RESULT payload is invalid: {error}"))
-                })?;
+                serde_json::from_value(result.payload.get("jobs").cloned().unwrap_or_default())
+                    .map_err(|error| {
+                        HostError::InvalidFrame(format!(
+                            "JOB_LIST_RESULT payload is invalid: {error}"
+                        ))
+                    })?;
             if let Some(statuses) = request.status {
                 jobs.retain(|job| statuses.contains(&job.status));
             }
@@ -162,7 +165,7 @@ pub(crate) fn job_output_from_index(
             "JOB_GET.from_index exceeds available output".to_owned(),
         ));
     }
-    let relative = usize::try_from(from_index - retained_from)
+    let relative = usize::try_from(from_index.saturating_sub(retained_from))
         .map_err(|_| HostError::InvalidFrame("JOB_GET.from_index is out of range".to_owned()))?;
     job.output.get(relative..).ok_or_else(|| {
         HostError::InvalidFrame("JOB_GET.from_index is not a UTF-8 boundary".to_owned())
@@ -203,7 +206,7 @@ pub(crate) fn job_finished(
         exit_code: job.exit_code,
         signal: None,
         summary: job.label.clone(),
-        output_snapshot: job.output[start..].to_owned(),
+        output_snapshot: job.output.get(start..).unwrap_or_default().to_owned(),
         output_truncated: job.dropped || start > 0,
         output_bytes_total: job.output_bytes_total,
         duration_ms: job.elapsed_ms,

@@ -49,6 +49,7 @@ pub(crate) use history::order_history;
 mod jobs;
 mod overrides;
 pub(crate) mod payloads;
+mod plugin_commands;
 mod queue;
 mod replay_access;
 mod request_cache;
@@ -111,13 +112,14 @@ pub(crate) struct QueuedTurnStatePayload {
 }
 
 /// A Norte Code service exposed through the RAEP wire.
+#[derive(Clone)]
 pub struct NorteCodeRaepHost {
-    runtime: crate::runtime::AgentRuntime,
-    config: HostConfig,
+    runtime: Arc<crate::runtime::AgentRuntime>,
+    config: Arc<HostConfig>,
     state: Arc<Mutex<HostState>>,
     events: broadcast::Sender<Envelope<Value>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
-    writers: emission::Writers,
+    writers: Arc<emission::Writers>,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
     upload_index: Option<Arc<dyn UploadIndex>>,
     connections: Arc<Semaphore>,
@@ -199,12 +201,12 @@ impl NorteCodeRaepHost {
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
         Ok(Self {
-            runtime,
-            config,
+            runtime: Arc::new(runtime),
+            config: Arc::new(config),
             state: Arc::new(Mutex::new(HostState::default())),
             events,
             replay,
-            writers: emission::Writers::default(),
+            writers: Arc::default(),
             artifact_store: None,
             upload_index: None,
             connections: Arc::new(Semaphore::new(max_connections)),
@@ -309,20 +311,21 @@ impl NorteCodeRaepHost {
     }
 
     /// Returns a receiver for live frames emitted by any attached connection.
+    #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<Envelope<Value>> {
         self.events.subscribe()
     }
 
-    pub(crate) fn track_turn(
-        &self,
-        key: turn_handles::TurnKey,
-        handle: tokio::task::JoinHandle<()>,
-    ) {
-        self.turn_handles.insert(key, handle);
+    /// Closes admission of HTTP turn streams and waits for their forwarding tasks to stop.
+    pub async fn shutdown_turn_streams(&self) {
+        self.turn_handles.shutdown().await;
     }
 
-    pub(crate) fn finish_tracked_turn(&self, key: &turn_handles::TurnKey) {
-        self.turn_handles.finish(key);
+    pub(crate) fn spawn_http_turn(
+        &self,
+        work: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        self.turn_handles.spawn(work);
     }
 
     pub(crate) async fn detach_stream(&self, session: &str, attachment: &raep_types::FrameId) {
@@ -333,58 +336,6 @@ impl NorteCodeRaepHost {
                 state.attachments.remove(session);
             }
         }
-    }
-
-    /// Spawns the drain from the service's delegation events into this
-    /// host's frame broadcast (RFC 8.2.10).
-    ///
-    /// The service emits `ChildSessionStarted/Updated` and
-    /// `DelegatorStateChanged` on its own broadcast when a child is spawned
-    /// or its delegator is suspended; the host turns each one into the
-    /// standard frame on the parent's stream, with the same `seq` ordering
-    /// as every other frame of that session. Without this drain the events
-    /// would sit in the service's channel with no reader.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the delegation receiver has already been taken:
-    /// the host takes it exactly once, at startup.
-    pub fn spawn_delegation_drain(self: &Arc<Self>) -> Result<(), HostError> {
-        let receiver = self.runtime.service.delegation_rx_take().ok_or_else(|| {
-            HostError::InvalidFrame("delegation receiver already taken".to_owned())
-        })?;
-        let host = Arc::clone(self);
-        tokio::spawn(async move {
-            let mut receiver = receiver;
-            loop {
-                match receiver.recv().await {
-                    Ok(event) => {
-                        let session_id = event
-                            .session
-                            .as_ref()
-                            .map_or_else(String::new, |key| key.as_str().to_owned());
-                        if session_id.is_empty() {
-                            continue;
-                        }
-                        let turn_ended = host.track_detached_turn_event(&session_id, &event).await;
-                        if let Err(error) = host.emit_event(&session_id, event).await {
-                            tracing::warn!(%error, session = %session_id, "delegation event could not be emitted");
-                        }
-                        if turn_ended
-                            && let Some(next) = host.reserve_next_queued_turn(&session_id).await
-                            && let Err(error) = host.start_queued_turn(&session_id, next).await
-                        {
-                            tracing::warn!(%error, session = %session_id, "queued turn could not start after detached turn");
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
-                        tracing::warn!(lost, "delegation event stream lagged; frames were dropped");
-                    }
-                }
-            }
-        });
-        Ok(())
     }
 
     async fn current_seq(&self, session_id: &str) -> u64 {

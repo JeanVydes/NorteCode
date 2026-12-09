@@ -48,9 +48,9 @@ impl Service {
             let session_phase = session_phase(phase);
             let changed = turn.is_some()
                 && self
-                    .lock_sessions()
-                    .get(ctx.key)
-                    .is_none_or(|record| record.phase() != session_phase);
+                    .sessions
+                    .read(ctx.key, |record| record.phase() != session_phase)
+                    .unwrap_or(true);
             if let Some(turn) = turn
                 && changed
                 && ctx
@@ -344,7 +344,7 @@ impl Service {
                 cost_usd: cost,
                 recorded_at: Utc::now(),
             };
-            if let Err(error) = self.directory.record_cost(&record).await {
+            if let Err(error) = self.ledger.record_cost(&record).await {
                 tracing::warn!(session = %key, %error, "could not record request cost");
             }
             let telemetry = take_for_message(&mut stats.pending, origin.request_digest)
@@ -353,10 +353,21 @@ impl Service {
             let mut record = telemetry.clone();
             // The waits the agent scheduled for this request, kept beside the
             // provider hint so a report can tell the two apart.
-            record.metadata[crate::telemetry::metadata_key::RETRY_WAITS_MS] =
-                serde_json::to_value(self.telemetry.take_retry_waits(nid)).unwrap_or_default();
-            record.metadata[crate::telemetry::metadata_key::RETRY_WAITED_MS] =
-                serde_json::to_value(self.telemetry.take_retry_waited(nid)).unwrap_or_default();
+            crate::telemetry::extend_metadata(
+                &mut record.metadata,
+                [
+                    (
+                        crate::telemetry::metadata_key::RETRY_WAITS_MS,
+                        serde_json::to_value(self.telemetry.take_retry_waits(nid))
+                            .unwrap_or_default(),
+                    ),
+                    (
+                        crate::telemetry::metadata_key::RETRY_WAITED_MS,
+                        serde_json::to_value(self.telemetry.take_retry_waited(nid))
+                            .unwrap_or_default(),
+                    ),
+                ],
+            );
             self.record_request(key, &record).await;
             let event = ServerEvent::new(
                 request_id,

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use norte::{CallId, SessionId};
-use norte_code_core::directory::SessionDirectory;
+use norte_code_core::directory::EffectLog;
 
 use crate::ServiceError;
 
@@ -30,13 +30,13 @@ fn is_journaled(tool: &str) -> bool {
 /// refused instead of run. Running it would leave an effect that a restart can
 /// neither see nor refuse, which is the replay the journal exists to prevent.
 pub(super) struct EffectJournal {
-    directory: Arc<dyn SessionDirectory>,
+    directory: Arc<dyn EffectLog>,
     epoch: String,
     suspects: Mutex<BTreeSet<(SessionId, CallId)>>,
 }
 
 impl EffectJournal {
-    pub(super) fn new(directory: Arc<dyn SessionDirectory>) -> Self {
+    pub(super) fn new(directory: Arc<dyn EffectLog>) -> Self {
         Self {
             directory,
             epoch: uuid::Uuid::new_v4().to_string(),

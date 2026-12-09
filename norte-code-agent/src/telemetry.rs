@@ -24,7 +24,11 @@ use norte::{
 };
 use norte_code_core::request_record::RequestRecord;
 use norte_code_core::request_record::RequestStatus;
-use serde_json::{Value, json};
+use serde_json::Value;
+
+mod metadata;
+pub(crate) use metadata::extend_metadata;
+use metadata::params_value;
 use uuid::Uuid;
 
 use crate::provider::ModelSpec;
@@ -65,25 +69,6 @@ struct RequestMetadataRow {
 struct RequestRoute {
     requested: Option<Value>,
     served: Value,
-}
-
-/// The generation parameters a request carried, with null meaning "not sent".
-#[derive(serde::Serialize)]
-struct RequestParamsRow {
-    temperature: Option<f32>,
-    top_p: Option<f32>,
-    top_k: Option<u32>,
-    min_p: Option<f32>,
-    top_a: Option<f32>,
-    frequency_penalty: Option<f32>,
-    presence_penalty: Option<f32>,
-    repetition_penalty: Option<f32>,
-    logit_bias: Option<std::collections::BTreeMap<String, f32>>,
-    max_output_tokens: Option<u64>,
-    stop_sequences: Vec<String>,
-    seed: Option<u64>,
-    output_schema: bool,
-    logprobs: Option<u8>,
 }
 
 /// The keys of [`RequestMetadataRow`] the code writes or reads by name.
@@ -585,8 +570,17 @@ impl TelemetryStream {
         record.http_status = self.http_status;
         record.retry_count = self.retry_count;
         record.stream_chunk_count = Some(self.chunk_count);
-        record.metadata[metadata_key::TEXT_CHUNK_COUNT] = json!(self.text_chunk_count);
-        record.metadata[metadata_key::DELTA_TOKENS] = json!(self.delta_tokens);
+        extend_metadata(
+            &mut record.metadata,
+            [
+                (
+                    metadata_key::TEXT_CHUNK_COUNT,
+                    Value::from(self.text_chunk_count),
+                ),
+                (metadata_key::DELTA_TOKENS, Value::from(self.delta_tokens)),
+                ("engine_events", self.telemetry.counter_snapshot()),
+            ],
+        );
         record.max_inter_chunk_gap_ms = self
             .max_chunk_gap
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
@@ -604,13 +598,15 @@ impl TelemetryStream {
             record.cache_write_tokens = usage.cache_write_tokens;
             record.cache_hit = usage.cache_read_tokens.unwrap_or(0) > 0;
             record.cost_usd = usage.vendor.get("cost").and_then(Value::as_f64);
-            record.metadata["usage"] = serde_json::to_value(usage).unwrap_or(Value::Null);
+            extend_metadata(
+                &mut record.metadata,
+                [("usage", serde_json::to_value(usage).unwrap_or(Value::Null))],
+            );
         }
         record.finish_reason.clone_from(&self.finish_reason);
         record.error.clone_from(&self.error);
         record.error_kind.clone_from(&self.error_kind);
         record.retry_after_ms = self.retry_after_ms;
-        record.metadata["engine_events"] = self.telemetry.counter_snapshot();
         self.telemetry.push(record);
     }
 }
@@ -702,29 +698,6 @@ impl Drop for TelemetryStream {
             self.finish(self.status.unwrap_or(RequestStatus::Cancelled));
         }
     }
-}
-
-fn params_value(params: &norte::GenerationParams) -> Value {
-    // Explicit keys, not the serializer: every field is skip_serializing_if
-    // none/empty, so the default request serialized to `{}` and the row could
-    // not be audited. Nulls here mean "sent nothing", which is the answer.
-    serde_json::to_value(RequestParamsRow {
-        temperature: params.temperature,
-        top_p: params.top_p,
-        top_k: params.top_k,
-        min_p: params.min_p,
-        top_a: params.top_a,
-        frequency_penalty: params.frequency_penalty,
-        presence_penalty: params.presence_penalty,
-        repetition_penalty: params.repetition_penalty,
-        logit_bias: params.logit_bias.clone(),
-        max_output_tokens: params.max_output_tokens,
-        stop_sequences: params.stop_sequences.clone(),
-        seed: params.seed,
-        output_schema: params.output_schema.is_some(),
-        logprobs: params.logprobs,
-    })
-    .unwrap_or_default()
 }
 
 /// Tokens carried by one delta.

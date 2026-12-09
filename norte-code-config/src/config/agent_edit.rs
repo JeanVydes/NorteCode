@@ -9,6 +9,9 @@
 //! The agent is addressed by name, never by position: the same file holds
 //! several, and an index would change meaning as soon as one is added.
 
+mod approval;
+pub use approval::{ApprovalEdit, edit_agent_approval};
+
 use std::path::Path;
 
 use serde_json::Value;
@@ -235,11 +238,11 @@ pub fn set_agent_compaction(
 /// The service file holds either an `agents` list or one agent at the root,
 /// the same two shapes [`ServiceConfig::load`](super::ServiceConfig::load)
 /// accepts; both are edited in place.
-fn edit_agent(
+fn edit_agent<T>(
     path: &Path,
     agent: &str,
-    edit: impl FnOnce(&mut serde_json::Map<String, Value>) -> Result<(), ConfigError>,
-) -> Result<(), ConfigError> {
+    edit: impl FnOnce(&mut serde_json::Map<String, Value>) -> Result<T, ConfigError>,
+) -> Result<T, ConfigError> {
     let mut root = if path.exists() {
         read_value(path)?
     } else {
@@ -248,32 +251,37 @@ fn edit_agent(
     let root = root
         .as_object_mut()
         .ok_or_else(|| invalid("config", "the config root must be a JSON object"))?;
-    {
+    let result = {
         if let Some(agents) = root.get_mut("agents").and_then(Value::as_array_mut) {
             let entry = agents
                 .iter_mut()
                 .filter_map(Value::as_object_mut)
                 .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some(agent))
                 .ok_or_else(|| invalid("agents", format!("no agent with id `{agent}`")))?;
-            edit(entry)?;
+            edit(entry)?
         } else {
             // One agent at the root: only the one it names can be edited.
-            let named = root.get("id").and_then(Value::as_str).unwrap_or_default();
+            let default_id = super::Agent::default().id;
+            let named = root
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or(&default_id);
             if !agent.is_empty() && named != agent {
                 return Err(invalid(
                     "id",
                     format!("the file describes `{named}`, not `{agent}`"),
                 ));
             }
-            edit(&mut *root)?;
+            edit(&mut *root)?
         }
-    }
+    };
     let mut body = serde_json::to_string_pretty(&root).map_err(|source| ConfigError::Parse {
         path: path.to_path_buf(),
         source,
     })?;
     body.push('\n');
-    super::atomic_write_with(path, body.as_bytes(), false)
+    super::atomic_write_with(path, body.as_bytes(), false)?;
+    Ok(result)
 }
 
 #[cfg(test)]

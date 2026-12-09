@@ -16,6 +16,8 @@ use super::mapping::{emit, reported_cost, single};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
 
+mod binding;
+
 impl Service {
     /// Checks whether the session has crossed the automatic compaction
     /// threshold at a turn boundary. Eager mode uses [`CompactionGate`] to make
@@ -27,13 +29,14 @@ impl Service {
         spec: &ModelSpec,
         nid: norte::SessionId,
     ) -> Result<bool, ServiceError> {
-        if !self.config().compaction.enabled {
+        let settings = self.profile_for_session(key)?.compaction;
+        if !settings.enabled {
             return Ok(false);
         }
         if self
-            .lock_sessions()
-            .get(key)
-            .is_none_or(|record| record.live.compacting)
+            .sessions
+            .read(key, |record| record.live.compacting)
+            .unwrap_or(true)
         {
             return Ok(false);
         }
@@ -46,17 +49,16 @@ impl Service {
             return Ok(false);
         }
         let history = engine.history(nid).await?;
-        let baseline = self
-            .lock_sessions()
-            .get(key)
-            .map_or(0, |record| record.durable.compaction_baseline);
-        if history.len() <= baseline
-            || history.len() <= self.config().compaction.keep_recent.saturating_add(1)
-        {
+        let baseline = self.sessions.inspect(|records| {
+            records
+                .get(key)
+                .map_or(0, |record| record.durable.compaction_baseline)
+        });
+        if history.len() <= baseline || history.len() <= settings.keep_recent.saturating_add(1) {
             return Ok(false);
         }
         let used = used_context(&history);
-        Ok(used as f64 >= max_context as f64 * self.config().compaction.threshold)
+        Ok(used as f64 >= max_context as f64 * settings.threshold)
     }
 
     /// Runs one compaction and reports its events, including a failure.
@@ -67,7 +69,7 @@ impl Service {
         &self,
         request_id: u64,
         key: &SessionKey,
-        reason: &str,
+        reason: CompactionReason,
         sender: Option<&tokio::sync::mpsc::Sender<ServerEvent>>,
     ) -> Result<Vec<ServerEvent>, ServiceError> {
         let _guard = CompactionGuard::begin(self, key).ok_or_else(|| {
@@ -76,12 +78,7 @@ impl Service {
         let started = ServerEvent::new(
             request_id,
             Some(key.clone()),
-            ServerEventKind::CompactionStarted(norte_code_wire::CompactionStarted {
-                reason: match reason {
-                    "manual" => CompactionReason::Manual,
-                    _ => CompactionReason::Threshold,
-                },
-            }),
+            ServerEventKind::CompactionStarted(norte_code_wire::CompactionStarted { reason }),
         );
         let mut events = Vec::new();
         if let Some(sender) = sender {
@@ -129,21 +126,21 @@ impl Service {
     }
 
     fn begin_compaction(&self, key: &SessionKey) -> bool {
-        let mut sessions = self.lock_sessions();
-        let Some(record) = sessions.get_mut(key) else {
-            return false;
-        };
-        if record.live.compacting {
-            return false;
-        }
-        record.live.compacting = true;
-        true
+        self.sessions
+            .edit(key, |record| {
+                if record.live.compacting {
+                    return false;
+                }
+                record.live.compacting = true;
+                true
+            })
+            .unwrap_or(false)
     }
 
     fn end_compaction(&self, key: &SessionKey) {
-        if let Some(record) = self.lock_sessions().get_mut(key) {
+        self.sessions.edit(key, |record| {
             record.live.compacting = false;
-        }
+        });
     }
 }
 
@@ -175,9 +172,13 @@ impl Service {
         key: SessionKey,
     ) -> Result<super::EventStream, ServiceError> {
         self.require_record(&key)?;
-        let events = self
-            .perform_compaction(request_id, &key, "manual", None)
-            .await?;
+        let _owner = self.turns.try_admit(&key)?;
+        let deadline = self.turns.deadline();
+        let events = tokio::select! {
+            biased;
+            () = deadline.cancelled() => return Err(ServiceError::TurnGateClosed),
+            result = self.perform_compaction(request_id, &key, CompactionReason::Manual, None) => result?,
+        };
         Ok(Box::pin(futures_util::stream::iter(events)))
     }
 
@@ -240,7 +241,11 @@ impl Service {
     /// guessing at it.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn compact_core(&self, key: &SessionKey) -> Result<Compaction, ServiceError> {
-        let cancellation = self.turns.cancellation(key).unwrap_or_default();
+        let settings = self.profile_for_session(key)?;
+        let cancellation = self
+            .turns
+            .cancellation(key)
+            .ok_or(ServiceError::TurnGateClosed)?;
         let (old, spec, _) = self.require_record(key)?;
         let spec = spec.ok_or(ServiceError::NoModelConfigured)?;
         let engine = self.engine(&spec, Some(key))?;
@@ -257,21 +262,22 @@ impl Service {
         // graph and the history disagree on the conversation, nothing is
         // pinned rather than guessing at which message is which.
         let (boundaries, pinned) = {
-            let sessions = self.lock_sessions();
-            sessions.get(key).map_or_else(
-                || (Vec::new(), Vec::new()),
-                |record| {
-                    (
-                        record.durable.turn_boundaries.clone(),
-                        record
-                            .durable
-                            .pinned_turn_ids
-                            .iter()
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    )
-                },
-            )
+            self.sessions.inspect(|sessions| {
+                sessions.get(key).map_or_else(
+                    || (Vec::new(), Vec::new()),
+                    |record| {
+                        (
+                            record.durable.turn_boundaries.clone(),
+                            record
+                                .durable
+                                .pinned_turn_ids
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>(),
+                        )
+                    },
+                )
+            })
         };
         let pinned_turns: Vec<u64> = pinned
             .iter()
@@ -333,7 +339,7 @@ impl Service {
             .await?;
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
-            &self.config().reasoning.default,
+            &settings.reasoning.default,
             &spec.capabilities.reasoning,
         )?;
         let turn = summary_engine
@@ -364,7 +370,7 @@ impl Service {
                 "the model returned an empty summary".to_owned(),
             ));
         }
-        let start = recent_start(&conversation, self.config().compaction.keep_recent);
+        let start = recent_start(&conversation, settings.compaction.keep_recent);
         let recent = conversation.get(start..).unwrap_or_default().to_vec();
         let fresh = engine.create().await?;
         let mut seed = vec![Message::system(self.system_prompt.clone())];
@@ -390,33 +396,18 @@ impl Service {
                 "the summary request was cancelled; the original session is unchanged".to_owned(),
             ));
         }
+        self.commit_compaction(key, old, fresh.id, seeded, context_used)
+            .await?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.durable.id = fresh.id;
-            record.durable.compacted_from = Some(old);
-            record.durable.accounting.billed = seeded;
-            record.durable.compaction_baseline = seeded;
-            record.durable.accounting.context_used = context_used;
-        }
-        // The session it now is has a new engine id, so the phase is settled
-        // through the one method that persists it and tells the client: a
-        // direct field write here left the event unsent.
-        self.set_phase(key, norte_code_wire::Phase::Idle).await;
-        {
-            let mut sessions = self.lock_sessions();
-            if let Some(record) = sessions.get_mut(key) {
+            self.sessions.read(key, |record| {
                 self.approval_rules.load_session(
                     record.id(),
                     &record.durable.denied_tools,
                     &record.durable.allowed_tools,
                 );
-            }
+            });
         }
         self.todo.carry(old, fresh.id);
-        self.persist(key).await?;
         Ok(Compaction {
             fresh: fresh.id,
             summary,
@@ -439,26 +430,40 @@ impl Service {
         }
         let cost = reported_cost(&origin.usage);
         let index = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.durable.accounting.requests += 1;
-            record.durable.accounting.cost += cost.unwrap_or(0.0);
-            if cost.is_none() {
-                record.durable.accounting.unpriced += 1;
-            }
-            record.durable.accounting.input_tokens += origin.usage.input_tokens.unwrap_or(0);
-            record.durable.accounting.output_tokens += origin.usage.output_tokens.unwrap_or(0);
-            // The summary request is a request like any other, so its prompt
-            // cache counts with the session's. It was the one counter this path
-            // did not carry, and the two paths that write the record have to
-            // agree or the session's cache share depends on which ran last.
-            record.durable.accounting.cache_read_tokens +=
-                origin.usage.cache_read_tokens.unwrap_or(0);
-            record.durable.accounting.cache_write_tokens +=
-                origin.usage.cache_write_tokens.unwrap_or(0);
-            record.durable.accounting.requests
+            self.sessions.require_mut(key, |record| {
+                record.durable.accounting.requests =
+                    record.durable.accounting.requests.saturating_add(1);
+                record.durable.accounting.cost += cost.unwrap_or(0.0);
+                if cost.is_none() {
+                    record.durable.accounting.unpriced =
+                        record.durable.accounting.unpriced.saturating_add(1);
+                }
+                record.durable.accounting.input_tokens = record
+                    .durable
+                    .accounting
+                    .input_tokens
+                    .saturating_add(origin.usage.input_tokens.unwrap_or(0));
+                record.durable.accounting.output_tokens = record
+                    .durable
+                    .accounting
+                    .output_tokens
+                    .saturating_add(origin.usage.output_tokens.unwrap_or(0));
+                // The summary request is a request like any other, so its prompt
+                // cache counts with the session's. It was the one counter this path
+                // did not carry, and the two paths that write the record have to
+                // agree or the session's cache share depends on which ran last.
+                record.durable.accounting.cache_read_tokens = record
+                    .durable
+                    .accounting
+                    .cache_read_tokens
+                    .saturating_add(origin.usage.cache_read_tokens.unwrap_or(0));
+                record.durable.accounting.cache_write_tokens = record
+                    .durable
+                    .accounting
+                    .cache_write_tokens
+                    .saturating_add(origin.usage.cache_write_tokens.unwrap_or(0));
+                record.durable.accounting.requests
+            })?
         };
         let ledger = CostRecord {
             session: key.to_string(),
@@ -473,7 +478,7 @@ impl Service {
             cost_usd: cost,
             recorded_at: chrono::Utc::now(),
         };
-        self.directory.record_cost(&ledger).await?;
+        self.ledger.record_cost(&ledger).await?;
         self.persist(key).await?;
         Ok(())
     }
@@ -539,7 +544,7 @@ fn pinned_turn_indices(
         if pinned.contains(&turn) {
             indices.extend(start..=end);
         }
-        start = end + 1;
+        start = end.saturating_add(1);
     }
     indices
 }

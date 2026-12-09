@@ -141,11 +141,6 @@ impl NorteCodeRaepHost {
                 }
                 None => Vec::new(),
             };
-            self.state
-                .lock()
-                .await
-                .session_agents
-                .insert(session_id.clone(), agent_id.clone());
             let resumed = self.replay_last_seq(&session_id).await?.unwrap_or(0);
             {
                 let mut state = self.state.lock().await;
@@ -169,21 +164,14 @@ impl NorteCodeRaepHost {
             };
             let last_seq = self.current_seq(&session_id).await;
             let session_key = SessionKey::new(session_id.clone());
-            if let Some(turn) = service.session_active_turn_id(&session_key)
-                && let Ok(turn_id) = raep_types::TurnId::new(turn.to_string())
-            {
-                let mut state = self.state.lock().await;
-                state.turns.set_alias(
-                    &session_id,
-                    turn,
-                    turn_id.clone(),
-                    self.config.idempotency_capacity,
-                );
-                state.turns.activate(&session_id, turn_id);
-            }
             let active_turn = {
                 let book = &self.state.lock().await.turns;
-                let running = book.active(&session_id);
+                let running = service
+                    .session_active_turn_id(&session_key)
+                    .and_then(|turn| {
+                        book.alias(&session_id, turn)
+                            .or_else(|| raep_types::TurnId::new(turn.to_string()).ok())
+                    });
                 let active = running.is_some();
                 running
                     .or_else(|| book.reserved(&session_id))

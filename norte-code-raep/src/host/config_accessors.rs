@@ -100,6 +100,7 @@ impl NorteCodeRaepHost {
             .any(|allowed| allowed == origin)
     }
     /// Attempts to reserve one long-lived transport connection.
+    #[must_use]
     pub fn try_connection(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         Arc::clone(&self.connections).try_acquire_owned().ok()
     }

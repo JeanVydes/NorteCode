@@ -19,7 +19,9 @@
 //! The lock is this process's. Two processes on one file would still race.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+mod log;
+use log::append;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -102,30 +104,6 @@ impl Graph {
         chain.reverse();
         Ok(chain)
     }
-}
-
-/// Appends one record as one line, syncing it before the caller publishes.
-fn append(path: &Path, record: &Record) -> Result<()> {
-    use std::io::Write as _;
-
-    let mut text = serde_json::to_string(record)
-        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-    text.push('\n');
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-    file.write_all(text.as_bytes())
-        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-    // The line is the commit: an answer before the bytes are with the kernel
-    // would let a crash lose a commit the caller was told about.
-    file.sync_data()
-        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
 }
 
 /// The conversation graph, backed by one JSON Lines file.
@@ -265,12 +243,19 @@ impl JsonlStore {
     }
 
     /// Runs `work` on the graph with it locked.
-    fn locked<T>(&self, work: impl FnOnce(&mut Graph) -> T) -> Result<T> {
-        let mut graph = self
-            .graph
-            .lock()
-            .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
-        Ok(work(&mut graph))
+    async fn locked<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Graph) -> T + Send + 'static,
+    ) -> Result<T> {
+        let graph = Arc::clone(&self.graph);
+        norte_code_core::offload::offload(move || {
+            let graph = graph
+                .lock()
+                .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
+            Ok(work(&graph))
+        })
+        .await
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?
     }
 }
 
@@ -320,24 +305,28 @@ impl Store for JsonlStore {
     }
 
     async fn load(&self, session: SessionId) -> StoreResult<Session> {
-        self.locked(|graph| graph.sessions.get(&session).cloned())
+        self.locked(move |graph| graph.sessions.get(&session).cloned())
+            .await
             .map_err(StoreError::from)?
             .ok_or(StoreError::SessionNotFound(session))
     }
 
     async fn node(&self, id: NodeId) -> StoreResult<Node> {
-        self.locked(|graph| graph.nodes.get(&id).cloned())
+        self.locked(move |graph| graph.nodes.get(&id).cloned())
+            .await
             .map_err(StoreError::from)?
             .ok_or(StoreError::NodeNotFound(id))
     }
 
     async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        self.locked(|graph| graph.ancestors(id))
+        self.locked(move |graph| graph.ancestors(id))
+            .await
             .map_err(StoreError::from)?
     }
 
     async fn children(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        self.locked(|graph| graph.children.get(&id).cloned().unwrap_or_default())
+        self.locked(move |graph| graph.children.get(&id).cloned().unwrap_or_default())
+            .await
             .map_err(StoreError::from)
     }
 
@@ -345,7 +334,7 @@ impl Store for JsonlStore {
         let Some(head) = head else {
             return Ok(Vec::new());
         };
-        self.locked(|graph| {
+        self.locked(move |graph| {
             let chain = graph.ancestors(head)?;
             chain
                 .into_iter()
@@ -358,6 +347,7 @@ impl Store for JsonlStore {
                 })
                 .collect::<StoreResult<Vec<_>>>()
         })
+        .await
         .map_err(StoreError::from)?
     }
 }

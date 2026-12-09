@@ -13,6 +13,8 @@ struct ResolvedContent {
     upload_ids: Vec<String>,
 }
 
+use super::queue::InterruptTarget;
+
 impl NorteCodeRaepHost {
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn user_input(
@@ -67,8 +69,6 @@ impl NorteCodeRaepHost {
         };
         let session = SessionKey::new(frame.session_id.clone());
         let service = self.service_for_session(&frame.session_id)?;
-        self.reconcile_turn_book(&frame.session_id, &service, &session)
-            .await;
         let owner = if let Some(principal) = principal {
             Some(principal.to_owned())
         } else {
@@ -158,6 +158,8 @@ impl NorteCodeRaepHost {
             response_format: shaping.response_format,
             replaces_turn_id: input.replaces_turn_id.clone(),
         };
+        let interrupt_target;
+        let _dispatch;
         let (queued_position, steer_in_flight) = {
             let mut state = self.state.lock().await;
             if let Some(previous_fingerprint) = state.turn_request_fingerprints.get(&turn_key) {
@@ -173,7 +175,21 @@ impl NorteCodeRaepHost {
                     .into_iter()
                     .collect());
             }
-            let occupied = state.turns.is_occupied(&frame.session_id);
+            let occupied =
+                state.turns.reserved(&frame.session_id).is_some() || service.turn_busy(&session);
+            interrupt_target = if occupied && queue_policy == raep_types::QueuePolicy::Interrupt {
+                state
+                    .turns
+                    .reserved(&frame.session_id)
+                    .map(InterruptTarget::Dispatch)
+                    .or_else(|| {
+                        service
+                            .session_active_turn_id(&session)
+                            .map(InterruptTarget::Execution)
+                    })
+            } else {
+                None
+            };
             if occupied && queue_policy == raep_types::QueuePolicy::Reject {
                 return Err(HostError::SessionBusy);
             }
@@ -195,6 +211,7 @@ impl NorteCodeRaepHost {
                 }
             }
             if occupied {
+                _dispatch = None;
                 if steer_in_flight {
                     (None, true)
                 } else {
@@ -208,17 +225,7 @@ impl NorteCodeRaepHost {
                     )
                 }
             } else {
-                state.turns.reserve(&frame.session_id, turn_id.clone());
-                state.turns.pending_push(&frame.session_id, turn_id.clone());
-                if queued_turn
-                    .output
-                    .iter()
-                    .any(|modality| !matches!(modality, raep_types::Modality::Text))
-                {
-                    state
-                        .turns
-                        .set_pending_output(&frame.session_id, queued_turn.output.clone());
-                }
+                _dispatch = state.turns.reserve(&frame.session_id, turn_id.clone());
                 (None, false)
             }
         };
@@ -317,22 +324,8 @@ impl NorteCodeRaepHost {
                     )
                     .await?,
                 );
-                if queue_policy == raep_types::QueuePolicy::Interrupt
-                    && let Err(error) = self
-                        .submit_service(
-                            &frame.session_id,
-                            ClientRequestKind::CancelTurn {
-                                session: SessionKey::new(frame.session_id.clone()),
-                            },
-                        )
-                        .await
-                {
-                    let mut state = self.state.lock().await;
-                    state.turns.remove_queued(&frame.session_id, &turn_id);
-                    drop(state);
-                    self.remove_turn_request(&frame.session_id, &turn_id).await;
-                    return Err(error);
-                }
+                self.interrupt_predecessor(&session, interrupt_target).await;
+                self.wake_queued(&frame.session_id).await;
                 return Ok(output);
             }
             if steer_in_flight {
@@ -353,17 +346,13 @@ impl NorteCodeRaepHost {
                         return Ok(vec![accepted]);
                     }
                     Ok(norte_code_agent::SteerOutcome::Started(events)) => {
-                        // The turn the steer started belongs to this session's
-                        // aliasing too: the pending entry must exist before the
-                        // events are collected, so the TurnStarted aliases the
-                        // turn id the client chose. The book still shows the
-                        // finished turn it replaced; `activate` overwrites it.
-                        {
-                            let mut state = self.state.lock().await;
-                            state.turns.pending_push(&frame.session_id, turn_id.clone());
-                        }
                         let events = self
-                            .collect_service_events(&frame.session_id, events)
+                            .collect_turn_events(
+                                &frame.session_id,
+                                events,
+                                Some(turn_id.clone()),
+                                &queued_turn.output,
+                            )
                             .await?;
                         let mut output = vec![accepted];
                         output.extend(events);
@@ -375,10 +364,10 @@ impl NorteCodeRaepHost {
                     }
                 }
             }
-            let submission = self
-                .submit_service(
-                    &frame.session_id,
-                    ClientRequestKind::SendMessage {
+            let submission = service
+                .submit(norte_code_wire::ClientRequest {
+                    request_id: 0,
+                    kind: ClientRequestKind::SendMessage {
                         session: Some(SessionKey::new(frame.session_id.clone())),
                         text: queued_turn.text,
                         attachments: queued_turn.attachments,
@@ -388,15 +377,24 @@ impl NorteCodeRaepHost {
                         metadata: queued_turn.metadata,
                         replay: false,
                     },
-                )
-                .await;
+                })
+                .await
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)));
             let mut output = Vec::new();
             if let Some(rewind_frame) = output_for_rewind {
                 output.push(rewind_frame);
             }
             output.push(accepted);
             match submission {
-                Ok(events) => output.extend(events),
+                Ok(events) => output.extend(
+                    self.collect_turn_events(
+                        &frame.session_id,
+                        events,
+                        Some(turn_id.clone()),
+                        &queued_turn.output,
+                    )
+                    .await?,
+                ),
                 Err(error) => {
                     let mut state = self.state.lock().await;
                     state.turns.release(&frame.session_id, &turn_id);
@@ -409,7 +407,8 @@ impl NorteCodeRaepHost {
         }
         .await;
         if outcome.is_err() {
-            self.release_turn(&frame.session_id, &turn_id).await;
+            self.remove_turn_request(&frame.session_id, &turn_id).await;
+            self.wake_queued(&frame.session_id).await;
         }
         outcome
     }

@@ -368,15 +368,15 @@ impl NorteCodeRaepHost {
             exported_at: imported.manifest.exported_at,
         };
         let key = service
-            .import_plain_history(imported.title, imported.history, imported_from, usage_total)
+            .import_plain_history(
+                mapped.to_owned(),
+                imported.title,
+                imported.history,
+                imported_from,
+                usage_total,
+            )
             .await
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-        {
-            let mut state = self.state.lock().await;
-            state
-                .session_agents
-                .insert(key.to_string(), mapped.to_owned());
-        }
         self.claim_session(key.as_str(), principal).await?;
         let id_map = BTreeMap::from([(source.session_id.clone(), key.to_string())]);
         Ok(payload(ImportCommittedPayload {

@@ -21,8 +21,6 @@ use super::subagents::ChildLifetime;
 /// What a session is, independent of any run: restored at startup.
 #[derive(Debug)]
 pub(super) struct DurableSession {
-    /// The engine session the conversation lives in.
-    pub(super) id: norte::SessionId,
     pub(super) title: Option<String>,
     pub(super) title_source: SessionTitleSource,
     /// The model the session is on, when one was resolved.

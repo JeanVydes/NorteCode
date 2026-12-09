@@ -25,3 +25,34 @@ fn a_sessions_writer_is_the_same_one_for_every_emitter() {
     let other = Writers::writer_for_tests(&writers, "other", |_queue| {});
     assert!(!Arc::ptr_eq(&first, &other));
 }
+
+#[tokio::test]
+async fn an_accepted_frame_keeps_its_writer_when_the_waiter_leaves() {
+    let writers = Writers::default();
+    let (pass_queue, queue) = tokio::sync::oneshot::channel();
+    let writer = super::Writer::of(&writers, "session", |queue| {
+        assert!(pass_queue.send(queue).is_ok());
+    });
+    let mut queue = queue.await.expect("queue");
+    let original = Arc::downgrade(&writer.inner);
+    let waiter = tokio::spawn(async move {
+        writer
+            .emit(raep_types::Envelope::new(
+                raep_types::FrameType::Standard(raep_types::StandardFrameType::Ack),
+                serde_json::Value::Null,
+                0,
+            ))
+            .await
+    });
+    let accepted = queue.recv().await.expect("accepted frame");
+    waiter.abort();
+    let _ = waiter.await;
+    let next = writers.writer_for_tests("session", |_| panic!("a second writer was started"));
+    assert!(Arc::ptr_eq(
+        &next,
+        &original.upgrade().expect("active writer")
+    ));
+    drop(accepted);
+    drop(next);
+    assert!(original.upgrade().is_none());
+}

@@ -136,7 +136,7 @@ async fn attach_delivers_replay_between_attached_and_state(
         .expect("resumed sequence");
     let mut future_ack = Envelope::new(
         standard(StandardFrameType::Ack),
-        json!({"last_seq": current_seq + 1}),
+        json!({"last_seq": current_seq.saturating_add(1)}),
         4,
     );
     future_ack.session_id = session_id.clone();
@@ -360,33 +360,27 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
             "system",
         )
     };
-    let seed = Arc::new(build("seed".to_owned()).await.expect("seed service"));
-    let mut services = HashMap::from([
-        ("norte-code".to_owned(), seed.clone()),
-        ("alternate".to_owned(), seed),
-    ]);
-    // The old summary used the first copy found. Put the owner last so the
-    // regression fails regardless of the hash map's iteration order.
-    let (stale_name, owner_name) = {
-        let mut keys = services.keys().cloned();
-        (keys.next().unwrap(), keys.next().unwrap())
-    };
-    let owner = Arc::new(build(owner_name.clone()).await.expect("owner"));
-    let key = owner.start_session(None).await.expect("session");
-    let stale = Arc::new(build(stale_name.clone()).await.expect("stale copy"));
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
-    services.insert(stale_name, stale.clone());
-    services.insert(owner_name.clone(), Arc::clone(&owner));
+    let owner_name = "alternate";
+    let service = Arc::new(build("norte-code".to_owned()).await.expect("service"));
+    let mut alternate = named_profile(owner_name);
+    alternate.default_provider = Some("test".to_owned());
+    alternate.default_model = Some("initial".to_owned());
+    let runtime = AgentRuntime::new(
+        service.clone(),
+        std::collections::BTreeMap::from([
+            ("norte-code".to_owned(), named_profile("norte-code")),
+            (owner_name.to_owned(), alternate),
+        ]),
+        "norte-code",
+    )
+    .expect("runtime");
+    let key = service
+        .start_session_for(owner_name.to_owned(), None)
+        .await
+        .expect("session");
+    assert_eq!(service.session_model(&key).as_deref(), Some("test/initial"));
     let host = NorteCodeRaepHost::new(
-        AgentRuntime::new(
-            Arc::clone(&owner),
-            services
-                .keys()
-                .map(|name| (name.clone(), norte_code_config::Agent::default()))
-                .collect(),
-            owner_name.clone(),
-        )
-        .expect("runtime"),
+        runtime,
         HostConfig::default(),
         Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
@@ -412,12 +406,15 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     ))
     .await
     .expect("switch model");
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
+    assert_eq!(
+        service.session_model(&key).as_deref(),
+        Some("test/selected")
+    );
 
     let attached = host.handle(attach(3)).await.expect("reattach");
     assert_eq!(attached[0].payload["agent"]["model"]["id"], "selected");
     // The agent of the session is the one that answers, not the host's default.
-    assert_eq!(attached[0].payload["agent"]["id"], owner_name.as_str());
+    assert_eq!(attached[0].payload["agent"]["id"], owner_name);
     let summary = host
         .session_summary(key.as_str(), "alice")
         .await

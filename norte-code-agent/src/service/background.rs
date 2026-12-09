@@ -8,20 +8,6 @@
 //! it and stop it, and what it writes afterwards reaches the model as a message
 //! when the process ends.
 //!
-//! That is why the two paths are one wrapper, and why this module replaces the
-//! two that used to exist. `shell_bg` was a second declaration over the same
-//! executor, and the pair drifted apart in every place that had to name them: the
-//! renderer, the tool list, the tests, the description the model reads. A field
-//! says the same thing in one place, and the executor grew it in
-//! `ShellRequest::detach`.
-//!
-//! What is left for this wrapper is the half the executor cannot do: a job has to
-//! be registered, its output filed somewhere a reader can find it, and its end
-//! reported to a model that has no tool call left to answer. The engine's own
-//! progress sink reports into the running turn's channel, which is a live view of
-//! a call that is being waited for; a call nobody waits for has no such channel,
-//! so [`ShellProgress`] keeps the output in the registry instead.
-//!
 //! A detached process is not out of reach. The token a job is stopped with is a
 //! token of its own, linked to the turn's, so `manage_jobs stop` kills the group
 //! without touching the turn, and cancelling the turn still kills the call.
@@ -143,8 +129,17 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
         context: &ToolContext,
         mut request: ShellRequest,
     ) -> Result<ToolOutput> {
+        let worker = match self.jobs.admit_worker() {
+            Ok(worker) => worker,
+            Err(error) => return Ok(ToolOutput::error(error.to_string())),
+        };
         let (Some(session), Some(call_id)) = (context.session, context.call_id) else {
-            return self.inner.call_with_context(context, request).await;
+            return worker
+                .run(
+                    &context.cancellation(),
+                    self.inner.call_with_context(context, request),
+                )
+                .await;
         };
         // No bound only means anything for a call nobody waits for. A request
         // that asks for one and does not detach is asking to run forever while
@@ -162,15 +157,7 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
         // job's is what `/jobs stop` and `Ctrl-C` reach. Linking them one way -
         // turn to job and not back: is what keeps stopping a job from stopping
         // a turn while leaving a running call cancellable the way it always was.
-        let cancel = Arc::new(Cancellation::new());
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
-        let (detached_tx, detached_rx) = tokio::sync::oneshot::channel::<()>();
-        link_cancellation(
-            Arc::clone(&cancel),
-            context.cancellation(),
-            done_rx,
-            detached_rx,
-        );
+        let (cancel, done_tx, detached_tx) = link_cancellation(context.cancellation());
 
         // A call that asked to be detached is a job from the start, so the job
         // exists before the process has written anything. One that did not is a
@@ -239,20 +226,24 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
         let detaches = Arc::clone(&self.detaches);
         let runner_token = Arc::clone(&token);
         tokio::spawn(async move {
-            let outcome = inner.call_with_context(&scoped, request).await;
-            let was_detached = outcome.as_ref().is_ok_and(detached);
-            runner_sink.set_terminal_result(if was_detached {
-                None
-            } else {
-                outcome.as_ref().ok()
-            });
-            if !was_detached {
-                runner_sink.closed.store(true, Ordering::Release);
-            }
-            let _ = done_tx.send(());
-            detaches.release(session, &runner_token);
-            runner_sink.finish();
-            let _ = outcome_tx.send(outcome);
+            worker
+                .run(&cancel, async {
+                    let outcome = inner.call_with_context(&scoped, request).await;
+                    let was_detached = outcome.as_ref().is_ok_and(detached);
+                    runner_sink.set_terminal_result(if was_detached {
+                        None
+                    } else {
+                        outcome.as_ref().ok()
+                    });
+                    if !was_detached {
+                        runner_sink.closed.store(true, Ordering::Release);
+                    }
+                    let _ = done_tx.send(());
+                    detaches.release(session, &runner_token);
+                    runner_sink.finish();
+                    let _ = outcome_tx.send(outcome);
+                })
+                .await;
         });
 
         if eager && let Some(id) = id.as_ref() {
@@ -313,18 +304,24 @@ async fn await_or_detach(
 }
 
 fn link_cancellation(
-    cancel: Arc<Cancellation>,
     turn: Cancellation,
-    done: tokio::sync::oneshot::Receiver<()>,
-    detached: tokio::sync::oneshot::Receiver<()>,
+) -> (
+    Arc<Cancellation>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Sender<()>,
 ) {
+    let cancel = Arc::new(Cancellation::new());
+    let target = Arc::clone(&cancel);
+    let (done_tx, done) = tokio::sync::oneshot::channel();
+    let (detached_tx, detached) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         tokio::select! {
-            () = turn.cancelled() => cancel.cancel(),
+            () = turn.cancelled() => target.cancel(),
             _ = done => {}
             _ = detached => {}
         }
     });
+    (cancel, done_tx, detached_tx)
 }
 
 fn job_limits(limits: ShellLimits, request: &ShellRequest) -> JobLimits {

@@ -134,15 +134,15 @@ pub fn parse_plan(id: &str, contents: &str) -> Result<Plan, PlanError> {
         .ok_or(PlanError::MissingFrontMatter)?;
     let mut metadata_end = None;
     let mut body_start = None;
-    let mut offset = 0;
+    let mut offset = 0usize;
     for line in rest.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed == "---" {
             metadata_end = Some(offset);
-            body_start = Some(offset + line.len());
+            body_start = Some(offset.saturating_add(line.len()));
             break;
         }
-        offset += line.len();
+        offset = offset.saturating_add(line.len());
     }
     let (Some(metadata_end), Some(body_start)) = (metadata_end, body_start) else {
         return Err(PlanError::UnterminatedFrontMatter);

@@ -10,7 +10,7 @@ use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
-use norte_code_core::directory::SessionDirectory;
+use norte_code_core::directory::DirectoryBackend;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::catalog::{Models, Providers};
@@ -24,7 +24,6 @@ use crate::runtime::{
 use crate::telemetry::{Telemetry, TelemetryLayer, TelemetryObserver};
 use crate::{DEFAULT_SUBAGENT_SYSTEM_PROMPT, ServiceError};
 
-use super::Service;
 use super::approvals::{ApprovalRules, ToolRuleInterceptor};
 use super::compaction_mechanism::CompactionGate;
 use super::compaction_mechanism::CompactionLayer;
@@ -33,7 +32,6 @@ use super::delegator;
 use super::detach::DetachRegistry;
 use super::effects::EffectJournal;
 use super::jobs::JobRegistry;
-use super::mcp::McpServers;
 use super::plans::PlanRepository;
 use super::plugin_message_interceptor::PluginMessageInterceptor;
 use super::plugin_messages::PluginMessages;
@@ -41,6 +39,7 @@ use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::skills::{collect_secrets, discover_skills};
 use super::steering::{Steering, SteeringInterceptor};
 use super::tooling::{EditSource, ToolActivity};
+use super::{Service, ServiceProfiles};
 
 #[cfg(test)]
 #[allow(clippy::unnecessary_wraps)]
@@ -92,9 +91,7 @@ impl Service {
 
     /// Builds a service that restores its sessions from `directory`.
     ///
-    /// Mirrors [`Service::new`] but reloads the logical sessions a previous
-    /// process persisted. A stored session whose model can no longer be
-    /// resolved falls back to the default spec instead of aborting startup.
+    /// Restored models are resolved using their recorded profile, not the default credentials.
     ///
     /// # Errors
     ///
@@ -102,17 +99,18 @@ impl Service {
     /// directory cannot be read.
     #[allow(clippy::too_many_arguments)]
     pub async fn with_directory(
-        config: Config,
+        config: impl Into<ServiceProfiles>,
         catalog: Arc<Catalog>,
         default_spec: Option<ModelSpec>,
         factory: Arc<dyn ModelFactory>,
         store: Arc<dyn Store>,
         blobs: Arc<dyn BlobStore>,
-        directory: Arc<dyn SessionDirectory>,
+        directory: Arc<dyn DirectoryBackend>,
         system_prompt: impl Into<String>,
     ) -> Result<Self, ServiceError> {
+        let profiles = config.into();
         let service = Self::build(
-            config,
+            profiles.default,
             catalog,
             default_spec,
             factory,
@@ -121,7 +119,11 @@ impl Service {
             directory,
             system_prompt,
         )?;
-        service.connect_mcp().await;
+        let mut configured = profiles.others;
+        let default = service.config();
+        configured.insert(default.id.clone(), default);
+        service.install_profiles(configured);
+        service.reload_mcp().await;
         // A streaming phase a hard kill left behind is settled per session by
         // `load_sessions`, which also reports it; this only clears rows with
         // no in-memory record to settle them from.
@@ -132,15 +134,6 @@ impl Service {
     }
 
     /// Starts a session without a message.
-    ///
-    /// A client that offers a startup choice: begin a new session, continue the
-    /// last one, pick one from a list: needs the session to exist *before* the
-    /// first message decides it. Until now the only ways in were a message, which
-    /// creates one as a side effect, and a resume, which needs a session that
-    /// already exists; so a client that asked for the list first, then for the new
-    /// session, ended up with two: the empty one the list returned and the one the
-    /// first message created. The key comes back here, and the message that
-    /// follows names it.
     ///
     /// # Errors
     ///
@@ -188,7 +181,7 @@ impl Service {
         factory: Arc<dyn ModelFactory>,
         store: Arc<dyn Store>,
         blobs: Arc<dyn BlobStore>,
-        directory: Arc<dyn SessionDirectory>,
+        directory: Arc<dyn DirectoryBackend>,
         system_prompt: impl Into<String>,
     ) -> Result<Self, ServiceError> {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -215,11 +208,10 @@ impl Service {
         let subagent_base = DEFAULT_SUBAGENT_SYSTEM_PROMPT;
         let subagent_system_prompt =
             compose_system_prompt(subagent_base, project.as_ref(), &skill_index);
-        let effects = Arc::new(EffectJournal::new(Arc::clone(&directory)));
+        let effects = Arc::new(EffectJournal::new(directory.clone()));
         let activity = Arc::new(ToolActivity::default());
-        let plans = Arc::new(PlanRepository::new(Arc::clone(&directory)));
+        let plans = Arc::new(PlanRepository::new(directory.clone()));
         let approval_rules = Arc::new(ApprovalRules::new(&config.approvals));
-        let agent_profiles = BTreeMap::from([(config.id.clone(), config.clone())]);
         let (delegation_sender, delegation_receiver) =
             tokio::sync::broadcast::channel::<ServerEvent>(256);
         let subagent_gate = Arc::new(super::subagents::Gate::new(
@@ -228,8 +220,8 @@ impl Service {
         let service = Self {
             max_queued_inputs: AtomicUsize::new(8),
             session_archiver_started: AtomicBool::new(false),
-            config: RwLock::new(config),
-            agent_profiles: RwLock::new(agent_profiles),
+            profiles: super::profiles::ProfileRegistry::new(config),
+            profile_edit: AsyncMutex::new(()),
             catalog: RwLock::new(catalog),
             plugin_catalogue: RwLock::new((Providers::default(), Models::default())),
             plugin_tools: RwLock::new(Vec::new()),
@@ -250,17 +242,19 @@ impl Service {
             children: Arc::new(delegator::ChildRegistry::new()),
             subagent_gate,
             secrets: RwLock::new(secrets),
+            ledger: directory.clone(),
             directory,
             effects,
             activity,
             plans,
-            sessions: Mutex::new(BTreeMap::new()),
+            sessions: super::session_index::SessionRegistry::default(),
             steering: Arc::new(Steering::default()),
             jobs: Arc::new(JobRegistry::default()),
             detaches: Arc::new(DetachRegistry::default()),
             interceptors: Vec::new(),
             // Connected in `with_directory`, which can await; `new` cannot.
-            mcp_servers: RwLock::new(McpServers::none()),
+            mcp_servers: RwLock::new(BTreeMap::new()),
+            mcp_refresh: AsyncMutex::new(()),
             subagent_runner: RwLock::new(None),
             delegation_events: Arc::new(delegation_sender),
             delegation_rx: Arc::new(Mutex::new(Some(delegation_receiver))),
@@ -288,19 +282,6 @@ impl Service {
             let _ = service.engine(&spec, None)?;
         }
         Ok(service)
-    }
-
-    /// Supplies the service-owned agent definitions used by delegated turns.
-    ///
-    /// The active service still owns its own sessions; the additional
-    /// definitions only select the child model and policy when an agent names
-    /// one in `subagent`.
-    pub fn with_agent_profiles(self: Arc<Self>, profiles: BTreeMap<String, Config>) -> Arc<Self> {
-        *self
-            .agent_profiles
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = profiles;
-        self
     }
 
     /// Supplies catalogue entries contributed by server-loaded plugins.
@@ -402,6 +383,10 @@ impl Service {
         max_iterations: Option<usize>,
         model: Option<Arc<dyn Model>>,
     ) -> Result<Harness, ServiceError> {
+        let profile = match key {
+            Some(key) => self.profile_for_session(key)?,
+            None => self.config(),
+        };
         let model: Arc<dyn Model> = match model {
             Some(model) => model,
             None => self.factory.build(spec, &spec.capabilities)?,
@@ -412,7 +397,7 @@ impl Service {
         // reaches the provider as a blob id it has never heard of. The engine
         // resolves it here, and always the same way, so a cached prefix does not
         // move (FR-RECON-4).
-        let media: Arc<dyn MediaAdapter> = Arc::new(HttpMedia::new(&HttpClient::new()?));
+        let media: Arc<dyn MediaAdapter> = Arc::new(HttpMedia::new(Arc::new(HttpClient::new()?)));
         let mut builder = HarnessBuilder::new()
             .store(Arc::clone(&self.store))
             .blobs(Arc::clone(&self.blobs))
@@ -421,10 +406,7 @@ impl Service {
             .tools(self.tools(key)?)
             .config(HarnessConfig {
                 max_iterations: max_iterations
-                    .or_else(|| {
-                        key.and_then(|session| self.profile_for_session(session).max_iterations)
-                    })
-                    .or(self.config().max_iterations)
+                    .or(profile.max_iterations)
                     .unwrap_or(usize::MAX),
                 ..HarnessConfig::default()
             })
@@ -433,7 +415,7 @@ impl Service {
                 let files: Arc<dyn norte_tools::files::FileSystem> =
                     Arc::new(ConfinedFileSystem::local(
                         self.workspace_root.clone(),
-                        self.config().tools.confinement.workspace_only,
+                        profile.tools.confinement.workspace_only,
                     ));
                 move |info| {
                     let activity = Arc::clone(&activity);
@@ -466,11 +448,11 @@ impl Service {
                 let mut interceptors: Vec<Arc<dyn TurnInterceptor>> = vec![Arc::new(
                     SteeringInterceptor::new(Arc::clone(&self.steering)),
                 )];
-                let plugin_config = self.config().tools.plugin_messages.clone();
+                let plugin_config = &profile.tools.plugin_messages;
                 interceptors.push(Arc::new(PluginMessageInterceptor::new(
                     Arc::clone(&self.plugin_messages),
                     Arc::clone(&self.blobs),
-                    &plugin_config,
+                    plugin_config,
                     &spec.capabilities,
                 )));
                 // A rule refuses the call before it runs, and the reason it
@@ -478,6 +460,7 @@ impl Service {
                 interceptors.push(Arc::new(ToolRuleInterceptor::new(
                     Arc::clone(&self.approval_rules),
                     Arc::clone(&self.activity),
+                    self.approval_profile(&profile),
                 )));
                 interceptors.extend(self.interceptors.iter().cloned());
                 interceptors
@@ -489,8 +472,8 @@ impl Service {
         layers.push(Arc::new(TelemetryLayer::new(
             Arc::clone(&self.telemetry),
             spec.clone(),
-            self.config().tools.confinement.sandbox.enabled,
-            self.config().tools.confinement.sandbox.network,
+            profile.tools.confinement.sandbox.enabled,
+            profile.tools.confinement.sandbox.network,
         )));
         builder = builder.layers(LayerStack::new(layers));
         Ok(builder.build()?)
@@ -498,17 +481,18 @@ impl Service {
 
     /// The eager-compaction gate, when enabled and the model declares a context
     /// window. Without a window there is no threshold to compare against.
-    pub(super) fn compaction_gate(&self, spec: &ModelSpec) -> Option<Arc<CompactionGate>> {
-        if !self.config().compaction.enabled
-            || self.config().compaction.trigger != CompactionWhen::Eager
-        {
+    pub(super) fn compaction_gate(
+        spec: &ModelSpec,
+        profile: &Config,
+    ) -> Option<Arc<CompactionGate>> {
+        if !profile.compaction.enabled || profile.compaction.trigger != CompactionWhen::Eager {
             return None;
         }
         let max_context = spec.capabilities.max_context?;
         Some(Arc::new(CompactionGate::new(
             max_context,
-            self.config().compaction.threshold,
-            self.config().compaction.keep_recent,
+            profile.compaction.threshold,
+            profile.compaction.keep_recent,
         )))
     }
 }

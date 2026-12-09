@@ -1,6 +1,7 @@
 use super::*;
 use norte::{CallId, Message};
 use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
+use sea_orm::ConnectionTrait as _;
 
 #[tokio::test]
 async fn costs_round_trip_and_replace_by_request_index() {
@@ -105,7 +106,7 @@ async fn interrupted_streaming_sessions_become_idle() {
             model: "model".to_owned(),
             created_at: Utc::now(),
             phase: NortePhase::Running,
-            stats: serde_json::json!({}),
+            stats: Some(norte_code_core::session_stats::StoredStats::default()),
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
             compacted_from: None,
@@ -415,7 +416,10 @@ async fn the_directory_round_trips_sessions() {
         model: "gpt".to_owned(),
         created_at: Utc::now(),
         phase: NortePhase::Idle,
-        stats: serde_json::json!({"cost": 0.5}),
+        stats: Some(norte_code_core::session_stats::StoredStats {
+            cost: 0.5,
+            ..Default::default()
+        }),
         denied_tools: vec!["command".to_owned()],
         allowed_tools: vec!["write".to_owned()],
         compacted_from: None,
@@ -424,6 +428,29 @@ async fn the_directory_round_trips_sessions() {
     store.save_session(&session).await.expect("save");
     assert_eq!(store.sessions().await.expect("list"), vec![session.clone()]);
 
+    // A corrupt scalar in the stats column is not an empty snapshot, and
+    // reading it must leave the durable session untouched.
+    store
+        .db
+        .execute_unprepared(
+            r#"UPDATE logical_sessions SET stats = '{"requests":"bad"}' WHERE key = 'abc'"#,
+        )
+        .await
+        .expect("seed corruption");
+    assert!(store.sessions().await.is_err());
+    assert_eq!(
+        store
+            .query_text("SELECT stats FROM logical_sessions WHERE key = 'abc'")
+            .await
+            .first()
+            .and_then(|row| row.first())
+            .map(String::as_str),
+        Some(r#"{"requests":"bad"}"#)
+    );
+    store
+        .save_session(&session)
+        .await
+        .expect("restore valid snapshot");
     store.delete_session("abc").await.expect("delete");
     assert!(
         store.sessions().await.expect("list").is_empty(),
@@ -451,14 +478,16 @@ async fn rows_for(
             .unwrap_or_default()
     }
     let norte = norte.to_string();
-    let mut nodes = 0;
+    let mut nodes = 0_i64;
     for head in heads {
-        nodes += count(
-            store,
-            "SELECT count(*) FROM nodes WHERE id = ?1",
-            &head.to_string(),
-        )
-        .await;
+        nodes = nodes.saturating_add(
+            count(
+                store,
+                "SELECT count(*) FROM nodes WHERE id = ?1",
+                &head.to_string(),
+            )
+            .await,
+        );
     }
     vec![
         (
@@ -504,7 +533,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, norte: SessionId) -> 
             model: "gpt".to_owned(),
             created_at: Utc::now(),
             phase: NortePhase::Idle,
-            stats: serde_json::json!({}),
+            stats: Some(norte_code_core::session_stats::StoredStats::default()),
             denied_tools: Vec::new(),
             allowed_tools: Vec::new(),
             compacted_from: None,
@@ -700,7 +729,7 @@ async fn a_session_stored_before_the_directory_field_still_loads() {
         model: "gpt".to_owned(),
         created_at: Utc::now(),
         phase: NortePhase::Idle,
-        stats: serde_json::json!({}),
+        stats: Some(norte_code_core::session_stats::StoredStats::default()),
         denied_tools: Vec::new(),
         allowed_tools: Vec::new(),
         compacted_from: None,

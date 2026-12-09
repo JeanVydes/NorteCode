@@ -373,7 +373,7 @@ impl Service {
                         Some(key.clone()),
                         ServerEventKind::RetryScheduled(norte_code_wire::RetryScheduled {
                             turn,
-                            attempt: retries + 1,
+                            attempt: retries.saturating_add(1),
                             delay_ms,
                             reason,
                         }),
@@ -419,7 +419,7 @@ impl Service {
                     .await;
                     return Ok(());
                 }
-                retries += 1;
+                retries = retries.saturating_add(1);
                 // What the agent actually waited, hint or fallback, so the row
                 // can be audited against the provider's Retry-After.
                 self.telemetry.record_retry_wait(current_nid, delay);
@@ -599,7 +599,12 @@ impl Service {
         tx: Option<&mpsc::Sender<ServerEvent>>,
     ) -> Result<Option<SessionId>, ServiceError> {
         let events = self
-            .perform_compaction(request_id, key, "threshold", tx)
+            .perform_compaction(
+                request_id,
+                key,
+                norte_code_wire::CompactionReason::Threshold,
+                tx,
+            )
             .await
             .map_err(|error| ServiceError::Compaction(format!("compaction failed: {error}")))?;
         if let Some(tx) = tx {
@@ -614,21 +619,14 @@ impl Service {
         if new_nid == current_nid {
             return Ok(None);
         }
-        if let Some(record) = self.lock_sessions().get(key) {
-            stats.billed = record.durable.accounting.billed;
-            stats.requests = record.durable.accounting.requests;
-            stats.cost = record.durable.accounting.cost;
-            stats.unpriced = record.durable.accounting.unpriced;
-            stats.input_tokens = record.durable.accounting.input_tokens;
-            stats.output_tokens = record.durable.accounting.output_tokens;
-            // The cache counters come across too. A compaction replaces
-            // the session behind the record and the counters are reloaded
-            // from it, so leaving these two out reset the session's cache
-            // share to zero at every compaction: and a turn that
-            // compacted kept reporting it as zero afterwards.
-            stats.cache_read_tokens = record.durable.accounting.cache_read_tokens;
-            stats.cache_write_tokens = record.durable.accounting.cache_write_tokens;
-        }
+        self.sessions.read(key, |record| {
+            let usage = record.durable.accounting;
+            (stats.billed, stats.requests, stats.cost, stats.unpriced) =
+                (usage.billed, usage.requests, usage.cost, usage.unpriced);
+            (stats.input_tokens, stats.output_tokens) = (usage.input_tokens, usage.output_tokens);
+            (stats.cache_read_tokens, stats.cache_write_tokens) =
+                (usage.cache_read_tokens, usage.cache_write_tokens);
+        });
         *engine = self.engine_with_layers(&new_spec, Some(key), None, None)?;
         Ok(Some(new_nid))
     }
@@ -646,13 +644,15 @@ impl Service {
         phase: norte_code_wire::Phase,
         committed: bool,
     ) -> bool {
-        self.turns.take_active(ctx.key, ctx.stats.turn);
-        self.set_phase(ctx.key, phase).await;
+        let Some(_publication) = self.turns.publish(ctx.key, ctx.stats.turn) else {
+            return false;
+        };
         let _ = self.settle(ctx).await;
         self.store_stats(ctx.key, ctx.stats).await;
         if let Err(error) = self.record_turn_boundary(ctx.key, ctx.stats.turn).await {
             tracing::warn!(session = %ctx.key, %error, "could not persist turn history boundary");
         }
+        self.set_phase(ctx.key, phase).await;
         emit(
             ctx.tx,
             ServerEvent::new(

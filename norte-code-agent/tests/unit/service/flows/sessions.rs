@@ -728,11 +728,9 @@ async fn a_fork_copies_the_history_under_a_new_engine_session() {
     assert_ne!(fork_id, source_id, "the fork needs its own engine session");
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&fork_key)
-            .expect("fork record")
-            .durable
-            .compacted_from,
+            .sessions
+            .read(&fork_key, |record| record.durable.compacted_from)
+            .expect("record"),
         None
     );
     let copied = service
@@ -801,11 +799,9 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
     assert_eq!(included_messages.len(), 3);
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&included_key)
-            .expect("included fork record")
-            .live
-            .last_turn,
+            .sessions
+            .read(&included_key, |record| record.live.last_turn)
+            .expect("record"),
         1
     );
 
@@ -836,11 +832,9 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
     assert_eq!(excluded_messages.len(), 1);
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&excluded_key)
-            .expect("excluded fork record")
-            .live
-            .last_turn,
+            .sessions
+            .read(&excluded_key, |record| record.live.last_turn)
+            .expect("record"),
         0
     );
 }
@@ -1191,15 +1185,18 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     // A switch to a model that does not reason, queued while the session asks
     // for one, cannot be honoured at the boundary.
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&key).expect("record");
-        record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
-            provider: "test".to_owned(),
-            model: "other".to_owned(),
-        });
-        record.durable.reasoning = Some(ProtocolReasoning::Effort {
-            effort: "high".to_owned(),
-        });
+        service
+            .sessions
+            .edit(&key, |record| {
+                record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
+                    provider: "test".to_owned(),
+                    model: "other".to_owned(),
+                });
+                record.durable.reasoning = Some(ProtocolReasoning::Effort {
+                    effort: "high".to_owned(),
+                });
+            })
+            .expect("record");
     }
 
     let events = drain(
@@ -1235,11 +1232,9 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     );
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.durable.pending_model.clone())
             .expect("record")
-            .durable
-            .pending_model
             .is_none(),
         "the switch that cannot be honoured is forgotten"
     );
@@ -1646,13 +1641,14 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
         .expect("deny");
     assert!(service.approval_rules.denies(nid, "command"));
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert_eq!(record.durable.denied_tools, ["command"]);
-        assert!(
-            record.durable.allowed_tools.is_empty(),
-            "only the deny is recorded"
-        );
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert_eq!(record.durable.denied_tools, ["command"]);
+            assert!(
+                record.durable.allowed_tools.is_empty(),
+                "only the deny is recorded"
+            );
+        })
     }
 
     service
@@ -1662,13 +1658,14 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
     assert!(!service.approval_rules.denies(nid, "command"));
     assert!(!service.approval_rules.denies(nid, "command"));
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert!(
-            record.durable.denied_tools.is_empty(),
-            "only the allow is recorded"
-        );
-        assert_eq!(record.durable.allowed_tools, ["command"]);
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert!(
+                record.durable.denied_tools.is_empty(),
+                "only the allow is recorded"
+            );
+            assert_eq!(record.durable.allowed_tools, ["command"]);
+        })
     }
 
     assert!(
@@ -1723,13 +1720,14 @@ async fn forgetting_a_session_rule_clears_memory_and_the_record() {
         "the live rule is gone"
     );
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert!(record.durable.denied_tools.is_empty(), "and the record too");
-        assert!(
-            record.durable.allowed_tools.is_empty(),
-            "and there is no allow"
-        );
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert!(record.durable.denied_tools.is_empty(), "and the record too");
+            assert!(
+                record.durable.allowed_tools.is_empty(),
+                "and there is no allow"
+            );
+        })
     }
 
     assert!(
@@ -2498,7 +2496,7 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
     // Re-enabling it does not reach the session that already exists.
     let mut next = service.config();
     next.tools.disabled.clear();
-    service.replace_config(next);
+    service.profiles.replace(next, service.profiles.snapshot());
     let still_without = names(Some(&first));
     assert!(
         !still_without.iter().any(|name| name == "grep"),
@@ -2539,7 +2537,7 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     // The tool comes back in the configuration: the session keeps what it had.
     let mut after = service.config();
     after.tools.disabled.clear();
-    service.replace_config(after);
+    service.profiles.replace(after, service.profiles.snapshot());
 
     // And a turn in that session still runs to a committed answer.
     let events = drain(
@@ -2752,11 +2750,9 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
     assert!(service.approval_rules.denies(child_id, "shell"));
     assert!(
         service
-            .lock_sessions()
-            .get(&child)
-            .expect("child record")
-            .durable
-            .denied_tools
+            .sessions
+            .read(&child, |record| record.durable.denied_tools.clone())
+            .expect("record")
             .contains(&"shell".to_owned())
     );
 }
@@ -2845,16 +2841,19 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
     // Archive a tool call in the removed range, the way a real turn records
     // one, and confirm the rewind is allowed to run over it.
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&key).expect("record");
-        record.durable.rewound_history.push((
-            1,
-            norte_code_wire::MessageRole::Tool,
-            norte_code_wire::ReplayedKind::ToolCall,
-            "shell {\"command\":\"echo hi\"}".to_owned(),
-            0,
-            None,
-        ));
+        service
+            .sessions
+            .edit(&key, |record| {
+                record.durable.rewound_history.push((
+                    1,
+                    norte_code_wire::MessageRole::Tool,
+                    norte_code_wire::ReplayedKind::ToolCall,
+                    "shell {\"command\":\"echo hi\"}".to_owned(),
+                    0,
+                    None,
+                ));
+            })
+            .expect("record");
     }
 
     let rewound = service

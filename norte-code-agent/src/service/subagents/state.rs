@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
 
 pub(crate) fn parent_key(service: &Service, parent: SessionId) -> Option<SessionKey> {
-    super::super::session_index::key_in(&service.lock_sessions(), parent)
+    service.sessions.key_for(parent)
 }
 
 /// The child `id` as a `SessionKey`, or an error naming the bad id.
@@ -80,9 +80,8 @@ pub(crate) fn resolve_child(
 /// The phase of a session, for `inspect_agent`'s `status` view.
 pub(crate) fn phase_of(service: &Service, child: &SessionKey) -> Option<norte_code_wire::Phase> {
     service
-        .lock_sessions()
-        .get(child)
-        .map(super::super::session_record::SessionRecord::phase)
+        .sessions
+        .read(child, super::super::session_index::SessionRecord::phase)
 }
 
 pub(crate) fn registered_child_state(
@@ -173,11 +172,7 @@ pub(crate) async fn run_session_message(
             };
         }
     };
-    if let Some(parent) = service
-        .lock_sessions()
-        .get(child)
-        .and_then(|record| record.durable.delegation.parent_client.clone())
-    {
+    if let Some(parent) = service.parent_of(child) {
         service.children.set_running(&parent, child);
     }
     let mut failed = false;

@@ -12,9 +12,11 @@ use super::Service;
 impl Service {
     /// The question this child is waiting on, if any.
     pub(crate) fn pending_question(&self, child: &norte_code_wire::SessionKey) -> Option<String> {
-        self.lock_sessions()
-            .get(child)
-            .and_then(|record| record.live.pending_delegator_question_id.clone())
+        self.sessions
+            .read(child, |record| {
+                record.live.pending_delegator_question_id.clone()
+            })
+            .flatten()
     }
 
     /// Records that `child` asked its delegator `question_id`.
@@ -29,18 +31,19 @@ impl Service {
         question_id: &str,
     ) -> Result<(), String> {
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(child) else {
-                return Err("ask_delegator: child record disappeared".to_owned());
-            };
-            if record.live.pending_delegator_question_id.is_some() {
-                return Err(
+            self.sessions
+                .edit(child, |record| {
+                    if record.live.pending_delegator_question_id.is_some() {
+                        return Err(
                     "DELEGATOR_QUESTION_PENDING: do not ask again; finish this turn while the \
                      original question is pending. The parent's correlated message will resume you."
                         .to_owned(),
                 );
-            }
-            record.live.pending_delegator_question_id = Some(question_id.to_owned());
+                    }
+                    record.live.pending_delegator_question_id = Some(question_id.to_owned());
+                    Ok(())
+                })
+                .ok_or_else(|| "ask_delegator: child record disappeared".to_owned())??;
         }
         if let Err(error) = self.persist(child).await {
             self.set_pending_question(child, None);
@@ -91,10 +94,19 @@ impl Service {
     }
 
     /// Sets the one field, under the sessions lock.
+    pub(super) fn take_pending_question(
+        &self,
+        child: &norte_code_wire::SessionKey,
+    ) -> Option<String> {
+        self.sessions
+            .edit(child, |r| r.live.pending_delegator_question_id.take())
+            .flatten()
+    }
+
     fn set_pending_question(&self, child: &norte_code_wire::SessionKey, id: Option<&str>) {
-        if let Some(record) = self.lock_sessions().get_mut(child) {
+        self.sessions.edit(child, |record| {
             record.live.pending_delegator_question_id = id.map(str::to_owned);
-        }
+        });
     }
 
     /// The parent this child belongs to, if it is a child.
@@ -102,9 +114,11 @@ impl Service {
         &self,
         child: &norte_code_wire::SessionKey,
     ) -> Option<norte_code_wire::SessionKey> {
-        self.lock_sessions()
-            .get(child)
-            .and_then(|record| record.durable.delegation.parent_client.clone())
+        self.sessions
+            .read(child, |record| {
+                record.durable.delegation.parent_client.clone()
+            })
+            .flatten()
     }
 
     /// Marks a child's delegation as terminal, persisted in the background.
@@ -113,13 +127,13 @@ impl Service {
         child: &norte_code_wire::SessionKey,
         failed: bool,
     ) {
-        if let Some(record) = self.lock_sessions().get_mut(child) {
+        self.sessions.edit(child, |record| {
             record.durable.delegation.child_terminal = Some(if failed {
                 super::session_record::ChildTerminalState::Failed
             } else {
                 super::session_record::ChildTerminalState::Stopped
             });
-        }
+        });
         let service = Arc::clone(self);
         let child = child.clone();
         tokio::spawn(async move {

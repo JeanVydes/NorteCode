@@ -43,16 +43,21 @@ impl NorteCodeRaepHost {
         }
         let (manifest, files) = crate::bundle::read_bundle(bytes, self.config.max_export_bytes)
             .map_err(|error| HostError::InvalidFrame(format!("BUNDLE_INVALID: {error}")))?;
-        if manifest.sessions.len() != 1
-            || manifest.sessions[0].session_id != manifest.root_session_id
-            || manifest.sessions[0].parent_session_id.is_some()
-            || files.len() != 2
-        {
-            return Err(HostError::InvalidFrame(
-                "BUNDLE_UNSUPPORTED: this host imports a single text-only root session".to_owned(),
-            ));
-        }
-        let session = &manifest.sessions[0];
+        let session = match manifest.sessions.as_slice() {
+            [session]
+                if session.session_id == manifest.root_session_id
+                    && session.parent_session_id.is_none()
+                    && files.len() == 2 =>
+            {
+                session
+            }
+            _ => {
+                return Err(HostError::InvalidFrame(
+                    "BUNDLE_UNSUPPORTED: this host imports a single text-only root session"
+                        .to_owned(),
+                ));
+            }
+        };
         let items = parse_portable_history(files.get(&session.history_file).ok_or_else(|| {
             HostError::InvalidFrame("BUNDLE_INVALID: history file is missing".to_owned())
         })?)?;

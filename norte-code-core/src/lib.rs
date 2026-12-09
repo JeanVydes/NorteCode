@@ -20,8 +20,11 @@ pub mod replay;
 pub mod request_query;
 pub mod request_query_memory;
 pub mod request_record;
+pub mod session_stats;
+pub mod steered;
 pub mod store;
 pub mod time;
+pub mod tool_selection;
 pub mod uploads;
 
 pub use agent_commands::AgentCommand;

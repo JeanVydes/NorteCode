@@ -117,9 +117,9 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
                 continue;
             }
             let title = service
-                .lock_sessions()
-                .get(&child.child)
-                .and_then(|record| record.durable.title.clone())
+                .sessions
+                .read(&child.child, |record| record.durable.title.clone())
+                .flatten()
                 .unwrap_or_default();
             items.push(ListedChild {
                 child_session_id: child.child.as_str().to_owned(),
@@ -228,9 +228,8 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         // history as a user message at its next safe point. Appending never
         // moves the cached prefix, so the parent's prompt cache is kept.
         let parent_nid = service
-            .lock_sessions()
-            .get(&parent)
-            .map(crate::service::session_record::SessionRecord::id);
+            .sessions
+            .read(&parent, crate::service::session_index::SessionRecord::id);
         if let Some(parent_nid) = parent_nid {
             service.steering.push(
                 parent_nid,

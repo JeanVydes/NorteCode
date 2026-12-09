@@ -8,6 +8,11 @@
 
 /// Runs `work` on the blocking pool and awaits its result.
 ///
+/// Dropping the awaiting future abandons confirmation, not the effect: a
+/// blocking task which has started may finish after cancellation. Its lock and
+/// transaction must cover the complete operation inside the closure. Reconcile
+/// an unknown outcome by reading or retrying with the same operation key.
+///
 /// # Errors
 ///
 /// Returns the error a panicked or cancelled blocking task leaves behind: the

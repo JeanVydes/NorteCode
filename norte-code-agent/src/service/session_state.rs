@@ -19,9 +19,11 @@ impl Service {
     /// read that from anywhere of its own while a turn is running.
     #[must_use]
     pub fn session_model(&self, session: &SessionKey) -> Option<String> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.durable.spec.as_ref().map(ModelSpec::label))
+        self.sessions
+            .read(session, |record| {
+                record.durable.spec.as_ref().map(ModelSpec::label)
+            })
+            .flatten()
     }
     /// The model a session is on right now, with its capabilities.
     ///
@@ -30,9 +32,9 @@ impl Service {
     /// not the ones the process started with.
     #[must_use]
     pub fn session_spec(&self, session: &SessionKey) -> Option<ModelSpec> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.durable.spec.clone())
+        self.sessions
+            .read(session, |record| record.durable.spec.clone())
+            .flatten()
     }
     /// The turn currently running for a session, if one has started.
     #[must_use]
@@ -42,10 +44,12 @@ impl Service {
     /// The phase the session is in, as the host reports it.
     #[must_use]
     pub fn session_phase(&self, session: &SessionKey) -> norte_code_wire::Phase {
-        self.lock_sessions().get(session).map_or(
-            norte_code_wire::Phase::Idle,
-            super::session_record::SessionRecord::phase,
-        )
+        self.sessions.inspect(|records| {
+            records.get(session).map_or(
+                norte_code_wire::Phase::Idle,
+                super::session_index::SessionRecord::phase,
+            )
+        })
     }
     /// How much of its model's context a session is using.
     ///
@@ -55,15 +59,17 @@ impl Service {
     /// has used nothing.
     #[must_use]
     pub fn session_context(&self, session: &SessionKey) -> ContextUsage {
-        self.lock_sessions()
-            .get(session)
-            .map_or_else(ContextUsage::default, |record| ContextUsage {
-                used: record.durable.accounting.context_used,
-                window: match &record.durable.spec {
-                    Some(s) => s.capabilities.max_context,
-                    None => None,
-                },
-            })
+        self.sessions.inspect(|records| {
+            records
+                .get(session)
+                .map_or_else(ContextUsage::default, |record| ContextUsage {
+                    used: record.durable.accounting.context_used,
+                    window: match &record.durable.spec {
+                        Some(s) => s.capabilities.max_context,
+                        None => None,
+                    },
+                })
+        })
     }
     /// The reasoning override a session carries, if it has one.
     ///
@@ -72,18 +78,17 @@ impl Service {
     /// thing, because a model that cannot reason turns `auto` into `off`.
     #[must_use]
     pub fn session_reasoning(&self, session: &SessionKey) -> Option<Reasoning> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.durable.reasoning.clone())
+        self.sessions
+            .read(session, |record| record.durable.reasoning.clone())
+            .flatten()
     }
     /// The agent profile selected when the session was created, when known.
     ///
     /// Every service loads the same session table, so callers asking about a
     /// session get the same answer regardless of which service answers.
     pub fn stored_agent_profile(&self, session: &SessionKey) -> Option<Option<String>> {
-        self.lock_sessions()
-            .get(session)
-            .map(|record| record.durable.agent_profile.clone())
+        self.sessions
+            .read(session, |record| record.durable.agent_profile.clone())
     }
     /// The title a session has, if one was set.
     ///
@@ -91,9 +96,9 @@ impl Service {
     /// reads this so the footer can show the title instead of the key.
     #[must_use]
     pub fn session_title(&self, session: &SessionKey) -> Option<String> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.durable.title.clone())
+        self.sessions
+            .read(session, |record| record.durable.title.clone())
+            .flatten()
     }
     /// Whether the session has a background job still running.
     ///
@@ -102,9 +107,9 @@ impl Service {
     /// borrow, so the answer does not hold the sessions lock across a redraw.
     #[must_use]
     pub fn has_running_jobs(&self, session: &SessionKey) -> bool {
-        self.lock_sessions()
-            .get(session)
-            .is_some_and(|record| self.jobs.any_running(record.id()))
+        self.sessions
+            .read(session, |record| self.jobs.any_running(record.id()))
+            .unwrap_or(false)
     }
 
     /// Consumes the pending overrides this turn started with, without removing
@@ -116,17 +121,23 @@ impl Service {
         pending_reasoning: Option<&Reasoning>,
         pending_steers: &[Steered],
     ) {
-        let mut sessions = self.lock_sessions();
-        let Some(record) = sessions.get_mut(key) else {
-            return;
-        };
-        if let Some(pending) = pending_reasoning
-            && record.durable.pending_reasoning.as_ref() == Some(pending)
+        if self
+            .sessions
+            .edit(key, |record| {
+                if let Some(pending) = pending_reasoning
+                    && record.durable.pending_reasoning.as_ref() == Some(pending)
+                {
+                    record.durable.pending_reasoning = None;
+                }
+                if !pending_steers.is_empty()
+                    && record.live.pending_steers.starts_with(pending_steers)
+                {
+                    record.live.pending_steers.drain(..pending_steers.len());
+                }
+            })
+            .is_none()
         {
-            record.durable.pending_reasoning = None;
-        }
-        if !pending_steers.is_empty() && record.live.pending_steers.starts_with(pending_steers) {
-            record.live.pending_steers.drain(..pending_steers.len());
+            return;
         }
     }
 
@@ -139,15 +150,19 @@ impl Service {
             return;
         }
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(key) else {
+            if self
+                .sessions
+                .edit(key, |record| {
+                    record.live.pending_steers.retain(|steered| {
+                        !applied
+                            .iter()
+                            .any(|done| done.id == steered.id && done.text == steered.text)
+                    });
+                })
+                .is_none()
+            {
                 return;
-            };
-            record.live.pending_steers.retain(|steered| {
-                !applied
-                    .iter()
-                    .any(|done| done.id == steered.id && done.text == steered.text)
-            });
+            }
         }
         if let Err(error) = self.persist(key).await {
             tracing::warn!(%error, "could not store the applied steering messages");
@@ -156,39 +171,41 @@ impl Service {
 
     /// The usage counters of a session.
     pub(super) fn stats(&self, key: &SessionKey, turn: u64) -> Stats {
-        self.lock_sessions().get(key).map_or(
-            Stats {
-                turn,
-                billed: 0,
-                requests: 0,
-                cost: 0.0,
-                unpriced: 0,
-                input_tokens: 0,
-                output_tokens: 0,
-                cache_read_tokens: 0,
-                cache_write_tokens: 0,
-                context_used: 0,
-                pending: std::collections::VecDeque::new(),
-            },
-            |record| Stats {
-                turn,
-                billed: record.durable.accounting.billed,
-                requests: record.durable.accounting.requests,
-                cost: record.durable.accounting.cost,
-                unpriced: record.durable.accounting.unpriced,
-                input_tokens: record.durable.accounting.input_tokens,
-                output_tokens: record.durable.accounting.output_tokens,
-                cache_read_tokens: record.durable.accounting.cache_read_tokens,
-                cache_write_tokens: record.durable.accounting.cache_write_tokens,
-                context_used: record.durable.accounting.context_used,
-                pending: std::collections::VecDeque::new(),
-            },
-        )
+        self.sessions.inspect(|records| {
+            records.get(key).map_or(
+                Stats {
+                    turn,
+                    billed: 0,
+                    requests: 0,
+                    cost: 0.0,
+                    unpriced: 0,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    context_used: 0,
+                    pending: std::collections::VecDeque::new(),
+                },
+                |record| Stats {
+                    turn,
+                    billed: record.durable.accounting.billed,
+                    requests: record.durable.accounting.requests,
+                    cost: record.durable.accounting.cost,
+                    unpriced: record.durable.accounting.unpriced,
+                    input_tokens: record.durable.accounting.input_tokens,
+                    output_tokens: record.durable.accounting.output_tokens,
+                    cache_read_tokens: record.durable.accounting.cache_read_tokens,
+                    cache_write_tokens: record.durable.accounting.cache_write_tokens,
+                    context_used: record.durable.accounting.context_used,
+                    pending: std::collections::VecDeque::new(),
+                },
+            )
+        })
     }
 
     /// Writes the usage counters back.
     pub(super) async fn store_stats(&self, key: &SessionKey, stats: &Stats) {
-        if let Some(record) = self.lock_sessions().get_mut(key) {
+        self.sessions.edit(key, |record| {
             record.durable.accounting.billed = stats.billed;
             record.durable.accounting.requests = stats.requests;
             record.durable.accounting.cost = stats.cost;
@@ -205,7 +222,7 @@ impl Service {
             // The context is what the last request carried, not what the
             // session spent: a long conversation is sent whole every time.
             record.durable.accounting.context_used = stats.context_used;
-        }
+        });
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session counters");
         }
@@ -218,63 +235,32 @@ impl Service {
         turn: u64,
     ) -> Result<(), ServiceError> {
         let session_id = self
-            .lock_sessions()
-            .get(key)
-            .map(super::session_record::SessionRecord::id)
+            .sessions
+            .read(key, super::session_index::SessionRecord::id)
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         let session = self.store.load(session_id).await?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record
-                .durable
-                .turn_boundaries
-                .retain(|boundary| boundary.turn != turn);
-            record.durable.turn_boundaries.push(TurnBoundary {
-                turn,
-                session: session_id,
-                head: session.head,
-            });
-            record
-                .durable
-                .turn_boundaries
-                .sort_by_key(|boundary| boundary.turn);
-            record.live.last_turn = record.live.last_turn.max(turn);
-            let now = chrono::Utc::now().timestamp_millis();
-            record.live.activity_at_ms = Some(now);
-            record.live.last_interaction_at_ms = Some(now);
+            self.sessions.require_mut(key, |record| {
+                record
+                    .durable
+                    .turn_boundaries
+                    .retain(|boundary| boundary.turn != turn);
+                record.durable.turn_boundaries.push(TurnBoundary {
+                    turn,
+                    session: session_id,
+                    head: session.head,
+                });
+                record
+                    .durable
+                    .turn_boundaries
+                    .sort_by_key(|boundary| boundary.turn);
+                record.live.last_turn = record.live.last_turn.max(turn);
+                let now = chrono::Utc::now().timestamp_millis();
+                record.live.activity_at_ms = Some(now);
+                record.live.last_interaction_at_ms = Some(now);
+            })?;
         }
         self.persist(key).await
-    }
-
-    /// Closes `turn` if it is still the session's active one, settling the phase
-    /// to `Idle` in the same critical section.
-    ///
-    /// Returns false when a later turn already owns the session, in which case
-    /// nothing is changed: the phase belongs to that turn now.
-    pub(super) async fn close_turn_if_current(&self, key: &SessionKey, turn: u64) -> bool {
-        let settled = {
-            if !self.turns.take_active(key, turn) {
-                return false;
-            }
-            match self.lock_sessions().get_mut(key) {
-                Some(record) => {
-                    record.live.phase = ProtocolPhase::Idle;
-                    true
-                }
-                None => false,
-            }
-        };
-        if !settled {
-            return false;
-        }
-        if let Err(error) = self.persist(key).await {
-            tracing::warn!(session = %key, %error, "could not persist session phase");
-        }
-        self.emit_session_phase(key, ProtocolPhase::Idle);
-        true
     }
 
     /// Records the phase the session is in.
@@ -284,13 +270,14 @@ impl Service {
     /// persisted copy and the phase event out of step with what it changed.
     pub(super) async fn set_phase(&self, key: &SessionKey, phase: ProtocolPhase) {
         let changed = {
-            let mut sessions = self.lock_sessions();
-            sessions.get_mut(key).and_then(|record| {
-                (record.phase() != phase).then(|| {
-                    record.live.phase = phase;
-                    record.durable.delegation.parent_client.clone()
+            self.sessions
+                .edit(key, |record| {
+                    (record.phase() != phase).then(|| {
+                        record.live.phase = phase;
+                        record.durable.delegation.parent_client.clone()
+                    })
                 })
-            })
+                .flatten()
         };
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
@@ -363,14 +350,10 @@ impl Service {
             &spec.capabilities.reasoning,
         )?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(&key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            match scope {
+            self.sessions.require_mut(&key, |record| match scope {
                 ReasoningScope::Session => record.durable.reasoning = Some(reasoning),
                 ReasoningScope::Message => record.durable.pending_reasoning = Some(reasoning),
-            }
+            })?;
         }
         self.persist(&key).await?;
         Ok(Box::pin(futures_util::stream::empty()))
