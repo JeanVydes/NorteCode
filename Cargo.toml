@@ -37,7 +37,7 @@ norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" 
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 futures-core = "0.3.31"
