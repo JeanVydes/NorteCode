@@ -58,6 +58,27 @@ impl RestClient {
         .await
     }
 
+    /// Starts a session with user-level instructions held only by the running host.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selected base profile or overlay is rejected.
+    pub async fn create_ephemeral_session(
+        &self,
+        agent_id: &str,
+        persona: norte_code_wire::overrides::EphemeralAgent,
+    ) -> Result<norte_code_wire::SessionSummary, ApiError> {
+        self.execute(Endpoint::CreateSession(CreateSessionRequest {
+            agent_id: agent_id.to_owned(),
+            title: None,
+            agent_override: Some(norte_code_wire::overrides::AgentOverride {
+                ephemeral_agent: Some(persona),
+                ..Default::default()
+            }),
+        }))
+        .await
+    }
+
     /// Renames a session.
     ///
     /// # Errors

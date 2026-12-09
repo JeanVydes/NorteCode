@@ -465,6 +465,9 @@ impl Service {
                 interceptors
             });
         let mut layers: Vec<Arc<dyn Layer>> = Vec::new();
+        if let Some(layer) = key.and_then(|key| self.persona_layer(key)) {
+            layers.push(layer);
+        }
         if let Some(gate) = compaction {
             layers.push(Arc::new(CompactionLayer { gate }));
         }

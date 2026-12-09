@@ -16,6 +16,7 @@ mod config_state;
 mod confined_files;
 mod confined_runner;
 mod construction;
+mod ephemeral_agent;
 mod profiles;
 pub use profiles::ServiceProfiles;
 mod data_clear;

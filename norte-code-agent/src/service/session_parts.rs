@@ -102,6 +102,7 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
+    pub(super) persona: Option<std::sync::Arc<norte_code_wire::overrides::EphemeralAgent>>,
     /// The phase a client observes.
     pub(super) phase: Phase,
     /// The RAEP turn id of the turn running or last run.
@@ -123,6 +124,7 @@ pub(super) struct EphemeralSession {
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
+            persona: None,
             phase: Phase::Idle,
             last_turn: 0,
             compacting: false,

@@ -26,6 +26,8 @@ pub enum Mode {
 /// How the run treats the session it uses.
 #[derive(Clone, Default)]
 pub struct Options {
+    /// Live-only additional instructions, on a new session.
+    pub persona: Option<norte_code_wire::overrides::EphemeralAgent>,
     /// Keep the session when the run ends; otherwise it is deleted.
     pub persists: bool,
     /// Send to this session instead of creating one.
@@ -159,12 +161,15 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
             false,
         ),
         None => (
-            api.create_session(
-                options.agent.as_deref().unwrap_or(&service::agent_id()),
-                None,
-                None,
-            )
-            .await
+            {
+                let default_agent = service::agent_id();
+                let agent = options.agent.as_deref().unwrap_or(&default_agent);
+                if let Some(persona) = &options.persona {
+                    api.create_ephemeral_session(agent, persona.clone()).await
+                } else {
+                    api.create_session(agent, None, None).await
+                }
+            }
             .map_err(|error| {
                 Failure::new(
                     FailureKind::Service,
@@ -220,7 +225,14 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
         && (!options.persists || cancelled)
         && let Err(error) = api.delete_session(&session).await
     {
-        eprintln!("could not delete the session `{session}`: {error}");
+        let cleanup = format!("could not delete temporary session `{session}`: {error}");
+        return match printed {
+            Ok(()) => Err(Failure::new(FailureKind::Service, cleanup).of(&session)),
+            Err(mut failure) => {
+                failure.message = format!("{}; {cleanup}", failure.message);
+                Err(failure)
+            }
+        };
     }
     printed
 }

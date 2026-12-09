@@ -25,6 +25,7 @@ mod bundle_validation;
 pub(crate) mod capabilities;
 mod config_accessors;
 mod configuration;
+mod create_session;
 mod emission;
 mod emit;
 mod event_mapping;
