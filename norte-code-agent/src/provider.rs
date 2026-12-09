@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use norte::anthropic::AnthropicMessages;
 use norte::gemini::GeminiGenerate;
-use norte::http::{AuthScheme, HttpClient, Quirks, TransportPolicy, VendorProfile};
+use norte::http::{AuthScheme, HttpClient, HttpTransport, Quirks, TransportPolicy, VendorProfile};
 use norte::openai::{OpenAiChat, OpenAiResponses};
 use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId, WireFamily};
 
@@ -223,22 +223,33 @@ impl ModelFactory for VendorModels {
         // because knowing the vendor is not what makes the request work: the
         // wire is.
         let profile = profile(spec, provider, key)?;
-        let client = HttpClient::with_policy(TransportPolicy {
-            max_retries: spec.http.connect_max_retries,
-            base: Duration::from_millis(500),
-            max: Duration::from_secs(8),
-            connect_timeout: Duration::from_millis(spec.http.connect_timeout_ms),
-            request_timeout: Some(Duration::from_millis(spec.http.request_timeout_ms)),
-            stream_idle_timeout: Some(Duration::from_millis(spec.http.stream_idle_timeout_ms)),
-        })?;
         build_with_profile(
             spec.schema,
             reference,
             profile,
             capabilities.clone(),
-            client,
+            transport(&spec.http)?,
         )
     }
+}
+
+/// The transport every adapter of this host sends through.
+///
+/// It is built once, from the typed policy, and handed to the adapter as the
+/// [`HttpTransport`] port: a later transport (one that records for
+/// OpenTelemetry, or a host's own) is composed here and the adapters do not
+/// change. There is one HTTP client in this process, and this is where it is
+/// made.
+fn transport(policy: &ProviderHttpConfig) -> Result<Arc<dyn HttpTransport>, ServiceError> {
+    let client = HttpClient::with_policy(TransportPolicy {
+        max_retries: policy.connect_max_retries,
+        base: Duration::from_millis(500),
+        max: Duration::from_secs(8),
+        connect_timeout: Duration::from_millis(policy.connect_timeout_ms),
+        request_timeout: Some(Duration::from_millis(policy.request_timeout_ms)),
+        stream_idle_timeout: Some(Duration::from_millis(policy.stream_idle_timeout_ms)),
+    })?;
+    Ok(Arc::new(client))
 }
 
 /// Adds the headers a spec carries to a vendor profile.
@@ -286,28 +297,29 @@ fn profile(
     Ok(with_headers(profile, &spec.headers))
 }
 
-/// Builds the adapter that speaks `schema` over `profile`.
+/// Builds the adapter that speaks `schema` over `profile`, sending through
+/// `transport`.
 fn build_with_profile(
     schema: WireSchema,
     reference: ModelRef,
     profile: VendorProfile,
     capabilities: Capabilities,
-    client: HttpClient,
+    transport: Arc<dyn HttpTransport>,
 ) -> Result<Arc<dyn Model>, ServiceError> {
     use norte::http::WireAdapter as _;
     Ok(match schema {
         WireSchema::OpenAI => {
-            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_client(client))
+            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_transport(transport))
         }
-        WireSchema::Anthropic => {
-            Arc::new(AnthropicMessages::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Google => {
-            Arc::new(GeminiGenerate::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Responses => {
-            Arc::new(OpenAiResponses::new(reference, profile, capabilities)?.with_client(client))
-        }
+        WireSchema::Anthropic => Arc::new(
+            AnthropicMessages::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Google => Arc::new(
+            GeminiGenerate::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Responses => Arc::new(
+            OpenAiResponses::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
     })
 }
 
