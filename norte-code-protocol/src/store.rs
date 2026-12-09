@@ -372,8 +372,15 @@ impl Store for InMemoryStore {
             return Err(StoreError::NodeNotFound(id));
         }
         let mut chain = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         let mut cursor = Some(id);
         while let Some(current) = cursor {
+            // The graph is data: a cycle would walk forever.
+            if !seen.insert(current) {
+                return Err(StoreError::InvalidInput(format!(
+                    "the stored graph has a cycle at node {current}"
+                )));
+            }
             chain.push(current);
             cursor = tables.nodes.get(&current).and_then(|node| node.parent);
         }
