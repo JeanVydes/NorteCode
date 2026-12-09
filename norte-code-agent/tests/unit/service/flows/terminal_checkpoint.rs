@@ -334,3 +334,57 @@ async fn terminal_checkpoint_is_not_a_telemetry_receipt() {
     assert_eq!(row.pending_terminal_turn, None);
     assert_eq!(row.turn_boundaries.len(), 1);
 }
+
+#[tokio::test]
+async fn failed_permission_write_preserves_the_prior_rule_in_memory_and_storage() {
+    let backend: Backend = (
+        Arc::new(InMemoryStore::new()),
+        Arc::new(InMemoryDirectory::new()),
+    );
+    let mut service = open(&backend).await;
+    let fault = Arc::new(Fault {
+        inner: service.directory.clone(),
+        fail: AtomicBool::new(false),
+        writing: Notify::new(),
+        release: Notify::new(),
+    });
+    service.directory = fault.clone();
+    let service = Arc::new(service);
+    let key = service.start_session(None).await.unwrap();
+    send(&service, &key, "record a boundary").await;
+    service
+        .set_approval_rule(Some(&key), "read", false, false)
+        .await
+        .unwrap();
+    let session = service.require_record(&key).unwrap().0;
+    fault.fail.store(true, Ordering::SeqCst);
+    for allow in [true, false] {
+        let edit = async {
+            if allow {
+                service
+                    .set_approval_rule(Some(&key), "read", true, false)
+                    .await
+            } else {
+                service
+                    .forget_approval_rule(Some(&key), "read", false)
+                    .await
+            }
+        };
+        let inspect = async {
+            fault.writing.notified().await;
+            assert!(
+                service.approval_rules.denies(session, "read"),
+                "unacknowledged edit is invisible"
+            );
+            fault.release.notify_one();
+        };
+        let (edited, ()) = tokio::join!(edit, inspect);
+        assert!(edited.is_err());
+        assert!(service.approval_rules.denies(session, "read"));
+        assert!(
+            fault.sessions().await.unwrap()[0]
+                .denied_tools
+                .contains(&"read".to_owned())
+        );
+    }
+}

@@ -1,6 +1,6 @@
 //! Logical session membership and the reverse index of current engine conversations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use norte::SessionId;
@@ -43,11 +43,78 @@ pub(super) struct SessionRegistry(Mutex<Index>);
 
 #[derive(Default)]
 struct Index {
+    unavailable: BTreeSet<SessionKey>,
     records: BTreeMap<SessionKey, SessionRecord>,
     owners: BTreeMap<SessionId, SessionKey>,
 }
 
 impl SessionRegistry {
+    /// Reserve both addresses without loading an execution record. Nothing may
+    /// replace an unreadable binding with a default-profile session.
+    pub(super) fn reserve_unavailable(
+        &self,
+        key: SessionKey,
+        id: SessionId,
+    ) -> Result<(), ServiceError> {
+        let mut index = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if index.records.contains_key(&key)
+            || index.owners.contains_key(&id)
+            || !index.unavailable.insert(key.clone())
+        {
+            return Err(ServiceError::History(
+                "conflicting stored session addresses".into(),
+            ));
+        }
+        index.owners.insert(id, key);
+        Ok(())
+    }
+
+    fn unavailable() -> ServiceError {
+        ServiceError::History(
+            "session unavailable: its stored agent binding could not be read or verified".into(),
+        )
+    }
+
+    pub(super) fn lookup_error(&self, key: &SessionKey) -> ServiceError {
+        if self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unavailable
+            .contains(key)
+        {
+            Self::unavailable()
+        } else {
+            ServiceError::UnknownSession(key.to_string())
+        }
+    }
+
+    pub(super) fn resolve(&self, key: &SessionKey) -> Result<SessionKey, ServiceError> {
+        let index = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let live = &index.records;
+        if live.contains_key(key) {
+            return Ok(key.clone());
+        }
+        if index.unavailable.contains(key) {
+            return Err(Self::unavailable());
+        }
+        let prefix = key.as_str();
+        let matches: Vec<_> = live
+            .keys()
+            .chain(&index.unavailable)
+            .filter(|k| k.as_str().starts_with(prefix))
+            .collect();
+        match matches.as_slice() {
+            [only] if live.contains_key(*only) => Ok((*only).clone()),
+            [_] => Err(Self::unavailable()),
+            [] => Err(ServiceError::UnknownSession(prefix.to_owned())),
+            many => Err(ServiceError::AmbiguousSession {
+                prefix: prefix.to_owned(),
+                matches: many.iter().map(ToString::to_string).collect(),
+            }),
+        }
+    }
+
     pub(super) fn read<T>(
         &self,
         key: &SessionKey,
@@ -107,11 +174,11 @@ impl SessionRegistry {
     }
 
     pub(super) fn key_for(&self, id: SessionId) -> Option<SessionKey> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let index = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        index
             .owners
             .get(&id)
+            .filter(|key| !index.unavailable.contains(key))
             .cloned()
     }
 
@@ -122,6 +189,9 @@ impl SessionRegistry {
     ) -> Result<(), ServiceError> {
         let mut index = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let id = record.id();
+        if index.unavailable.contains(&key) {
+            return Err(Self::unavailable());
+        }
         if index.owners.get(&id).is_some_and(|owner| owner != &key) {
             return Err(ServiceError::History(format!(
                 "engine conversation {id} already belongs to another session"

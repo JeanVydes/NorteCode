@@ -13,7 +13,7 @@ impl Service {
             .read(key, |record| {
                 (record.id(), record.durable.spec.clone(), record.phase())
             })
-            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
+            .ok_or_else(|| self.sessions.lookup_error(key))
     }
 
     /// Finds the logical session that currently owns an engine session id.
@@ -39,23 +39,6 @@ impl Service {
         &self,
         key: &SessionKey,
     ) -> Result<SessionKey, ServiceError> {
-        self.sessions.inspect(|sessions| {
-            if sessions.contains_key(key) {
-                return Ok(key.clone());
-            }
-            let prefix = key.as_str();
-            let matches: Vec<&SessionKey> = sessions
-                .keys()
-                .filter(|candidate| candidate.as_str().starts_with(prefix))
-                .collect();
-            match matches.as_slice() {
-                [only] => Ok((*only).clone()),
-                [] => Err(ServiceError::UnknownSession(prefix.to_owned())),
-                many => Err(ServiceError::AmbiguousSession {
-                    prefix: prefix.to_owned(),
-                    matches: many.iter().map(ToString::to_string).collect(),
-                }),
-            }
-        })
+        self.sessions.resolve(key)
     }
 }

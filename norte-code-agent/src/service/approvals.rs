@@ -132,12 +132,6 @@ impl ApprovalRules {
         dynamic.revision = dynamic.revision.saturating_add(1);
     }
 
-    pub(super) fn forget_session(&self, session: SessionId, tool: &str) {
-        self.edit(session, |rules| {
-            rules.remove(tool);
-        });
-    }
-
     pub(super) fn allow_session(&self, session: SessionId, tool: &str) {
         self.edit(session, |rules| {
             rules.insert(tool.to_owned(), Rule::Allow);

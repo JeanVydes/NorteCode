@@ -30,7 +30,7 @@ pub(super) struct DurableSession {
     pub(super) binding_content: Option<norte::BlobId>,
     pub(super) agent_binding: Option<norte_code_config::SessionAgentBinding>,
     pub(super) prompt_revisions: Vec<norte_code_core::session_stats::PromptRevision>,
-    pub(super) follows_profile_model: bool,
+    pub(super) model_selection: norte_code_core::session_stats::ModelSelection,
     /// A model switch accepted while it was busy, applied at the next idle
     /// boundary.
     pub(super) pending_model: Option<norte_code_core::pending_model::PendingModel>,

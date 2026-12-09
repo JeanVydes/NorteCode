@@ -72,7 +72,8 @@ impl Service {
                 .ok_or_else(|| ServiceError::UnknownSession(parent.to_string()))?;
             self.sessions.require_mut(&key, |record| {
                 record.durable.delegation.parent_client = Some(parent.clone());
-                record.durable.follows_profile_model = false;
+                record.durable.model_selection =
+                    norte_code_core::session_stats::ModelSelection::Pinned;
                 // Spawning the child with a task is its first interaction.
                 // Do not let an unstarted-but-created child remain forever
                 // without an idle timestamp.

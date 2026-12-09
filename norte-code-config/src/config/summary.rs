@@ -11,7 +11,7 @@ impl From<super::Agent> for norte_code_wire::AgentProfileSummary {
         norte_code_wire::AgentProfileSummary {
             description: config.description,
             author: config.author,
-            origin_url: config.origin_url,
+            origin_url: config.origin_url.as_deref().and_then(public_origin),
             default_subagent_delegation: config.default_subagent_delegation,
             delegates: config.delegates,
             reasoning: reasoning_summary(&config.reasoning.default),
@@ -43,6 +43,7 @@ impl From<super::Agent> for norte_code_wire::AgentProfileSummary {
                 enabled: tools.enabled.clone(),
                 disabled: tools.disabled.clone(),
             },
+            // Legacy discovery fields, not an executable or complete authorization decision.
             approvals: norte_code_wire::AgentApprovalSummary {
                 allow: config.approvals.allow,
                 deny: config.approvals.deny,
@@ -78,6 +79,12 @@ impl From<super::Agent> for norte_code_wire::AgentProfileSummary {
     }
 }
 
+/// Discovery names the remote origin, not a credentialed definition URL or private resource path.
+fn public_origin(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
 fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
     // Session-local declarations are saved in the wire's canonical tagged form.
     if let Ok(setting) = <norte_code_wire::Reasoning as serde::Deserialize>::deserialize(value) {
@@ -108,5 +115,38 @@ fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
                 norte_code_wire::AgentReasoningSummary::Budget,
             ),
         _ => norte_code_wire::AgentReasoningSummary::Custom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::Agent;
+    use norte_code_wire::AgentProfileSummary;
+
+    #[test]
+    fn public_origin_projects_only_the_normalized_http_authority() {
+        for (configured, expected) in [
+            (
+                Some(
+                    "https://demo:fixture@docs.example.test:8443/private/profile?version=local#draft",
+                ),
+                Some("https://docs.example.test:8443"),
+            ),
+            (
+                Some("http://DOCS.example.test:80/a"),
+                Some("http://docs.example.test"),
+            ),
+            (Some("file:///temporary/profile"), None),
+            (Some("relative/profile"), None),
+            (None, None),
+        ] {
+            let config = Agent {
+                origin_url: configured.map(str::to_owned),
+                ..Agent::default()
+            };
+            let summary = AgentProfileSummary::from(config.clone());
+            assert_eq!(summary.origin_url.as_deref(), expected);
+            assert_eq!(config.origin_url.as_deref(), configured);
+        }
     }
 }

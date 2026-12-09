@@ -64,7 +64,7 @@ impl Service {
                 title_source: SessionTitleSource::User,
                 spec: stored_spec,
                 prompt_revisions: Vec::new(),
-                follows_profile_model: true,
+                model_selection: norte_code_core::session_stats::ModelSelection::Profile,
                 agent_profile: Some(owner),
                 agent_binding,
                 binding_content,
@@ -117,7 +117,7 @@ impl Service {
         let (
             source,
             spec,
-            follows_profile_model,
+            model_selection,
             mut prompt_revisions,
             binding_content,
             agent_profile,
@@ -133,7 +133,7 @@ impl Service {
                     (
                         record.id(),
                         record.durable.spec.clone(),
-                        record.durable.follows_profile_model,
+                        record.durable.model_selection,
                         record.durable.prompt_revisions.clone(),
                         record.durable.binding_content,
                         record.durable.agent_profile.clone(),
@@ -263,13 +263,20 @@ impl Service {
         } else {
             (0, 0, 0.0, 0, 0, 0, 0, 0, 0)
         };
+        // Order a fork with durable rule edits at publication, not before the
+        // potentially long history copy. Only negative decisions cross branches.
+        let source_writer = self.sessions.writer(from).await?;
+        let denied_tools = self
+            .sessions
+            .read(from, |r| r.durable.denied_tools.clone())
+            .ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
         let record = SessionRecord::new(
             imported.id,
             DurableSession {
                 title,
                 title_source: SessionTitleSource::User,
                 spec: Some(spec),
-                follows_profile_model,
+                model_selection,
                 prompt_revisions,
                 agent_profile,
                 agent_binding,
@@ -283,7 +290,7 @@ impl Service {
                 // conversation was held in: a branch that quietly gained a tool the
                 // source did not have would answer the same history differently.
                 tool_selection,
-                denied_tools: Vec::new(),
+                denied_tools,
                 allowed_tools: Vec::new(),
                 // A fork is a new branch, not a compaction of the source.
                 compacted_from: None,
@@ -319,7 +326,11 @@ impl Service {
                 ..EphemeralSession::default()
             },
         );
+        // Inherit restrictions before publishing the branch. Grants and pending consent belong to the source only.
+        self.approval_rules
+            .load_session(imported.id, &record.durable.denied_tools, &[]);
         self.sessions.register(key.clone(), record)?;
+        drop(source_writer);
         self.persist(&key).await?;
         self.plans
             .copy_session(source, imported.id)

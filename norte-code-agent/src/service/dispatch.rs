@@ -3,6 +3,7 @@
 //! The parent's imports are in scope through `super`, so the domain
 //! names types the same way the service does.
 
+mod fork;
 use super::turn::media::unsupported_attachment;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
@@ -201,9 +202,10 @@ impl Service {
                 from_turn_id,
                 inclusive,
                 carry_usage,
-                agent_id: _,
-                include: _,
+                agent_id,
+                include,
             } => {
+                fork::validate(agent_id.as_deref(), include)?;
                 let (key, from_turn_id) = self
                     .fork_session(
                         &session,

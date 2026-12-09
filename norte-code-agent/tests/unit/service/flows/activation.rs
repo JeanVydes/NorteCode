@@ -221,7 +221,7 @@ async fn explicit_prompt_transition_reopens_without_rewriting_any_historical_nod
 }
 
 /// Unknown versions and missing binding blobs are not the absence of a binding.
-/// The host must refuse the damaged directory rather than reopen it as the base profile.
+/// The host isolates the damaged row rather than reopening it as the base profile.
 #[tokio::test]
 async fn missing_or_unknown_agent_bindings_never_fall_back_to_base_on_reopen() {
     for missing in [true, false] {
@@ -247,7 +247,7 @@ async fn missing_or_unknown_agent_bindings_never_fall_back_to_base_on_reopen() {
             )
         };
         let first = open().await.expect("new host");
-        first.start_session(None).await.expect("fixture");
+        let key = first.start_session(None).await.expect("fixture");
         drop(first);
         let mut record = directory
             .sessions()
@@ -263,10 +263,12 @@ async fn missing_or_unknown_agent_bindings_never_fall_back_to_base_on_reopen() {
         };
         record.stats.as_mut().expect("stats").agent_binding = Some(reference);
         directory.save_session(&record).await.unwrap();
-        assert!(
-            open().await.is_err(),
-            "a damaged session cannot restore as a registered agent"
-        );
+        let reopened = open()
+            .await
+            .expect("the damaged row does not disable the host");
+        assert!(reopened.resolve_key(&key).is_err());
+        assert!(reopened.stored_agent_profile(&key).is_none());
+        assert!(reopened.rename(&key, "changed").await.is_err());
         assert_eq!(
             directory.sessions().await.unwrap()[0]
                 .stats

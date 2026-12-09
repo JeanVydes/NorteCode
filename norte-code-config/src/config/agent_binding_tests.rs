@@ -3,13 +3,13 @@ use super::{Agent, AgentPatch, AgentSelection, SessionAgentBinding};
 
 #[test]
 fn patch_distinguishes_absent_null_replacement_and_map_removal() {
-    let mut agent = Agent::default();
-    agent.description = Some("old".into());
-    agent.system_prompt = Some("keep".into());
-    agent.delegates = vec!["x".into()];
-    agent
-        .extensions
-        .insert("host:x".into(), serde_json::json!(true));
+    let agent = Agent {
+        description: Some("old".into()),
+        system_prompt: Some("keep".into()),
+        delegates: vec!["x".into()],
+        extensions: [("host:x".into(), serde_json::json!(true))].into(),
+        ..Agent::default()
+    };
     let patch: AgentPatch =
         serde_json::from_str(r#"{"description":null,"delegates":[],"extensions":{}}"#).unwrap();
     let found = patch.applied(&agent);

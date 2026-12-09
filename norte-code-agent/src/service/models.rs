@@ -410,7 +410,8 @@ impl Service {
         {
             self.sessions.require_mut(key, |record| {
                 record.durable.spec = Some(spec);
-                record.durable.follows_profile_model = false;
+                record.durable.model_selection =
+                    norte_code_core::session_stats::ModelSelection::Pinned;
                 record.durable.pending_model = None;
             })?;
         }

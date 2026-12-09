@@ -18,18 +18,22 @@ impl Service {
         let mut repaired = Vec::new();
         for entry in stored {
             let key = SessionKey::new(entry.key.clone());
+            let Ok(binding) = self
+                .load_agent_binding(entry.stats.as_ref().and_then(|s| s.agent_binding))
+                .await
+            else {
+                self.sessions.reserve_unavailable(key, entry.norte)?;
+                tracing::warn!(session = %entry.key, "session unavailable: stored agent binding could not be read or verified; original records preserved");
+                continue;
+            };
             self.plans
                 .ensure_session_folder(&key)
                 .await
                 .map_err(ServiceError::Plan)?;
-            let binding = self
-                .load_agent_binding(entry.stats.as_ref().and_then(|stats| stats.agent_binding))
-                .await?;
             let config = self.stored_profile(&entry, binding.as_ref());
-            let follows_default = entry
-                .stats
-                .as_ref()
-                .is_some_and(|s| s.follows_profile_model);
+            let follows_default = entry.stats.as_ref().is_some_and(|s| {
+                s.model_selection == norte_code_core::session_stats::ModelSelection::Profile
+            });
             let spec = match config.and_then(|config| {
                 if follows_default && config.default_model.is_some() {
                     self.configured_profile_spec(&config)

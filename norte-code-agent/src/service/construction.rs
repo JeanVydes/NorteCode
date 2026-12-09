@@ -127,10 +127,8 @@ impl Service {
         configured.insert(default.id.clone(), default);
         service.install_profiles(configured);
         service.reload_mcp().await;
-        // A streaming phase a hard kill left behind is settled per session by
-        // `load_sessions`, which also reports it; this only clears rows with
-        // no in-memory record to settle them from.
-        service.directory.repair_interrupted().await?;
+        // Verify each binding before startup repair; a quarantined row must
+        // retain even its pre-crash phase until the matching binding is restored.
         service.load_sessions().await?;
         service.effects.load().await?;
         Ok(service)

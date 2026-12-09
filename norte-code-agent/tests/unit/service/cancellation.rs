@@ -106,6 +106,44 @@ async fn admission_covers_preflight_and_terminal_publication() {
     assert_eq!(service.active_turn(&key), None);
 }
 
+/// A terminal is not a readiness signal until all work in that admission ends.
+#[tokio::test]
+async fn completed_receipt_follows_last_runner_and_admits_successor() {
+    let service = service();
+    let key = SessionKey::new("handoff");
+    let owner = service.turns.try_admit(&key).expect("first owner");
+    owner.start(1);
+    let publication = service.turns.publish(&key, 1).expect("one publisher");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let terminal = norte_code_wire::ServerEvent::new(
+        1,
+        Some(key.clone()),
+        ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+            cancelled: false,
+            turn: 1,
+            phase: norte_code_wire::Phase::Idle,
+            committed: true,
+            output_schema_valid: None,
+        }),
+    );
+    assert!(publication.after_release(&tx, terminal).await);
+    drop(publication);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        service.turns.try_admit(&key),
+        Err(ServiceError::SessionBusy)
+    ));
+    drop(owner);
+    assert!(matches!(
+        rx.try_recv().expect("terminal").kind,
+        ServerEventKind::TurnFinished(_)
+    ));
+    let _successor = service.turns.try_admit(&key).expect("ready, without retry");
+}
+
 #[tokio::test]
 async fn shutdown_closes_waiters_and_drains_the_existing_owner() {
     let service = service();

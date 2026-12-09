@@ -60,7 +60,7 @@ pub(super) fn record_from(
             binding_content: stats.agent_binding,
             agent_binding,
             prompt_revisions: stats.prompt_revisions,
-            follows_profile_model: stats.follows_profile_model,
+            model_selection: stats.model_selection,
             pending_model: stats.pending_model,
             created_at: entry.created_at,
             reasoning: stats.reasoning,

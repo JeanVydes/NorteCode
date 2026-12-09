@@ -1,7 +1,7 @@
 //! Trusted session/profile rule editing and host-facing inspection.
 use super::ToolStatus;
 use crate::service::{Service, ServiceError, session_index::SessionRecord};
-use norte_code_config::Config;
+use norte_code_config::{ApprovalEdit, Config};
 use norte_code_wire::SessionKey;
 
 impl Service {
@@ -130,24 +130,7 @@ impl Service {
                 "a session rule needs an open session; send a message first".to_owned(),
             )
         })?;
-        let (nid, _, _) = self.require_record(session)?;
-        {
-            self.sessions.require_mut(session, |record| {
-                record.durable.denied_tools.retain(|denied| denied != tool);
-                record
-                    .durable
-                    .allowed_tools
-                    .retain(|allowed| allowed != tool);
-                if allow {
-                    record.durable.allowed_tools.push(tool.to_owned());
-                    self.approval_rules.allow_session(nid, tool);
-                } else {
-                    record.durable.denied_tools.push(tool.to_owned());
-                    self.approval_rules.deny_session(nid, tool);
-                }
-            })?;
-        }
-        self.persist(session).await
+        self.persist_rule_edit(session, tool, allow.into()).await
     }
     /// Forgets a tool's rule.
     ///
@@ -189,17 +172,39 @@ impl Service {
                 "a session rule needs an open session; send a message first".to_owned(),
             )
         })?;
-        let (nid, _, _) = self.require_record(session)?;
-        {
-            self.sessions.require_mut(session, |record| {
-                record.durable.denied_tools.retain(|denied| denied != tool);
-                record
-                    .durable
-                    .allowed_tools
-                    .retain(|allowed| allowed != tool);
-                self.approval_rules.forget_session(nid, tool);
-            })?;
+        self.persist_rule_edit(session, tool, ApprovalEdit::Forget)
+            .await
+    }
+
+    /// Persist a candidate under the same writer as checkpoints and compaction
+    /// before publishing it to the gate. Failed or cancelled edits are never
+    /// a reason to relax an already active rule.
+    async fn persist_rule_edit(
+        &self,
+        key: &SessionKey,
+        tool: &str,
+        edit: ApprovalEdit,
+    ) -> Result<(), ServiceError> {
+        let _writer = self.sessions.writer(key).await?;
+        let mut row = self
+            .sessions
+            .read(key, |r| {
+                Self::stored_session(r, key, self.workspace_root.display().to_string())
+            })
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
+        row.allowed_tools.retain(|s| s != tool);
+        row.denied_tools.retain(|s| s != tool);
+        match edit {
+            ApprovalEdit::Allow => row.allowed_tools.push(tool.to_owned()),
+            ApprovalEdit::Deny => row.denied_tools.push(tool.to_owned()),
+            ApprovalEdit::Forget => {}
         }
-        self.persist(session).await
+        self.directory.save_session(&row).await?;
+        self.sessions.require_mut(key, |record| {
+            self.approval_rules
+                .load_session(record.id(), &row.denied_tools, &row.allowed_tools);
+            record.durable.denied_tools = row.denied_tools;
+            record.durable.allowed_tools = row.allowed_tools;
+        })
     }
 }

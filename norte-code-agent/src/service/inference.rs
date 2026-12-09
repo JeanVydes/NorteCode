@@ -21,16 +21,14 @@ impl Service {
     ) -> Result<Option<ModelSpec>, ServiceError> {
         let (recorded, follows) = self
             .sessions
-            .read(key, |r| {
-                (r.durable.spec.clone(), r.durable.follows_profile_model)
-            })
+            .read(key, |r| (r.durable.spec.clone(), r.durable.model_selection))
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         let profile = self.profile_for_session_in(key, state)?;
         if !state.routes_validated {
             // Embedding hosts may supply a ready-made model without a file catalogue.
             return Ok(recorded);
         }
-        let pair = if follows {
+        let pair = if follows == norte_code_core::session_stats::ModelSelection::Profile {
             match (&profile.default_provider, &profile.default_model) {
                 (Some(p), Some(m)) => Some((p.as_str(), m.as_str())),
                 (None, None) => return Ok(None),
