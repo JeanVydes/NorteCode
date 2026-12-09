@@ -131,7 +131,6 @@ impl Service {
             .map(|(key, _)| key.clone())
     }
 
-    /// The sessions the client can see.
     /// The sessions the store can still open.
     ///
     /// A record can outlive its stored session: a delete that removed the
