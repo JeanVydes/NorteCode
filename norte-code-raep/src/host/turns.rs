@@ -155,7 +155,7 @@ impl NorteCodeRaepHost {
         loop {
             let in_flight = {
                 let mut state = self.state.lock().await;
-                match state.idempotency.get(&idempotency_key) {
+                match state.requests.get(&idempotency_key) {
                     Some(previous) if previous.fingerprint != frame_fingerprint => {
                         return Err(HostError::IdempotencyConflict(
                             "frame id was reused with a different request".to_owned(),
@@ -174,17 +174,7 @@ impl NorteCodeRaepHost {
                         }
                         return Ok(previous.response.clone());
                     }
-                    None => {
-                        if let Some(pending) = state.idempotency_pending.get(&idempotency_key) {
-                            Some(Arc::clone(pending))
-                        } else {
-                            let pending = Arc::new(tokio::sync::Notify::new());
-                            state
-                                .idempotency_pending
-                                .insert(idempotency_key.clone(), Arc::clone(&pending));
-                            None
-                        }
-                    }
+                    None => state.requests.claim(idempotency_key.clone()),
                 }
             };
             match in_flight {
@@ -264,19 +254,14 @@ impl NorteCodeRaepHost {
         let response_bytes = serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len());
         if !read_only && response_bytes <= MAX_CACHED_RESPONSE_BYTES {
             let mut state = self.state.lock().await;
-            state.idempotency.insert(
+            state.requests.remember(
                 idempotency_key.clone(),
                 CachedRequest {
                     fingerprint: frame_fingerprint,
                     response: result.clone(),
                 },
+                self.config.idempotency_capacity,
             );
-            state.idempotency_order.push_back(idempotency_key.clone());
-            while state.idempotency_order.len() > self.config.idempotency_capacity {
-                if let Some(oldest) = state.idempotency_order.pop_front() {
-                    state.idempotency.remove(&oldest);
-                }
-            }
         }
         self.release_idempotency(&idempotency_key).await;
         Ok(result)

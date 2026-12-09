@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use norte_code_core::uploads::ArtifactRef;
 
-use raep_types::{Envelope, FrameId, TurnId};
+use raep_types::{Envelope, TurnId};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -65,10 +65,8 @@ impl ArtifactStore for BlobArtifactStore {
 pub(super) struct HostState {
     pub(super) attachments: super::bounded_map::BoundedMap<String, super::attachments::Attachments>,
     pub(super) sequences: super::bounded_map::BoundedMap<String, u64>,
-    pub(super) idempotency: HashMap<(String, FrameId), CachedRequest>,
-    /// Keys whose request is running, with what a duplicate waits on.
-    pub(super) idempotency_pending: HashMap<(String, FrameId), std::sync::Arc<tokio::sync::Notify>>,
-    pub(super) idempotency_order: VecDeque<(String, FrameId)>,
+    /// The answer of every request id already run, and the ones running now.
+    pub(super) requests: RequestCache,
     pub(super) session_owners: HashMap<String, String>,
     pub(super) artifact_owners: HashSet<(String, String)>,
     pub(super) exports: HashMap<String, StoredExport>,

@@ -51,6 +51,7 @@ mod overrides;
 pub(crate) mod payloads;
 mod queue;
 mod replay_access;
+mod request_cache;
 mod requests;
 mod service_events;
 mod session_artifacts;
@@ -80,6 +81,7 @@ pub(crate) use norte_code_wire::{
     ExportRequest, ForkRequest, HistoryGetRequest, JobListRequest, RewindRequest,
 };
 pub(crate) use overrides::*;
+pub(crate) use request_cache::RequestCache;
 pub(crate) use requests::*;
 
 #[allow(unused_imports)]

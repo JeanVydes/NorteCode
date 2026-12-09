@@ -64,7 +64,7 @@ impl NorteCodeRaepHost {
     }
     /// Releases a running request's key, waking whoever waits for it.
     pub(crate) async fn release_idempotency(&self, key: &(String, raep_types::FrameId)) {
-        let pending = self.state.lock().await.idempotency_pending.remove(key);
+        let pending = self.state.lock().await.requests.release(key);
         if let Some(pending) = pending {
             pending.notify_waiters();
         }
