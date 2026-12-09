@@ -37,7 +37,7 @@ norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" 
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 futures-core = "0.3.31"
@@ -46,8 +46,8 @@ globset = "0.4"
 ignore = "0.4"
 regex = "1"
 schemars = "1.1.0"
-sha2 = "0.10"
-signal-hook = "0.3"
+sha2 = "0.11"
+signal-hook = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_json = "1"
@@ -58,7 +58,7 @@ thiserror = "2.0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "signal", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
-tower-http = { version = "0.6", features = ["limit", "timeout", "trace"] }
+tower-http = { version = "0.7", features = ["limit", "timeout", "trace"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

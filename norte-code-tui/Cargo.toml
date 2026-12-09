@@ -23,9 +23,9 @@ terminalui = { git = "https://github.com/JeanVydes/terminalui.git", rev = "f9d63
 arboard = { version = "3", features = ["image-data", "wayland-data-control"] }
 base64.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-png = "0.17"
+png = "0.18"
 pulldown-cmark = "0.13"
-ratatui = { version = "0.29", features = ["serde"] }
+ratatui = { version = "0.30", features = ["serde"] }
 crossterm = { version = "0.29", features = ["bracketed-paste"] }
 chrono = { workspace = true }
 serde = { workspace = true }
@@ -43,7 +43,7 @@ norte-code-protocol = { path = "../norte-code-protocol" }
 
 # The file locks of the lifecycle use the Win32 API on Windows.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
