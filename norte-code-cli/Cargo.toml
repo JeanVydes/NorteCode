@@ -37,6 +37,7 @@ reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["termios"] }
 
 [dev-dependencies]
 norte-code-agent = { path = "../norte-code-agent" }
