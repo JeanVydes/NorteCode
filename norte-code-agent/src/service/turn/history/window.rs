@@ -7,6 +7,8 @@ use norte_code_wire::{
 };
 use std::collections::HashMap;
 
+mod items;
+
 type ReplayRow = (
     Option<u64>,
     MessageRole,
@@ -28,6 +30,14 @@ impl Service {
         &self,
         key: &SessionKey,
     ) -> Result<Vec<IndexedNode>, ServiceError> {
+        self.transcript_index_until(key, u64::MAX).await
+    }
+
+    async fn transcript_index_until(
+        &self,
+        key: &SessionKey,
+        turn_ceiling: u64,
+    ) -> Result<Vec<IndexedNode>, ServiceError> {
         let (current, _, _) = self.require_record(key)?;
         let boundaries = self
             .sessions
@@ -36,7 +46,7 @@ impl Service {
         // Repeated heads can arise from empty turns. The original reader
         // attributed a shared head to the first boundary to reference it.
         let mut ends = HashMap::new();
-        for bound in boundaries {
+        for bound in boundaries.into_iter().filter(|b| b.turn <= turn_ceiling) {
             if let Some(head) = bound.head {
                 ends.entry((bound.session, head)).or_insert(bound.turn);
             }
@@ -149,27 +159,9 @@ impl Service {
                 .await?
                 .into_iter()
                 .enumerate()
-                .filter(|(_, (_, role, ..))| {
-                    !matches!(role, MessageRole::System | MessageRole::Developer)
+                .filter_map(|(part, value)| {
+                    project_item(row.id, part, value).map(|item| (row.group, item))
                 })
-                .map(
-                    |(part, (turn, role, kind, text, timestamp, origin, call_id))| {
-                        (
-                            row.group,
-                            HistoryItemPayload {
-                                id: Some(format!("{}:{part}", row.id)),
-                                turn_id: turn.map(|n| format!("turn_{n}")),
-                                role: Some(role),
-                                kind: Some(kind.history_item(role)),
-                                content: HistoryContentPayload::Text(text),
-                                timestamp,
-                                origin,
-                                call_id,
-                                ..Default::default()
-                            },
-                        )
-                    },
-                )
                 .rev();
             if !whole_turns {
                 newest.extend(items.take(limit.saturating_sub(newest.len())));
@@ -193,4 +185,22 @@ impl Service {
         newest.reverse();
         Ok((newest, known))
     }
+}
+
+fn project_item(node: NodeId, part: usize, value: ReplayRow) -> Option<HistoryItemPayload> {
+    let (turn, role, kind, text, timestamp, origin, call_id) = value;
+    if matches!(role, MessageRole::System | MessageRole::Developer) {
+        return None;
+    }
+    Some(HistoryItemPayload {
+        id: Some(format!("{node}:{part}")),
+        turn_id: turn.map(|n| format!("turn_{n}")),
+        role: Some(role),
+        kind: Some(kind.history_item(role)),
+        content: HistoryContentPayload::Text(text),
+        timestamp,
+        origin,
+        call_id,
+        ..Default::default()
+    })
 }
