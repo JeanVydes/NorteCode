@@ -101,9 +101,17 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         // `phase`/`committed` are NorteCode's own and travel in the
         // compatibility extension (see `canonical_event_payload`), never
         // smuggled into the canonical payload.
-        ServerEventKind::TurnFinished { .. } => Some(payload(TurnStateChanged {
-            state: TurnState::Completed,
-            stop_reason: Some(StopReason::EndTurn),
+        ServerEventKind::TurnFinished(done) => Some(payload(TurnStateChanged {
+            state: if done.cancelled {
+                TurnState::Cancelled
+            } else {
+                TurnState::Completed
+            },
+            stop_reason: Some(if done.cancelled {
+                StopReason::Cancelled
+            } else {
+                StopReason::EndTurn
+            }),
             usage: None,
             error: None,
         })),

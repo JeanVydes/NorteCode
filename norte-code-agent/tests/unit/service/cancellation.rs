@@ -75,6 +75,11 @@ async fn admission_covers_preflight_and_terminal_publication() {
     assert!(watchdog.claim().is_none());
     let publication = service.turns.publish(&key, 3).expect("one publisher");
     assert!(service.turns.publish(&key, 3).is_none());
+    assert!(!publication.cancelled);
+    assert!(
+        service.turns.cancel_active(&key, 3).is_none(),
+        "cannot cancel a terminal result already being delivered"
+    );
     drop(next);
     assert_eq!(service.active_turn(&key), Some(3));
     assert!(service.turns.busy(&key));

@@ -230,10 +230,16 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             norte_code_wire::CanonicalTurnStateChanged {
                 turn: Some(finished.turn),
                 state: norte_code_wire::CanonicalTurnStateDetail {
-                    state: norte_code_wire::CanonicalTurnState::Finished,
+                    state: if finished.cancelled {
+                        norte_code_wire::CanonicalTurnState::Stopped
+                    } else {
+                        norte_code_wire::CanonicalTurnState::Finished
+                    },
                     phase: Some(finished.phase),
                     committed: Some(finished.committed),
-                    reason: None,
+                    reason: finished
+                        .cancelled
+                        .then(|| norte_code_wire::TURN_CANCELLED_REASON.to_owned()),
                 },
             },
         ),

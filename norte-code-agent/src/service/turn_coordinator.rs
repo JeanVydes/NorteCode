@@ -72,24 +72,35 @@ impl Admission {
     }
 
     fn claim(self: Arc<Self>, turn: u64) -> Option<Publication> {
-        {
+        let cancelled = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !matches!(*state, Execution::Running(id) if id == turn) {
                 return None;
             }
             *state = Execution::Publishing(turn);
-        }
-        Some(Publication(self))
+            self.cancel.is_cancelled()
+        };
+        Some(Publication {
+            owner: self,
+            cancelled,
+        })
     }
 }
 
 /// Exactly one publisher may settle a turn. Its owner remains visible and the
 /// successor remains gated until the terminal event has been handed off.
-pub(super) struct Publication(Arc<Admission>);
+pub(super) struct Publication {
+    owner: Arc<Admission>,
+    pub(super) cancelled: bool,
+}
 
 impl Drop for Publication {
     fn drop(&mut self) {
-        *self.0.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Finished;
+        *self
+            .owner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Execution::Finished;
     }
 }
 
@@ -232,15 +243,22 @@ impl TurnCoordinator {
     /// Both signalling and any later watchdog refer to this exact admission,
     /// including cancellation before the engine has assigned a turn number.
     pub(super) fn cancel(&self, session: &SessionKey) -> Option<Cancelled> {
-        let owner = self.owner(session)?;
-        owner.cancel.cancel();
-        Some(Cancelled(Arc::downgrade(&owner)))
+        self.signal(session, None)
     }
 
     pub(super) fn cancel_active(&self, session: &SessionKey, turn: u64) -> Option<Cancelled> {
+        self.signal(session, Some(turn))
+    }
+
+    fn signal(&self, session: &SessionKey, target: Option<u64>) -> Option<Cancelled> {
         let owner = self.owner(session)?;
-        if !matches!(*owner.state.lock().unwrap_or_else(PoisonError::into_inner), Execution::Running(id) if id == turn)
-        {
+        let state = owner.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let cancellable = match *state {
+            Execution::Preparing => target.is_none(),
+            Execution::Running(id) => target.is_none_or(|expected| expected == id),
+            Execution::Publishing(_) | Execution::Finished => false,
+        };
+        if !cancellable {
             return None;
         }
         owner.cancel.cancel();

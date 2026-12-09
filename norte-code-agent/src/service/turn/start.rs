@@ -202,6 +202,7 @@ impl Service {
                     request_id,
                     Some(key.clone()),
                     ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+                        cancelled: cancellation.is_cancelled(),
                         turn,
                         phase,
                         committed: false,
@@ -259,7 +260,7 @@ impl Service {
             }
             // An early error or detached receiver can end the runner before
             // its normal epilogue. Only the outstanding owner may publish.
-            if let Some(_publication) = this.turns.publish(&task_key, turn) {
+            if let Some(publication) = this.turns.publish(&task_key, turn) {
                 this.set_phase(&task_key, norte_code_wire::Phase::Idle)
                     .await;
                 let _ = tx
@@ -267,6 +268,7 @@ impl Service {
                         request_id,
                         Some(task_key),
                         ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+                            cancelled: publication.cancelled,
                             turn,
                             phase: norte_code_wire::Phase::Idle,
                             committed: false,

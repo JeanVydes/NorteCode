@@ -644,7 +644,7 @@ impl Service {
         phase: norte_code_wire::Phase,
         committed: bool,
     ) -> bool {
-        let Some(_publication) = self.turns.publish(ctx.key, ctx.stats.turn) else {
+        let Some(publication) = self.turns.publish(ctx.key, ctx.stats.turn) else {
             return false;
         };
         let _ = self.settle(ctx).await;
@@ -659,6 +659,7 @@ impl Service {
                 ctx.request_id,
                 Some(ctx.key.clone()),
                 ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+                    cancelled: publication.cancelled,
                     turn: ctx.stats.turn,
                     phase,
                     committed,

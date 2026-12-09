@@ -731,6 +731,10 @@ pub struct SkillsUpdated {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnFinished {
+    /// The owner accepted cancellation before the terminal result was published.
+    /// This is independent of whether any assistant message was committed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
     /// The turn.
     pub turn: u64,
     /// The session phase it ended in.

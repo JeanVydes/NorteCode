@@ -147,6 +147,7 @@ async fn cancelling_a_turn_before_its_first_token_stops_it() {
         rest.iter().any(|event| matches!(
             event.kind,
             ServerEventKind::TurnFinished(TurnFinished {
+                cancelled: true,
                 committed: false,
                 ..
             })
@@ -281,6 +282,7 @@ async fn a_turn_an_interceptor_stopped_is_reported_as_stopped() {
         events.iter().any(|event| matches!(
             event.kind,
             ServerEventKind::TurnFinished(TurnFinished {
+                cancelled: false,
                 committed: false,
                 ..
             })

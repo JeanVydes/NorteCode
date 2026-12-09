@@ -188,6 +188,7 @@ pub(crate) fn standard_event_from_frame(
                             // honest pair: idle and committed.
                             event(norte_code_wire::ServerEventKind::TurnFinished(
                                 norte_code_wire::TurnFinished {
+                                    cancelled: false,
                                     turn,
                                     phase: norte_code_wire::Phase::Idle,
                                     committed: true,
@@ -984,6 +985,7 @@ pub(crate) fn server_event_from_frame(
                     }
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
+                            cancelled: false,
                             turn: require_turn()?,
                             phase: state.phase.ok_or_else(|| {
                                 ClientError::new("finished turn omitted its phase")

@@ -79,15 +79,8 @@ impl Service {
         self.emit_delegation(ServerEvent::new(
             0,
             Some(key.clone()),
-            ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
-                turn: Some(turn),
-                reason: norte_code_wire::TURN_CANCELLED_REASON.to_owned(),
-            }),
-        ));
-        self.emit_delegation(ServerEvent::new(
-            0,
-            Some(key.clone()),
             ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+                cancelled: true,
                 turn,
                 phase: norte_code_wire::Phase::Idle,
                 committed: false,
