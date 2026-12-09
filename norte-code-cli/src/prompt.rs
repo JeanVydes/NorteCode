@@ -670,10 +670,10 @@ enum TranscriptLine<'a> {
     Notice { text: &'a str },
     /// Text the model produced, streamed or joined.
     Text { text_kind: &'a str, text: &'a str },
-    /// A call the model made.
     ToolCall {
         tool: &'a str,
         call_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
         arguments: Option<&'a serde_json::Value>,
     },
     /// What the call answered.
