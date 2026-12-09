@@ -26,7 +26,7 @@ use effects::journalled;
 use manage::ManageJobs;
 use plans::PlanTool;
 use plugin_messages::PluginMessagePolicy;
-use sandbox::sandboxed_command;
+use sandbox::SandboxRunner;
 use tooling::{RecordingFunction, recording_tool};
 use workspace::{Confined, PathKind, Workspace, confined};
 
@@ -168,21 +168,20 @@ impl Service {
             .clone();
         // One builder for both, so nothing but the flag can drift apart.
         let build = |limits: ShellLimits| -> ToolDeclaration<ShellRequest> {
-            let declaration = ShellTool::new()
+            let shell = ShellTool::new()
                 .with_limits(limits)
                 .with_env(env.clone())
                 .with_secrets(secrets.clone())
-                .with_blobs(Arc::clone(&self.blobs))
-                .into_declaration();
-            if self.config().tools.confinement.sandbox.enabled {
-                sandboxed_command(
-                    declaration,
+                .with_blobs(Arc::clone(&self.blobs));
+            let shell = if self.config().tools.confinement.sandbox.enabled {
+                shell.with_runner(Arc::new(SandboxRunner::new(
                     &self.workspace_root,
                     &self.config().tools.confinement.sandbox,
-                )
+                )))
             } else {
-                declaration
-            }
+                shell
+            };
+            shell.into_declaration()
         };
         // One shell. Whether a call holds the turn or is let go of is the
         // request's `detach` field, so there is nothing here to keep in step:

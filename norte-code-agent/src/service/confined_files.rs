@@ -55,7 +55,7 @@ impl ConfinedFileSystem {
     }
 
     /// Where `path` lands, if it may be named at all.
-    pub(super) fn resolve(&self, path: &Path) -> Result<PathBuf> {
+    fn resolve(&self, path: &Path) -> Result<PathBuf> {
         if !self.enforce_root {
             return Ok(path.to_path_buf());
         }
