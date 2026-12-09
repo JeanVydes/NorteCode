@@ -62,6 +62,14 @@ impl NorteCodeRaepHost {
         state.session_create_order.push_back(key);
         CreateAdmission::Admitted
     }
+    /// Releases a running request's key, waking whoever waits for it.
+    pub(crate) async fn release_idempotency(&self, key: &(String, raep_types::FrameId)) {
+        let pending = self.state.lock().await.idempotency_pending.remove(key);
+        if let Some(pending) = pending {
+            pending.notify_waiters();
+        }
+    }
+
     /// Releases a key whose creation failed, so a retry may try again.
     pub(crate) async fn release_create(&self, principal: &str, key: &str) {
         let key = create_key(principal, key);

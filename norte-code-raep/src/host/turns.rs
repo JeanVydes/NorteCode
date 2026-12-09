@@ -149,32 +149,54 @@ impl NorteCodeRaepHost {
                 "FORBIDDEN: observer attachments are read-only".to_owned(),
             ));
         }
-        {
-            let state = self.state.lock().await;
-            if let Some(previous) = state.idempotency.get(&idempotency_key) {
-                if previous.fingerprint != frame_fingerprint {
-                    return Err(HostError::IdempotencyConflict(
-                        "frame id was reused with a different request".to_owned(),
-                    ));
+        // Claiming the key and checking it is one step: two copies of the same
+        // request that both found it absent would both run. A key already
+        // running is waited for, then read as it would have been.
+        loop {
+            let in_flight = {
+                let mut state = self.state.lock().await;
+                match state.idempotency.get(&idempotency_key) {
+                    Some(previous) if previous.fingerprint != frame_fingerprint => {
+                        return Err(HostError::IdempotencyConflict(
+                            "frame id was reused with a different request".to_owned(),
+                        ));
+                    }
+                    Some(previous) => {
+                        if matches!(
+                            &frame.kind,
+                            FrameType::Standard(StandardFrameType::UserInput)
+                        ) && let Some(turn_id) = &frame.turn_id
+                            && let Some(latest) = state
+                                .turn_request_frames
+                                .get(&(frame.session_id.clone(), turn_id.clone()))
+                        {
+                            return Ok(vec![latest.clone()]);
+                        }
+                        return Ok(previous.response.clone());
+                    }
+                    None => {
+                        if let Some(pending) = state.idempotency_pending.get(&idempotency_key) {
+                            Some(Arc::clone(pending))
+                        } else {
+                            let pending = Arc::new(tokio::sync::Notify::new());
+                            state
+                                .idempotency_pending
+                                .insert(idempotency_key.clone(), Arc::clone(&pending));
+                            None
+                        }
+                    }
                 }
-                if matches!(
-                    &frame.kind,
-                    FrameType::Standard(StandardFrameType::UserInput)
-                ) && let Some(turn_id) = &frame.turn_id
-                    && let Some(latest) = state
-                        .turn_request_frames
-                        .get(&(frame.session_id.clone(), turn_id.clone()))
-                {
-                    return Ok(vec![latest.clone()]);
-                }
-                return Ok(previous.response.clone());
+            };
+            match in_flight {
+                Some(pending) => pending.notified().await,
+                None => break,
             }
         }
         let is_attach = matches!(
             &frame.kind,
             FrameType::Standard(StandardFrameType::SessionAttach)
         );
-        let result = match frame.kind {
+        let outcome = match frame.kind {
             FrameType::Standard(StandardFrameType::SessionAttach) => {
                 self.attach(frame, lifetime).await
             }
@@ -222,7 +244,16 @@ impl NorteCodeRaepHost {
                 self.extension_command(frame, principal, admission).await
             }
             kind => Err(HostError::UnknownType(format!("{kind:?}"))),
-        }?;
+        };
+        let result = match outcome {
+            Ok(result) => result,
+            Err(error) => {
+                // A failed request leaves no answer to remember: the key is
+                // free again for a retry.
+                self.release_idempotency(&idempotency_key).await;
+                return Err(error);
+            }
+        };
         if is_attach && let Some(principal) = principal {
             for attached in &result {
                 if !attached.session_id.is_empty() {
@@ -240,13 +271,14 @@ impl NorteCodeRaepHost {
                     response: result.clone(),
                 },
             );
-            state.idempotency_order.push_back(idempotency_key);
+            state.idempotency_order.push_back(idempotency_key.clone());
             while state.idempotency_order.len() > self.config.idempotency_capacity {
                 if let Some(oldest) = state.idempotency_order.pop_front() {
                     state.idempotency.remove(&oldest);
                 }
             }
         }
+        self.release_idempotency(&idempotency_key).await;
         Ok(result)
     }
     /// Handles a standard `SESSION_CONFIGURE` frame (RFC 8.1).

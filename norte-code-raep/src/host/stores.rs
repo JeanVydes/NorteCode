@@ -66,6 +66,8 @@ pub(super) struct HostState {
     pub(super) attachments: super::bounded_map::BoundedMap<String, super::attachments::Attachments>,
     pub(super) sequences: super::bounded_map::BoundedMap<String, u64>,
     pub(super) idempotency: HashMap<(String, FrameId), CachedRequest>,
+    /// Keys whose request is running, with what a duplicate waits on.
+    pub(super) idempotency_pending: HashMap<(String, FrameId), std::sync::Arc<tokio::sync::Notify>>,
     pub(super) idempotency_order: VecDeque<(String, FrameId)>,
     pub(super) session_owners: HashMap<String, String>,
     pub(super) artifact_owners: HashSet<(String, String)>,

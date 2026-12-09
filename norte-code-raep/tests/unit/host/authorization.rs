@@ -312,3 +312,55 @@ async fn frames_of_one_session_are_numbered_in_the_order_they_were_emitted() {
         .collect();
     assert_eq!(stored, (1..=20).collect::<Vec<_>>());
 }
+
+#[tokio::test]
+async fn one_frame_id_runs_once_even_when_two_copies_arrive_together() {
+    use raep_types::{Envelope, FrameType};
+
+    let service = Arc::new(
+        Service::new(
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
+            None,
+            Arc::new(norte_code_agent::VendorModels),
+            Arc::new(norte_code_store_memory::InMemoryStore::new()),
+            Arc::new(norte::InMemoryBlobStore::new()),
+            "system",
+        )
+        .expect("service"),
+    );
+    let host = Arc::new(
+        NorteCodeRaepHost::new(
+            service,
+            HostConfig::default(),
+            Arc::new(norte_code_store_memory::MemoryReplayJournal::new(
+                1024 * 1024,
+            )),
+        )
+        .expect("host"),
+    );
+    // The same frame, sent twice at once: both must get the same answer and
+    // the host must run it once.
+    // The same frame, id included: the id is what names the request.
+    let mut frame = Envelope::new(
+        FrameType::Extension("norte_code.command".to_owned()),
+        serde_json::to_value(norte_code_wire::ClientRequest {
+            request_id: 1,
+            kind: norte_code_wire::ClientRequestKind::CreateSession { title: None },
+        })
+        .expect("request"),
+        0,
+    );
+    frame.session_id = String::new();
+    let (first, second) = tokio::join!(
+        host.handle_as(frame.clone(), Some("alice")),
+        host.handle_as(frame, Some("alice"))
+    );
+    let first = first.expect("first");
+    let second = second.expect("second");
+    assert_eq!(
+        serde_json::to_value(&first).expect("first"),
+        serde_json::to_value(&second).expect("second"),
+        "the duplicate gets the answer of the one run"
+    );
+}
