@@ -7,7 +7,6 @@ use norte::id::SessionId;
 use norte_code_wire::SessionKey;
 
 use crate::service::Service;
-use crate::service::SharedService;
 use crate::service::subagents::child_state_label;
 use crate::service::subagents::{MAX_CHILD_ID_CHARS, SubagentOutcome};
 use futures_util::StreamExt;
@@ -37,7 +36,6 @@ pub(crate) fn child_not_found(id: &SessionKey) -> String {
 
 /// A child a tool is about to act on, resolved from the call's context.
 pub(crate) struct ResolvedChild {
-    pub(crate) service: Arc<Service>,
     pub(crate) parent_key: SessionKey,
     pub(crate) child: SessionKey,
 }
@@ -48,16 +46,16 @@ pub(crate) struct ResolvedChild {
 /// once and the tools differ only in what they do next.
 pub(crate) fn resolve_child(
     context: &norte::ToolContext,
-    slot: &SharedService,
+    service: &Service,
     tool: &str,
     id: &SessionKey,
 ) -> Result<ResolvedChild, norte::ToolOutput> {
-    let (Some(parent), Some(service)) = (context.session, service_of(slot)) else {
+    let Some(parent) = context.session else {
         return Err(norte::ToolOutput::error(format!(
             "{tool} needs a client attached: a child belongs to a parent session"
         )));
     };
-    let Some(parent_key) = parent_key(&service, parent) else {
+    let Some(parent_key) = parent_key(service, parent) else {
         return Err(norte::ToolOutput::error(format!(
             "{tool}: parent session is unknown"
         )));
@@ -70,11 +68,7 @@ pub(crate) fn resolve_child(
             )));
         }
     };
-    Ok(ResolvedChild {
-        service,
-        parent_key,
-        child,
-    })
+    Ok(ResolvedChild { parent_key, child })
 }
 
 /// The phase of a session, for `inspect_agent`'s `status` view.
@@ -133,11 +127,6 @@ pub(crate) fn child_state_reason(
         return Some("idle: no turn in flight, and it can take another message".to_owned());
     }
     phase.map(|phase| format!("alive: phase {phase}"))
-}
-
-/// The service behind a delegating tool, when one is installed.
-pub(crate) fn service_of(slot: &SharedService) -> Option<Arc<Service>> {
-    Service::shared(slot)
 }
 
 pub(crate) async fn run_session_message(

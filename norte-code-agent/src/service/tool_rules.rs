@@ -13,12 +13,11 @@ use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, Wr
 
 use norte_code_wire::{PluginId, SessionKey};
 
-use super::subagent_runner::SubagentRunnerImpl;
 use crate::ServiceError;
 
 use self::environment::ToolEnvironment;
 
-use self::subagents::{SubagentRunner, SubagentTool};
+use self::subagents::SubagentTool;
 use background::ShellCalls;
 use confined_runner::ConfinedRunner;
 use effects::journalled;
@@ -173,7 +172,7 @@ impl Service {
             Arc::clone(&self.jobs),
             Arc::clone(&self.steering),
             Arc::clone(&self.detaches),
-            Arc::clone(&self.job_host),
+            Arc::clone(&self.delegation_ports.jobs),
         );
         self.register_tool(tools, selection, command)?;
         self.register_tool(
@@ -194,46 +193,43 @@ impl Service {
         use subagents::{
             AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
         };
-        let children = Arc::clone(&self.children);
+
         self.register_tool(
             tools,
             selection,
-            InspectAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            InspectAgent::new(Arc::clone(&self.delegation_ports.commands.inspect))
+                .into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            MessageAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            MessageAgent::new(Arc::clone(&self.delegation_ports.commands.message))
+                .into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            StopAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            StopAgent::new(Arc::clone(&self.delegation_ports.commands.stop)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            DeleteAgent::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            DeleteAgent::new(Arc::clone(&self.delegation_ports.commands.delete)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            WaitAgent::new(
-                Arc::clone(&children),
-                Arc::clone(&self.job_host),
-                Arc::clone(&self.detaches),
-            )
-            .into_declaration(),
+            WaitAgent::new(Arc::clone(&self.delegation_ports.commands.wait)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            ListAgents::new(Arc::clone(&children), Arc::clone(&self.job_host)).into_declaration(),
+            ListAgents::new(Arc::clone(&self.delegation_ports.commands.list)).into_declaration(),
         )?;
         self.register_tool(
             tools,
             selection,
-            AskDelegator::new(Arc::clone(&self.job_host)).into_declaration(),
+            AskDelegator::new(Arc::clone(&self.delegation_ports.commands.ask)).into_declaration(),
         )?;
         Ok(())
     }
@@ -352,19 +348,12 @@ impl Service {
             selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
         )?;
-        let runner: Arc<dyn SubagentRunner> = self
-            .subagent_runner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or_else(|| Arc::new(SubagentRunnerImpl::new(None)) as Arc<dyn SubagentRunner>);
-        let subagent = SubagentTool::with_children(
-            runner,
+        let subagent = SubagentTool::with_gate(
+            self.delegation_ports.runner.clone(),
             Arc::clone(&self.jobs),
             Arc::clone(&self.steering),
             Arc::clone(&self.detaches),
-            Arc::clone(&self.children),
-            Arc::clone(&self.job_host),
+            Arc::clone(&self.delegation_ports.spawn),
             Arc::clone(&self.subagent_gate),
         );
         self.register_tool(

@@ -3,7 +3,7 @@
 //! The parent's imports are in scope through `super`, so the domain
 //! names types the same way the service does.
 
-use super::subagent_runner::SubagentRunnerImpl;
+pub(super) mod ports;
 use norte_code_wire::{JobInfo, JobStateExt};
 
 pub(super) fn job_policy_allows_turn(policy: JobTurnPolicy, job: &JobInfo) -> bool {
@@ -37,15 +37,7 @@ impl Service {
     /// runner needs; the host that builds the service through
     /// `Service::new` (which returns the service) installs one here.
     pub fn install_subagent_runner(self: &Arc<Self>) {
-        *self
-            .subagent_runner
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(Arc::new(SubagentRunnerImpl::new(Some(Arc::downgrade(self)))) as _);
-        *self
-            .job_host
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(self));
+        self.delegation_ports.install(self);
         self.start_session_archiver();
     }
     /// Subscribes to the delegation events the service emits (RFC 8.2.10).

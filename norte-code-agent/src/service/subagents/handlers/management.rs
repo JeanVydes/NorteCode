@@ -3,13 +3,15 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use super::super::command::ChildCommand;
+use crate::service::Service;
 use async_trait::async_trait;
-use norte::{FnExecutor, ToolContext, ToolOutput};
+use norte::{ToolContext, ToolOutput};
 
 use super::super::{
     AskDelegatorArgs, ListArgs, MAX_CHILD_STATE_FILTERS, MAX_LIST_CHILDREN, MAX_OPTION_CHARS,
-    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, SharedChildren, SharedService, answer,
-    child_state_reason, parent_key, phase_of, registered_child_state, service_of,
+    MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, answer, child_state_reason, parent_key, phase_of,
+    registered_child_state,
 };
 use crate::service::steering::Steered;
 use crate::service::subagent_views::{DelegatorQuestion, ListedChild, ListedChildren};
@@ -43,45 +45,19 @@ fn delegator_question_text(
     text
 }
 
-/// `list_agents` (RFC 8.2.7): the children a session has spawned.
-pub(crate) struct ListAgents {
-    children: SharedChildren,
-    service: SharedService,
-}
-
-impl ListAgents {
-    /// A lister over the shared child registry.
-    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
-        Self { children, service }
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<ListArgs> {
-        norte::ToolDeclaration::new(
-            "list_agents",
-            norte_code_prompts::TOOL_LIST_AGENTS,
-            Arc::new(self),
-        )
-    }
-}
-
 #[async_trait]
-impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
-    async fn call(&self, _args: ListArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("list_agents needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
+impl ChildCommand<ListArgs> for Service {
+    async fn execute(
+        self: Arc<Self>,
         context: &ToolContext,
         args: ListArgs,
     ) -> norte::Result<ToolOutput> {
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
+        let Some(parent) = context.session else {
             return Ok(ToolOutput::error(
                 "list_agents needs a client attached: a child belongs to a parent session",
             ));
         };
-        let Some(parent_key) = parent_key(&service, parent) else {
+        let Some(parent_key) = parent_key(&self, parent) else {
             return Ok(ToolOutput::error("list_agents: parent session is unknown"));
         };
         if let Some(states) = &args.state {
@@ -109,14 +85,14 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
         let limit = args.limit.unwrap_or(MAX_LIST_CHILDREN);
         let mut items: Vec<ListedChild> = Vec::new();
         for child in self.children.of(&parent_key) {
-            let phase = phase_of(&service, &child.child);
+            let phase = phase_of(&self, &child.child);
             let state = registered_child_state(&child, phase);
             if let Some(filter) = &args.state
                 && !filter.contains(&state)
             {
                 continue;
             }
-            let title = service
+            let title = self
                 .sessions
                 .read(&child.child, |record| record.durable.title.clone())
                 .flatten()
@@ -134,17 +110,12 @@ impl FnExecutor<ListArgs, ToolOutput> for ListAgents {
                 break;
             }
         }
-        let delegates = service.delegates_for(&parent_key);
+        let delegates = self.delegates_for(&parent_key);
         Ok(ToolOutput::text(answer(&ListedChildren {
             children: items,
             delegates,
         })))
     }
-}
-
-/// `ask_delegator` (RFC 8.2.9): return a question to the parent agent.
-pub(crate) struct AskDelegator {
-    service: SharedService,
 }
 
 pub(super) fn validate_ask_delegator_args(args: &AskDelegatorArgs) -> Option<String> {
@@ -175,51 +146,31 @@ pub(super) fn validate_ask_delegator_args(args: &AskDelegatorArgs) -> Option<Str
     None
 }
 
-impl AskDelegator {
-    /// A question asker that writes the pending question to the child session.
-    pub(crate) fn new(service: SharedService) -> Self {
-        Self { service }
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<AskDelegatorArgs> {
-        norte::ToolDeclaration::new(
-            "ask_delegator",
-            norte_code_prompts::TOOL_ASK_DELEGATOR,
-            Arc::new(self),
-        )
-    }
-}
-
 #[async_trait]
-impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
-    async fn call(&self, _args: AskDelegatorArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("ask_delegator needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
+impl ChildCommand<AskDelegatorArgs> for Service {
+    async fn execute(
+        self: Arc<Self>,
         context: &ToolContext,
         args: AskDelegatorArgs,
     ) -> norte::Result<ToolOutput> {
         if let Some(error) = validate_ask_delegator_args(&args) {
             return Ok(ToolOutput::error(error));
         }
-        let (Some(session), Some(service)) = (context.session, service_of(&self.service)) else {
+        let Some(session) = context.session else {
             return Ok(ToolOutput::error(
                 "ask_delegator requires a delegated child session",
             ));
         };
-        let Some(child) = parent_key(&service, session) else {
+        let Some(child) = parent_key(&self, session) else {
             return Ok(ToolOutput::error("ask_delegator: child session is unknown"));
         };
-        let Some(parent) = service.parent_of(&child) else {
+        let Some(parent) = self.parent_of(&child) else {
             return Ok(ToolOutput::error(
                 "ask_delegator can only be used by a child agent",
             ));
         };
         let question_id = uuid::Uuid::new_v4().to_string();
-        if let Err(error) = service.ask_delegator_question(&child, &question_id).await {
+        if let Err(error) = self.ask_delegator_question(&child, &question_id).await {
             return Ok(ToolOutput::error(error));
         }
         let options = args.options.unwrap_or_default();
@@ -227,11 +178,11 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         // queued for the parent's steering, which appends it to the parent's
         // history as a user message at its next safe point. Appending never
         // moves the cached prefix, so the parent's prompt cache is kept.
-        let parent_nid = service
+        let parent_nid = self
             .sessions
             .read(&parent, crate::service::session_index::SessionRecord::id);
         if let Some(parent_nid) = parent_nid {
-            service.steering.push(
+            self.steering.push(
                 parent_nid,
                 Steered::new(
                     format!("question:{question_id}"),

@@ -470,7 +470,7 @@ async fn a_zero_bound_is_refused_for_foreground_and_detached_shell_calls() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let session = SessionId::new();
     let context = ToolContext::new()
@@ -536,7 +536,7 @@ async fn a_detached_shell_call_surfaces_the_session_job_limit() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let context = ToolContext::new()
         .with_session(SessionId::new())
@@ -757,18 +757,19 @@ async fn a_detached_call_answers_at_once_and_reports_when_the_process_ends() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let marker = dir.join("done");
     let service = service();
+    service.install_subagent_runner();
     let mut job_events = service
         .delegation_rx_take()
         .expect("job event receiver is available");
     let jobs = Arc::new(JobRegistry::default());
-    let steering = Arc::new(Steering::default());
+    let steering = Arc::clone(&service.steering);
     let declaration = ShellTool::new().into_declaration();
     let background = ShellCalls::declaration(
         declaration,
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(Some(Arc::downgrade(&service)))),
+        Arc::clone(&service.delegation_ports.jobs),
     );
 
     // The process writes, waits, then writes again and touches its marker: the
@@ -873,7 +874,7 @@ async fn stopping_a_job_through_the_registry_ends_its_process() {
         Arc::clone(&jobs),
         steering,
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let script = format!(
         "trap '' TERM; touch {}; while :; do sleep 1; done",
@@ -923,6 +924,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let marker = dir.join("survived");
     let service = service();
+    service.install_subagent_runner();
     let session_key = service.start_session(None).await.expect("session");
     let session_id = service.require_record(&session_key).expect("session").0;
     let background = ShellCalls::declaration(
@@ -930,7 +932,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(Some(Arc::downgrade(&service)))),
+        Arc::clone(&service.delegation_ports.jobs),
     );
     let request: ShellRequest = serde_json::from_value(serde_json::json!({
         "script": format!("sleep 3; touch {}", marker.display()),
@@ -992,7 +994,7 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1083,7 +1085,7 @@ async fn a_ctrl_g_detached_job_reports_its_final_exit_code() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1157,7 +1159,7 @@ async fn a_process_that_ends_after_the_detach_reports_once() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1214,7 +1216,7 @@ async fn a_process_that_ends_before_the_detached_call_returns_reports_once() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1289,7 +1291,7 @@ async fn detaching_stops_waiting_and_leaves_the_process_running() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     // Detaching only once the first line has reached the pipe, so the assertion
@@ -1414,14 +1416,22 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
         )
         .expect("service"),
     );
-    let parent = SessionId::new();
+    service.install_subagent_runner();
+    let parent_key = service
+        .start_session(None)
+        .await
+        .expect("registered parent");
+    let parent = service
+        .sessions
+        .read(&parent_key, SessionRecord::id)
+        .expect("parent ID");
     let call_id = CallId::new();
     let tool = super::super::super::subagents::SubagentTool::new(
         Arc::new(DelayedSubagentRunner),
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::clone(&service.delegation_ports.spawn),
         3,
     );
     let context = ToolContext::new().with_session(parent).with_call(call_id);

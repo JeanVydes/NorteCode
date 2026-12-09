@@ -3,7 +3,9 @@ use crate::service::subagents::{
     MAX_STOP_REASON_CHARS, MAX_STOP_TIMEOUT_SECS, MAX_WAIT_TIMEOUT_SECS, StopArgs, WaitArgs,
 };
 
-pub(in crate::service::subagents::tools) fn validate_stop_args(args: &StopArgs) -> Option<String> {
+pub(in crate::service::subagents::handlers) fn validate_stop_args(
+    args: &StopArgs,
+) -> Option<String> {
     if let Some(reason) = args.reason.as_deref() {
         if reason.trim().is_empty() {
             return Some("INVALID_REASON: reason must contain text or be omitted.".to_owned());
@@ -25,7 +27,9 @@ pub(in crate::service::subagents::tools) fn validate_stop_args(args: &StopArgs) 
     None
 }
 
-pub(in crate::service::subagents::tools) fn validate_wait_args(args: &WaitArgs) -> Option<String> {
+pub(in crate::service::subagents::handlers) fn validate_wait_args(
+    args: &WaitArgs,
+) -> Option<String> {
     if let Some(timeout) = args.timeout_s
         && timeout > MAX_WAIT_TIMEOUT_SECS
     {

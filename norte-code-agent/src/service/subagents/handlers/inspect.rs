@@ -2,64 +2,39 @@
 
 use std::sync::Arc;
 
+use super::super::command::ChildCommand;
+use crate::service::Service;
 use async_trait::async_trait;
-use norte::{FnExecutor, ToolContext, ToolOutput};
+use norte::{ToolContext, ToolOutput};
 use norte_code_wire::{ChildState, JobStateExt, SessionKey};
 
 use super::super::CHILD_RESULT_LIMIT;
 
 use super::super::{
-    InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, Service, SharedChildren,
-    SharedService, answer, child_key, child_not_found, child_state_reason, parent_key, phase_of,
-    registered_child_state, service_of,
+    InspectArgs, InspectViewKind, MAX_INSPECT_ITEMS, MAX_INSPECT_JOBS, answer, child_key,
+    child_not_found, child_state_reason, parent_key, phase_of, registered_child_state,
 };
 use crate::service::subagent_views::{
     ChildResult, ChildStatus, InspectView, JobView, ReplayEventView, clip_chars,
 };
 use crate::service::turn::history::{compaction_ancestors, replay_events};
 
-/// `inspect_agent` (RFC 8.2.7): look at a child the parent spawned.
-pub(crate) struct InspectAgent {
-    children: SharedChildren,
-    service: SharedService,
-}
-
-impl InspectAgent {
-    /// An inspector over the shared child registry.
-    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
-        Self { children, service }
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<InspectArgs> {
-        norte::ToolDeclaration::new(
-            "inspect_agent",
-            norte_code_prompts::TOOL_INSPECT_AGENT,
-            Arc::new(self),
-        )
-    }
-}
-
 #[async_trait]
-impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
-    async fn call(&self, _args: InspectArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("inspect_agent needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
+impl ChildCommand<InspectArgs> for Service {
+    async fn execute(
+        self: Arc<Self>,
         context: &ToolContext,
         args: InspectArgs,
     ) -> norte::Result<ToolOutput> {
         if let Some(error) = validate_inspect_args(&args) {
             return Ok(ToolOutput::error(error));
         }
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
+        let Some(parent) = context.session else {
             return Ok(ToolOutput::error(
                 "inspect_agent needs a client attached: a child belongs to a parent session",
             ));
         };
-        let Some(parent_key) = parent_key(&service, parent) else {
+        let Some(parent_key) = parent_key(&self, parent) else {
             return Ok(ToolOutput::error(
                 "inspect_agent: parent session is unknown",
             ));
@@ -77,10 +52,10 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                 let Some(registered) = self.children.get(&parent_key, &child) else {
                     return Ok(ToolOutput::error(child_not_found(&args.child_session_id)));
                 };
-                let phase = phase_of(&service, &child);
+                let phase = phase_of(&self, &child);
                 let state = registered_child_state(&registered, phase);
                 let reason = child_state_reason(&registered, phase);
-                let title = service
+                let title = self
                     .sessions
                     .read(&child, |record| record.durable.title.clone())
                     .flatten()
@@ -105,9 +80,9 @@ impl FnExecutor<InspectArgs, ToolOutput> for InspectAgent {
                     },
                 })))
             }
-            InspectViewKind::Transcript => Ok(inspect_transcript(&service, &child, &args).await),
-            InspectViewKind::Jobs => Ok(inspect_jobs(&service, &child, &args)),
-            InspectViewKind::Events => Ok(inspect_events(&service, &child, &args).await),
+            InspectViewKind::Transcript => Ok(inspect_transcript(&self, &child, &args).await),
+            InspectViewKind::Jobs => Ok(inspect_jobs(&self, &child, &args)),
+            InspectViewKind::Events => Ok(inspect_events(&self, &child, &args).await),
         }
     }
 }

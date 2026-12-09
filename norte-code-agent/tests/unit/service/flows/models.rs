@@ -597,18 +597,13 @@ async fn too_many_subagents_is_an_error_the_model_reads() {
         .expect("service"),
     );
     service.install_subagent_runner();
-    let runner = service
-        .subagent_runner
-        .read()
-        .unwrap()
-        .clone()
-        .expect("runner");
+    let runner = service.delegation_ports.runner.clone();
     let tool = SubagentTool::new(
         runner,
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
         1,
     );
     // Take the one slot.

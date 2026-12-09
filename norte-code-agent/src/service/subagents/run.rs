@@ -9,9 +9,8 @@ use norte::SessionId;
 use std::sync::Arc;
 
 use super::{
-    CallId, Gate, JobRegistry, SharedChildren, SharedService, Steering, SubagentArgs,
-    SubagentOutcome, SubagentRequest, SubagentTool, emit_child_update, parent_key, report,
-    service_of, started, subagent_label,
+    CallId, Gate, JobRegistry, Slot, SpawnControl, Steering, SubagentArgs, SubagentOutcome,
+    SubagentRequest, SubagentTool, connected, report, started, subagent_label,
 };
 
 /// How long a spawn waits for the child session id before answering without it.
@@ -59,8 +58,7 @@ impl SubagentTool {
         let runner = Arc::clone(&self.runner);
         let jobs = Arc::clone(&self.jobs);
         let steering = Arc::clone(&self.steering);
-        let children = Arc::clone(&self.children);
-        let service_slot = Arc::clone(&self.service);
+        let control = Arc::clone(&self.control);
         let gate = Arc::clone(&self.gate);
         let (child_started, child_reported) = tokio::sync::oneshot::channel();
         let request = SubagentRequest {
@@ -81,15 +79,7 @@ impl SubagentTool {
                 .run(&cancel, async {
                     let outcome = runner.run(request, Arc::clone(&cancel)).await;
                     finish_job(
-                        &jobs,
-                        &steering,
-                        &children,
-                        &service_slot,
-                        &gate,
-                        &job_id,
-                        parent,
-                        &cancel,
-                        &outcome,
+                        &jobs, &steering, &control, &gate, &job_id, parent, &cancel, &outcome,
                     );
                 })
                 .await;
@@ -118,8 +108,7 @@ impl SubagentTool {
 fn finish_job(
     jobs: &JobRegistry,
     steering: &Steering,
-    children: &SharedChildren,
-    service_slot: &SharedService,
+    control: &Slot<dyn SpawnControl>,
     gate: &Gate,
     job_id: &str,
     parent: SessionId,
@@ -152,34 +141,8 @@ fn finish_job(
         message = message.from(norte_code_wire::MessageOrigin::Child { child_session_id });
     }
     steering.push(parent, message);
-    if let Some(service) = service_of(service_slot) {
-        service.schedule_auto_turn(parent);
-    }
-    emit_child_update(children, service_slot, parent, outcome);
-}
-
-impl SubagentTool {
-    /// The depth error the model reads, past the configured nesting limit.
-    fn check_depth(&self, parent: SessionId) -> Option<String> {
-        let service = service_of(&self.service)?;
-        let key = parent_key(&service, parent)?;
-        let profile = match service.profile_for_session(&key) {
-            Ok(config) => config,
-            Err(error) => return Some(error.to_string()),
-        };
-        let depth = service.depth_of(&key);
-        let max_depth = u32::try_from(
-            profile
-                .delegation
-                .max_depth
-                .min(service.delegation_limits().max_depth),
-        )
-        .unwrap_or(u32::MAX);
-        (depth >= max_depth).then(|| {
-            format!(
-                "BUDGET_EXCEEDED: maximum delegation depth ({max_depth}) reached at this session"
-            )
-        })
+    if let Some(control) = connected(control) {
+        control.completed(parent, outcome);
     }
 }
 
@@ -215,17 +178,14 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
             return Ok(ToolOutput::error(message));
         }
         let tool_call_id = call_id.to_string();
-        if let Some(message) = self.check_depth(parent) {
-            return Ok(ToolOutput::error(message));
-        }
-        // The child settings are resolved here as well as by the runner: a
-        // profile the parent may not delegate to must fail the call the model
-        // made, not surface later as a message from a job already started.
-        if let Some(service) = service_of(&self.service)
-            && let Some(parent_key) = parent_key(&service, parent)
-            && let Err(error) = service.subagent_settings(&parent_key, args.agent_id.as_deref())
-        {
-            return Ok(ToolOutput::error(error.to_string()));
+        if let Some(host) = connected(&self.control) {
+            if let Err(reason) = host.authorize(parent, args.agent_id.as_deref()) {
+                return Ok(ToolOutput::error(reason));
+            }
+        } else {
+            return Ok(ToolOutput::error(
+                "spawn_agent needs a client attached: runtime unavailable",
+            ));
         }
         if let Err(message) = self.gate.acquire() {
             return Ok(ToolOutput::error(message));

@@ -100,7 +100,6 @@ use crate::telemetry::Telemetry;
 
 use self::session_index::SessionRecord;
 use self::steering::{Steered, Steering};
-use self::subagents::SubagentRunner;
 use approvals::ApprovalRules;
 use delegator::SharedChildren;
 use detach::DetachRegistry;
@@ -179,18 +178,14 @@ pub struct Service {
     /// The MCP servers that connected, and the tools they published.
     mcp_servers: RwLock<BTreeMap<String, McpServers>>,
     mcp_refresh: tokio::sync::Mutex<()>,
-    /// The runner the `subagent` tool asks, set once the service is built.
-    subagent_runner: RwLock<Option<Arc<dyn SubagentRunner>>>,
     /// Delegation events outbound to clients (RFC 8.2.10): the RAEP host
     /// subscribes and emits the `CHILD_SESSION_*` frames on the parent's
     /// stream. Events carry no request id (0); the host only reads `kind`
     /// and `session`.
     delegation_events: Arc<tokio::sync::broadcast::Sender<ServerEvent>>,
     delegation_rx: Arc<Mutex<Option<tokio::sync::broadcast::Receiver<ServerEvent>>>>,
-    /// The service reference the shell calls hold, so a finished job can
-    /// start a turn of its own when the flag is on. Set the same way the
-    /// subagent runner is.
-    job_host: SharedService,
+    /// Narrow, late-bound ports for shell reports and child operations.
+    delegation_ports: delegation::ports::Ports,
     /// The turns jobs and the automatic turn reserved, and what they became.
     auto_turns: auto_turns::AutoTurns,
     /// The one authority over the turn running in each session.
@@ -207,15 +202,6 @@ pub struct Service {
     telemetry: Arc<Telemetry>,
 }
 
-/// A service handle shared by the components it owns.
-///
-/// It is weak on purpose: the service owns the tools, jobs and runners that
-/// hold it, so a strong handle would be a reference cycle that keeps the whole
-/// runtime alive after its last external user is gone. A holder that needs the
-/// service (to schedule a turn, to read a child) upgrades it for the duration of
-/// that operation and treats a failed upgrade as "the runtime is shutting down".
-pub(super) type SharedService = Arc<RwLock<Option<std::sync::Weak<Service>>>>;
-
 /// A child session spawned by a parent session.
 ///
 /// It is the wire's own shape, because the same list is what the host serves
@@ -229,15 +215,6 @@ pub use norte_code_wire::ChildSessionSummary;
 pub type ChildSessionState = norte_code_wire::ChildState;
 
 impl Service {
-    /// The service behind a shared weak handle, when it is still alive.
-    pub(super) fn shared(handle: &SharedService) -> Option<Arc<Self>> {
-        handle
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade)
-    }
-
     pub(super) fn profile_for_session(&self, key: &SessionKey) -> Result<Config, ServiceError> {
         match self.stored_agent_profile(key) {
             None => Err(ServiceError::UnknownSession(key.to_string())),

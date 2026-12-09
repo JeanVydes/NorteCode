@@ -2,42 +2,27 @@
 
 use std::sync::Arc;
 
+use super::super::command::ChildCommand;
+use crate::service::Service;
 use async_trait::async_trait;
 use norte::id::SessionId;
-use norte::{FnExecutor, ToolContext, ToolOutput};
+use norte::{ToolContext, ToolOutput};
 use norte_code_wire::{ChildState, SessionKey};
 
 use super::super::{
-    MessageArgs, MessageDelivery, QueueMessageError, Service, SharedChildren, SharedService,
-    answer, child_key, child_not_found, parent_key, phase_of, schedule_child_turn, service_of,
+    MessageArgs, MessageDelivery, QueueMessageError, answer, child_key, child_not_found,
+    parent_key, phase_of, updates::schedule_child_turn,
 };
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
 
 const MAX_CHILD_MESSAGE_BYTES: usize = 262_144;
 const MAX_CHILD_MESSAGE_PARTS: usize = 128;
 
-/// `message_agent` (RFC 8.2.8): send a message to a child session.
-///
-/// `steer` (default) puts it in front of the request in flight; `queue`
-/// makes it the child's next turn; `interrupt` cancels the child's turn
-/// first. While the child's delegator is suspended the message is held,
-/// and `held: true` says so.
-pub(crate) struct MessageAgent {
-    children: SharedChildren,
-    service: SharedService,
-}
-
-impl MessageAgent {
-    /// A messenger over the shared child registry.
-    pub(crate) fn new(children: SharedChildren, service: SharedService) -> Self {
-        Self { children, service }
-    }
-
+impl Service {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn deliver(
-        &self,
+        self: Arc<Self>,
         parent: SessionId,
-        service: Arc<Service>,
         parent_key: SessionKey,
         child: SessionKey,
         text: String,
@@ -50,13 +35,10 @@ impl MessageAgent {
         if registered.is_terminal() {
             return ToolOutput::error(format!("CHILD_NOT_ACTIVE: child `{child}` is terminal"));
         }
-        let pending_question_id = service.pending_question(&child);
+        let pending_question_id = self.pending_question(&child);
         let (message, answered_question_id) = match (pending_question_id, reply_to_question_id) {
             (Some(expected), Some(actual)) if expected == actual => {
-                if let Err(error) = service
-                    .answer_delegator_question(&child, Some(&actual))
-                    .await
-                {
+                if let Err(error) = self.answer_delegator_question(&child, Some(&actual)).await {
                     return ToolOutput::error(error);
                 }
                 (
@@ -82,7 +64,7 @@ impl MessageAgent {
             (None, None) => (text, None),
         };
         if registered.suspended {
-            return match service.hold_delegator_message(&child, message).await {
+            return match self.hold_delegator_message(&child, message).await {
                 Ok(held) => ToolOutput::text(answer(&HeldMessage {
                     accepted: true,
                     delivery,
@@ -90,19 +72,18 @@ impl MessageAgent {
                     held_count: held,
                 })),
                 Err(error) => {
-                    restore_pending_question(&service, &child, answered_question_id.as_deref())
-                        .await;
+                    restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                     ToolOutput::error(error.to_string())
                 }
             };
         }
         let is_running = !registered.is_finished();
         if is_running && delivery == MessageDelivery::Steer {
-            if phase_of(&service, &child) == Some(norte_code_wire::Phase::AwaitingTool) {
-                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+            if phase_of(&self, &child) == Some(norte_code_wire::Phase::AwaitingTool) {
+                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error("CHILD_NOT_ACTIVE: child is waiting for a tool decision");
             }
-            if let Err(error) = service
+            if let Err(error) = self
                 .steer_input(
                     0,
                     &child,
@@ -112,7 +93,7 @@ impl MessageAgent {
                 )
                 .await
             {
-                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error(format!("CHILD_NOT_ACTIVE: {error}"));
             }
             return ToolOutput::text(answer(&AcceptedMessage {
@@ -129,29 +110,29 @@ impl MessageAgent {
         ) {
             Ok(start_worker) => start_worker,
             Err(QueueMessageError::NotFound | QueueMessageError::Terminal) => {
-                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error(format!("CHILD_NOT_ACTIVE: child `{child}` is terminal"));
             }
             Err(QueueMessageError::MessageLimit) => {
-                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error(
                     "CHILD_MESSAGE_QUEUE_FULL: at most 64 messages can wait for one child",
                 );
             }
             Err(QueueMessageError::ByteLimit) => {
-                restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
                 return ToolOutput::error(
                     "CHILD_MESSAGE_QUEUE_FULL: the child message queue has reached its 1 MiB limit",
                 );
             }
         };
-        if let Err(error) = service
+        if let Err(error) = self
             .persist_pending_child_messages(&parent_key, &child)
             .await
         {
             self.children
                 .rollback_queued_message(&parent_key, &child, is_running);
-            if let Err(rollback_error) = service
+            if let Err(rollback_error) = self
                 .persist_pending_child_messages(&parent_key, &child)
                 .await
             {
@@ -161,7 +142,7 @@ impl MessageAgent {
                     "could not persist the rolled-back child message queue"
                 );
             }
-            restore_pending_question(&service, &child, answered_question_id.as_deref()).await;
+            restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
             return ToolOutput::error(format!(
                 "message_agent: could not persist queued message: {error}"
             ));
@@ -170,19 +151,12 @@ impl MessageAgent {
             if let Some(cancel) = &registered.cancel {
                 cancel.cancel();
             }
-            service.cancel_turn(&child);
+            self.cancel_turn(&child);
         }
         if start_worker
             && let Some(message) = self.children.take_queued_message(&parent_key, &child)
         {
-            schedule_child_turn(
-                service,
-                Arc::clone(&self.service),
-                Arc::clone(&self.children),
-                parent,
-                child,
-                message,
-            );
+            schedule_child_turn(Arc::clone(&self), parent, child, message);
         }
         ToolOutput::text(answer(&AcceptedMessage {
             accepted: true,
@@ -190,15 +164,6 @@ impl MessageAgent {
             child_state: ChildState::Running,
             held: false,
         }))
-    }
-
-    /// Turns the tool into a declaration the core registry accepts.
-    pub(crate) fn into_declaration(self) -> norte::ToolDeclaration<MessageArgs> {
-        norte::ToolDeclaration::new(
-            "message_agent",
-            norte_code_prompts::TOOL_MESSAGE_AGENT,
-            Arc::new(self),
-        )
     }
 }
 
@@ -214,22 +179,18 @@ async fn restore_pending_question(
 }
 
 #[async_trait]
-impl FnExecutor<MessageArgs, ToolOutput> for MessageAgent {
-    async fn call(&self, _args: MessageArgs) -> norte::Result<ToolOutput> {
-        Ok(ToolOutput::error("message_agent needs a session"))
-    }
-
-    async fn call_with_context(
-        &self,
+impl ChildCommand<MessageArgs> for Service {
+    async fn execute(
+        self: Arc<Self>,
         context: &ToolContext,
         args: MessageArgs,
     ) -> norte::Result<ToolOutput> {
-        let (Some(parent), Some(service)) = (context.session, service_of(&self.service)) else {
+        let Some(parent) = context.session else {
             return Ok(ToolOutput::error(
                 "message_agent needs a client attached: a child belongs to a parent session",
             ));
         };
-        let Some(parent_key) = parent_key(&service, parent) else {
+        let Some(parent_key) = parent_key(&self, parent) else {
             return Ok(ToolOutput::error(
                 "message_agent: parent session is unknown",
             ));
@@ -258,7 +219,6 @@ impl FnExecutor<MessageArgs, ToolOutput> for MessageAgent {
         Ok(self
             .deliver(
                 parent,
-                service,
                 parent_key,
                 child,
                 text,

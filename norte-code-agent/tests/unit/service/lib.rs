@@ -63,7 +63,7 @@ struct DelayedSubagentRunner;
 /// provider error, then delegates to the scripted model.
 impl super::subagents::SubagentRunner for DelayedSubagentRunner {
     async fn run(
-        &self,
+        self: Arc<Self>,
         request: super::subagents::SubagentRequest,
         _cancel: Arc<norte::Cancellation>,
     ) -> super::subagents::SubagentOutcome {
@@ -1343,7 +1343,8 @@ async fn asked_delegator_question() -> (
     let child_context = ToolContext::new()
         .with_session(child_session)
         .with_call(CallId::new());
-    let asker = super::subagents::AskDelegator::new(Arc::clone(&service.job_host));
+    let asker =
+        super::subagents::AskDelegator::new(Arc::clone(&service.delegation_ports.commands.ask));
     let question_output = asker
         .call_with_context(
             &child_context,

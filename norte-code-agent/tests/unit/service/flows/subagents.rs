@@ -230,14 +230,13 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
 
 async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
     use super::super::super::subagents::{ChildLifetime, SubagentRequest, SubagentRunner};
-    use super::subagent_runner::SubagentRunnerImpl;
 
     let (service, parent, _) = service_with_child_session().await;
     let parent_id = service
         .sessions
         .read(&parent, SessionRecord::id)
         .expect("record");
-    let runner = SubagentRunnerImpl::new(Some(Arc::downgrade(&service)));
+    let runner = Arc::clone(&service.delegation_ports.runner);
     let request = || SubagentRequest {
         prompt: "return the scripted answer".to_owned(),
         title: None,
@@ -251,7 +250,7 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
         child_started: None,
     };
 
-    let first = runner
+    let first = Arc::clone(&runner)
         .run(request(), Arc::new(norte::Cancellation::new()))
         .await;
     let first_child = first.child.clone().expect("child was created");
@@ -259,7 +258,7 @@ async fn repeated_spawn_tool_call_reuses_the_committed_child_result() {
     assert_eq!(first.text, "ok");
 
     let count_after_first = service.children_of(&parent).len();
-    let replay = runner
+    let replay = Arc::clone(&runner)
         .run(request(), Arc::new(norte::Cancellation::new()))
         .await;
 
@@ -282,10 +281,9 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
     let parent_context = ToolContext::new()
         .with_session(parent_session)
         .with_call(CallId::new());
-    let messenger = super::super::super::subagents::MessageAgent::new(
-        Arc::clone(&service.children),
-        Arc::clone(&service.job_host),
-    );
+    let messenger = super::super::super::subagents::MessageAgent::new(Arc::clone(
+        &service.delegation_ports.commands.message,
+    ));
     let wrong_reply = messenger
         .call_with_context(
             &parent_context,
@@ -366,10 +364,9 @@ async fn inspect_agent_events_returns_bounded_replay_events() {
         .sessions
         .read(&parent, SessionRecord::id)
         .expect("record");
-    let inspector = super::super::super::subagents::InspectAgent::new(
-        Arc::clone(&service.children),
-        Arc::clone(&service.job_host),
-    );
+    let inspector = super::super::super::subagents::InspectAgent::new(Arc::clone(
+        &service.delegation_ports.commands.inspect,
+    ));
     let output = inspector
         .call_with_context(
             &ToolContext::new()
@@ -752,4 +749,52 @@ async fn a_listed_delegate_never_shows_its_mcp_secrets() {
         server.headers.get("Authorization").map(String::as_str),
         Some("[redacted]")
     );
+}
+
+#[tokio::test]
+async fn registered_tools_reject_a_child_owned_by_another_parent() {
+    use crate::service::subagents::{DeleteAgent, DeleteArgs, InspectAgent, InspectArgs};
+
+    let (service, owner, child) = service_with_child_session().await;
+    let other = service.create_session(None).await.expect("second parent");
+    let other_id = service.require_record(&other).expect("parent record").0;
+    let ctx = ToolContext::new()
+        .with_session(other_id)
+        .with_call(CallId::new());
+    let commands = &service.delegation_ports.commands;
+    let read = InspectAgent::new(Arc::clone(&commands.inspect))
+        .call_with_context(
+            &ctx,
+            InspectArgs {
+                child_session_id: child.clone(),
+                view: None,
+                from_seq: None,
+                limit: None,
+                head: None,
+                tail: None,
+            },
+        )
+        .await
+        .expect("read result");
+    let delete = DeleteAgent::new(Arc::clone(&commands.delete))
+        .call_with_context(
+            &ctx,
+            DeleteArgs {
+                child_session_id: child.clone(),
+            },
+        )
+        .await
+        .expect("delete result");
+    for output in [read, delete] {
+        assert!(output.is_error);
+        assert!(
+            output
+                .parts
+                .iter()
+                .filter_map(norte::Part::as_text)
+                .any(|text| text.contains("CHILD_NOT_FOUND"))
+        );
+    }
+    assert!(service.children.get(&owner, &child).is_some());
+    assert!(service.require_record(&child).is_ok());
 }

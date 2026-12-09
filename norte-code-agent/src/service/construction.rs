@@ -255,10 +255,9 @@ impl Service {
             // Connected in `with_directory`, which can await; `new` cannot.
             mcp_servers: RwLock::new(BTreeMap::new()),
             mcp_refresh: AsyncMutex::new(()),
-            subagent_runner: RwLock::new(None),
             delegation_events: Arc::new(delegation_sender),
             delegation_rx: Arc::new(Mutex::new(Some(delegation_receiver))),
-            job_host: Arc::new(RwLock::new(None)),
+            delegation_ports: super::delegation::ports::Ports::default(),
             turns: super::turn_coordinator::TurnCoordinator::default(),
             auto_turns: super::auto_turns::AutoTurns::default(),
             job_turn_policies: Mutex::new(HashMap::new()),
