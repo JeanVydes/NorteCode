@@ -10,7 +10,7 @@ use norte_code_core::costs::CostRecord;
 use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ServerEvent, ServerEventKind};
 
-use super::compaction::used_context;
+use super::compaction_mechanism::used_context;
 use super::mapping::{
     ToolResultText, call_arguments, emit, reported_cost, request_metrics, shorten_tool_output,
     stream_label, to_delta, to_usage, tool_result_index,

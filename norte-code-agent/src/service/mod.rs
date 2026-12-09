@@ -10,6 +10,7 @@ mod approvals;
 mod background;
 mod cancellation;
 mod compaction;
+mod compaction_mechanism;
 mod config_state;
 mod confined_files;
 mod confined_runner;

@@ -4,17 +4,14 @@
 //! fresh Norte session with it, so the context keeps fitting the window.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::runtime::EngineEvent;
-use async_trait::async_trait;
-use norte::{
-    Continuation, Layer, LayerContext, Message, MessageStatus, ModelRequest, ModelStream, Role,
-    ShortCircuitReason,
-};
+use norte::Message;
+use norte::MessageStatus;
+use norte::Role;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
+use super::compaction_mechanism::{estimate_context, recent_start, used_context};
 use super::mapping::{emit, reported_cost, single};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
@@ -511,32 +508,6 @@ pub(super) struct Compaction {
     pub(super) summary: String,
 }
 
-pub(super) const COMPACTION_SAFE_POINT: &str = "norte-code: compaction safe point";
-
-/// The context a session currently occupies, in tokens.
-///
-/// The provider's last prompt count plus its answer is authoritative. Only when
-/// no request reported usage do we fall back to a bytes/4 estimate.
-pub(super) fn used_context(history: &[Message]) -> u64 {
-    if let Some(used) = history
-        .iter()
-        .rev()
-        .find_map(|message| message.origin.as_ref())
-        .map(|origin| {
-            origin.usage.input_tokens.unwrap_or(0) + origin.usage.output_tokens.unwrap_or(0)
-        })
-        .filter(|used| *used > 0)
-    {
-        return used;
-    }
-    estimate_context(history)
-}
-
-/// Estimates a history that has not yet been sent to the active model.
-fn estimate_context(history: &[Message]) -> u64 {
-    serde_json::to_vec(history).map_or(0, |bytes| bytes.len() as u64 / 4)
-}
-
 /// The positions in `chain` (root first) of the messages of the pinned turns.
 ///
 /// Every boundary names the last message of its turn; the messages of a
@@ -571,102 +542,6 @@ fn pinned_turn_indices(
         start = end + 1;
     }
     indices
-}
-
-/// Where a verbatim suffix may start without orphaning tool results.
-pub(super) fn recent_start(messages: &[Message], keep: usize) -> usize {
-    let mut start = messages.len().saturating_sub(keep);
-    while start > 0
-        && messages
-            .get(start)
-            .is_some_and(|message| message.role == Role::Tool)
-    {
-        start -= 1;
-    }
-    start
-}
-
-/// Whether the next request is over the compaction threshold.
-///
-/// The service updates it from the provider-reported usage as each request is
-/// settled; the layer reads it just before the next request. It is shared by
-/// every engine built for the turn and dropped after an eager compaction.
-pub(super) struct CompactionGate {
-    max_context: u64,
-    threshold: f64,
-    keep_recent: usize,
-    due: AtomicBool,
-}
-
-impl CompactionGate {
-    pub(super) fn new(max_context: u64, threshold: f64, keep_recent: usize) -> Self {
-        Self {
-            max_context,
-            threshold,
-            keep_recent,
-            due: AtomicBool::new(false),
-        }
-    }
-
-    #[allow(clippy::cast_precision_loss)]
-    pub(super) fn update(&self, used: u64) {
-        let due = used as f64 >= self.max_context as f64 * self.threshold;
-        self.due.store(due, Ordering::Relaxed);
-    }
-
-    pub(super) fn due(&self) -> bool {
-        self.due.load(Ordering::Relaxed)
-    }
-}
-
-/// Aborts a model request at a safe point instead of sending it, so the
-/// service can compact the idle session and restart the turn on the new one.
-pub(super) struct CompactionLayer {
-    pub(super) gate: Arc<CompactionGate>,
-}
-
-#[async_trait]
-impl Layer for CompactionLayer {
-    fn name(&self) -> &'static str {
-        "compaction"
-    }
-
-    async fn wrap(
-        &self,
-        context: &LayerContext,
-        request: ModelRequest,
-        next: &dyn Continuation,
-    ) -> norte::Result<ModelStream> {
-        if self.gate.due() && request.messages.len() > self.gate.keep_recent.saturating_add(1) {
-            let detail = format!(
-                "used context reached the {} threshold of the model window; \
-                 compacting before the next request",
-                self.gate.threshold
-            );
-            // The layer names the refusal; the harness puts it in the audit
-            // trail as `LayerShortCircuited` before propagating this.
-            return Err(norte::Error::ShortCircuited {
-                layer: self.name().to_owned(),
-                reason: ShortCircuitReason::Custom {
-                    name: "compaction_due".to_owned(),
-                    detail: format!("{COMPACTION_SAFE_POINT}: {detail}"),
-                },
-            });
-        }
-        next.call(context, request).await
-    }
-}
-
-/// Whether an engine error is the compaction layer stopping before a request.
-pub(super) fn is_compaction_abort(event: &EngineEvent) -> bool {
-    matches!(
-        event,
-        EngineEvent::Error { message, .. } if is_compaction_message(message)
-    )
-}
-
-pub(super) fn is_compaction_message(message: &str) -> bool {
-    message.contains(COMPACTION_SAFE_POINT)
 }
 
 #[cfg(test)]

@@ -26,8 +26,8 @@ use crate::{DEFAULT_SUBAGENT_SYSTEM_PROMPT, ServiceError};
 
 use super::Service;
 use super::approvals::{ApprovalRules, ToolRuleInterceptor};
-use super::compaction::CompactionGate;
-use super::compaction::CompactionLayer;
+use super::compaction_mechanism::CompactionGate;
+use super::compaction_mechanism::CompactionLayer;
 use super::confined_files::ConfinedFileSystem;
 use super::delegator;
 use super::detach::DetachRegistry;
