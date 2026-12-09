@@ -2,6 +2,8 @@
 
 pub mod document;
 mod repository;
+mod tool;
 
 pub use repository::PlanError;
-pub(crate) use repository::{PlanRepository, PlanTool, is_review_action};
+pub(crate) use repository::PlanRepository;
+pub(crate) use tool::{PlanTool, is_review_action};
