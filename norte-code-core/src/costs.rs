@@ -79,33 +79,47 @@ impl CostSummary {
     ///
     /// A request that reported no usage still counts.
     pub fn count_request(&mut self) {
-        self.requests += 1;
+        self.requests = self.requests.saturating_add(1);
     }
 
     /// Adds what a request cost, without counting it again.
     pub fn add_usage(&mut self, record: &CostRecord) {
-        self.input_tokens += record.input_tokens.unwrap_or(0);
-        self.output_tokens += record.output_tokens.unwrap_or(0);
-        self.reasoning_tokens += record.reasoning_tokens.unwrap_or(0);
-        self.cache_read_tokens += record.cache_read_tokens.unwrap_or(0);
-        self.cache_write_tokens += record.cache_write_tokens.unwrap_or(0);
+        self.input_tokens = self
+            .input_tokens
+            .saturating_add(record.input_tokens.unwrap_or(0));
+        self.output_tokens = self
+            .output_tokens
+            .saturating_add(record.output_tokens.unwrap_or(0));
+        self.reasoning_tokens = self
+            .reasoning_tokens
+            .saturating_add(record.reasoning_tokens.unwrap_or(0));
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(record.cache_read_tokens.unwrap_or(0));
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(record.cache_write_tokens.unwrap_or(0));
         if let Some(cost) = record.cost_usd {
             self.reported_cost_usd += cost;
         } else {
-            self.not_reported += 1;
+            self.not_reported = self.not_reported.saturating_add(1);
         }
     }
 
     /// Adds another summary to this one.
     pub fn merge(&mut self, other: &Self) {
-        self.requests += other.requests;
-        self.input_tokens += other.input_tokens;
-        self.output_tokens += other.output_tokens;
-        self.reasoning_tokens += other.reasoning_tokens;
-        self.cache_read_tokens += other.cache_read_tokens;
-        self.cache_write_tokens += other.cache_write_tokens;
+        self.requests = self.requests.saturating_add(other.requests);
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.reasoning_tokens = self.reasoning_tokens.saturating_add(other.reasoning_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(other.cache_read_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
         self.reported_cost_usd += other.reported_cost_usd;
-        self.not_reported += other.not_reported;
+        self.not_reported = self.not_reported.saturating_add(other.not_reported);
     }
 
     /// Input plus output tokens. Reasoning is already part of the output count.

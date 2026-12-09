@@ -100,11 +100,11 @@ impl SessionDirectory for InMemoryDirectory {
 
     async fn repair_interrupted(&self) -> Result<usize> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut repaired = 0;
+        let mut repaired: usize = 0;
         for session in sessions.values_mut() {
             if session.phase == Phase::Running {
                 session.phase = Phase::Idle;
-                repaired += 1;
+                repaired = repaired.saturating_add(1);
             }
         }
         Ok(repaired)

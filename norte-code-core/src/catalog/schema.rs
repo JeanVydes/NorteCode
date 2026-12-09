@@ -475,7 +475,7 @@ impl Catalog {
         self.index
             .get(provider)
             .and_then(|models| models.get(model))
-            .map(|position| &self.models[*position])
+            .and_then(|position| self.models.get(*position))
     }
 
     /// Every model a provider serves, in file order.
