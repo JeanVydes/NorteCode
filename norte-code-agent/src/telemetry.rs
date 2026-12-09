@@ -653,6 +653,7 @@ impl Stream for TelemetryStream {
                         http_status,
                         retry_count,
                         resolved_model,
+                        ..
                     } => {
                         self.http_status = http_status.or(self.http_status);
                         self.retry_count = retry_count.or(self.retry_count);

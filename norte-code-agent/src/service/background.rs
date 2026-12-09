@@ -659,10 +659,16 @@ fn shell_terminal_result(output: &ToolOutput) -> (Option<i32>, bool) {
         .get("exit_code")
         .and_then(serde_json::Value::as_i64)
         .and_then(|code| i32::try_from(code).ok());
+    // The shell reports how it ended as its code; `timed_out` is the older
+    // word and is still read for a stored result written before it.
     let timed_out = structured
-        .get("timed_out")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|code| code == "timeout")
+        || structured
+            .get("timed_out")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
     (exit_code, timed_out)
 }
 

@@ -530,14 +530,11 @@ fn validate_quirks(
     quirks: &Quirks,
     entry: impl FnOnce() -> String,
 ) -> Result<(), CatalogError> {
-    if let Some(&quirk) = quirks
-        .iter()
-        .find(|quirk| !wire.supported_quirks().contains(quirk))
-    {
+    if let Some(quirk) = quirks.iter().find(|quirk| !wire.supports_quirk(quirk)) {
         return Err(CatalogError::UnsupportedQuirk {
             entry: entry(),
             wire,
-            quirk,
+            quirk: quirk.clone(),
         });
     }
     Ok(())

@@ -24,8 +24,8 @@ typo fails the catalogue instead of being ignored.
 | `providers.<key>.wires.<index>.auth` | AuthKind or null |  | `bearer` or `x_api_key` or `x_goog_api_key` or `disabled` | The credential header this surface expects, when it is not the one the schema implies. |
 | `providers.<key>.wires.<index>.headers` | object of keys to string |  |  | Extra static headers this wire sends on every request, such as a Workspace or Account id the vendor requires. |
 | `providers.<key>.wires.<index>.headers.<key>` | string |  |  |  |
-| `providers.<key>.wires.<index>.quirks` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |  | Deviations common to this wire endpoint. |
-| `providers.<key>.wires.<index>.quirks.<index>` | Quirk |  | `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |
+| `providers.<key>.wires.<index>.quirks` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` or `no_developer_role` or `assistant_content_required` or `tool_result_name_required` or `tool_call_index_optional` or `media_by_reference` or `system_prompt_in_messages` or `no_seed` or `no_stop_sequences` |  |  | Deviations common to this wire endpoint. |
+| `providers.<key>.wires.<index>.quirks.<index>` | Quirk |  | `no_stream_usage`, `no_prompt_cache_key`, `no_prompt_cache_breakpoints`, `no_developer_role`, `assistant_content_required`, `tool_result_name_required`, `tool_call_index_optional`, `media_by_reference`, `system_prompt_in_messages`, `no_seed`, `no_stop_sequences` |  |
 | `providers.<key>.wires.<index>.schema` | string |  | `openai` or `anthropic` or `google` or `responses` | The request/answer shape a wire speaks. |
 
 ### Generated reference: models.json
@@ -52,8 +52,8 @@ typo fails the catalogue instead of being ignored.
 | `models.<index>.open_weights` | boolean | `false` |  | Whether the weights are open. |
 | `models.<index>.pricing` | Pricing or null | `null` |  | What the provider charges, when it publishes it. |
 | `models.<index>.provider_id` | string | `""` |  | The provider that serves it, naming an entry of `providers.json`. |
-| `models.<index>.quirks` | object of keys to array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` | `{}` |  | Wire-specific deviations for this provider's model. |
-| `models.<index>.quirks.<key>` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` |  |  |  |
+| `models.<index>.quirks` | object of keys to array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` or `no_developer_role` or `assistant_content_required` or `tool_result_name_required` or `tool_call_index_optional` or `media_by_reference` or `system_prompt_in_messages` or `no_seed` or `no_stop_sequences` | `{}` |  | Wire-specific deviations for this provider's model. |
+| `models.<index>.quirks.<key>` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` or `no_developer_role` or `assistant_content_required` or `tool_result_name_required` or `tool_call_index_optional` or `media_by_reference` or `system_prompt_in_messages` or `no_seed` or `no_stop_sequences` |  |  |  |
 | `models.<index>.reasoning` | object |  |  | The reasoning controls the provider documents. |
 | `models.<index>.reasoning.budget_supported` | boolean | `false` |  | Whether the provider takes a token budget instead of, or beside, an effort. |
 | `models.<index>.reasoning.default_effort` | SupportedEffort or null | `null` | `none` or `minimal` or `low` or `medium` or `high` or `xhigh` or `max` | The effort the provider uses when a request names none. |

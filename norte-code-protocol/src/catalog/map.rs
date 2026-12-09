@@ -32,7 +32,10 @@ pub trait WireSchemaExt {
     fn family(self) -> &'static str;
 
     /// The quirks the selected Norte adapter implements.
-    fn supported_quirks(self) -> &'static [norte::http::Quirk];
+    ///
+    /// Support is a predicate on the wire, not a list: a quirk may carry data,
+    /// so only the adapter can say whether it handles one.
+    fn supports_quirk(self, quirk: &norte::http::Quirk) -> bool;
 
     /// How the wire's provider caches prompt prefixes.
     ///
@@ -51,12 +54,13 @@ impl WireSchemaExt for WireSchema {
         }
     }
 
-    fn supported_quirks(self) -> &'static [norte::http::Quirk] {
+    fn supports_quirk(self, quirk: &norte::http::Quirk) -> bool {
+        use norte::http::WireAdapter as _;
         match self {
-            Self::OpenAI => norte::OpenAiChat::SUPPORTED_QUIRKS,
-            Self::Responses => norte::OpenAiResponses::SUPPORTED_QUIRKS,
-            Self::Anthropic => norte::AnthropicMessages::SUPPORTED_QUIRKS,
-            Self::Google => norte::GeminiGenerate::SUPPORTED_QUIRKS,
+            Self::OpenAI => norte::OpenAiChat::supports(quirk),
+            Self::Responses => norte::OpenAiResponses::supports(quirk),
+            Self::Anthropic => norte::AnthropicMessages::supports(quirk),
+            Self::Google => norte::GeminiGenerate::supports(quirk),
         }
     }
 
@@ -65,6 +69,24 @@ impl WireSchemaExt for WireSchema {
             Self::Anthropic => CacheMode::Explicit,
             Self::OpenAI | Self::Google | Self::Responses => CacheMode::Automatic,
         }
+    }
+}
+
+/// A catalogue modality as the engine's own.
+///
+/// The catalogue carries the same set the engine names, so the mapping is
+/// total and the compiler flags a variant added on either side.
+#[must_use]
+fn convert_modality(modality: norte_code_wire::Modality) -> Modality {
+    match modality {
+        norte_code_wire::Modality::Image => Modality::Image,
+        norte_code_wire::Modality::Audio => Modality::Audio,
+        norte_code_wire::Modality::Video => Modality::Video,
+        norte_code_wire::Modality::Document => Modality::Document,
+        // Text, and any modality a newer Norte adds that this build cannot
+        // name: the catalogue said nothing about it, and text is the one
+        // every model can hold.
+        _ => Modality::Text,
     }
 }
 
@@ -86,21 +108,17 @@ pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
     // An empty input list means the file said nothing, and an entry that says
     // nothing is not an entry that refuses everything: a model that accepted no
     // part could not hold a conversation either, so text is assumed.
-    let input = if model.modalities.input.is_empty() {
-        &[Modality::Text][..]
-    } else {
-        model.modalities.input.as_slice()
-    };
-    for modality in input {
-        builder = builder.input(*modality);
+    if model.modalities.input.is_empty() {
+        builder = builder.input(Modality::Text);
     }
-    let output = if model.modalities.output.is_empty() {
-        &[Modality::Text][..]
-    } else {
-        model.modalities.output.as_slice()
-    };
-    for modality in output {
-        builder = builder.output(*modality);
+    for modality in &model.modalities.input {
+        builder = builder.input(convert_modality(*modality));
+    }
+    if model.modalities.output.is_empty() {
+        builder = builder.output(Modality::Text);
+    }
+    for modality in &model.modalities.output {
+        builder = builder.output(convert_modality(*modality));
     }
 
     for feature in features(model) {

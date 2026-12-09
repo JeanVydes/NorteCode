@@ -1011,6 +1011,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer 0.10.4",
  "crypto-common 0.1.7",
+ "subtle",
 ]
 
 [[package]]
@@ -1455,7 +1456,16 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
 dependencies = [
- "hmac",
+ "hmac 0.13.0",
+]
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -2142,7 +2152,7 @@ dependencies = [
 [[package]]
 name = "norte"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "norte-anthropic",
  "norte-core",
@@ -2157,7 +2167,7 @@ dependencies = [
 [[package]]
 name = "norte-anthropic"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2414,7 +2424,7 @@ dependencies = [
 [[package]]
 name = "norte-core"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2438,7 +2448,7 @@ dependencies = [
 [[package]]
 name = "norte-gemini"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2455,28 +2465,36 @@ dependencies = [
 [[package]]
 name = "norte-http"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "crc32fast",
  "futures-core",
  "futures-util",
+ "hmac 0.12.1",
+ "js-sys",
  "norte-core",
  "norte-types",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tracing",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
 name = "norte-macros"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2486,7 +2504,7 @@ dependencies = [
 [[package]]
 name = "norte-mcp"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2504,7 +2522,7 @@ dependencies = [
 [[package]]
 name = "norte-openai"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2521,13 +2539,14 @@ dependencies = [
 [[package]]
 name = "norte-testing"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
  "norte-core",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
 ]
@@ -2535,7 +2554,7 @@ dependencies = [
 [[package]]
 name = "norte-tools"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2555,7 +2574,7 @@ dependencies = [
 [[package]]
 name = "norte-types"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=96bb8ad#96bb8adb1f747d87e78f34e30b69fb0ed3fb6f2c"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
 dependencies = [
  "schemars",
  "serde",
@@ -3934,7 +3953,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hkdf",
- "hmac",
+ "hmac 0.13.0",
  "itoa",
  "log",
  "md-5",

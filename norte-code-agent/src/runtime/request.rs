@@ -328,7 +328,19 @@ impl Harness {
                     .continuity()
                     .merge(continuity.get(index).cloned(), fragment.clone())?;
                 continuity.insert(*index, merged.clone());
-                accumulator.attach_continuity(*index, merged);
+                // The accumulator enforces its own limits; refusing here would
+                // drop a continuity token the model may need to replay.
+                if let Err(error) = accumulator.attach_continuity(*index, merged) {
+                    self.emit(
+                        sender,
+                        EngineEvent::Error {
+                            session: Some(session.id),
+                            message: error.to_string(),
+                        },
+                    )
+                    .await;
+                    return Err(error);
+                }
                 let delta = StreamDelta::Continuity {
                     index: *index,
                     len: fragment.len(),
