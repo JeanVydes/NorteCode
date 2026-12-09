@@ -77,6 +77,8 @@ and correctness of events, **not** a fixed latency budget.
 
 ## Recorded results
 
-**Latest:** [fixed SQLite 60/60 and JSONL 9/9](runs/sqlite-cancel-fix-20261209/README.md).
+**Streaming phases:** [opt-in SDK transport, host ledger and client observations: 27/27](runs/otel-phases-20261209/README.md).
+
+**Storage and cancellation:** [fixed SQLite 60/60 and JSONL 9/9](runs/sqlite-cancel-fix-20261209/README.md).
 
 **Earlier diagnostics:** [pre-fix SQLite 50/60](runs/sqlite-integrated-20261209/README.md), [JSONL store cross-check](runs/jsonl-integrated-20261209/summary.json), and [earlier JSONL/PTY smoke](runs/jsonl-storage-pty-20261209/README.md). Historical failures are kept separately; do not combine them into the current score.
