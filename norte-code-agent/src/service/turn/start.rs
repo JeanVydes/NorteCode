@@ -244,6 +244,7 @@ impl Service {
                     attachments,
                     reasoning,
                     spec.capabilities.max_output,
+                    &session_config.retry,
                     &tx,
                     &task_cancellation,
                 )

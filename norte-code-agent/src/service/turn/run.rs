@@ -35,6 +35,7 @@ impl Service {
         attachments: Vec<Attachment>,
         reasoning: ReasoningRequest,
         max_output: Option<u64>,
+        retry: &norte_code_config::RetryConfig,
         tx: &mpsc::Sender<ServerEvent>,
         cancellation: &CancellationToken,
     ) -> Result<(), ServiceError> {
@@ -360,7 +361,7 @@ impl Service {
             if !cancelled
                 && !interrupted
                 && let Err(error) = &outcome
-                && let Some((delay, reason)) = retry_plan(error, &self.config().retry, retries)
+                && let Some((delay, reason)) = retry_plan(error, retry, retries)
             {
                 if let Ok(session) = engine.session(current_nid).await {
                     self.set_phase(key, to_phase(session.phase)).await;
@@ -629,44 +630,5 @@ impl Service {
         });
         *engine = self.engine_with_layers(&new_spec, Some(key), None, None)?;
         Ok(Some(new_nid))
-    }
-
-    /// The epilogue every turn exit shares: settle the stats, store them,
-    /// set the session phase and emit `TurnFinished`. Returns false when
-    /// the client stopped reading.
-    ///
-    /// The phase is the only thing exits disagree on (a parked turn keeps
-    /// its phase, a settled one goes `Idle`), so it travels as a parameter
-    /// instead of living in each call site.
-    async fn finish_turn(
-        &self,
-        ctx: &mut TurnContext<'_>,
-        phase: norte_code_wire::Phase,
-        committed: bool,
-    ) -> bool {
-        let Some(publication) = self.turns.publish(ctx.key, ctx.stats.turn) else {
-            return false;
-        };
-        let _ = self.settle(ctx).await;
-        self.store_stats(ctx.key, ctx.stats).await;
-        if let Err(error) = self.record_turn_boundary(ctx.key, ctx.stats.turn).await {
-            tracing::warn!(session = %ctx.key, %error, "could not persist turn history boundary");
-        }
-        self.set_phase(ctx.key, phase).await;
-        emit(
-            ctx.tx,
-            ServerEvent::new(
-                ctx.request_id,
-                Some(ctx.key.clone()),
-                ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
-                    cancelled: publication.cancelled,
-                    turn: ctx.stats.turn,
-                    phase,
-                    committed,
-                    output_schema_valid: ctx.output_schema_valid,
-                }),
-            ),
-        )
-        .await
     }
 }

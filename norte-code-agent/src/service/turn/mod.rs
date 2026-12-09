@@ -8,6 +8,7 @@
 
 pub(crate) mod context;
 pub(crate) mod events;
+mod finish;
 pub(crate) mod history;
 pub(crate) mod media;
 pub(crate) mod parts;
