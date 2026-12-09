@@ -152,12 +152,17 @@ impl JsonlDirectory {
     ///
     /// Only a delete or a compaction needs it; ordinary writes append.
     fn write_ledger<T: serde::Serialize>(&self, name: &str, rows: &[T]) -> Result<()> {
-        let text = rows
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|error| Error::Other(format!("jsonl {name}: {error}")))?
-            .join("\n");
+        // Every row ends with a newline, the last one included: the next
+        // `append_ledger` writes straight after it, and a record glued to the
+        // previous one is not a line either reader can parse.
+        let mut text = String::new();
+        for row in rows {
+            text.push_str(
+                &serde_json::to_string(row)
+                    .map_err(|error| Error::Other(format!("jsonl {name}: {error}")))?,
+            );
+            text.push('\n');
+        }
         write_atomic(&self.ledger_path(name), text.as_bytes())
     }
 }

@@ -2,12 +2,16 @@
 //!
 //! Every session and node is one line, appended as it changes and replayed
 //! when the store opens, so the last line for an id wins. The store answers
-//! from memory after that, and writes are serialized against each other in
-//! this process.
+//! from memory after that.
 //!
-//! A node is never rewritten and a session only moves forward, so the append
-//! is the whole change: the commit is validated and applied to the in-memory
-//! state first, and the records it produced are written before it answers.
+//! A commit is one step: it is validated against a copy of the graph, the
+//! records it produced are written, and only then is the new state published.
+//! The lock is held across all three, so what the file holds and what memory
+//! answers with cannot disagree, and a failed write leaves no trace. What that
+//! does not give is crash durability in the middle of a write: a torn line is
+//! a corrupt file the next open refuses, not a half-applied commit.
+//!
+//! The lock is this process's. Two processes on one file would still race.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -19,8 +23,11 @@ use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, Store
 use serde::{Deserialize, Serialize};
 
 /// One recorded change to the graph.
+///
+/// The tag is not `kind`: a node carries its own `kind` field, and two of them
+/// on one line is a file that cannot be read back.
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "record", rename_all = "snake_case")]
 enum Record {
     /// A session as it stood after a commit.
     Session(Box<Session>),
@@ -29,7 +36,7 @@ enum Record {
 }
 
 /// The graph as the file has it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Graph {
     sessions: BTreeMap<SessionId, Session>,
     nodes: BTreeMap<NodeId, Node>,
@@ -157,6 +164,62 @@ impl JsonlStore {
             .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
     }
 
+    /// Applies one commit to `graph`, returning the session and the records to
+    /// write.
+    ///
+    /// Nothing is changed when it returns an error: the caller works on a copy
+    /// and publishes it only after the records are on disk.
+    fn stage(graph: &mut Graph, commit: Commit) -> StoreResult<(Session, Vec<Record>)> {
+        let mut records = Vec::new();
+        let session_id = commit.session_id;
+        let mut session = match commit.expected_version {
+            None => {
+                if let Some(existing) = graph.sessions.get(&session_id) {
+                    return Err(StoreError::Conflict {
+                        session: session_id,
+                        expected: None,
+                        actual: existing.version,
+                    });
+                }
+                let mut session = Session::new();
+                session.id = session_id;
+                session
+            }
+            Some(expected) => {
+                let existing = graph
+                    .sessions
+                    .get(&session_id)
+                    .cloned()
+                    .ok_or(StoreError::SessionNotFound(session_id))?;
+                if existing.version != expected {
+                    return Err(StoreError::Conflict {
+                        session: session_id,
+                        expected: Some(expected),
+                        actual: existing.version,
+                    });
+                }
+                existing
+            }
+        };
+        for node in &commit.nodes {
+            if graph.nodes.contains_key(&node.id) {
+                return Err(StoreError::InvalidInput(format!(
+                    "node {} already exists",
+                    node.id
+                )));
+            }
+        }
+        let nodes = commit.nodes.clone();
+        commit.apply(&mut session);
+        for node in nodes {
+            graph.put_node(node.clone());
+            records.push(Record::Node(Box::new(node)));
+        }
+        graph.put_session(session.clone());
+        records.push(Record::Session(Box::new(session.clone())));
+        Ok((session, records))
+    }
+
     /// Runs `work` on the graph with it locked.
     fn locked<T>(&self, work: impl FnOnce(&mut Graph) -> T) -> Result<T> {
         let mut graph = self
@@ -171,59 +234,17 @@ impl JsonlStore {
 impl Store for JsonlStore {
     async fn commit(&self, commit: Commit) -> StoreResult<Session> {
         commit.validate().map_err(StoreError::from)?;
-        let mut records = Vec::new();
-        let session = self
-            .locked(|graph| {
-                let session_id = commit.session_id;
-                let mut session = match commit.expected_version {
-                    None => {
-                        if let Some(existing) = graph.sessions.get(&session_id) {
-                            return Err(StoreError::Conflict {
-                                session: session_id,
-                                expected: None,
-                                actual: existing.version,
-                            });
-                        }
-                        let mut session = Session::new();
-                        session.id = session_id;
-                        session
-                    }
-                    Some(expected) => {
-                        let existing = graph
-                            .sessions
-                            .get(&session_id)
-                            .cloned()
-                            .ok_or(StoreError::SessionNotFound(session_id))?;
-                        if existing.version != expected {
-                            return Err(StoreError::Conflict {
-                                session: session_id,
-                                expected: Some(expected),
-                                actual: existing.version,
-                            });
-                        }
-                        existing
-                    }
-                };
-                for node in &commit.nodes {
-                    if graph.nodes.contains_key(&node.id) {
-                        return Err(StoreError::InvalidInput(format!(
-                            "node {} already exists",
-                            node.id
-                        )));
-                    }
-                }
-                let nodes = commit.nodes.clone();
-                commit.apply(&mut session);
-                for node in nodes {
-                    graph.put_node(node.clone());
-                    records.push(Record::Node(Box::new(node)));
-                }
-                graph.put_session(session.clone());
-                records.push(Record::Session(Box::new(session.clone())));
-                Ok(session)
-            })
-            .map_err(StoreError::from)??;
+        // The whole step holds the lock: validate on a copy, write, publish. A
+        // lock released before the write would let a later commit reach the
+        // file first, and a replay keeps the last line for an id, so the older
+        // version would win after a restart.
+        let mut graph = self.graph.lock().map_err(|_| {
+            StoreError::from(Error::Other("jsonl graph lock is poisoned".to_owned()))
+        })?;
+        let mut next = graph.clone();
+        let (session, records) = Self::stage(&mut next, commit)?;
         self.append(&records).map_err(StoreError::from)?;
+        *graph = next;
         Ok(session)
     }
 
