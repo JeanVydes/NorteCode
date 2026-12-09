@@ -50,22 +50,14 @@ impl MessageAgent {
         if registered.is_terminal() {
             return ToolOutput::error(format!("CHILD_NOT_ACTIVE: child `{child}` is terminal"));
         }
-        let pending_question_id = service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.live.pending_delegator_question_id.clone());
+        let pending_question_id = service.pending_question(&child);
         let (message, answered_question_id) = match (pending_question_id, reply_to_question_id) {
             (Some(expected), Some(actual)) if expected == actual => {
-                if let Some(record) = service.lock_sessions().get_mut(&child) {
-                    record.live.pending_delegator_question_id = None;
-                }
-                if let Err(error) = service.persist(&child).await {
-                    if let Some(record) = service.lock_sessions().get_mut(&child) {
-                        record.live.pending_delegator_question_id = Some(expected);
-                    }
-                    return ToolOutput::error(format!(
-                        "message_agent: could not persist question reply: {error}"
-                    ));
+                if let Err(error) = service
+                    .answer_delegator_question(&child, Some(&actual))
+                    .await
+                {
+                    return ToolOutput::error(error);
                 }
                 (
                     format!("Answer to your question {actual} from the parent agent:\n{text}"),
@@ -218,12 +210,7 @@ async fn restore_pending_question(
     let Some(question_id) = question_id else {
         return;
     };
-    if let Some(record) = service.lock_sessions().get_mut(child) {
-        record.live.pending_delegator_question_id = Some(question_id.to_owned());
-    }
-    if let Err(error) = service.persist(child).await {
-        tracing::error!(%error, child = %child, "could not restore a failed parent question reply");
-    }
+    service.restore_question(child, question_id).await;
 }
 
 #[async_trait]

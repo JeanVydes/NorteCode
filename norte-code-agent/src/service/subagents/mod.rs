@@ -371,20 +371,7 @@ fn child_end_state(
 }
 
 fn persist_child_terminal(service: &Arc<Service>, child: &SessionKey, failed: bool) {
-    if let Some(record) = service.lock_sessions().get_mut(child) {
-        record.durable.delegation.child_terminal = Some(if failed {
-            super::session_record::ChildTerminalState::Failed
-        } else {
-            super::session_record::ChildTerminalState::Stopped
-        });
-    }
-    let service = Arc::clone(service);
-    let child = child.clone();
-    tokio::spawn(async move {
-        if let Err(error) = service.persist(&child).await {
-            tracing::warn!(%error, session = %child, "could not persist child terminal state");
-        }
-    });
+    service.set_child_terminal(child, failed);
 }
 
 fn emit_child_state(

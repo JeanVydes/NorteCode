@@ -213,35 +213,14 @@ impl FnExecutor<AskDelegatorArgs, ToolOutput> for AskDelegator {
         let Some(child) = parent_key(&service, session) else {
             return Ok(ToolOutput::error("ask_delegator: child session is unknown"));
         };
-        let parent = service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.durable.delegation.parent_client.clone());
-        let Some(parent) = parent else {
+        let Some(parent) = service.parent_of(&child) else {
             return Ok(ToolOutput::error(
                 "ask_delegator can only be used by a child agent",
             ));
         };
         let question_id = uuid::Uuid::new_v4().to_string();
-        {
-            let mut sessions = service.lock_sessions();
-            let Some(record) = sessions.get_mut(&child) else {
-                return Ok(ToolOutput::error("ask_delegator: child record disappeared"));
-            };
-            if record.live.pending_delegator_question_id.is_some() {
-                return Ok(ToolOutput::error(
-                    "DELEGATOR_QUESTION_PENDING: do not ask again; finish this turn while the original question is pending. The parent's correlated message will resume you.",
-                ));
-            }
-            record.live.pending_delegator_question_id = Some(question_id.clone());
-        }
-        if let Err(error) = service.persist(&child).await {
-            if let Some(record) = service.lock_sessions().get_mut(&child) {
-                record.live.pending_delegator_question_id = None;
-            }
-            return Ok(ToolOutput::error(format!(
-                "ask_delegator: could not persist question: {error}"
-            )));
+        if let Err(error) = service.ask_delegator_question(&child, &question_id).await {
+            return Ok(ToolOutput::error(error));
         }
         let options = args.options.unwrap_or_default();
         // The delegator answers questions, not the person: the question is
