@@ -101,7 +101,7 @@ impl ModelSpec {
                 .quirks
                 .iter()
                 .chain(model.quirks.get(&wire.schema).into_iter().flatten())
-                .copied()
+                .cloned()
                 .collect(),
             headers: wire.headers.clone(),
             http: config.provider_http,
@@ -294,6 +294,7 @@ fn build_with_profile(
     capabilities: Capabilities,
     client: HttpClient,
 ) -> Result<Arc<dyn Model>, ServiceError> {
+    use norte::http::WireAdapter as _;
     Ok(match schema {
         WireSchema::OpenAI => {
             Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_client(client))

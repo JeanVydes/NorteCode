@@ -9,9 +9,7 @@ use super::prompt::MAX_SKILLS_BLOCK_CHARS;
 use super::prompt::skills_block;
 use super::prompt::{MAX_PROJECT_INSTRUCTIONS_BYTES, PROJECT_INSTRUCTIONS_FILE};
 use super::prompt::{compose_system_prompt, load_project_instructions};
-use super::sandbox::sandbox_name;
-use super::sandbox::{macos_profile, sandbox_request, sandboxed_arguments};
-use super::workspace::{PathKind, check_path_kind, transform_path};
+use super::sandbox::{macos_profile, sandbox_command};
 use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
@@ -1387,4 +1385,5 @@ async fn wait_for_title(service: &Arc<Service>, key: &SessionKey) -> Option<Stri
     None
 }
 
+mod confined_file_system;
 mod flows;

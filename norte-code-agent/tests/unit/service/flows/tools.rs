@@ -2,26 +2,19 @@ use super::super::*;
 
 #[cfg(target_os = "linux")]
 #[test]
-
-fn the_command_sandbox_wraps_the_original_request_without_losing_it() {
+fn the_command_sandbox_wraps_the_original_command_without_losing_it() {
     let workspace = PathBuf::from("/work");
-    let arguments = serde_json::json!({
-        "script": "echo hi",
-        "shell": "sh",
-        "cwd": "/work/sub",
-        "env": {"A": "B"},
-        "timeout_ms": 1_000
-    });
-    let wrapped = sandboxed_arguments(&arguments, &workspace, false, &[PathBuf::from("/cache")])
-        .expect("wrap");
-    let command = wrapped.as_object().expect("the request stays flat");
-    assert_eq!(command["shell"], "sh");
-    let script = command["script"].as_str().expect("script");
-    assert!(
-        script.starts_with("bwrap"),
-        "the sandbox becomes the program: {script}"
-    );
-    let args: Vec<&str> = script.split_whitespace().collect();
+    let mut command = tokio::process::Command::new("sh");
+    command
+        .arg("-c")
+        .arg("echo hi")
+        .env("A", "B")
+        .current_dir("/work/sub");
+    let wrapped =
+        sandbox_command(&command, &workspace, false, &[PathBuf::from("/cache")]).expect("wrap");
+    let wrapped = wrapped.as_std();
+    assert_eq!(wrapped.get_program(), "bwrap");
+    let args: Vec<&str> = wrapped.get_args().filter_map(|arg| arg.to_str()).collect();
     assert!(args.contains(&"--unshare-all"));
     assert!(args.contains(&"--cap-drop"));
     assert!(!args.contains(&"--share-net"));
@@ -33,44 +26,29 @@ fn the_command_sandbox_wraps_the_original_request_without_losing_it() {
         args.windows(3)
             .any(|pair| pair[0] == "--bind" && pair[1] == "/cache" && pair[2] == "/cache")
     );
-    assert_eq!(wrapped["cwd"], "/work/sub");
-    assert_eq!(wrapped["env"]["A"], "B");
-    assert_eq!(wrapped["timeout_ms"], 1_000);
-
-    // Same request, network allowed: the sandbox gains the sharing flag.
-    let networked = sandboxed_arguments(&arguments, &workspace, true, &[]).expect("networked");
-    let script = networked["script"].as_str().expect("script");
+    // The original command survives as the launcher's own arguments.
     assert!(
-        script.split_whitespace().any(|word| word == "--share-net"),
-        "the network is shared when asked: {script}"
+        args.windows(3)
+            .any(|pair| pair[0] == "sh" && pair[1] == "-c" && pair[2] == "echo hi")
+    );
+    assert_eq!(wrapped.get_current_dir(), Some(Path::new("/work/sub")));
+    assert!(
+        wrapped
+            .get_envs()
+            .any(|(key, value)| key == "A" && value == Some(std::ffi::OsStr::new("B")))
     );
 
-    // A program with arguments is a script too, so the only difference is what
-    // the original text says. The sandbox still goes in front of it.
-    let program = serde_json::json!({ "script": "cargo test --all" });
-    let wrapped = sandboxed_arguments(&program, &workspace, false, &[]).expect("program");
-    let script = wrapped["script"].as_str().expect("script");
+    // The same command with the network allowed: the sandbox gains the flag.
+    let mut command = tokio::process::Command::new("sh");
+    command.arg("-c").arg("echo hi");
+    let networked = sandbox_command(&command, &workspace, true, &[]).expect("networked");
     assert!(
-        script.contains("cargo test --all"),
-        "the original line survives: {script}"
+        networked
+            .as_std()
+            .get_args()
+            .any(|arg| arg == "--share-net"),
+        "the network is shared when asked"
     );
-
-    // The typed path produces the same request the JSON path does.
-    let request: ShellRequest = serde_json::from_value(arguments).expect("request");
-    let wrapped = sandbox_request(&request, &workspace, false, &[]).expect("request wrap");
-    let value = serde_json::to_value(&wrapped).expect("value");
-    assert_eq!(sandbox_name(), "bwrap");
-    assert!(
-        value["script"]
-            .as_str()
-            .is_some_and(|script| script.starts_with("bwrap")),
-        "the sandbox is the program now: {value}"
-    );
-
-    // A request with no script cannot be wrapped, and says so.
-    let broken = serde_json::json!({ "shell": "sh" });
-    assert!(sandboxed_arguments(&broken, &workspace, false, &[]).is_err());
-    assert!(sandboxed_arguments(&broken, &workspace, false, &[]).is_err());
 }
 #[test]
 

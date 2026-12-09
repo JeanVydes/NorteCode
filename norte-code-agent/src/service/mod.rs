@@ -11,6 +11,8 @@ mod background;
 mod cancellation;
 mod compaction;
 mod config_state;
+mod confined_files;
+mod confined_runner;
 mod construction;
 mod data_clear;
 mod delegation;
@@ -70,7 +72,6 @@ mod turn_run;
 mod turn_start;
 mod turn_telemetry;
 mod types;
-mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;

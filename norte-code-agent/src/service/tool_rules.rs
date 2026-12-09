@@ -22,13 +22,13 @@ use self::environment::ToolEnvironment;
 
 use self::subagents::{SubagentRunner, SubagentTool};
 use background::ShellCalls;
+use confined_runner::ConfinedRunner;
 use effects::journalled;
 use manage::ManageJobs;
 use plans::PlanTool;
 use plugin_messages::PluginMessagePolicy;
-use sandbox::sandboxed_command;
+use sandbox::SandboxRunner;
 use tooling::{RecordingFunction, recording_tool};
-use workspace::{Confined, PathKind, Workspace, confined};
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -57,46 +57,14 @@ impl Service {
         if !selection.allows(declaration.name) {
             return Ok(());
         }
-        let name = declaration.name;
         // Two gates: whether a crash may already have run the call, then the
-        // workspace confine. Approval rules are evaluated before calls run by
-        // the engine's `ToolRuleInterceptor`.
+        // tool's own confine, which is on its file system or its runner.
+        // Approval rules are evaluated before calls run by the engine's
+        // `ToolRuleInterceptor`.
         let declaration = journalled(declaration, Arc::clone(&self.effects));
         let recorded = recording_tool(declaration, Arc::clone(&self.activity));
-        let tool = confined(Arc::new(recorded), self.confine(name));
-        tools.register(tool)?;
+        tools.register(Arc::new(recorded))?;
         Ok(())
-    }
-    /// The path arguments a tool names, and what they are expected to be.
-    ///
-    /// A tool the host does not know gets no confine: a rule naming a path
-    /// field of a tool nobody here wrote would be a guess, and an MCP tool's
-    /// paths are its server's business.
-    pub(super) fn confine(&self, tool: &str) -> Workspace {
-        let enforce_root = self.config().tools.confinement.workspace_only;
-        let fields = match tool {
-            "read" | "write" | "edit" => vec![Confined {
-                key: "path",
-                default_to_root: false,
-                kind: PathKind::File,
-            }],
-            "grep" => vec![Confined {
-                key: "path",
-                default_to_root: true,
-                kind: PathKind::FileOrDirectory,
-            }],
-            "shell" => vec![Confined {
-                key: "cwd",
-                default_to_root: false,
-                kind: PathKind::Directory,
-            }],
-            _ => Vec::new(),
-        };
-        Workspace {
-            root: self.workspace_root.clone(),
-            enforce_root,
-            fields,
-        }
     }
     /// Existing sessions keep their selection so their tool prefix does not
     /// change on configuration reload. New sessions use the current profile.
@@ -168,21 +136,31 @@ impl Service {
             .clone();
         // One builder for both, so nothing but the flag can drift apart.
         let build = |limits: ShellLimits| -> ToolDeclaration<ShellRequest> {
-            let declaration = ShellTool::new()
+            let shell = ShellTool::new()
                 .with_limits(limits)
                 .with_env(env.clone())
                 .with_secrets(secrets.clone())
-                .with_blobs(Arc::clone(&self.blobs))
-                .into_declaration();
-            if self.config().tools.confinement.sandbox.enabled {
-                sandboxed_command(
-                    declaration,
-                    &self.workspace_root,
-                    &self.config().tools.confinement.sandbox,
-                )
-            } else {
-                declaration
-            }
+                .with_blobs(Arc::clone(&self.blobs));
+            // The shell's `cwd` is the one path argument it carries, so it
+            // meets the same confine as the file tools' paths. The sandbox is
+            // the inner runner: the confine decides whether the process may
+            // start there, and the sandbox decides what it can reach.
+            let runner: Arc<dyn norte_tools::CommandRunner> =
+                if self.config().tools.confinement.sandbox.enabled {
+                    Arc::new(SandboxRunner::new(
+                        &self.workspace_root,
+                        &self.config().tools.confinement.sandbox,
+                    ))
+                } else {
+                    Arc::new(norte_tools::LocalRunner)
+                };
+            shell
+                .with_runner(Arc::new(ConfinedRunner::new(
+                    runner,
+                    self.workspace_root.clone(),
+                    self.config().tools.confinement.workspace_only,
+                )))
+                .into_declaration()
         };
         // One shell. Whether a call holds the turn or is let go of is the
         // request's `detach` field, so there is nothing here to keep in step:
@@ -312,8 +290,17 @@ impl Service {
                     .map(|spec| spec.capabilities.clone())
             })
             .unwrap_or_default();
+        // One file system for the three file tools: the same confines decide
+        // where a path lands, whether the read is the host's text or image
+        // path, a write or an edit.
+        let files: Arc<dyn norte_tools::files::FileSystem> =
+            Arc::new(confined_files::ConfinedFileSystem::local(
+                self.workspace_root.clone(),
+                self.config().tools.confinement.workspace_only,
+            ));
         let read = image_read::ImageReadTool::new(
             &limits,
+            Arc::clone(&files),
             Arc::clone(&self.blobs),
             Arc::clone(&self.plugin_messages),
             capabilities,
@@ -324,8 +311,18 @@ impl Service {
                 .clone(),
         );
         self.register_tool(&mut tools, selection, read.into_declaration())?;
-        self.register_tool(&mut tools, selection, WriteTool::new().into_declaration())?;
-        self.register_tool(&mut tools, selection, EditTool::new().into_declaration())?;
+        self.register_tool(
+            &mut tools,
+            selection,
+            WriteTool::new()
+                .with_file_system(Arc::clone(&files))
+                .into_declaration(),
+        )?;
+        self.register_tool(
+            &mut tools,
+            selection,
+            EditTool::new().with_file_system(files).into_declaration(),
+        )?;
         self.register_tool(
             &mut tools,
             selection,

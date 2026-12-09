@@ -13,6 +13,7 @@ use norte::{
     AnyFunction, BlobStore, Capabilities, MediaKind, MediaPart, MediaSource, MimeType, Modality,
     Result, ToolContext, ToolKind, ToolMetadata as _, ToolOutput,
 };
+use norte_tools::files::{FileKind, FileSystem};
 use norte_tools::{ReadLimits, ReadRequest, ReadTool};
 use schemars::Schema;
 use serde_json::Value;
@@ -71,9 +72,14 @@ fn image_format(path: &str, bytes: &[u8]) -> Option<&'static str> {
         .map(|format| format.mime)
 }
 
+/// How many leading bytes are enough to name an image: every magic prefix in
+/// [`IMAGE_FORMATS`] is shorter than this.
+const HEAD_BYTES: usize = 512;
+
 /// The host's read tool.
 pub(super) struct ImageReadTool {
     text: ReadTool,
+    files: Arc<dyn FileSystem>,
     blobs: Arc<dyn BlobStore>,
     messages: Arc<PluginMessages>,
     capabilities: Capabilities,
@@ -84,6 +90,7 @@ pub(super) struct ImageReadTool {
 impl ImageReadTool {
     pub(super) fn new(
         limits: &ReadLimits,
+        files: Arc<dyn FileSystem>,
         blobs: Arc<dyn BlobStore>,
         messages: Arc<PluginMessages>,
         capabilities: Capabilities,
@@ -91,7 +98,10 @@ impl ImageReadTool {
         secrets: Vec<String>,
     ) -> Self {
         Self {
-            text: ReadTool::new().with_limits(*limits),
+            text: ReadTool::new()
+                .with_limits(*limits)
+                .with_file_system(Arc::clone(&files)),
+            files,
             blobs,
             messages,
             capabilities,
@@ -101,16 +111,19 @@ impl ImageReadTool {
     }
 
     /// Reads an image, or fails with a message the model can act on.
-    async fn image(&self, context: &ToolContext, path: &str, mime: &str) -> Result<ToolOutput> {
+    async fn image(
+        &self,
+        context: &ToolContext,
+        path: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<ToolOutput> {
         if !self.capabilities.modalities.supports_input(Modality::Image) {
             return Ok(ToolOutput::error(format!(
                 "`{path}` is an image ({mime}) and this model cannot see images; \
                  use a model that declares image input, or read a text file instead"
             )));
         }
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| norte::Error::InvalidInput(format!("read `{path}`: {error}")))?;
         let (Some(session), Some(call_id)) = (context.session, context.call_id) else {
             return Ok(ToolOutput::error(
                 "an image can only be read inside a tool call with a session and a call id",
@@ -120,7 +133,7 @@ impl ImageReadTool {
             .map_err(|error| norte::Error::InvalidInput(format!("`{mime}`: {error}")))?;
         let id = self
             .blobs
-            .put(&bytes)
+            .put(bytes)
             .await
             .map_err(|error| norte::Error::Other(error.to_string()))?;
         self.messages.enqueue_tool_message(PendingToolMessage {
@@ -213,27 +226,29 @@ impl AnyFunction for ImageReadTool {
             .map_err(|error| norte::Error::InvalidInput(format!("read: {error}")))?;
         let path = request.path.clone();
         let path_text = path.to_string_lossy().into_owned();
-        // Only the header is inspected: a large image is not read twice.
-        let head: std::io::Result<Vec<u8>> = {
-            use std::io::Read as _;
-            std::fs::File::open(&path).and_then(|file| {
-                let mut head = vec![0_u8; 512];
-                let read = std::io::Read::take(file, 512).read(&mut head)?;
-                head.truncate(read);
-                Ok(head)
-            })
+        // Only the header is inspected: a large image is not read twice. It is
+        // asked of the same file system the text path uses, so the path is
+        // confined before anything is opened.
+        let kind = self.files.kind(&path).await.unwrap_or(FileKind::Missing);
+        let head = if kind == FileKind::File {
+            self.files.read(&path, HEAD_BYTES).await.ok()
+        } else {
+            None
         };
-        if let Ok(head) = head
-            && let Some(mime) = image_format(&path_text, &head)
+        if let Some(head) = head.as_deref()
+            && let Some(mime) = image_format(&path_text, head)
         {
-            let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
-            if size > self.max_file_bytes {
+            let bytes = self.files.read(&path, usize::MAX).await.map_err(|error| {
+                norte::Error::InvalidInput(format!("read `{path_text}`: {error}"))
+            })?;
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > self.max_file_bytes {
                 return Ok(ToolOutput::error(format!(
-                    "`{path_text}` is {size} bytes, over the {}-byte limit for one file",
+                    "`{path_text}` is {} bytes, over the {}-byte limit for one file",
+                    bytes.len(),
                     self.max_file_bytes
                 )));
             }
-            return self.image(context, &path_text, mime).await;
+            return self.image(context, &path_text, mime, &bytes).await;
         }
         // The text path is Norte's own tool, called through the trait it
         // implements on its typed surface. Its text is redacted: a file may
