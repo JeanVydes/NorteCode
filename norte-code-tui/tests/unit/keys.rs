@@ -695,3 +695,41 @@ fn tab_and_arrows_navigate_the_delete_dialog_before_enter() {
             .confirming_delete()
     );
 }
+
+#[test]
+fn observer_can_request_control_once_but_cannot_cancel_or_detach_the_hosts_turn() {
+    let mut model = model_with_active_turn();
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    let mut tree = ui::build_tree(&model);
+    ui::sync_views(&mut tree, &model);
+    let (tx, mut rx) = mpsc::channel(4);
+    let mut commands = Some(tx);
+    for (code, mods) in [
+        (KeyCode::Esc, KeyModifiers::NONE),
+        (KeyCode::Char('g'), KeyModifiers::CONTROL),
+    ] {
+        handle_key(
+            &mut tree,
+            KeyEvent::new(code, mods),
+            &mut commands,
+            &mut None,
+            &mut model,
+            None,
+        );
+    }
+    assert!(rx.try_recv().is_err());
+    for _ in 0..2 {
+        handle_key(
+            &mut tree,
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut commands,
+            &mut None,
+            &mut model,
+            None,
+        );
+    }
+    assert!(matches!(rx.try_recv(), Ok(UiCommand::TakeControl(_))));
+    assert!(rx.try_recv().is_err());
+    assert!(model.session().takeover_pending);
+    assert!(!model.session().can_write());
+}

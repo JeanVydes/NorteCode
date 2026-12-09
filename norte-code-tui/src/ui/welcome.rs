@@ -42,13 +42,17 @@ impl Welcome {
         let width = area.width.min(60);
         let height = area.height.min(7);
         let rect = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
+            area.x.saturating_add(area.width.saturating_sub(width) / 2),
+            area.y
+                .saturating_add(area.height.saturating_sub(height) / 2),
             width,
             height,
         );
         let paint = |area: Rect, buf: &mut Buffer, theme: &Theme| {
-            let star = ["◇", "◈", "◆", "◈"][(self.elapsed.as_millis() / 350 % 4) as usize];
+            let star = ["◇", "◈", "◆", "◈"]
+                .get((self.elapsed.as_millis() / 350 % 4) as usize)
+                .copied()
+                .unwrap_or("◇");
             let lines = [
                 (format!("{star}  NORTE CODE"), theme.accent),
                 ("Start a new conversation".to_owned(), theme.foreground),
@@ -58,12 +62,15 @@ impl Welcome {
             for (index, (text, color)) in lines.iter().enumerate() {
                 let width = unicode_width::UnicodeWidthStr::width(text.as_str())
                     .min(usize::from(area.width));
-                let x = area.x
-                    + (area
-                        .width
-                        .saturating_sub(u16::try_from(width).unwrap_or(u16::MAX)))
-                        / 2;
-                let y = area.y + 1 + u16::try_from(index).unwrap_or(u16::MAX);
+                let x = area.x.saturating_add(
+                    area.width
+                        .saturating_sub(u16::try_from(width).unwrap_or(u16::MAX))
+                        / 2,
+                );
+                let y = area
+                    .y
+                    .saturating_add(1)
+                    .saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
                 if y < area.bottom() {
                     buf.set_stringn(
                         x,

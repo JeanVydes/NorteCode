@@ -6,10 +6,10 @@ use crate::ui;
 pub(in crate::app) fn fold_history_event(
     tree: &mut terminalui::Tree,
     model: &crate::ui_model::UiModel,
-    items: Vec<norte_code_wire::HistoryItem>,
+    page: norte_code_wire::HistoryPage,
 ) -> bool {
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.replace_history(items);
+        stream.replace_history(page);
     }
     push_attach_notice(tree, model);
     true
@@ -18,12 +18,14 @@ pub(in crate::app) fn fold_history_event(
 /// Put an older page above what the transcript shows.
 pub(in crate::app) fn fold_older_history(
     tree: &mut terminalui::Tree,
-    items: Vec<norte_code_wire::HistoryItem>,
+    query: &crate::history_paging::HistoryQuery,
+    result: Result<norte_code_wire::HistoryPage, crate::client_error::ClientError>,
 ) -> bool {
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.prepend_history(items);
-    }
-    true
+    tree.find_mut::<ui::Transcript>("stream")
+        .is_some_and(|stream| match result {
+            Ok(page) => stream.prepend_history(query, page),
+            Err(error) => stream.fail_history_query(query, &error.to_string()),
+        })
 }
 
 /// Report a history fetch that failed; an empty stream beats a stale one.
@@ -52,6 +54,33 @@ fn push_attach_notice(tree: &mut terminalui::Tree, model: &crate::ui_model::UiMo
         super::notice(
             tree,
             "no model selected; 3 Models, Enter to choose".into(),
+            ui::Tone::Warn,
+        );
+    }
+}
+
+pub(super) fn rewound(
+    tree: &mut terminalui::Tree,
+    model: &crate::ui_model::UiModel,
+    commands: Option<&tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
+) {
+    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        stream.clear_all();
+    }
+    let queued = model
+        .session()
+        .key
+        .clone()
+        .zip(commands)
+        .is_some_and(|(session, commands)| {
+            commands
+                .try_send(crate::client::UiCommand::ReloadHistory(session))
+                .is_ok()
+        });
+    if !queued {
+        super::notice(
+            tree,
+            "History rewound. Reconnect to load it again.".into(),
             ui::Tone::Warn,
         );
     }

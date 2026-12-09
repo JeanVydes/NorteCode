@@ -66,3 +66,23 @@ fn clearing_removes_every_session() {
     assert_eq!(registry.len(), 0);
     assert_eq!(registry.keys(), Vec::<&norte_code_wire::SessionKey>::new());
 }
+
+#[test]
+fn transport_restart_revokes_authority_on_visible_and_parked_tabs_without_losing_state() {
+    let mut registry = SessionRegistry::default();
+    for id in ["a", "b"] {
+        let state = registry.state_mut(&key(id));
+        state.client_id = Some("old-connection".into());
+        state.control_mode = Some(raep_types::AttachMode::Controller);
+        state.attachment = crate::ui_model::SessionAttachmentState::Attached;
+        state.takeover_pending = true;
+        state.title = Some(id.into());
+    }
+    assert!(registry.transport_lost());
+    assert!(!registry.transport_lost());
+    for id in ["a", "b"] {
+        let state = registry.state(&key(id)).unwrap();
+        assert!(state.client_id.is_none() && !state.takeover_pending && !state.can_write());
+        assert_eq!(state.title.as_deref(), Some(id));
+    }
+}

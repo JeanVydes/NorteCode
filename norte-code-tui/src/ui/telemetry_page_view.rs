@@ -28,7 +28,7 @@ impl TelemetryPage {
         let detail_width = (area.width / 2)
             .clamp(30, 52)
             .min(area.width.saturating_sub(32));
-        let left_width = area.width.saturating_sub(detail_width + 1);
+        let left_width = area.width.saturating_sub(detail_width.saturating_add(1));
         let lower_h = area.y.saturating_add(area.height).saturating_sub(lower_y);
 
         let mut sessions_style = Style::default().fg(theme.muted);
@@ -41,17 +41,23 @@ impl TelemetryPage {
         *active = Style::default()
             .fg(theme.foreground)
             .add_modifier(Modifier::BOLD);
-        buf.set_stringn(area.x + 1, lower_y, "sessions", 8, sessions_style);
+        buf.set_stringn(
+            area.x.saturating_add(1),
+            lower_y,
+            "sessions",
+            8,
+            sessions_style,
+        );
         let sessions_rect = Rect {
             x: area.x,
-            y: lower_y + 1,
+            y: lower_y.saturating_add(1),
             width: left_width,
             height: 4,
         };
         self.paint_sessions(sessions_rect, buf, theme);
         let session_pager = Rect {
             x: area.x,
-            y: lower_y + 5,
+            y: lower_y.saturating_add(5),
             width: left_width,
             height: 1,
         };
@@ -68,9 +74,9 @@ impl TelemetryPage {
             self.rebuild_request_table();
         }
 
-        let req_title_y = lower_y + 6;
+        let req_title_y = lower_y.saturating_add(6);
         buf.set_stringn(
-            area.x + 1,
+            area.x.saturating_add(1),
             req_title_y,
             "requests · selected session",
             27,
@@ -78,18 +84,18 @@ impl TelemetryPage {
         );
         let table_rect = Rect {
             x: area.x,
-            y: req_title_y + 1,
+            y: req_title_y.saturating_add(1),
             width: left_width,
             height: lower_h.saturating_sub(8),
         };
         let request_pager = Rect {
             x: area.x,
-            y: area.y + area.height.saturating_sub(1),
+            y: area.y.saturating_add(area.height.saturating_sub(1)),
             width: left_width,
             height: 1,
         };
         let detail_rect = Rect {
-            x: area.x + left_width + 1,
+            x: area.x.saturating_add(left_width).saturating_add(1),
             y: lower_y,
             width: detail_width,
             height: lower_h,
@@ -138,8 +144,13 @@ impl TelemetryPage {
                 );
                 self.paint_charts(
                     Rect {
-                        y: area.y + heatmap_height + chart_gap,
-                        height: area.height.saturating_sub(heatmap_height + chart_gap),
+                        y: area
+                            .y
+                            .saturating_add(heatmap_height)
+                            .saturating_add(chart_gap),
+                        height: area
+                            .height
+                            .saturating_sub(heatmap_height.saturating_add(chart_gap)),
                         ..area
                     },
                     buf,
@@ -153,97 +164,9 @@ impl TelemetryPage {
             }
         }
     }
-
-    pub(super) fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Option<Outcome> {
-        use crossterm::event::MouseEventKind;
-        match self.view {
-            TelemetryView::Charts => {
-                if self.chart_scroll.handle_mouse(mouse, CHART_ROWS) {
-                    return Some(Outcome::Consumed);
-                }
-                if !matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    return None;
-                }
-                let chart = self.chart_areas.iter().position(|area| {
-                    mouse.column >= area.x
-                        && mouse.column < area.x.saturating_add(area.width)
-                        && mouse.row >= area.y
-                        && mouse.row < area.y.saturating_add(area.height)
-                });
-                let delta = if mouse.kind == MouseEventKind::ScrollUp {
-                    -3
-                } else {
-                    3
-                };
-                if chart.is_some() {
-                    self.scroll_chart_history(delta);
-                    return Some(Outcome::Consumed);
-                }
-                if !self.chart_grid
-                    && mouse.column >= self.chart_viewport.x
-                    && mouse.column < self.chart_viewport.right()
-                    && mouse.row >= self.chart_viewport.y
-                    && mouse.row < self.chart_viewport.bottom()
-                {
-                    self.chart_scroll.scroll(delta, CHART_ROWS);
-                    return Some(Outcome::Consumed);
-                }
-                None
-            }
-            TelemetryView::Leaderboards => match self.leaderboard.handle_mouse(mouse) {
-                LeaderboardClick::Tab => {
-                    self.rebuild_leaderboard();
-                    Some(Outcome::Consumed)
-                }
-                LeaderboardClick::Row => Some(Outcome::Consumed),
-                LeaderboardClick::None => None,
-            },
-            TelemetryView::Sessions | TelemetryView::Requests => None,
-        }
-    }
-
-    fn handle_chart_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Outcome> {
-        use crossterm::event::{KeyCode, KeyModifiers};
-        if self.view != TelemetryView::Charts {
-            return None;
-        }
-        match key.code {
-            KeyCode::Up | KeyCode::PageUp => {
-                self.scroll_chart_view(if key.code == KeyCode::Up { -3 } else { -6 });
-            }
-            KeyCode::Down | KeyCode::PageDown => {
-                self.scroll_chart_view(if key.code == KeyCode::Down { 3 } else { 6 });
-            }
-            KeyCode::Char('[') => self.cycle_interval(true),
-            KeyCode::Char(']') => self.cycle_interval(false),
-            KeyCode::Char('d') if key.modifiers == KeyModifiers::NONE => {
-                self.cycle_chart_density();
-            }
-            KeyCode::Char('c') if key.modifiers == KeyModifiers::NONE => {
-                self.cycle_chart_contrast();
-            }
-            KeyCode::Char('v') if key.modifiers == KeyModifiers::NONE => {
-                self.cycle_chart_dot_size();
-            }
-            KeyCode::Char('g') if key.modifiers == KeyModifiers::NONE => self.cycle_chart_glyphs(),
-            KeyCode::Char('+' | '=')
-                if matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT) =>
-            {
-                self.zoom_chart_window(1.25);
-            }
-            KeyCode::Char('-' | '_')
-                if matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT) =>
-            {
-                self.zoom_chart_window(0.8);
-            }
-            _ => return None,
-        }
-        Some(Outcome::Consumed)
-    }
 }
+#[path = "telemetry_view_input.rs"]
+mod telemetry_view_input;
 
 impl View for TelemetryPage {
     fn as_any(&mut self) -> &mut dyn Any {
@@ -289,7 +212,7 @@ impl View for TelemetryPage {
             area.width.saturating_sub(2)
         };
         buf.set_stringn(
-            area.x + 1,
+            area.x.saturating_add(1),
             area.y,
             &caption,
             usize::from(caption_width),
@@ -297,7 +220,8 @@ impl View for TelemetryPage {
         );
         if show_hint {
             buf.set_stringn(
-                area.x + area.width.saturating_sub(hint_width + 1),
+                area.x
+                    .saturating_add(area.width.saturating_sub(hint_width.saturating_add(1))),
                 area.y,
                 hint,
                 usize::from(hint_width),
@@ -305,7 +229,7 @@ impl View for TelemetryPage {
             );
         }
         let body = Rect {
-            y: area.y + 1,
+            y: area.y.saturating_add(1),
             height: area.height.saturating_sub(1),
             ..area
         };
@@ -372,7 +296,10 @@ impl View for TelemetryPage {
                     if self.view != TelemetryView::Charts
                         && self.view != TelemetryView::Leaderboards =>
                 {
-                    let current = self.session_page() * SESSION_PAGE + self.selected_session;
+                    let current = self
+                        .session_page()
+                        .saturating_mul(SESSION_PAGE)
+                        .saturating_add(self.selected_session);
                     self.select_session(current.saturating_sub(1));
                     return Outcome::Consumed;
                 }
@@ -380,8 +307,13 @@ impl View for TelemetryPage {
                     if self.view != TelemetryView::Charts
                         && self.view != TelemetryView::Leaderboards =>
                 {
-                    let current = self.session_page() * SESSION_PAGE + self.selected_session;
-                    let next = (current + 1).min(self.sessions.len().saturating_sub(1));
+                    let current = self
+                        .session_page()
+                        .saturating_mul(SESSION_PAGE)
+                        .saturating_add(self.selected_session);
+                    let next = current
+                        .saturating_add(1)
+                        .min(self.sessions.len().saturating_sub(1));
                     self.select_session(next);
                     return Outcome::Consumed;
                 }

@@ -58,63 +58,43 @@ impl View for AppFrame {
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
         buf.set_style(area, ratatui::style::Style::default().bg(theme.background));
-        let composer_height = if self.show_chat_chrome { 6 } else { 0 };
-        let header_height = 1u16.min(area.height);
+        let header_height = u16::from(area.height > 1);
         let tabs_present = self.show_session_tabs && self.children.len() > 4;
-        let session_tabs_height = u16::from(tabs_present).min(
-            area.height
-                .saturating_sub(header_height + composer_height + 1),
-        );
-        let status_height = if self.show_chat_chrome {
-            1u16.min(area.height.saturating_sub(header_height + composer_height))
+        let session_tabs_height = u16::from(tabs_present && area.height >= 9);
+        let status_height = u16::from(self.show_chat_chrome && area.height >= 7);
+        let room = area
+            .height
+            .saturating_sub(header_height)
+            .saturating_sub(session_tabs_height)
+            .saturating_sub(status_height);
+        let composer_height = if self.show_chat_chrome {
+            if room >= 10 {
+                6
+            } else {
+                room.saturating_sub(1).min(3)
+            }
         } else {
             0
         };
-        let middle_height = area
-            .height
-            .saturating_sub(header_height + session_tabs_height + composer_height + status_height);
-        let horizontal_inset = u16::from(area.width >= 60);
-        let vertical_inset = u16::from(middle_height >= 12);
-
+        let middle_height = room.saturating_sub(composer_height);
+        let inset = u16::from(area.width >= 60);
+        let margin = u16::from(middle_height >= 12);
+        let mut remaining = area;
+        let mut band = |height: u16| {
+            let row = Rect {
+                height: height.min(remaining.height),
+                ..remaining
+            };
+            remaining.y = remaining.y.saturating_add(row.height);
+            remaining.height = remaining.height.saturating_sub(row.height);
+            row
+        };
         let bands = [
-            Rect {
-                x: area.x,
-                y: area.y,
-                width: area.width,
-                height: header_height,
-            },
-            Rect {
-                x: area.x,
-                y: area.y.saturating_add(header_height),
-                width: area.width,
-                height: session_tabs_height,
-            },
-            Rect {
-                x: area.x.saturating_add(horizontal_inset),
-                y: area
-                    .y
-                    .saturating_add(header_height + session_tabs_height + vertical_inset),
-                width: area
-                    .width
-                    .saturating_sub(horizontal_inset.saturating_mul(2)),
-                height: middle_height.saturating_sub(vertical_inset.saturating_mul(2)),
-            },
-            Rect {
-                x: area.x.saturating_add(horizontal_inset),
-                y: area.y + header_height + session_tabs_height + middle_height,
-                width: area
-                    .width
-                    .saturating_sub(horizontal_inset.saturating_mul(2)),
-                height: composer_height,
-            },
-            Rect {
-                x: area.x.saturating_add(horizontal_inset),
-                y: area.y + header_height + session_tabs_height + middle_height + composer_height,
-                width: area
-                    .width
-                    .saturating_sub(horizontal_inset.saturating_mul(2)),
-                height: status_height,
-            },
+            band(header_height),
+            band(session_tabs_height),
+            band(middle_height).inner(ratatui::layout::Margin::new(inset, margin)),
+            band(composer_height).inner(ratatui::layout::Margin::new(inset, 0)),
+            band(status_height).inner(ratatui::layout::Margin::new(inset, 0)),
         ];
         for (index, child) in self.children.iter_mut().enumerate() {
             if let Some(rect) = bands.get(index)

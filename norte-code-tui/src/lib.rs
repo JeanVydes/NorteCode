@@ -19,6 +19,7 @@ mod context;
 mod delegation;
 mod diff;
 mod frame_limiter;
+mod history_paging;
 mod job_notice;
 mod leaderboard;
 pub mod lifecycle;

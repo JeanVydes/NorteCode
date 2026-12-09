@@ -11,7 +11,7 @@ use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use terminalui::Theme;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// A rendered document: the lines plus the links on each row.
 #[derive(Clone, Debug, Default)]
@@ -57,13 +57,18 @@ impl Markdown {
     }
 }
 
+#[path = "markdown_wrap.rs"]
+mod wrapping;
+
 struct Renderer<'a> {
     lines: Vec<Line<'static>>,
     line: Vec<Span<'static>>,
     style: Style,
     styles: Vec<Style>,
     table: Option<Table>,
-    link: Option<(usize, usize, String)>,
+    link: Option<String>,
+    line_links: Vec<(usize, String)>,
+    preformatted: bool,
     pending_links: Vec<(usize, usize, usize, String)>,
     width: usize,
     theme: &'a Theme,
@@ -79,6 +84,8 @@ impl<'a> Renderer<'a> {
             styles: vec![base],
             table: None,
             link: None,
+            line_links: Vec::new(),
+            preformatted: false,
             pending_links: Vec::new(),
             width: usize::from(width).max(1),
             theme,
@@ -147,10 +154,11 @@ impl<'a> Renderer<'a> {
                         .fg(self.theme.accent)
                         .add_modifier(Modifier::UNDERLINED),
                 );
-                self.link = Some((self.lines.len(), self.line_width(), dest_url.into_string()));
+                self.link = Some(dest_url.into_string());
             }
             Tag::CodeBlock(_) => {
                 self.start_block();
+                self.preformatted = true;
                 self.start_style(Style::default().fg(self.theme.accent));
             }
             Tag::BlockQuote(_) => {
@@ -190,24 +198,13 @@ impl<'a> Renderer<'a> {
             }
             TagEnd::Heading(_) | TagEnd::CodeBlock => {
                 self.finish_line();
+                self.preformatted = false;
                 self.end_style();
             }
             TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough => self.end_style(),
             TagEnd::Link => {
                 self.end_style();
-                if let Some((line, start, url)) = self.link.take() {
-                    let end = if line == self.lines.len() {
-                        self.line_width()
-                    } else {
-                        self.lines
-                            .get(line)
-                            .map_or(start, ratatui::text::Line::width)
-                    };
-                    if end > start {
-                        // Stored on the renderer, moved into the document at finish.
-                        self.pending_links.push((line, start, end, url));
-                    }
-                }
+                self.link = None;
             }
             TagEnd::TableHead => {
                 self.end_style();
@@ -265,6 +262,9 @@ impl<'a> Renderer<'a> {
                 self.newline();
             }
             if !part.is_empty() {
+                if let Some(url) = &self.link {
+                    self.line_links.push((self.line.len(), url.clone()));
+                }
                 self.line.push(Span::styled(part.to_owned(), self.style));
             }
         }
@@ -278,13 +278,43 @@ impl<'a> Renderer<'a> {
         if self.line.is_empty() {
             return;
         }
-        let wrapped = wrap_spans(&self.line, self.width);
+        let base = self.lines.len();
+        let source_links = &self.line_links;
+        let links = &mut self.pending_links;
+        let wrapped = wrapping::mapped(
+            &self.line,
+            self.width,
+            self.preformatted,
+            |span, relative, from, end| {
+                let Ok(index) = source_links.binary_search_by_key(&span, |(id, _)| *id) else {
+                    return;
+                };
+                let Some((_, url)) = source_links.get(index) else {
+                    return;
+                };
+                let row = base.saturating_add(relative);
+                if let Some((line, _, last, old)) = links.last_mut()
+                    && *line == row
+                    && *last == from
+                    && old == url
+                {
+                    *last = end;
+                } else if from < end {
+                    links.push((row, from, end, url.clone()));
+                }
+            },
+        );
+        self.line_links.clear();
         self.line.clear();
         self.lines.extend(wrapped.into_iter().map(Line::from));
     }
 
     fn newline(&mut self) {
-        self.lines.push(Line::from(std::mem::take(&mut self.line)));
+        if self.line.is_empty() {
+            self.lines.push(Line::default());
+        } else {
+            self.finish_line();
+        }
     }
 
     fn start_style(&mut self, style: Style) {
@@ -297,10 +327,6 @@ impl<'a> Renderer<'a> {
             .styles
             .pop()
             .unwrap_or_else(|| Style::default().fg(self.theme.foreground));
-    }
-
-    fn line_width(&self) -> usize {
-        self.line.iter().map(ratatui::text::Span::width).sum()
     }
 
     fn finish(mut self) -> Markdown {
@@ -371,7 +397,7 @@ impl Table {
         }
         let border_width = columns.saturating_mul(3).saturating_add(1);
         let inner = width.saturating_sub(border_width);
-        let shared = inner / columns;
+        let shared = inner.checked_div(columns).unwrap_or(0);
         if shared < 4 {
             return self.stacked(width, theme);
         }
@@ -387,15 +413,10 @@ impl Table {
             })
             .collect::<Vec<_>>();
         while widths.iter().sum::<usize>() > inner {
-            let Some((index, _)) = widths
-                .iter()
-                .enumerate()
-                .filter(|(_, size)| **size > 3)
-                .max_by_key(|(_, size)| **size)
-            else {
+            let Some(widest) = widths.iter_mut().filter(|n| **n > 3).max_by_key(|n| **n) else {
                 return self.stacked(width, theme);
             };
-            widths[index] -= 1;
+            *widest = widest.saturating_sub(1);
         }
         let border_style = Style::default().fg(theme.muted);
         let mut lines = vec![border(&widths, '┌', '┬', '┐', border_style)];
@@ -450,8 +471,8 @@ fn border(widths: &[usize], left: char, join: char, right: char, style: Style) -
     let mut text = String::new();
     text.push(left);
     for (index, width) in widths.iter().enumerate() {
-        text.push_str(&"─".repeat(width + 2));
-        text.push(if index + 1 == widths.len() {
+        text.push_str(&"─".repeat(width.saturating_add(2)));
+        text.push(if index.saturating_add(1) == widths.len() {
             right
         } else {
             join
@@ -478,10 +499,10 @@ fn grid_row(
     (0..height)
         .map(|line_index| {
             let mut spans = vec![Span::styled("│ ", border_style)];
-            for (column, lines) in cells.iter().enumerate() {
+            for (column, (lines, width)) in cells.iter().zip(widths).enumerate() {
                 let cell = lines.get(line_index).map(Vec::as_slice).unwrap_or_default();
-                let text_width = cell_width(cell).min(widths[column]);
-                let remaining = widths[column].saturating_sub(text_width);
+                let text_width = cell_width(cell).min(*width);
+                let remaining = width.saturating_sub(text_width);
                 let alignment = alignments.get(column).copied().unwrap_or(Alignment::None);
                 let left = match alignment {
                     Alignment::Right => remaining,
@@ -493,10 +514,10 @@ fn grid_row(
                 }
                 spans.extend(cell.iter().cloned());
                 if remaining > left {
-                    spans.push(Span::raw(" ".repeat(remaining - left)));
+                    spans.push(Span::raw(" ".repeat(remaining.saturating_sub(left))));
                 }
                 spans.push(Span::styled(
-                    if column + 1 == cells.len() {
+                    if column.saturating_add(1) == cells.len() {
                         " │"
                     } else {
                         " │ "
@@ -510,98 +531,7 @@ fn grid_row(
 }
 
 fn wrap_spans(spans: &[Span<'static>], width: usize) -> Vec<Vec<Span<'static>>> {
-    let width = width.max(1);
-    let characters: Vec<(char, Style)> = spans
-        .iter()
-        .flat_map(|span| {
-            span.content
-                .chars()
-                .map(|character| (character, span.style))
-        })
-        .collect();
-    let mut lines = Vec::new();
-    let mut current: Vec<(char, Style)> = Vec::new();
-    let mut current_width = 0usize;
-    let mut pending_space = false;
-    let mut index = 0;
-
-    while index < characters.len() {
-        let (character, _) = characters[index];
-        if character == '\n' {
-            lines.push(styled_line(&current));
-            current.clear();
-            current_width = 0;
-            pending_space = false;
-            index += 1;
-            continue;
-        }
-        if character.is_whitespace() {
-            pending_space |= !current.is_empty();
-            index += 1;
-            continue;
-        }
-
-        let word_start = index;
-        while index < characters.len() && !characters[index].0.is_whitespace() {
-            index += 1;
-        }
-        let word = &characters[word_start..index];
-        let word_width: usize = word
-            .iter()
-            .map(|(character, _)| UnicodeWidthChar::width(*character).unwrap_or_default())
-            .sum();
-        let separator = usize::from(pending_space && !current.is_empty());
-        if !current.is_empty() && current_width + separator + word_width > width {
-            lines.push(styled_line(&current));
-            current.clear();
-            current_width = 0;
-            pending_space = false;
-        }
-        if word_width > width {
-            for (character, style) in word {
-                let character_width = UnicodeWidthChar::width(*character).unwrap_or_default();
-                if current_width > 0 && current_width + character_width > width {
-                    lines.push(styled_line(&current));
-                    current.clear();
-                    current_width = 0;
-                }
-                current.push((*character, *style));
-                current_width += character_width;
-            }
-        } else {
-            if pending_space && !current.is_empty() {
-                current.push((' ', Style::default()));
-                current_width += 1;
-            }
-            current.extend_from_slice(word);
-            current_width += word_width;
-        }
-        pending_space = false;
-    }
-    lines.push(styled_line(&current));
-    lines
-}
-
-fn styled_line(characters: &[(char, Style)]) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut text = String::new();
-    let mut style = Style::default();
-    for (character, character_style) in characters {
-        if text.is_empty() {
-            style = *character_style;
-        }
-        if *character_style == style {
-            text.push(*character);
-        } else {
-            spans.push(Span::styled(std::mem::take(&mut text), style));
-            style = *character_style;
-            text.push(*character);
-        }
-    }
-    if !text.is_empty() {
-        spans.push(Span::styled(text, style));
-    }
-    spans
+    wrapping::mapped(spans, width, false, |_, _, _, _| {})
 }
 
 fn cell_width(spans: &[Span<'static>]) -> usize {

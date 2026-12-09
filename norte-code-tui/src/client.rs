@@ -54,6 +54,9 @@ pub(crate) enum ClientEvent {
     },
     /// The session lost its stream and is retrying.
     Reconnecting,
+    ControlRejected {
+        reason: String,
+    },
     /// The session stream is connected.
     Reconnected,
     /// A server event arrived.
@@ -124,10 +127,18 @@ pub(crate) enum ClientEvent {
         /// What went wrong, in words a person can act on.
         reason: ClientError,
     },
-    /// The full history of the attached session, newest first.
-    History(Vec<norte_code_wire::HistoryItem>),
+    /// Newest page of the attached session, ordered oldest first.
+    History(norte_code_wire::HistoryPage),
+    /// RPC-confirmed identity for this exact local submission; never inferred from SSE order.
+    PromptReceipt {
+        ticket: u64,
+        turn: Option<u64>,
+    },
     /// An older page, to put above what is shown.
-    OlderHistory(Vec<norte_code_wire::HistoryItem>),
+    OlderHistory {
+        query: crate::history_paging::HistoryQuery,
+        result: Result<norte_code_wire::HistoryPage, ClientError>,
+    },
     /// Something the host did, worth telling the reader.
     Notice {
         /// The words.
@@ -201,6 +212,8 @@ pub(crate) struct NewSessionModel {
 pub(crate) enum UiCommand {
     /// Send a user message on the session's stream.
     Send {
+        /// Identifies the optimistic row, independently of concurrent submissions.
+        ticket: u64,
         /// The session to send on.
         session: Option<SessionKey>,
         /// The text of the message.
@@ -259,11 +272,12 @@ pub(crate) enum UiCommand {
     /// Refetch the plans, jobs and subagents shown in the rail.
     RefreshRail(SessionKey),
     /// Fetch the page of history before a turn, for a reader who scrolled up.
+    ReloadHistory(SessionKey),
     FetchOlderHistory {
         /// The session.
         session: SessionKey,
         /// The first turn on screen; the older page ends before it.
-        before_turn_id: String,
+        query: crate::history_paging::HistoryQuery,
     },
     /// Release the stream owned by a closed tab.
     CloseSessionTab(SessionKey),
@@ -585,16 +599,6 @@ async fn delete_session(
 
 /// Run one plugin operation and re-list the plugins afterwards.
 async fn run_plugin_op(api: &Arc<RestClient>, op: PluginOp, events: &Sender<ClientEvent>) {
-    if let PluginOp::InstallMany { url, packages } = &op {
-        for package in packages {
-            let outcome = api.install_plugin(url, Some(package), false).await;
-            report_plugin_outcome(outcome, events).await;
-        }
-        if let Ok(plugins) = api.plugins().await {
-            let _ = events.send(ClientEvent::Plugins(plugins)).await;
-        }
-        return;
-    }
     let outcome = match &op {
         PluginOp::Install { url, package } => {
             api.install_plugin(url, package.as_deref(), false).await
@@ -603,7 +607,16 @@ async fn run_plugin_op(api: &Arc<RestClient>, op: PluginOp, events: &Sender<Clie
         PluginOp::Update { name } => api.update_plugin(name.as_deref()).await,
         PluginOp::Remove { name } => api.remove_plugin(name).await,
         PluginOp::SetEnabled { name, enabled } => api.set_plugin_enabled(name, *enabled).await,
-        PluginOp::InstallMany { .. } => unreachable!("multiple packages are handled above"),
+        PluginOp::InstallMany { url, packages } => {
+            for package in packages {
+                let outcome = api.install_plugin(url, Some(package), false).await;
+                report_plugin_outcome(outcome, events).await;
+            }
+            if let Ok(plugins) = api.plugins().await {
+                let _ = events.send(ClientEvent::Plugins(plugins)).await;
+            }
+            return;
+        }
     };
     report_plugin_outcome(outcome, events).await;
     if let Ok(plugins) = api.plugins().await {
@@ -843,7 +856,16 @@ async fn connection(
                 continue;
             }
             StreamOutcome::TakeControl(session) => {
-                hub.take_control(&session);
+                if !hub.take_control(&session) {
+                    let _ = events
+                        .send(
+                            ClientEvent::ControlRejected {
+                                reason: "no active session connection; reconnect first".into(),
+                            }
+                            .for_session(&session),
+                        )
+                        .await;
+                }
                 continue;
             }
             StreamOutcome::CloseTab(session) => {
@@ -865,7 +887,7 @@ async fn connection(
         };
         let session = attach_shared(&client, &events, summary, pending.is_some()).await;
         let client = Arc::clone(&client);
-        let mounted = hub.mount(&session, events.clone(), {
+        hub.mount(&session, events.clone(), {
             let api = Arc::clone(&api);
             move |target, stream_events, retry, take_control| {
                 Box::pin(run_session_stream(
@@ -880,13 +902,8 @@ async fn connection(
                 ))
             }
         });
-        // A session whose stream is already open was switched to, not
-        // remounted: its stream keeps running, so the history on screen is
-        // refreshed here instead of waiting for a primed stream that will not
-        // come again.
-        if !mounted {
-            fetch_history(&api, session.as_str(), &events).await;
-        }
+        // A mounted session has a continuously updated parked view. Reopening
+        // its tab must not replace a paged or scrolled transcript.
     }
     command_task.abort();
     rail_task.abort();
@@ -922,37 +939,6 @@ async fn wait_for_sessions(
 
 /// Largest attachment the client will read before asking the host to store it.
 const MAX_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Send a user message on the session's stream.
-async fn send_prompt(
-    api: &Arc<RestClient>,
-    events: &Sender<ClientEvent>,
-    target: &SessionKey,
-    text: String,
-    parts: Vec<UserInputPart>,
-    queue_mode: String,
-) {
-    let content = (!parts.is_empty()).then_some(parts);
-    if let Err(error) = api
-        .send_prompt(
-            target.as_str(),
-            (!text.is_empty()).then_some(text.as_str()),
-            content,
-            None,
-            &queue_mode,
-        )
-        .await
-    {
-        let _ = events
-            .send(
-                ClientEvent::SendFailed {
-                    reason: ClientError::send_prompt(error),
-                }
-                .for_session(target),
-            )
-            .await;
-    }
-}
 
 /// Store one attachment and report the receipt the chip will carry.
 async fn upload_attachment(
@@ -1140,56 +1126,9 @@ async fn attach_shared(
     session
 }
 
-/// Fetch the session's history; best effort, failure is reported.
-async fn fetch_history(api: &Arc<RestClient>, session: &str, events: &Sender<ClientEvent>) {
-    let target = SessionKey::new(session);
-    match api.history(session).await {
-        Ok(items) => {
-            let _ = events
-                .send(ClientEvent::History(items).for_session(&target))
-                .await;
-        }
-        Err(error) => {
-            let _ = events
-                .send(
-                    ClientEvent::HistoryFailed {
-                        reason: ClientError::history(error),
-                    }
-                    .for_session(&target),
-                )
-                .await;
-        }
-    }
-}
-
-/// Fetch the page of history before a turn; best effort, failure is reported.
-async fn fetch_older_history(
-    api: &Arc<RestClient>,
-    session: &SessionKey,
-    before_turn_id: &str,
-    events: &Sender<ClientEvent>,
-) {
-    match api
-        .history_before(session.as_str(), Some(before_turn_id))
-        .await
-    {
-        Ok(page) => {
-            let _ = events
-                .send(ClientEvent::OlderHistory(page.items).for_session(session))
-                .await;
-        }
-        Err(error) => {
-            let _ = events
-                .send(
-                    ClientEvent::HistoryFailed {
-                        reason: ClientError::history(error),
-                    }
-                    .for_session(session),
-                )
-                .await;
-        }
-    }
-}
+#[path = "client/history.rs"]
+mod history;
+use history::{fetch_history, fetch_older_history, send_prompt};
 
 fn retry_delay(reconnect: &ReconnectConfig, attempt: u32) -> Duration {
     Duration::from_millis((reconnect.retry_base_ms << attempt.min(6)).min(reconnect.retry_max_ms))
@@ -1210,6 +1149,7 @@ enum StreamOutcome {
 }
 
 struct PendingMessage {
+    ticket: u64,
     text: String,
     parts: Vec<UserInputPart>,
     attachments: Vec<PreparedAttachment>,
@@ -1253,6 +1193,7 @@ async fn send_pending_message(
         api,
         events,
         session,
+        message.ticket,
         message.text,
         parts,
         message.queue_mode,
@@ -1314,37 +1255,23 @@ async fn run_session_stream(
                     primed = true;
                 }
                 let opened_at = std::time::Instant::now();
-                let pump =
-                    drive_stream(&mut stream, &events, &session, &api, &mut recovery, &retry);
-                tokio::pin!(pump);
-                let requested_takeover = if let Some(message) = pending.take() {
-                    let submission = tokio::spawn({
-                        let api = Arc::clone(&api);
-                        let events = events.clone();
-                        let session = session.clone();
-                        async move { send_pending_message(&api, &events, &session, message).await }
-                    });
-                    // Read during uploads and submission, and announce readiness only
-                    // while this connection still owns the stream.
-                    tokio::select! {
-                        takeover = &mut pump => takeover,
-                        _ = submission => {
-                            if events.send(ClientEvent::Reconnected.for_session(&session)).await.is_ok() {
-                                pump.await
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                } else if events
+                if events
                     .send(ClientEvent::Reconnected.for_session(&session))
                     .await
-                    .is_ok()
+                    .is_err()
                 {
-                    pump.await
-                } else {
-                    false
-                };
+                    return;
+                }
+                let requested_takeover = drive_stream(
+                    &mut stream,
+                    &events,
+                    &session,
+                    &api,
+                    &mut recovery,
+                    &retry,
+                    &mut pending,
+                )
+                .await;
                 if requested_takeover {
                     attempt = 0;
                     announced = false;
@@ -1362,7 +1289,19 @@ async fn run_session_stream(
                     .await;
                 ClientError::unstable_stream()
             }
-            Err(error) => ClientError::lost_stream(error),
+            Err(error) => {
+                if force_control {
+                    let _ = events
+                        .send(
+                            ClientEvent::ControlRejected {
+                                reason: error.to_string(),
+                            }
+                            .for_session(&session),
+                        )
+                        .await;
+                }
+                ClientError::lost_stream(error)
+            }
         };
         attempt = attempt.saturating_add(1);
         if attempt >= reconnect.give_up_attempts && !announced {
@@ -1571,6 +1510,7 @@ async fn apply_command(
             rewind_session(api, &session, turn, events).await;
         }
         UiCommand::Send {
+            ticket,
             session,
             text,
             mut parts,
@@ -1589,7 +1529,7 @@ async fn apply_command(
                         parts.push(UserInputPart::upload(kind, receipt.upload_id, mime));
                     }
                 }
-                send_prompt(api, events, &session, text, parts, queue_mode).await;
+                send_prompt(api, events, &session, ticket, text, parts, queue_mode).await;
             } else {
                 let idempotency_key = RemoteClient::create_session_key();
                 match client
@@ -1606,6 +1546,7 @@ async fn apply_command(
                         return Some(StreamOutcome::SwitchWithMessage(
                             Box::new(summary),
                             PendingMessage {
+                                ticket,
                                 text,
                                 parts,
                                 attachments,
@@ -1674,14 +1615,12 @@ async fn apply_command(
                 async move { refresh_rail(&api, &session, &events).await }
             });
         }
-        UiCommand::FetchOlderHistory {
-            session,
-            before_turn_id,
-        } => {
+        UiCommand::ReloadHistory(session) => fetch_history(api, session.as_str(), events).await,
+        UiCommand::FetchOlderHistory { session, query } => {
             tokio::spawn({
                 let api = Arc::clone(api);
                 let events = events.clone();
-                async move { fetch_older_history(&api, &session, &before_turn_id, &events).await }
+                async move { fetch_older_history(&api, &session, query, &events).await }
             });
         }
         UiCommand::CloseSessionTab(session) => return Some(StreamOutcome::CloseTab(session)),
@@ -1740,6 +1679,7 @@ async fn drive_stream(
     api: &Arc<RestClient>,
     recovery: &mut StreamRecovery,
     retry: &tokio::sync::Notify,
+    pending: &mut Option<PendingMessage>,
 ) -> bool {
     loop {
         let event = tokio::select! {
@@ -1748,6 +1688,30 @@ async fn drive_stream(
             event = stream.next() => event,
         };
         let Some(event) = event else { return false };
+        // A successful HTTP stream is not yet a grant. The first queued prompt
+        // is submitted only after the host's attachment snapshot says controller.
+        if let norte_code_wire::ServerEventKind::AttachmentState(state) = &event.kind
+            && !state.revoked
+            && let Some(message) = pending.take()
+        {
+            if state.mode == raep_types::AttachMode::Controller {
+                let (api, events, target) = (Arc::clone(api), events.clone(), target.clone());
+                tokio::spawn(async move {
+                    send_pending_message(&api, &events, &target, message).await;
+                });
+            } else {
+                let _ = events
+                    .send(
+                        ClientEvent::SendFailed {
+                            reason: ClientError::send_prompt(
+                                "host granted read-only access; message not sent",
+                            ),
+                        }
+                        .for_session(target),
+                    )
+                    .await;
+            }
+        }
         match &event.kind {
             norte_code_wire::ServerEventKind::TurnStarted { .. }
             | norte_code_wire::ServerEventKind::InputAccepted { .. }

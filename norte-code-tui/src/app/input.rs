@@ -94,14 +94,27 @@ pub(in crate::app) fn poll_event(
                 composer.hover(mouse.column, mouse.row);
             }
             let input = terminalui::InputEvent::from(Event::Mouse(mouse));
-            let _ = tree.handle_event(&input);
+            // Only scope wheel on a verified painted chat surface. Drag/release
+            // retain capture even outside the widget; overlays use their own dispatch.
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::ScrollUp
+                    | crossterm::event::MouseEventKind::ScrollDown
+            ) && !key::overlay_owns_enter(tree)
+                && tree
+                    .hit_test(mouse.column, mouse.row)
+                    .is_some_and(|h| matches!(h.id, "stream" | "rail"))
+            {
+                let _ = tree.handle_event_at(&input);
+            } else {
+                let _ = tree.handle_event(&input);
+            }
             drain_tab_request(tree, model);
             // The strip of open sessions answers clicks, and it sits in the
             // frame rather than in a page, so it is drained here.
             drain_session_tabs(tree, model, commands.as_ref());
             drain_models_actions(tree, commands, model);
             drain_plugins_actions(tree, commands);
-            drain_mcp_actions(tree, commands);
             drain_mcp_actions(tree, commands);
             drain_message_actions(tree, commands, model);
             drain_composer_actions(tree, commands, model);
@@ -156,28 +169,14 @@ fn handle_plan_mouse(
     ui::sync_views(tree, model);
 }
 
-pub(in crate::app) fn cycle_theme(tree: &mut terminalui::Tree, model: &mut UiModel) {
-    let choice = model.preferences.theme.clone();
-    model.preferences.theme = model.preferences.catalog.next(&choice);
-    ui::refresh_views(tree, model);
-    ui::sync_theme(tree, model);
-}
-
-pub(in crate::app) fn scroll_page(tree: &mut terminalui::Tree, tab: Tab, delta: isize) {
-    if tab == Tab::Telemetry {
-        if let Some(page) = tree.find_mut::<ui::TelemetryPage>("telemetry") {
-            page.scroll_chart_view(delta);
-        }
-    } else if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.scroll(delta);
-    }
-}
+pub(in crate::app) use navigation::{cycle_theme, scroll_page};
 
 pub(in crate::app) fn settle_input(
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &mut UiModel,
 ) {
+    drain_older_history(tree, commands, model);
     drain_palette(tree, commands, model);
     if let Some(prompt) = tree.find_mut::<ui::KeyPrompt>("key_prompt") {
         prompt.drain();
@@ -218,17 +217,27 @@ fn drain_older_history(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &UiModel,
 ) {
-    // The transcript asks for the page before its oldest item once the reader
-    // nears the top, from a key or the wheel alike.
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream")
-        && let Some(before_turn_id) = stream.take_requested_before()
-        && let Some(session) = model.session().key.clone()
-        && let Some(commands) = commands.as_ref()
-    {
-        let _ = commands.try_send(UiCommand::FetchOlderHistory {
-            session,
-            before_turn_id,
+    let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
+        return;
+    };
+    let Some(query) = stream.take_history_query() else {
+        return;
+    };
+    let queued = model
+        .session()
+        .key
+        .clone()
+        .zip(commands.as_ref())
+        .is_some_and(|(session, commands)| {
+            commands
+                .try_send(UiCommand::FetchOlderHistory {
+                    session,
+                    query: query.clone(),
+                })
+                .is_ok()
         });
+    if !queued {
+        stream.fail_history_query(&query, "not connected or command queue full");
     }
 }
 

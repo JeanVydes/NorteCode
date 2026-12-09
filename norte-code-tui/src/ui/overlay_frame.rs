@@ -52,19 +52,28 @@ impl View for OverlayFrame {
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
-        self.children[0].view.render(area, buf, cx, theme);
+        let [base, overlay] = self.children.as_mut_slice() else {
+            return;
+        };
+        base.render(area, buf, cx, theme);
+        // The visual-only full-screen host must not occlude pointer hits on the
+        // conversation. Interactive overlays retain their explicit modal routing.
         if self.animated {
-            let open = self.children[1].view.focusable();
+            let open = overlay.view.focusable();
             self.motion.paint(area, buf, open, 1, theme, |layer| {
-                self.children[1].view.render(area, layer, cx, theme);
+                if open {
+                    overlay.render(area, layer, cx, theme);
+                } else {
+                    overlay.view.render(area, layer, cx, theme);
+                }
             });
         } else {
-            self.children[1].view.render(area, buf, cx, theme);
+            overlay.view.render(area, buf, cx, theme);
         }
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        self.motion.tick(delta);
+        self.motion.tick(delta, cx);
         for child in &mut self.children {
             child.view.tick(delta, cx);
         }

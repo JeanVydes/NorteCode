@@ -28,23 +28,33 @@ pub(in crate::app) fn drain_message_actions(
         return;
     };
     for action in actions {
-        match action {
-            MessageAction::Fork { turn } => {
-                if let Some(commands) = commands.as_ref() {
-                    let _ = commands.try_send(UiCommand::Fork {
-                        session: session.clone(),
-                        turn,
-                    });
-                }
+        let command = match action {
+            MessageAction::Fork { turn } => UiCommand::Fork {
+                session: session.clone(),
+                turn,
+            },
+            MessageAction::Rewind { turn } if model.session().can_write() => UiCommand::Rewind {
+                session: session.clone(),
+                turn,
+            },
+            MessageAction::Rewind { .. } => {
+                super::event_fold::toast(
+                    tree,
+                    "Take control before rewinding shared history",
+                    ui::Tone::Warn,
+                );
+                continue;
             }
-            MessageAction::Rewind { turn } => {
-                if let Some(commands) = commands.as_ref() {
-                    let _ = commands.try_send(UiCommand::Rewind {
-                        session: session.clone(),
-                        turn,
-                    });
-                }
-            }
+        };
+        if commands
+            .as_ref()
+            .is_none_or(|tx| tx.try_send(command).is_err())
+        {
+            super::event_fold::toast(
+                tree,
+                "Command was not sent; reconnect or retry",
+                ui::Tone::Warn,
+            );
         }
     }
 }
@@ -62,16 +72,36 @@ pub(in crate::app) fn drain_toasts(tree: &mut terminalui::Tree) {
 pub(in crate::app) fn drain_control_action(
     tree: &mut terminalui::Tree,
     commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
-    model: &UiModel,
+    model: &mut UiModel,
 ) {
-    let pressed = tree
+    if tree
         .find_mut::<terminalui::components::button::Button>("take_control")
-        .is_some_and(terminalui::components::button::Button::take_pressed);
-    if !pressed {
+        .is_some_and(terminalui::components::button::Button::take_pressed)
+    {
+        request_control(tree, commands, model);
+    }
+}
+
+pub(in crate::app) fn request_control(
+    tree: &mut terminalui::Tree,
+    commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,
+    model: &mut UiModel,
+) {
+    if !model.session().observer() || model.session().takeover_pending {
         return;
     }
-    if let (Some(commands), Some(session)) = (commands, model.session().key.clone()) {
-        let _ = commands.try_send(UiCommand::TakeControl(session));
+    let submitted = commands
+        .zip(model.session().key.clone())
+        .is_some_and(|(tx, session)| tx.try_send(UiCommand::TakeControl(session)).is_ok());
+    if submitted {
+        model.session_mut().takeover_pending = true;
+        super::event_fold::toast(tree, "Requesting control from the host", ui::Tone::Neutral);
+    } else {
+        super::event_fold::toast(
+            tree,
+            "Control request not sent · Ctrl+R to reconnect",
+            ui::Tone::Warn,
+        );
     }
 }
 

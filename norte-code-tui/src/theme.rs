@@ -139,16 +139,21 @@ impl ThemeCatalog {
         match choice {
             ThemeChoice::BuiltIn(kind) => {
                 let next = kind.next();
-                if next == ThemeKind::Dark && !self.custom.is_empty() {
-                    return ThemeChoice::Custom(self.custom[0].name.clone());
+                if next == ThemeKind::Dark
+                    && let Some(first) = self.custom.first()
+                {
+                    return ThemeChoice::Custom(first.name.clone());
                 }
                 ThemeChoice::BuiltIn(next)
             }
             ThemeChoice::Custom(name) => {
                 let position = self.custom.iter().position(|theme| &theme.name == name);
                 match position {
-                    Some(index) if index + 1 < self.custom.len() => {
-                        ThemeChoice::Custom(self.custom[index + 1].name.clone())
+                    Some(index)
+                        if let Some(next) =
+                            index.checked_add(1).and_then(|n| self.custom.get(n)) =>
+                    {
+                        ThemeChoice::Custom(next.name.clone())
                     }
                     _ => ThemeChoice::BuiltIn(ThemeKind::Dark),
                 }

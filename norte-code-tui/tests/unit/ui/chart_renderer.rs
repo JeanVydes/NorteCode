@@ -61,3 +61,13 @@ fn blit_rows_copies_inside_the_area_and_skips_outside() {
     let outside = Rect::new(20, 0, 10, 2);
     crate::ui::chart_renderer::blit_rows(&page, &mut frame, outside, 0);
 }
+
+#[test]
+fn blit_intersects_a_partial_view_and_preserves_source_stride() {
+    let mut page = Buffer::empty(Rect::new(0, 0, 6, 3));
+    page.set_string(0, 1, "abcdef", ratatui::style::Style::default());
+    let mut frame = Buffer::empty(Rect::new(4, 2, 3, 2));
+    crate::ui::chart_renderer::blit_rows(&page, &mut frame, Rect::new(2, 2, 5, 2), 1);
+    let row: String = (4..7).map(|x| frame[(x, 2)].symbol()).collect();
+    assert_eq!(row, "cde");
+}

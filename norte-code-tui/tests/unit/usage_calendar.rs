@@ -83,3 +83,14 @@ fn month_labels_follow_the_week_axis() {
     assert_eq!(names.last(), Some(&"Nov"));
     assert_eq!(names.len(), 12);
 }
+
+#[test]
+fn invalid_grid_coordinates_never_alias_a_day_or_overflow() {
+    let data = report(&[(date(2026, 11, 15), 10, 0)]);
+    let calendar = UsageCalendar::from_overview(Some(&data), date(2026, 11, 19));
+    for (week, day) in [(50, 7), (usize::MAX, 1), (51, usize::MAX)] {
+        assert_eq!(calendar.level(week, day), 0);
+        assert_eq!(calendar.tokens(week, day), 0);
+        assert!(!calendar.is_future(week, day));
+    }
+}

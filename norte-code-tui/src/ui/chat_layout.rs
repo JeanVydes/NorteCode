@@ -49,69 +49,64 @@ impl ChatLayout {
 
     /// Split the area into the rail rect and the stream rect.
     fn split(&self, area: Rect) -> (Option<Rect>, Rect) {
-        match self.position {
-            // A zero-sized strip off the bottom keeps the rail's focusable
-            // button in the tree's render walk without drawing anything.
-            RailPosition::Hide => (
-                Some(Rect {
-                    x: area.x,
-                    y: area.y + area.height,
-                    width: 0,
-                    height: 0,
-                }),
-                area,
-            ),
-            RailPosition::Left => {
-                let width = SIDE.min(area.width);
-                (
-                    Some(Rect { width, ..area }),
-                    Rect {
-                        x: area.x + width,
-                        width: area.width - width,
-                        ..area
-                    },
-                )
+        // A user-selected side panel should not eat their entire conversation
+        // on a narrow split or a short terminal. Keep the logical rail mounted
+        // so expanding the terminal restores it, including its current state.
+        let hidden = Rect::new(area.x, area.bottom(), 0, 0);
+        let rail = match self.position {
+            RailPosition::Hide => return (Some(hidden), area),
+            RailPosition::Left | RailPosition::Right if area.width < 60 => {
+                return (Some(hidden), area);
             }
-            RailPosition::Right => {
-                let width = SIDE.min(area.width);
-                (
-                    Some(Rect {
-                        x: area.x + area.width - width,
-                        width,
-                        ..area
-                    }),
-                    Rect {
-                        width: area.width - width,
-                        ..area
-                    },
-                )
+            RailPosition::Top | RailPosition::Bottom if area.height < 12 => {
+                return (Some(hidden), area);
             }
-            RailPosition::Top => {
-                let height = STRIP.min(area.height);
-                (
-                    Some(Rect { height, ..area }),
-                    Rect {
-                        y: area.y + height,
-                        height: area.height - height,
-                        ..area
+            RailPosition::Left | RailPosition::Right => {
+                let width = SIDE.min(area.width.saturating_sub(40));
+                let rest = area.width.saturating_sub(width);
+                let left = self.position == RailPosition::Left;
+                let rail = Rect::new(
+                    if left {
+                        area.x
+                    } else {
+                        area.x.saturating_add(rest)
                     },
-                )
+                    area.y,
+                    width,
+                    area.height,
+                );
+                let stream = Rect::new(
+                    if left { rail.right() } else { area.x },
+                    area.y,
+                    rest,
+                    area.height,
+                );
+                (rail, stream)
             }
-            RailPosition::Bottom => {
-                let height = STRIP.min(area.height);
-                (
-                    Some(Rect {
-                        y: area.y + area.height - height,
-                        height,
-                        ..area
-                    }),
-                    Rect {
-                        height: area.height - height,
-                        ..area
+            RailPosition::Top | RailPosition::Bottom => {
+                let height = STRIP.min(area.height.saturating_sub(8));
+                let rest = area.height.saturating_sub(height);
+                let top = self.position == RailPosition::Top;
+                let rail = Rect::new(
+                    area.x,
+                    if top {
+                        area.y
+                    } else {
+                        area.y.saturating_add(rest)
                     },
-                )
+                    area.width,
+                    height,
+                );
+                let stream = Rect::new(
+                    area.x,
+                    if top { rail.bottom() } else { area.y },
+                    area.width,
+                    rest,
+                );
+                (rail, stream)
             }
-        }
+        };
+        (Some(rail.0), rail.1)
     }
 }
 
@@ -137,10 +132,10 @@ impl View for ChatLayout {
         if let Some(rail) = rail
             && let Some(node) = self.children.first_mut()
         {
-            node.view.render(rail, buf, cx, theme);
+            node.render(rail, buf, cx, theme);
         }
         if let Some(node) = self.children.get_mut(1) {
-            node.view.render(stream, buf, cx, theme);
+            node.render(stream, buf, cx, theme);
         }
     }
 

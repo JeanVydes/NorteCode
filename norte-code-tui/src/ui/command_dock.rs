@@ -98,7 +98,7 @@ impl View for CommandDock {
     fn tick(&mut self, delta: Duration, _: &mut Context) {
         if self.visible {
             self.elapsed = self.elapsed.saturating_add(delta);
-            if !self.progress && self.elapsed >= LIFETIME + SLIDE {
+            if !self.progress && self.elapsed >= LIFETIME.saturating_add(SLIDE) {
                 self.visible = false;
             }
         }
@@ -107,7 +107,7 @@ impl View for CommandDock {
                 continue;
             }
             entry.elapsed = entry.elapsed.saturating_add(delta);
-            if !entry.progress && entry.elapsed >= LIFETIME + SLIDE {
+            if !entry.progress && entry.elapsed >= LIFETIME.saturating_add(SLIDE) {
                 entry.visible = false;
             }
         }
@@ -125,7 +125,11 @@ impl View for CommandDock {
         let fraction = if elapsed < SLIDE {
             elapsed.as_secs_f64() / SLIDE.as_secs_f64()
         } else if !progress && elapsed > LIFETIME {
-            (LIFETIME + SLIDE).saturating_sub(elapsed).as_secs_f64() / SLIDE.as_secs_f64()
+            LIFETIME
+                .saturating_add(SLIDE)
+                .saturating_sub(elapsed)
+                .as_secs_f64()
+                / SLIDE.as_secs_f64()
         } else {
             1.0
         };
@@ -140,8 +144,8 @@ impl View for CommandDock {
             return;
         }
         let inset = u16::from(area.width >= 60);
-        let x = area.x + inset;
-        let width = area.width.saturating_sub(inset * 2);
+        let x = area.x.saturating_add(inset);
+        let width = area.width.saturating_sub(inset.saturating_mul(2));
         let bottom = area.bottom().saturating_sub(7);
         let y = bottom.saturating_sub(rows);
         let style = Style::default().bg(theme.secondary).fg(theme.foreground);
@@ -165,20 +169,23 @@ impl View for CommandDock {
         }
         let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
         let icon = if progress {
-            spinner[(elapsed.as_millis() / 100 % 10) as usize]
+            spinner
+                .get((elapsed.as_millis() / 100 % 10) as usize)
+                .copied()
+                .unwrap_or("·")
         } else {
             "✓"
         };
         buf.set_stringn(
-            x + 1,
-            bottom - 1,
+            x.saturating_add(1),
+            bottom.saturating_sub(1),
             icon,
             1,
             style.fg(theme.accent).add_modifier(Modifier::BOLD),
         );
         buf.set_stringn(
-            x + 3,
-            bottom - 1,
+            x.saturating_add(3),
+            bottom.saturating_sub(1),
             message,
             usize::from(width.saturating_sub(4)),
             style,

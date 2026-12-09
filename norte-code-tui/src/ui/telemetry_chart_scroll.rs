@@ -51,7 +51,7 @@ impl ChartScroll {
         render_scrollbar(buf, area, &style, theme, &scroll);
         let (top, size) = scroll.thumb();
         self.rail = Some(Scrollbar::new(
-            area.x + area.width.saturating_sub(1),
+            area.x.saturating_add(area.width.saturating_sub(1)),
             area.y,
             area.height,
             top,
@@ -80,7 +80,7 @@ impl ChartScroll {
                     self.dragging = true;
                 } else {
                     let page = isize::try_from(self.viewport).unwrap_or(isize::MAX);
-                    self.scroll(rail.page(local) * page, total);
+                    self.scroll(rail.page(local).saturating_mul(page), total);
                 }
                 true
             }

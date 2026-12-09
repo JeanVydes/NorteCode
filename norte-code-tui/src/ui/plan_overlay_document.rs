@@ -36,8 +36,8 @@ pub(super) fn layout(
         *state.theme = Some(*theme);
         *state.doc = Markdown::render(content, width, theme);
     }
-    let footer = inner.y + inner.height.saturating_sub(3);
-    let top = inner.y + 2;
+    let footer = inner.y.saturating_add(inner.height.saturating_sub(3));
+    let top = inner.y.saturating_add(2);
     let height = footer.saturating_sub(top);
     *state.body = Rect {
         y: top,
@@ -66,14 +66,20 @@ pub(super) fn paint(
     let max_scroll = lines.saturating_sub(usize::from(layout.height));
     for row in 0..layout.height {
         let index = usize::from(row.saturating_add(scroll));
-        let y = layout.top + row;
-        let marker = if max_scroll > 0 && index * max_scroll / lines.max(1) == usize::from(scroll) {
+        let y = layout.top.saturating_add(row);
+        let marker = if max_scroll > 0
+            && index
+                .saturating_mul(max_scroll)
+                .checked_div(lines.max(1))
+                .unwrap_or_default()
+                == usize::from(scroll)
+        {
             "█"
         } else {
             "│"
         };
         buf.set_stringn(
-            inner.x + inner.width.saturating_sub(1),
+            inner.x.saturating_add(inner.width.saturating_sub(1)),
             y,
             marker,
             1,
@@ -83,15 +89,15 @@ pub(super) fn paint(
             continue;
         };
         paint_gutter(buf, inner, theme, y, index);
-        paint_line(buf, inner.x + 7, y, layout.width, line);
+        paint_line(buf, inner.x.saturating_add(7), y, layout.width, line);
     }
 }
 
 fn paint_gutter(buf: &mut Buffer, inner: Rect, theme: &Theme, y: u16, index: usize) {
     buf.set_stringn(
-        inner.x + 1,
+        inner.x.saturating_add(1),
         y,
-        format!("{:>4}  ", index + 1),
+        format!("{:>4}  ", index.saturating_add(1)),
         6,
         Style::default().fg(theme.muted).bg(theme.secondary),
     );
@@ -101,7 +107,7 @@ fn paint_line(buf: &mut Buffer, x: u16, y: u16, width: u16, line: &Line<'_>) {
     let mut column = 0u16;
     for span in &line.spans {
         buf.set_stringn(
-            x + column,
+            x.saturating_add(column),
             y,
             span.content.as_ref(),
             usize::from(width.saturating_sub(column)),

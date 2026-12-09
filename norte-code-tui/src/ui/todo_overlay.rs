@@ -21,6 +21,8 @@ pub(crate) struct TodoOverlay {
     #[serde(skip)]
     scroll: u16,
     #[serde(skip)]
+    max_scroll: u16,
+    #[serde(skip)]
     area: Rect,
 }
 
@@ -28,6 +30,7 @@ impl TodoOverlay {
     pub(crate) fn open(&mut self, todos: Vec<norte_code_wire::TodoInfo>) {
         self.todos = todos;
         self.scroll = 0;
+        self.max_scroll = 0;
         self.open = true;
     }
 
@@ -58,18 +61,25 @@ impl View for TodoOverlay {
     }
 
     fn focusable(&self) -> bool {
-        true
+        self.open
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _cx: &mut Context, theme: &Theme) {
         if !self.open {
             return;
         }
+        let area = area.intersection(buf.area);
+        if area.is_empty() {
+            self.area = Rect::default();
+            return;
+        }
         let width = area.width.saturating_sub(4).clamp(1, 88);
         let height = area.height.saturating_sub(4).max(1);
         let panel = Rect {
-            x: area.x + area.width.saturating_sub(width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 2,
+            x: area.x.saturating_add(area.width.saturating_sub(width) / 2),
+            y: area
+                .y
+                .saturating_add(area.height.saturating_sub(height) / 2),
             width,
             height,
         };
@@ -93,7 +103,7 @@ impl View for TodoOverlay {
             lines.push(Line::from(vec![
                 Span::styled(format!("{marker} "), Style::default().fg(color)),
                 Span::styled(
-                    format!("{:>2}. ", index + 1),
+                    format!("{:>2}. ", index.saturating_add(1)),
                     Style::default().fg(theme.muted),
                 ),
                 Span::styled(
@@ -110,10 +120,15 @@ impl View for TodoOverlay {
                 Style::default().fg(theme.muted),
             )));
         }
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((self.scroll, 0))
-            .render(inner, buf);
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        self.max_scroll = u16::try_from(
+            paragraph
+                .line_count(inner.width)
+                .saturating_sub(usize::from(inner.height)),
+        )
+        .unwrap_or(u16::MAX);
+        self.scroll = self.scroll.min(self.max_scroll);
+        paragraph.scroll((self.scroll, 0)).render(inner, buf);
     }
 
     fn handle_event(&mut self, event: &InputEvent, _cx: &mut Context) -> Outcome {
@@ -126,12 +141,20 @@ impl View for TodoOverlay {
                     self.close();
                     Outcome::Consumed
                 }
-                KeyCode::Up => {
+                KeyCode::Home => {
+                    self.scroll = 0;
+                    Outcome::Consumed
+                }
+                KeyCode::End => {
+                    self.scroll = self.max_scroll;
+                    Outcome::Consumed
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
                     self.scroll = self.scroll.saturating_sub(1);
                     Outcome::Consumed
                 }
-                KeyCode::Down => {
-                    self.scroll = self.scroll.saturating_add(1);
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.scroll = self.scroll.saturating_add(1).min(self.max_scroll);
                     Outcome::Consumed
                 }
                 KeyCode::PageUp => {
@@ -143,7 +166,8 @@ impl View for TodoOverlay {
                 KeyCode::PageDown => {
                     self.scroll = self
                         .scroll
-                        .saturating_add(self.area.height.saturating_sub(2));
+                        .saturating_add(self.area.height.saturating_sub(2))
+                        .min(self.max_scroll);
                     Outcome::Consumed
                 }
                 _ => Outcome::Ignored,
@@ -159,7 +183,7 @@ impl View for TodoOverlay {
                         Outcome::Consumed
                     }
                     MouseEventKind::ScrollDown => {
-                        self.scroll = self.scroll.saturating_add(3);
+                        self.scroll = self.scroll.saturating_add(3).min(self.max_scroll);
                         Outcome::Consumed
                     }
                     _ => Outcome::Ignored,
