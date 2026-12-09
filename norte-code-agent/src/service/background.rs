@@ -616,7 +616,7 @@ impl ShellProgress {
         let service = Service::shared(&self.service);
         let reserved_turn = service
             .as_ref()
-            .and_then(|service| service.reserve_job_auto_turn(self.session, &job_info(&job)));
+            .and_then(|service| service.reserve_job_turn(self.session, &job_info(&job)));
         let report = report(
             &job.id,
             &self.script,

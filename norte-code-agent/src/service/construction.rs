@@ -1,6 +1,6 @@
 //! Building a service and the engines it runs turns with.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -266,9 +266,7 @@ impl Service {
             delegation_rx: Arc::new(Mutex::new(Some(delegation_receiver))),
             job_host: Arc::new(RwLock::new(None)),
             turns: super::turn_coordinator::TurnCoordinator::default(),
-            auto_turns: Mutex::new(BTreeSet::new()),
-            job_auto_turns: Mutex::new(HashMap::new()),
-            job_auto_turn_changed: tokio::sync::Notify::new(),
+            auto_turns: super::auto_turns::AutoTurns::default(),
             job_turn_policies: Mutex::new(HashMap::new()),
             session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),

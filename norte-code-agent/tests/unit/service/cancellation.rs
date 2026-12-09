@@ -16,9 +16,9 @@ async fn a_watchdog_does_not_close_a_later_turn() {
     let key = created[0].session.clone().expect("session");
 
     // Turn 7 was cancelled and its watchdog is still asleep.
-    service.set_active_turn(key.clone(), 7);
+    service.turns.set_active(key.clone(), 7);
     // Turn 8 began in the meantime.
-    service.set_active_turn(key.clone(), 8);
+    service.turns.set_active(key.clone(), 8);
     service
         .set_phase(&key, norte_code_wire::Phase::Running)
         .await;

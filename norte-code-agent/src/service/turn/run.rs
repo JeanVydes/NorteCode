@@ -646,7 +646,7 @@ impl Service {
         phase: norte_code_wire::Phase,
         committed: bool,
     ) -> bool {
-        self.clear_active_turn(ctx.key, ctx.stats.turn);
+        self.turns.take_active(ctx.key, ctx.stats.turn);
         self.set_phase(ctx.key, phase).await;
         let _ = self.settle(ctx).await;
         self.store_stats(ctx.key, ctx.stats).await;

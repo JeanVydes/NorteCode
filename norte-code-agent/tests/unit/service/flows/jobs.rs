@@ -79,7 +79,7 @@ async fn job_turn_reservation_is_reported_for_the_owning_session() {
         service.session_job_triggered_new_turn(&key, &job_id),
         Some(false)
     );
-    assert!(service.reserve_job_auto_turn(session_id, &job).is_some());
+    assert!(service.reserve_job_turn(session_id, &job).is_some());
     assert_eq!(
         service.session_job_triggered_new_turn(&key, &job_id),
         Some(true)
@@ -111,7 +111,7 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         .find_map(|event| event.session.clone())
         .expect("turn has a session");
     let session_id = service.require_record(&key).expect("session").0;
-    service.set_active_turn(key.clone(), 7);
+    service.turns.set_active(key.clone(), 7);
 
     let steered = super::super::super::steering::Steered::new(
         "job:job-1".to_owned(),
@@ -228,7 +228,7 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         limits: None,
     };
     let reserved_turn = service
-        .reserve_job_auto_turn(session_id, &job)
+        .reserve_job_turn(session_id, &job)
         .expect("successful job reserves an auto-turn");
     let steered = super::super::super::steering::Steered::new(
         "job:job-auto".to_owned(),
@@ -389,9 +389,8 @@ async fn an_existing_auto_turn_blocks_a_duplicate() {
     let session = service.require_record(&key).expect("session record").0;
     service
         .auto_turns
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key);
+        .reserve(key.clone(), "a-test-job")
+        .expect("the session is idle, so the turn is reserved");
 
     service.auto_turn_on_job_end(session).await;
 

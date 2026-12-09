@@ -70,42 +70,6 @@ impl Service {
             .insert(session_id, policy);
         true
     }
-    /// Whether a session's finished job reserved a new turn.
-    #[must_use]
-    pub fn session_job_triggered_new_turn(
-        &self,
-        session: &SessionKey,
-        job_id: &str,
-    ) -> Option<bool> {
-        self.session_job(session, job_id)?;
-        Some(
-            self.job_auto_turns
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains_key(job_id),
-        )
-    }
-    /// Waits for the turn reserved by a job to start, or returns `None` if it
-    /// could not be started.
-    pub async fn session_job_new_turn_id(&self, session: &SessionKey, job_id: &str) -> Option<u64> {
-        self.session_job(session, job_id)?;
-        loop {
-            let notified = self.job_auto_turn_changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let state = self
-                .job_auto_turns
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(job_id)
-                .copied();
-            match state {
-                Some(Some(turn)) => return Some(turn),
-                Some(None) => notified.await,
-                None => return None,
-            }
-        }
-    }
     /// Cancels a job belonging to `session` and waits for its runner to settle.
     ///
     /// The job may show as killed as soon as cancellation is requested, but the

@@ -7,6 +7,7 @@
 
 mod agent_edit;
 mod approvals;
+mod auto_turns;
 mod background;
 mod cancellation;
 mod compaction;
@@ -72,7 +73,7 @@ mod turn;
 mod turn_coordinator;
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -81,7 +82,6 @@ use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
 use crate::skills::SkillRegistry;
 use crate::tools::TodoState;
-use futures_util::StreamExt;
 use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
 use norte_code_core::directory::{SessionDirectory, StoredSession};
@@ -91,7 +91,7 @@ use tokio_util::sync::CancellationToken;
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
 use norte_code_wire::catalog::{Models, Providers};
-use norte_code_wire::{JobTurnPolicy, Phase, ServerEvent, ServerEventKind, SessionKey};
+use norte_code_wire::{JobTurnPolicy, ServerEvent, ServerEventKind, SessionKey};
 
 use crate::ServiceError;
 use crate::provider::{ModelFactory, ModelSpec};
@@ -188,14 +188,10 @@ pub struct Service {
     /// start a turn of its own when the flag is on. Set the same way the
     /// subagent runner is.
     job_host: SharedService,
-    /// Sessions with an auto-turn already running, so a second job end for the
-    /// same session does not start a duplicate one at the same time.
-    auto_turns: Mutex<BTreeSet<SessionKey>>,
+    /// The turns jobs and the automatic turn reserved, and what they became.
+    auto_turns: auto_turns::AutoTurns,
     /// The one authority over the turn running in each session.
     turns: turn_coordinator::TurnCoordinator,
-    /// Jobs whose terminal result reserved a new turn.
-    job_auto_turns: Mutex<HashMap<String, Option<u64>>>,
-    job_auto_turn_changed: tokio::sync::Notify,
     /// Per-session job turn policies. Unset sessions use the configured default.
     job_turn_policies: Mutex<HashMap<norte::SessionId, JobTurnPolicy>>,
     /// Serializes child creation against recursive deletion of a session tree.

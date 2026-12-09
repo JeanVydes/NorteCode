@@ -222,7 +222,7 @@ impl Service {
 
             let this = Arc::clone(self);
             let task_key = key.clone();
-            self.set_active_turn(key.clone(), turn);
+            self.turns.set_active(key.clone(), turn);
             tokio::spawn(async move {
                 let _turn_permit = turn_permit;
                 let runner = Arc::clone(&this);
@@ -242,7 +242,7 @@ impl Service {
                         &task_cancellation,
                     )
                     .await;
-                this.clear_active_turn(&task_key, turn);
+                this.turns.take_active(&task_key, turn);
                 if let Err(error) = result {
                     let _ = tx
                         .send(ServerEvent::error(
