@@ -1,3 +1,4 @@
+use super::field;
 use norte_code_wire::{CanonicalEvent, ClientRequestKind, SessionKey};
 use raep_types::{FrameType, StandardFrameType};
 
@@ -127,7 +128,11 @@ impl RestClient {
         response
             .events
             .iter()
-            .find_map(|event| event.payload["export_id"].as_str().map(str::to_owned))
+            .find_map(|event| {
+                field(&event.payload, "export_id")
+                    .as_str()
+                    .map(str::to_owned)
+            })
             .ok_or_else(|| ApiError::InvalidResponse("The export id was not returned.".to_owned()))
     }
 

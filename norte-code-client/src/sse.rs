@@ -15,13 +15,14 @@ pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) -> bool {
     if overflow == 0 {
         return false;
     }
-    let boundary = buffer[..overflow]
+    let boundary = buffer
+        .get(..overflow)
+        .unwrap_or_default()
         .windows(2)
         .rposition(|window| window == b"\n\n")
-        .map_or(overflow, |index| index + 2);
+        .map_or(overflow, |index| index.saturating_add(2));
     buffer.drain(..boundary);
-    if buffer.len() > MAX_SSE_BUFFER_BYTES {
-        let excess = buffer.len() - MAX_SSE_BUFFER_BYTES;
+    if let Some(excess) = buffer.len().checked_sub(MAX_SSE_BUFFER_BYTES) {
         buffer.drain(..excess);
         return true;
     }
@@ -56,7 +57,12 @@ fn next_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
         .enumerate()
         .find_map(|(index, pair)| match pair {
             b"\n\n" => Some((index, 2)),
-            b"\r\n" if buffer.get(index + 2..index + 4) == Some(b"\r\n") => Some((index, 4)),
+            b"\r\n"
+                if buffer.get(index.saturating_add(2)..index.saturating_add(4))
+                    == Some(b"\r\n") =>
+            {
+                Some((index, 4))
+            }
             _ => None,
         })
 }
@@ -156,9 +162,11 @@ impl SseFrame {
 pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
     let mut events = Vec::new();
     let mut consumed = 0;
-    while let Some((end, delimiter)) = next_boundary(&buffer[consumed..]) {
-        let block = &buffer[consumed..consumed + end];
-        consumed += end + delimiter;
+    while let Some(rest) = buffer.get(consumed..)
+        && let Some((end, delimiter)) = next_boundary(rest)
+    {
+        let block = rest.get(..end).unwrap_or_default();
+        consumed = consumed.saturating_add(end).saturating_add(delimiter);
         if block.len() > MAX_SSE_BUFFER_BYTES {
             events.push(SseFrame::lost(
                 "the frame is larger than the stream's buffer",

@@ -149,3 +149,11 @@ impl CommandResponse {
 #[cfg(test)]
 #[path = "../../tests/unit/api.rs"]
 mod tests;
+
+/// The value at one key of a JSON object, or `Null` when it is not there.
+///
+/// Indexing a `Value` panics on an array with a string key; this answers the
+/// same question without that possibility.
+pub(crate) fn field<'a>(value: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    value.get(key).unwrap_or(&serde_json::Value::Null)
+}
