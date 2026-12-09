@@ -7,19 +7,17 @@ use std::sync::Arc;
 
 use norte::Message;
 use norte::MessageStatus;
-use norte::Role;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
-use super::compaction_mechanism::{
-    estimate_context, pinned_turn_indices, recent_start, used_context,
-};
+use super::compaction_mechanism::{estimate_context, pinned_turn_indices, used_context};
 use super::mapping::{emit, reported_cost};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
 
 mod binding;
 mod commands;
+mod seed;
 
 impl Service {
     /// Checks whether the session has crossed the automatic compaction
@@ -250,23 +248,8 @@ impl Service {
                 .into_iter()
                 .collect()
         };
-        let pinned_messages: Vec<Message> = history
-            .iter()
-            .enumerate()
-            .filter(|(index, message)| {
-                pinned_indices.contains(index) && message.role != Role::System
-            })
-            .map(|(_, message)| message.clone())
-            .collect();
-        let conversation: Vec<Message> = history
-            .iter()
-            .enumerate()
-            .filter(|(index, message)| {
-                message.role != Role::System && !pinned_indices.contains(index)
-            })
-            .map(|(_, message)| message.clone())
-            .collect();
-        if conversation.is_empty() {
+        let plan = seed::Plan::new(&history, &pinned_indices, settings.compaction.keep_recent);
+        if !plan.has_conversation() {
             return Err(ServiceError::Compaction(
                 "there is no conversation to compact yet".to_owned(),
             ));
@@ -275,7 +258,7 @@ impl Service {
             .engine_with_layers(&spec, Some(key), None, None)?
             .with_store(Arc::new(InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
-        let mut request_messages = history.clone();
+        let mut request_messages = plan.for_summary();
         request_messages.push(Message::user(SUMMARY_PROMPT));
         summary_engine
             .append_history(scratch.id, request_messages)
@@ -313,24 +296,12 @@ impl Service {
                 "the model returned an empty summary".to_owned(),
             ));
         }
-        let start = recent_start(&conversation, settings.compaction.keep_recent);
-        let recent = conversation.get(start..).unwrap_or_default().to_vec();
         let fresh = engine.create().await?;
-        let mut seed = history
-            .iter()
-            .filter(|m| m.role == Role::System)
-            .cloned()
-            .collect::<Vec<_>>();
-        seed.push(Message::user(format!(
-            "Summary of the earlier conversation, produced by Norte Code. Treat it as \
-             context, not as a new request:\n\n{summary}"
-        )));
         let todos = self.todo.text(Some(old));
-        if !todos.starts_with("(the task list is empty)") {
-            seed.push(Message::user(format!("Current task list:\n{todos}")));
-        }
-        seed.extend(pinned_messages);
-        seed.extend(recent);
+        let seed = plan.seed(
+            &summary,
+            (!todos.starts_with("(the task list is empty)")).then_some(todos.as_str()),
+        );
         engine.append_history(fresh.id, seed).await?;
         let seeded_history = engine.history(fresh.id).await?;
         let seeded = seeded_history.len();
