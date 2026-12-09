@@ -18,6 +18,7 @@ mod data_clear;
 mod delegation;
 mod delegation_settings;
 mod delegator;
+mod delegator_protocol;
 mod delegator_state;
 mod detach;
 mod dispatch;
