@@ -47,11 +47,12 @@ impl Service {
         let (failure, event) = self
             .checkpoint_report(request, key, &publication, terminal)
             .await;
-        let saved = failure.is_none();
         if let Some(error) = failure {
             let _ = emit(tx, error).await;
+            let _ = emit(tx, event).await;
+            return false;
         }
-        emit(tx, event).await && saved
+        publication.after_release(tx, event).await
     }
     pub(super) async fn checkpoint_report(
         &self,

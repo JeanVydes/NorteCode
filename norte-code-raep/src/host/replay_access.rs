@@ -22,10 +22,15 @@ impl NorteCodeRaepHost {
         session_id: &str,
         sequence: u64,
     ) -> Result<ReplayWindow, HostError> {
-        self.replay
+        let mut window = self
+            .replay
             .after(session_id, sequence)
             .await
-            .map_err(|error| failure(&error))
+            .map_err(|error| failure(&error))?;
+        for frame in &mut window.frames {
+            super::public_projection::legacy(&mut frame.envelope)?;
+        }
+        Ok(window)
     }
 
     pub(crate) async fn replay_total(&self) -> Result<(u64, u64), HostError> {

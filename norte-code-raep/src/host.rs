@@ -38,6 +38,7 @@ mod host_config;
 mod host_error;
 mod imports;
 mod plugin_steering;
+mod public_projection;
 mod telemetry;
 
 pub use artifact_error::ArtifactError;

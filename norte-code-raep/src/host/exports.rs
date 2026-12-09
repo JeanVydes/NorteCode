@@ -232,7 +232,7 @@ pub(crate) fn serialize_plain_text_history(
         // model reasons, calls tools, and reads their results. Exporting only
         // refused those, so any real session could not be exported at all.
         // Each non-text part is written as the assistant text it already
-        // renders as (`name {json}` for a call), and tool output is dropped
+        // renders as (name only for a call), and tool output is dropped
         // because it is reproducible from the call.
         let role = match (role, kind) {
             (norte_code_wire::MessageRole::User, norte_code_wire::ReplayedKind::Text) => {

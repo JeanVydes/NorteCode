@@ -25,6 +25,8 @@ impl NorteCodeRaepHost {
         event: ServerEvent,
         turn_id_override: Option<TurnId>,
     ) -> Result<Envelope<Value>, HostError> {
+        let mut event = event;
+        super::public_projection::event(&mut event.kind);
         let kind = frame_type_for_event(&event.kind);
         let session_id = event
             .session
