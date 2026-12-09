@@ -98,7 +98,7 @@ jobs:
           staging="dist/norte-code"
           rm -rf dist
           mkdir -p "$staging"
-          cp LICENSE README.md "$staging/"
+          cp LICENSE README.md THIRD-PARTY-NOTICES.md "$staging/"
           bin="target/$target/release/norte"
           if [[ ! -f "$bin" ]]; then
             echo "binary not found: $bin" >&2
@@ -117,7 +117,7 @@ jobs:
           $staging = "dist/norte-code"
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
           New-Item -ItemType Directory -Path $staging | Out-Null
-          Copy-Item LICENSE, README.md $staging
+          Copy-Item LICENSE, README.md, THIRD-PARTY-NOTICES.md $staging
           $binary = "target/$target/release/norte.exe"
           if (!(Test-Path $binary)) { throw "binary not found: $binary" }
           Copy-Item $binary "$staging/norte.exe"

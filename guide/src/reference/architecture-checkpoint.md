@@ -33,4 +33,6 @@ The handoff reported five of fourteen complete and six in progress at its starti
 
 Start with `cargo fmt --all -- --check`, `python3 -B tools/architecture_check.py`, `python3 -B tools/source_quality.py --base fd4ef31`, then `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`. Run the feature-specific tests, WASM check, rustdoc and minimum-Rust job from the repository CI definition separately. See the repository's `benchmarks/` directory for command lines, raw outcomes, binary hashes and the distinction between deterministic provider fixtures and bounded real-provider tests. Cross-platform release builds, hosted CI and production behavior cannot be inferred from local Linux tests.
 
-The dependency review identified the unmaintained `chrono` advisory (RUSTSEC-2026-0543) and the CDLA-Permissive-2.0 trust-root dataset in `webpki-roots`. Both have transitive as well as application-owned paths. Do not silently waive policy, remove TLS validation, or claim the audit passed.
+The workspace declares Rust 1.94 because the locked SeaORM 2.0.4, SQLx 0.9.1
+and terminalui crates require that minimum. See [dependency policy exceptions](dependency-policy.md)
+for the scope, notification and review of the existing chrono advisory and TLS-root data license.
