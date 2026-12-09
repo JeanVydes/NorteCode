@@ -170,6 +170,7 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
 
         let drain_started = Instant::now();
         let drained = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+        redraw |= crate::private_review::expire(&mut model);
         metrics.record(Phase::Drain, drain_started.elapsed());
         metrics.server_events(drained.events);
         if drained.changed {
@@ -300,19 +301,7 @@ fn attach_client(
     }
 }
 
-fn contrast_quarters(value: f32) -> u8 {
-    const CUTS: &[f32] = &[
-        0.375, 0.625, 0.875, 1.125, 1.375, 1.625, 1.875, 2.125, 2.375, 2.625, 2.875, 3.125, 3.375,
-        3.625, 3.875,
-    ];
-    let value = value.clamp(0.25, 4.0);
-    let step = CUTS
-        .iter()
-        .position(|cut| value < *cut)
-        .unwrap_or(CUTS.len());
-    u8::try_from(step.saturating_add(1)).unwrap_or(4)
-}
-
+use chrome::contrast_quarters;
 fn prepare_debug(
     frame: &mut FrameContext<'_>,
     events: Option<&tokio::sync::mpsc::Receiver<ClientEvent>>,
@@ -350,7 +339,11 @@ fn draw_if_needed(
         draw_frame
             .buffer_mut()
             .set_style(area, Style::default().bg(theme.background));
-        frame.tree.render(area, draw_frame.buffer_mut(), &theme);
+        if let Some(page) = &frame.model.review {
+            page.draw(draw_frame);
+        } else {
+            frame.tree.render(area, draw_frame.buffer_mut(), &theme);
+        }
     })?;
     if let Some(graphics) = session.graphics.as_mut() {
         let next = frame

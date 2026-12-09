@@ -1,4 +1,5 @@
 //! Attach, park and detach a session without disturbing other open tabs.
+use crate::client::ClientEvent;
 use crate::ui;
 use crate::ui_model::{SessionAttachmentState, UiModel};
 
@@ -59,4 +60,14 @@ pub(super) fn apply_detached(
         });
     }
     true
+}
+
+pub(super) fn fold_host_event(event: &ClientEvent, model: &mut UiModel) {
+    match event {
+        ClientEvent::ServerInfo(info) => model.server_info = Some(info.clone()),
+        ClientEvent::Liveness(live) => model.liveness = Some(live.clone()),
+        ClientEvent::Readiness(ready) => model.readiness = Some(ready.clone()),
+        ClientEvent::Quota(quota) => model.quota = Some(quota.clone()),
+        _ => {}
+    }
 }

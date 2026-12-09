@@ -213,16 +213,7 @@ fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
     true
 }
 
-fn fold_host_event(event: &ClientEvent, model: &mut UiModel) {
-    match event {
-        ClientEvent::ServerInfo(info) => model.server_info = Some(info.clone()),
-        ClientEvent::Liveness(live) => model.liveness = Some(live.clone()),
-        ClientEvent::Readiness(ready) => model.readiness = Some(ready.clone()),
-        ClientEvent::Quota(quota) => model.quota = Some(quota.clone()),
-        _ => {}
-    }
-}
-
+use session_connection::fold_host_event;
 pub(in crate::app) fn fold_upload_event(event: &ClientEvent, tree: &mut terminalui::Tree) -> bool {
     match event {
         ClientEvent::Uploaded {
@@ -339,6 +330,9 @@ pub(in crate::app) fn drain_server_events(
             count = count.saturating_add(1);
         }
         match next_event {
+            Ok(ClientEvent::PrivateReview(pending)) => {
+                changed |= crate::private_review::admit(model, pending);
+            }
             Ok(ClientEvent::Session { target, event }) => {
                 if model.session().key.as_ref() == Some(&target) {
                     changed |= fold_scoped_event(*event, tree, model, commands);
