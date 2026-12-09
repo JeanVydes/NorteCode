@@ -74,6 +74,9 @@ pub(super) struct HostState {
     pub(super) session_agents: super::bounded_map::BoundedMap<String, String>,
     pub(super) session_create_keys: HashMap<String, String>,
     pub(super) session_create_order: VecDeque<String>,
+    /// Keys whose creation is running, with what a duplicate waits on.
+    pub(super) session_create_pending:
+        std::collections::HashMap<String, std::sync::Arc<tokio::sync::Notify>>,
     /// Everything about the turns themselves: running, queued and named.
     pub(super) turns: super::turn_book::TurnBook,
     pub(super) turn_request_fingerprints: HashMap<(String, TurnId), String>,

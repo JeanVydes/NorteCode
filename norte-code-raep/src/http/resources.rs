@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::host::session_keys::CreateAdmission;
 
 pub(super) async fn list_agents(
     State(host): State<Arc<NorteCodeRaepHost>>,
@@ -138,14 +139,24 @@ pub(super) async fn create_session(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    let _create_guard = host.create_session_lock.lock().await;
-    if let Some(key) = &idempotency
-        && let Some(session) = host.session_for_create_key(key).await
-    {
-        return match host.session_summary(&session, &principal).await {
-            Some(summary) => (StatusCode::OK, Json(summary)).into_response(),
-            None => not_found(),
-        };
+    // One admission per principal and key, decided under the lock of the map
+    // that holds them: a repeated key gets the session it made, a concurrent
+    // one waits for it, and unrelated creations do not wait for each other.
+    if let Some(key) = &idempotency {
+        loop {
+            match host.admit_create(&principal, key).await {
+                CreateAdmission::Known(session) => {
+                    return match host.session_summary(&session, &principal).await {
+                        Some(summary) => (StatusCode::OK, Json(summary)).into_response(),
+                        None => not_found(),
+                    };
+                }
+                // A duplicate of a creation still running: wait for it and read
+                // the session it made, or try again if it failed.
+                CreateAdmission::InFlight(pending) => pending.notified().await,
+                CreateAdmission::Admitted => break,
+            }
+        }
     }
     let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
     let agent_override = match body.get("agent_override").filter(|value| !value.is_null()) {
@@ -163,10 +174,15 @@ pub(super) async fn create_session(
         .await
     {
         Ok(session) => session,
-        Err(error) => return invalid(&error.to_string()),
+        Err(error) => {
+            if let Some(key) = &idempotency {
+                host.release_create(&principal, key).await;
+            }
+            return invalid(&error.to_string());
+        }
     };
     if let Some(key) = &idempotency {
-        host.remember_create_key(key, &session).await;
+        host.remember_create_key(&principal, key, &session).await;
     }
     match host.session_summary(&session, &principal).await {
         Some(summary) => (StatusCode::CREATED, Json(summary)).into_response(),

@@ -63,3 +63,47 @@ fn a_host_configs_debug_output_never_shows_a_token() {
     assert!(!printed.contains("legacy-token"), "{printed}");
     assert!(printed.contains("redacted"), "{printed}");
 }
+
+#[tokio::test]
+async fn an_idempotency_key_is_scoped_by_its_principal() {
+    let host = host(&[("token-a", "alice"), ("token-b", "bob")]);
+    host.remember_create_key("alice", "same-word", "session-a")
+        .await;
+    assert_eq!(
+        host.session_for_create_key("alice", "same-word").await,
+        Some("session-a".to_owned())
+    );
+    assert_eq!(
+        host.session_for_create_key("bob", "same-word").await,
+        None,
+        "bob's key is his own, not alice's session"
+    );
+}
+
+#[tokio::test]
+async fn one_key_is_admitted_once_and_released_after_a_failure() {
+    use crate::host::session_keys::CreateAdmission;
+    let host = host(&[]);
+    assert!(matches!(
+        host.admit_create("alice", "k").await,
+        CreateAdmission::Admitted
+    ));
+    assert!(matches!(
+        host.admit_create("alice", "k").await,
+        CreateAdmission::InFlight(_)
+    ));
+    assert!(matches!(
+        host.admit_create("bob", "k").await,
+        CreateAdmission::Admitted
+    ));
+    host.release_create("alice", "k").await;
+    assert!(matches!(
+        host.admit_create("alice", "k").await,
+        CreateAdmission::Admitted
+    ));
+    host.remember_create_key("alice", "k", "s").await;
+    assert!(matches!(
+        host.admit_create("alice", "k").await,
+        CreateAdmission::Known(session) if session == "s"
+    ));
+}

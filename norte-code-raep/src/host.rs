@@ -54,7 +54,7 @@ mod requests;
 mod service_events;
 mod session_artifacts;
 mod session_attach;
-mod session_keys;
+pub(crate) mod session_keys;
 mod session_routing;
 mod sessions;
 pub(crate) mod stores;
@@ -113,7 +113,6 @@ pub struct NorteCodeRaepHost {
     services: HashMap<String, Arc<Service>>,
     config: HostConfig,
     state: Mutex<HostState>,
-    pub(crate) create_session_lock: Mutex<()>,
     events: broadcast::Sender<Envelope<Value>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     emission_locks: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
@@ -200,7 +199,6 @@ impl NorteCodeRaepHost {
             service,
             config,
             state: Mutex::new(HostState::default()),
-            create_session_lock: Mutex::new(()),
             events,
             replay,
             emission_locks: std::sync::Mutex::new(HashMap::new()),
