@@ -12,7 +12,7 @@
 //! [`VendorProfile`], so there is one path for a vendor this build has never
 //! heard of and one for the three everyone knows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +89,23 @@ impl ModelSpec {
     ) -> Result<Self, ServiceError> {
         let wire = select_wire(provider, model, schema)?;
         let api_key = config.resolve_api_key(&model.provider_id, &provider.environment_keys)?;
+        // The wire and the model each declare quirks for this wire, and a set
+        // cannot hold two values of one variant: the second would be dropped
+        // without a word, and which one survived would be enum order. The
+        // catalogue validates each side alone, so the union is checked here.
+        let quirks = Quirks::from_iter(
+            wire.quirks
+                .iter()
+                .chain(model.quirks.get(&wire.schema).into_iter().flatten())
+                .cloned(),
+        );
+        let declared = wire.quirks.len() + model.quirks.get(&wire.schema).map_or(0, BTreeSet::len);
+        if declared != quirks.len() {
+            return Err(ServiceError::Catalog(CatalogError::ConflictingQuirk {
+                entry: model.key(),
+                wire: wire.schema,
+            }));
+        }
         Ok(Self {
             provider: model.provider_id.clone(),
             model: model.id.clone(),
@@ -97,12 +114,7 @@ impl ModelSpec {
             schema: wire.schema,
             auth: wire.auth,
             capabilities: norte_code_protocol::catalog::capabilities(model, wire.schema),
-            quirks: wire
-                .quirks
-                .iter()
-                .chain(model.quirks.get(&wire.schema).into_iter().flatten())
-                .cloned()
-                .collect(),
+            quirks,
             headers: wire.headers.clone(),
             http: config.provider_http,
         })

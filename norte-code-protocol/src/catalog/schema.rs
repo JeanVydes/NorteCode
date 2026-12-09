@@ -152,6 +152,17 @@ pub enum CatalogError {
         /// The wire named in the model declaration.
         wire: WireSchema,
     },
+    /// The wire and the model declare the same quirk variant for one wire.
+    #[error(
+        "{entry} repeats a quirk variant the provider already declares for the {wire} wire; \
+         a set cannot hold both, so the conflict is refused instead of resolved by order"
+    )]
+    ConflictingQuirk {
+        /// The provider and model identity.
+        entry: String,
+        /// The wire both declarations are for.
+        wire: WireSchema,
+    },
     /// A provider wire endpoint is not a safe HTTP base URL.
     #[error("provider `{provider}` has an invalid API endpoint `{api}`: {reason}")]
     InvalidWireEndpoint {

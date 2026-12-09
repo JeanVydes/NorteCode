@@ -332,7 +332,12 @@ impl Service {
         self.register_tool(
             &mut tools,
             selection,
-            GrepTool::new(&self.workspace_root).into_declaration(),
+            GrepTool::new(&self.workspace_root)
+                .with_workspace(norte_code_protocol::tools::Workspace::new(
+                    self.workspace_root.clone(),
+                    self.config().tools.confinement.workspace_only,
+                ))
+                .into_declaration(),
         )?;
         self.register_tool(
             &mut tools,
