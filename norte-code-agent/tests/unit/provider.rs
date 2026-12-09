@@ -109,6 +109,61 @@ fn model_and_endpoint_quirks_are_merged_only_for_the_selected_wire() {
 }
 
 #[test]
+fn a_quirk_of_the_model_and_the_wire_that_share_a_variant_is_refused() {
+    use norte::http::Quirk::NoPromptCacheKey;
+
+    // The model's declaration is the more specific one, but a set cannot hold
+    // two values of one variant: the merge would silently keep one of them.
+    let mut provider = provider("gateway", &[WireSchema::OpenAI]);
+    provider.wires[0].quirks.insert(NoPromptCacheKey);
+    let mut model = model("m", "gateway");
+    model
+        .quirks
+        .insert(WireSchema::OpenAI, [NoPromptCacheKey].into());
+    let error = ModelSpec::from_entry(
+        &Config::default(),
+        &provider,
+        &model,
+        Some(WireSchema::OpenAI),
+    )
+    .expect_err("a repeated variant must be refused");
+    assert!(
+        matches!(error, ServiceError::Catalog(_)),
+        "the catalogue refuses it before the adapter: {error:?}"
+    );
+}
+
+#[test]
+fn a_parameterized_quirk_the_wire_cannot_apply_is_refused() {
+    use norte::http::MaxTokensField as Field;
+    use norte::http::Quirk::{MaxTokensField, ReasoningEffortMap};
+
+    // Gemini has no output-limit rename and no effort map: the predicate is the
+    // adapter's, so a quirk it does not implement is refused when the adapter
+    // is built, not silently ignored.
+    let capabilities = Capabilities::default();
+    let mut provider = provider("gemini", &[WireSchema::Google]);
+    provider.wires[0]
+        .quirks
+        .insert(MaxTokensField(Field::MaxCompletionTokens));
+    let model = model("m", "gemini");
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert!(
+        VendorModels.build(&spec, &capabilities).is_err(),
+        "an unsupported quirk is refused"
+    );
+    provider.wires[0].quirks.clear();
+    provider.wires[0].quirks.insert(ReasoningEffortMap(
+        [("high".to_owned(), "heavy".to_owned())].into(),
+    ));
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert!(
+        VendorModels.build(&spec, &capabilities).is_err(),
+        "a parameterized quirk is judged by its value"
+    );
+}
+
+#[test]
 fn every_wire_builds_from_its_endpoint() {
     // One path for all three: the endpoint is the provider's own, and what
     // the adapter speaks is the schema it declared.
