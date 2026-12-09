@@ -18,7 +18,10 @@ use std::time::Duration;
 
 use norte::anthropic::AnthropicMessages;
 use norte::gemini::GeminiGenerate;
-use norte::http::{AuthScheme, HttpClient, Quirks, TransportPolicy, VendorProfile};
+use norte::http::{
+    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, HttpClient, HttpTransport, Quirks,
+    TransportPolicy, VendorProfile,
+};
 use norte::openai::{OpenAiChat, OpenAiResponses};
 use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId, WireFamily};
 
@@ -29,7 +32,7 @@ use norte_code_wire::catalog::{
     AuthKind, Model as CatalogModel, Provider as CatalogProvider, WireSchema,
 };
 
-use norte_code_protocol::config::{ApiKey, Config, ProviderHttpConfig};
+use norte_code_protocol::config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
 
 use crate::ServiceError;
 
@@ -235,22 +238,94 @@ impl ModelFactory for VendorModels {
         // because knowing the vendor is not what makes the request work: the
         // wire is.
         let profile = profile(spec, provider, key)?;
-        let client = HttpClient::with_policy(TransportPolicy {
-            max_retries: spec.http.connect_max_retries,
-            base: Duration::from_millis(500),
-            max: Duration::from_secs(8),
-            connect_timeout: Duration::from_millis(spec.http.connect_timeout_ms),
-            request_timeout: Some(Duration::from_millis(spec.http.request_timeout_ms)),
-            stream_idle_timeout: Some(Duration::from_millis(spec.http.stream_idle_timeout_ms)),
-        })?;
         build_with_profile(
             spec.schema,
             reference,
             profile,
             capabilities.clone(),
-            client,
+            transport(&spec.http)?,
         )
     }
+}
+
+/// The transport every adapter of this host sends through.
+///
+/// It is built once, from the typed policy, and handed to the adapter as the
+/// [`HttpTransport`] port: a later transport (one that records for
+/// OpenTelemetry, or a host's own) is composed here and the adapters do not
+/// change. There is one HTTP client in this process, and this is where it is
+/// made.
+fn transport(policy: &ProviderHttpConfig) -> Result<Arc<dyn HttpTransport>, ServiceError> {
+    let client = HttpClient::with_policy(TransportPolicy {
+        max_retries: policy.connect_max_retries,
+        base: Duration::from_millis(500),
+        max: Duration::from_secs(8),
+        connect_timeout: Duration::from_millis(policy.connect_timeout_ms),
+        request_timeout: Some(Duration::from_millis(policy.request_timeout_ms)),
+        stream_idle_timeout: Some(Duration::from_millis(policy.stream_idle_timeout_ms)),
+    })?;
+    Ok(Arc::new(client))
+}
+
+/// The AWS credentials a lookup resolves.
+///
+/// Norte never reads them: resolving a credential is the host's job, and this
+/// is where this host does it, from the environment the process runs in. The
+/// temporary-credential token is passed when it is set, because a session
+/// credential is useless without it.
+fn aws_credentials(
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<AwsCredentials, ServiceError> {
+    let read = |name: &str| {
+        lookup(name).ok_or_else(|| {
+            ServiceError::Config(ConfigError::Secret {
+                provider: "bedrock".to_owned(),
+                message: format!("{name} is not set"),
+            })
+        })
+    };
+    let credentials =
+        AwsCredentials::new(read("AWS_ACCESS_KEY_ID")?, read("AWS_SECRET_ACCESS_KEY")?);
+    Ok(match lookup("AWS_SESSION_TOKEN") {
+        Some(token) => credentials.with_session_token(token),
+        None => credentials,
+    })
+}
+
+/// The AWS region a Bedrock endpoint names, such as the `us-east-1` of
+/// `https://bedrock-runtime.us-east-1.amazonaws.com`.
+///
+/// It is read from the endpoint the catalogue already carries rather than from
+/// the environment: the URL is where the request goes, so it is the one that
+/// says which region signs it. A gateway that serves Bedrock under its own name
+/// has no region in its URL, and says so rather than signing for the wrong one.
+fn aws_region(endpoint: &str) -> Result<String, ServiceError> {
+    let host = endpoint
+        .split("//")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or_default();
+    let region = host
+        .split('.')
+        .find(|label| {
+            label.len() > 2
+                && label.starts_with(|c: char| c.is_ascii_lowercase())
+                && label.contains('-')
+                && label
+                    .rsplit('-')
+                    .next()
+                    .is_some_and(|tail| tail.chars().all(|c| c.is_ascii_digit()))
+        })
+        .ok_or_else(|| {
+            ServiceError::Config(ConfigError::Invalid {
+                path: "provider.endpoint".to_owned(),
+                message: format!(
+                    "`{endpoint}` names no AWS region; a Bedrock endpoint is \
+                     `https://bedrock-runtime.<region>.amazonaws.com`"
+                ),
+            })
+        })?;
+    Ok(region.to_owned())
 }
 
 /// Adds the headers a spec carries to a vendor profile.
@@ -288,6 +363,18 @@ fn profile(
         AuthKind::Bearer => profile.with_auth(AuthScheme::bearer(key)),
         AuthKind::XApiKey => profile.with_auth(AuthScheme::header("x-api-key", key)),
         AuthKind::XGoogApiKey => profile.with_auth(AuthScheme::header("x-goog-api-key", key)),
+        // The signature covers the whole request, so it is the profile's
+        // scheme, not a header: the host resolves the credentials and Norte
+        // signs. A Bedrock endpoint reached with a plain key is a gateway's
+        // `Bearer`, which the wire names explicitly.
+        AuthKind::AwsSigV4 => {
+            let credentials = aws_credentials(&|name| std::env::var(name).ok())?;
+            let region = aws_region(&spec.endpoint)?;
+            profile.with_auth(AuthScheme::AwsSigV4(AwsSigV4::new(
+                credentials,
+                AwsSigningConfig::new(region, "bedrock"),
+            )))
+        }
         AuthKind::Disabled => profile,
     };
     let profile = if schema == WireSchema::Anthropic {
@@ -298,28 +385,33 @@ fn profile(
     Ok(with_headers(profile, &spec.headers))
 }
 
-/// Builds the adapter that speaks `schema` over `profile`.
+/// Builds the adapter that speaks `schema` over `profile`, sending through
+/// `transport`.
 fn build_with_profile(
     schema: WireSchema,
     reference: ModelRef,
     profile: VendorProfile,
     capabilities: Capabilities,
-    client: HttpClient,
+    transport: Arc<dyn HttpTransport>,
 ) -> Result<Arc<dyn Model>, ServiceError> {
     use norte::http::WireAdapter as _;
     Ok(match schema {
         WireSchema::OpenAI => {
-            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_client(client))
+            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_transport(transport))
         }
-        WireSchema::Anthropic => {
-            Arc::new(AnthropicMessages::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Google => {
-            Arc::new(GeminiGenerate::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Responses => {
-            Arc::new(OpenAiResponses::new(reference, profile, capabilities)?.with_client(client))
-        }
+        WireSchema::Anthropic => Arc::new(
+            AnthropicMessages::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Google => Arc::new(
+            GeminiGenerate::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Responses => Arc::new(
+            OpenAiResponses::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Bedrock => Arc::new(
+            norte::bedrock::BedrockConverse::new(reference, profile, capabilities)?
+                .with_transport(transport),
+        ),
     })
 }
 
