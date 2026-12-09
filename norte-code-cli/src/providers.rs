@@ -79,9 +79,11 @@ fn parse_auth(value: &str) -> Result<norte_code_wire::catalog::AuthKind, String>
         "bearer" => Ok(norte_code_wire::catalog::AuthKind::Bearer),
         "x_api_key" | "x-api-key" => Ok(norte_code_wire::catalog::AuthKind::XApiKey),
         "x_goog_api_key" | "x-goog-api-key" => Ok(norte_code_wire::catalog::AuthKind::XGoogApiKey),
+        "aws_sigv4" | "aws-sigv4" => Ok(norte_code_wire::catalog::AuthKind::AwsSigV4),
         "disabled" => Ok(norte_code_wire::catalog::AuthKind::Disabled),
         other => Err(format!(
-            "unknown auth `{other}`; expected bearer, x_api_key, x_goog_api_key or disabled"
+            "unknown auth `{other}`; expected bearer, x_api_key, x_goog_api_key, aws_sigv4 or \
+             disabled"
         )),
     }
 }
@@ -92,6 +94,7 @@ fn default_base_url(schema: WireSchema) -> &'static str {
         WireSchema::Anthropic => "https://api.anthropic.com",
         WireSchema::Google => "https://generativelanguage.googleapis.com",
         WireSchema::Responses => "https://api.openai.com/v1",
+        WireSchema::Bedrock => "https://bedrock-runtime.us-east-1.amazonaws.com",
     }
 }
 
@@ -101,8 +104,10 @@ fn parse_schema(value: &str) -> Result<WireSchema, String> {
         "anthropic" => Ok(WireSchema::Anthropic),
         "google" => Ok(WireSchema::Google),
         "responses" => Ok(WireSchema::Responses),
+        "bedrock" => Ok(WireSchema::Bedrock),
         other => Err(format!(
-            "unknown wire schema `{other}`; expected openai, anthropic, google or responses"
+            "unknown wire schema `{other}`; expected openai, anthropic, google, responses or \
+             bedrock"
         )),
     }
 }
@@ -243,6 +248,7 @@ fn auth_label(auth: norte_code_wire::catalog::AuthKind) -> String {
         norte_code_wire::catalog::AuthKind::Bearer => "bearer".to_owned(),
         norte_code_wire::catalog::AuthKind::XApiKey => "x_api_key".to_owned(),
         norte_code_wire::catalog::AuthKind::XGoogApiKey => "x_goog_api_key".to_owned(),
+        norte_code_wire::catalog::AuthKind::AwsSigV4 => "aws_sigv4".to_owned(),
         norte_code_wire::catalog::AuthKind::Disabled => "disabled".to_owned(),
     }
 }

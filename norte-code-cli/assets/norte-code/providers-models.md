@@ -21,12 +21,12 @@ typo fails the catalogue instead of being ignored.
 | `providers.<key>.wires` | array of Wire | `[]` |  | The API surfaces this provider serves. |
 | `providers.<key>.wires.<index>` | Wire |  |  |  |
 | `providers.<key>.wires.<index>.api` | string |  |  | The full base URL requests go to, such as `https://api.openai.com/v1`. |
-| `providers.<key>.wires.<index>.auth` | AuthKind or null |  | `bearer` or `x_api_key` or `x_goog_api_key` or `disabled` | The credential header this surface expects, when it is not the one the schema implies. |
+| `providers.<key>.wires.<index>.auth` | AuthKind or null |  | `bearer` or `x_api_key` or `x_goog_api_key` or `aws_sig_v4` or `disabled` | The credential header this surface expects, when it is not the one the schema implies. |
 | `providers.<key>.wires.<index>.headers` | object of keys to string |  |  | Extra static headers this wire sends on every request, such as a Workspace or Account id the vendor requires. |
 | `providers.<key>.wires.<index>.headers.<key>` | string |  |  |  |
 | `providers.<key>.wires.<index>.quirks` | array of `no_stream_usage` or `no_prompt_cache_key` or `no_prompt_cache_breakpoints` or `no_developer_role` or `assistant_content_required` or `tool_result_name_required` or `tool_call_index_optional` or `media_by_reference` or `system_prompt_in_messages` or `no_seed` or `no_stop_sequences` |  |  | Deviations common to this wire endpoint. |
 | `providers.<key>.wires.<index>.quirks.<index>` | Quirk |  | `no_stream_usage`, `no_prompt_cache_key`, `no_prompt_cache_breakpoints`, `no_developer_role`, `assistant_content_required`, `tool_result_name_required`, `tool_call_index_optional`, `media_by_reference`, `system_prompt_in_messages`, `no_seed`, `no_stop_sequences` |  |
-| `providers.<key>.wires.<index>.schema` | string |  | `openai` or `anthropic` or `google` or `responses` | The request/answer shape a wire speaks. |
+| `providers.<key>.wires.<index>.schema` | string |  | `openai` or `anthropic` or `google` or `responses` or `bedrock` | The request/answer shape a wire speaks. |
 
 ### Generated reference: models.json
 

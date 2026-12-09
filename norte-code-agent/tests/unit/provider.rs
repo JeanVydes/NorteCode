@@ -235,6 +235,69 @@ fn the_label_is_the_reference_a_person_writes() {
 }
 
 #[test]
+fn the_region_of_a_bedrock_endpoint_is_read_from_it() {
+    assert_eq!(
+        aws_region("https://bedrock-runtime.us-east-1.amazonaws.com").expect("region"),
+        "us-east-1"
+    );
+    assert_eq!(
+        aws_region("https://bedrock-runtime.eu-west-1.amazonaws.com/model/x/converse")
+            .expect("region"),
+        "eu-west-1"
+    );
+    // A gateway under its own name has no region to sign for, and says so
+    // instead of signing for a guess.
+    assert!(aws_region("https://gateway.invalid/v1").is_err());
+}
+
+#[test]
+fn bedrock_credentials_come_from_the_host() {
+    // The host resolves the credentials and Norte signs: a missing variable is
+    // an error that names it, and a session token travels with the pair.
+    let environment = |name: &str| match name {
+        "AWS_ACCESS_KEY_ID" => Some("AKIA-example".to_owned()),
+        "AWS_SECRET_ACCESS_KEY" => Some("secret".to_owned()),
+        "AWS_SESSION_TOKEN" => Some("token".to_owned()),
+        _ => None,
+    };
+    let credentials = aws_credentials(&environment).expect("credentials");
+    assert_eq!(credentials.access_key_id(), "AKIA-example");
+    assert_eq!(credentials.secret_access_key(), "secret");
+    assert_eq!(credentials.session_token(), Some("token"));
+    // The Debug a log would hold names the key and never the secret.
+    let shown = format!("{credentials:?}");
+    assert!(!shown.contains("\"secret\""), "{shown}");
+    assert!(!shown.contains("\"token\""), "{shown}");
+
+    let error = aws_credentials(&|_| None).expect_err("nothing is set");
+    assert!(error.to_string().contains("AWS_ACCESS_KEY_ID"), "{error}");
+}
+
+#[test]
+fn bedrock_signs_with_the_credentials_of_the_environment() {
+    // The host resolves the credentials; Norte signs. The region comes from the
+    // endpoint, so a gateway under its own name cannot be signed for a guess.
+    assert_eq!(
+        AuthKind::for_schema(WireSchema::Bedrock),
+        AuthKind::AwsSigV4
+    );
+    assert_eq!(
+        AuthKind::AwsSigV4.header(),
+        None,
+        "the signature is not one header"
+    );
+    let mut provider = provider("bedrock", &[WireSchema::Bedrock]);
+    provider.wires[0].api = "https://bedrock-runtime.us-east-1.amazonaws.com".to_owned();
+    let model = model("m", "bedrock");
+    let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
+    assert_eq!(
+        aws_region(&spec.endpoint).expect("region"),
+        "us-east-1",
+        "the endpoint is where the region comes from"
+    );
+}
+
+#[test]
 fn a_spec_carries_the_configured_provider_transport_policy() {
     let provider = provider("p", &[WireSchema::OpenAI]);
     let model = model("m", "p");

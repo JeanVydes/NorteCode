@@ -22,7 +22,7 @@ fn model() -> Model {
 }
 
 #[test]
-fn the_three_schemas_name_the_three_wire_families() {
+fn every_schema_names_its_wire_family() {
     // The schema is what a person writes in `providers.json`, and the family
     // is Norte's name for the wire it selects. There is one type and not two
     // names for each value: `WireKind::Chat` and `WireSchema::OpenAI` were
@@ -33,6 +33,18 @@ fn the_three_schemas_name_the_three_wire_families() {
         norte::anthropic::WIRE_MESSAGES
     );
     assert_eq!(WireSchema::Google.family(), norte::gemini::WIRE_GENERATE);
+    assert_eq!(WireSchema::Bedrock.family(), norte::bedrock::WIRE_CONVERSE);
+}
+
+#[test]
+fn a_quirk_is_supported_by_the_adapter_of_its_wire() {
+    // The predicate is the adapter's, per wire: a quirk one wire honours is not
+    // thereby honoured by another.
+    use norte::http::Quirk;
+    assert!(WireSchema::Anthropic.supports_quirk(&Quirk::NoPromptCacheBreakpoints));
+    assert!(!WireSchema::OpenAI.supports_quirk(&Quirk::NoPromptCacheBreakpoints));
+    assert!(WireSchema::Bedrock.supports_quirk(&Quirk::NoSeed));
+    assert!(WireSchema::Google.supports_quirk(&Quirk::NoSeed));
 }
 
 #[test]

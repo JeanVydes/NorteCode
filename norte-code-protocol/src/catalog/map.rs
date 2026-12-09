@@ -51,6 +51,7 @@ impl WireSchemaExt for WireSchema {
             Self::Anthropic => norte::anthropic::WIRE_MESSAGES,
             Self::Google => norte::gemini::WIRE_GENERATE,
             Self::Responses => norte::openai::WIRE_RESPONSES,
+            Self::Bedrock => norte::bedrock::WIRE_CONVERSE,
         }
     }
 
@@ -61,13 +62,14 @@ impl WireSchemaExt for WireSchema {
             Self::Responses => norte::OpenAiResponses::supports(quirk),
             Self::Anthropic => norte::AnthropicMessages::supports(quirk),
             Self::Google => norte::GeminiGenerate::supports(quirk),
+            Self::Bedrock => norte::bedrock::BedrockConverse::supports(quirk),
         }
     }
 
     fn cache_mode(self) -> CacheMode {
         match self {
             Self::Anthropic => CacheMode::Explicit,
-            Self::OpenAI | Self::Google | Self::Responses => CacheMode::Automatic,
+            Self::OpenAI | Self::Google | Self::Responses | Self::Bedrock => CacheMode::Automatic,
         }
     }
 }

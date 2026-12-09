@@ -28,7 +28,7 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8", features = ["openai", "anthropic", "gemini", "tools", "media", "mcp", "http"] }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
 norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "462d687c65903face0507422eddbdce8c58a92ec", package = "raep-types" }
 norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
