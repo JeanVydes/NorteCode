@@ -248,6 +248,7 @@ impl Service {
                     .iter()
                     .cloned()
                     .map(|(turn, role, kind, text, timestamp, call_id)| {
+                        let text = super::parts::archived_text(kind, text);
                         (Some(turn), role, kind, text, timestamp, call_id)
                     })
                     .collect()
@@ -256,8 +257,7 @@ impl Service {
     }
 }
 
-/// The most recent messages a resume replays, so a client that starts blank can
-/// show where the conversation was.
+/// How many messages to replay to a client resuming with a blank screen.
 const REPLAY_MESSAGES: usize = 100;
 
 /// The task list the session's last `todo` call left, read back from its call.

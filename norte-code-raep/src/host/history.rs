@@ -11,10 +11,13 @@ impl NorteCodeRaepHost {
     /// host gathers those into a stable, cursor-paginated history page.
     pub(crate) async fn history_get(
         &self,
-        frame: Envelope<Value>,
+        mut frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.require_attached(&frame.session_id)?;
-        let request: HistoryGetRequest = serde_json::from_value(frame.payload.clone())?;
+        let request = match serde_json::from_value(std::mem::take(&mut frame.payload))? {
+            window::Get::Turn(request) => request,
+            window::Get::Items(request) => return self.item_history_reply(frame, request).await,
+        };
         let before_turn = request
             .before_turn_id
             .as_deref()
@@ -203,14 +206,15 @@ impl NorteCodeRaepHost {
 }
 
 mod pagination;
+mod window;
 
 /// The page size, bounded: a request that asks for all history is refused.
 fn history_limit(limit: Option<u64>) -> Result<usize, HostError> {
-    let limit = usize::try_from(limit.unwrap_or(50)).unwrap_or(usize::MAX);
-    if !(1..=100).contains(&limit) {
+    let limit = limit.unwrap_or(50);
+    if !(1..=norte_code_wire::HISTORY_PAGE_MAX_ITEMS).contains(&limit) {
         return Err(HostError::InvalidFrame(
             "HISTORY_GET limit must be between 1 and 100".to_owned(),
         ));
     }
-    Ok(limit)
+    usize::try_from(limit).map_err(|_| HostError::InvalidFrame("unsupported history limit".into()))
 }
