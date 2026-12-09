@@ -402,9 +402,20 @@ impl Service {
             record.billed = seeded;
             record.compaction_baseline = seeded;
             record.context_used = context_used;
-            record.phase = norte_code_wire::Phase::Idle;
-            self.approval_rules
-                .load_session(fresh.id, &record.denied_tools, &record.allowed_tools);
+        }
+        // The session it now is has a new engine id, so the phase is settled
+        // through the one method that persists it and tells the client: a
+        // direct field write here left the event unsent.
+        self.set_phase(key, norte_code_wire::Phase::Idle).await;
+        {
+            let mut sessions = self.lock_sessions();
+            if let Some(record) = sessions.get_mut(key) {
+                self.approval_rules.load_session(
+                    record.id,
+                    &record.denied_tools,
+                    &record.allowed_tools,
+                );
+            }
         }
         self.todo.carry(old, fresh.id);
         self.persist(key).await?;

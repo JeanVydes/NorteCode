@@ -285,9 +285,9 @@ impl Service {
 
     /// Records the phase the session is in.
     ///
-    /// A child's phase change is also announced to whoever watches the
-    /// delegation tree: the rail lists the children, and a phase it only learns
-    /// when it polls is a child shown idle while it works.
+    /// The phase is the session's observable state and it changes only through
+    /// this method: a writer that set the field directly would leave the
+    /// persisted copy and the phase event out of step with what it changed.
     pub(super) async fn set_phase(&self, key: &SessionKey, phase: ProtocolPhase) {
         let changed = {
             let mut sessions = self.lock_sessions();
