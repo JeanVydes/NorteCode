@@ -129,11 +129,17 @@ impl NorteCodeRaepHost {
                 .attachments
                 .get(&frame.session_id)
                 .is_some_and(|attachments| {
+                    let controller = attachments.controller();
                     let attachment = client_id
                         .as_deref()
                         .and_then(|client_id| attachments.for_client(client_id))
                         .or_else(|| attachments.current());
-                    attachment.is_none_or(|attachment| attachment.mode == AttachMode::Observer)
+                    // An attachment that is not the controller is an observer,
+                    // and an unnamed one cannot prove it is the controller.
+                    attachment.is_none_or(|attachment| {
+                        attachment.mode == AttachMode::Observer
+                            || controller.is_none_or(|controller| controller.id != attachment.id)
+                    })
                 })
         } else {
             false

@@ -107,3 +107,42 @@ async fn one_key_is_admitted_once_and_released_after_a_failure() {
         CreateAdmission::Known(session) if session == "s"
     ));
 }
+
+#[test]
+fn a_takeover_leaves_exactly_one_controller() {
+    use crate::host::attachments::{Attachment, AttachmentLifetime, Attachments};
+    use raep_types::{AttachMode, ClientCapabilities, FrameId};
+
+    let attachment = |client: &str, mode| Attachment {
+        id: FrameId::generate(),
+        client_id: Some(client.to_owned()),
+        mode,
+        capabilities: ClientCapabilities::default(),
+        lifetime: AttachmentLifetime::Stream,
+    };
+    let mut attachments = Attachments::new(attachment("first", AttachMode::Controller));
+    // The same client id again must not produce a second controller.
+    let opened = attachments.open(attachment("first", AttachMode::Controller));
+    assert!(opened.revoked.is_empty() || opened.revoked == ["first"]);
+    assert!(attachments.controller().is_some());
+    assert_eq!(
+        attachments
+            .observers()
+            .filter(|held| held.mode == AttachMode::Controller)
+            .count(),
+        0,
+        "no observer keeps controller authority"
+    );
+    let opened = attachments.open(attachment("second", AttachMode::Controller));
+    assert_eq!(
+        opened.revoked,
+        ["first"],
+        "the previous controller loses it"
+    );
+    assert_eq!(
+        attachments
+            .controller()
+            .and_then(|held| held.client_id.as_deref()),
+        Some("second")
+    );
+}

@@ -363,7 +363,7 @@ impl NorteCodeRaepHost {
         let mut state = self.state.lock().await;
         if let Some(attachments) = state.attachments.get_mut(session) {
             attachments.close(attachment);
-            if attachments.current().is_none() {
+            if attachments.is_empty() {
                 state.attachments.remove(session);
             }
         }

@@ -424,10 +424,12 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
         3,
     );
     input.session_id = session_id;
-    assert!(matches!(
-        host.handle(input).await,
-        Err(HostError::InvalidFrame(message)) if message.contains("observer")
-    ));
+    input.turn_id = Some(raep_types::TurnId::new("turn-1").expect("turn id"));
+    let answer = host.handle(input).await;
+    assert!(
+        matches!(answer, Err(HostError::InvalidFrame(ref message)) if message.contains("observer")),
+        "{answer:?}"
+    );
 }
 #[tokio::test]
 async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {

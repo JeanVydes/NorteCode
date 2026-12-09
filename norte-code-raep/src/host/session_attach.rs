@@ -286,7 +286,7 @@ impl NorteCodeRaepHost {
                         "another client currently controls this session".to_owned(),
                     ));
                 }
-                Some(attachments) => attachments.open(attachment),
+                Some(attachments) => attachments.open(attachment).revoked,
                 None => {
                     state.attachments.insert(
                         session_id.clone(),
