@@ -2216,9 +2216,9 @@ dependencies = [
  "futures-core",
  "futures-util",
  "norte",
+ "norte-code-core",
  "norte-code-plugin-api",
  "norte-code-prompts",
- "norte-code-protocol",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
@@ -2243,7 +2243,7 @@ dependencies = [
  "futures-util",
  "norte-code-agent",
  "norte-code-client",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-raep",
  "norte-code-tui",
  "norte-code-wire",
@@ -2276,6 +2276,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "globset",
+ "ignore",
+ "norte",
+ "norte-code-prompts",
+ "norte-code-wire",
+ "raep-types",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "serde_norway",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "norte-code-plugin-api"
 version = "0.1.0"
 dependencies = [
@@ -2303,30 +2327,6 @@ name = "norte-code-prompts"
 version = "0.1.0"
 
 [[package]]
-name = "norte-code-protocol"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "globset",
- "ignore",
- "norte",
- "norte-code-prompts",
- "norte-code-wire",
- "raep-types",
- "regex",
- "schemars",
- "serde",
- "serde_ignored",
- "serde_json",
- "serde_norway",
- "thiserror",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "norte-code-raep"
 version = "0.1.0"
 dependencies = [
@@ -2337,8 +2337,8 @@ dependencies = [
  "futures-util",
  "norte",
  "norte-code-agent",
+ "norte-code-core",
  "norte-code-plugin-host",
- "norte-code-protocol",
  "norte-code-store-jsonl",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
@@ -2365,7 +2365,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "raep-types",
  "serde",
@@ -2379,7 +2379,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "raep-types",
  "serde",
@@ -2394,7 +2394,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "norte-testing",
  "raep-types",
@@ -2417,7 +2417,7 @@ dependencies = [
  "futures-util",
  "image",
  "norte-code-client",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "png 0.17.16",
  "pulldown-cmark",

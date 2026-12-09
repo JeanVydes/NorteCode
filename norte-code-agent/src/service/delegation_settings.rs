@@ -2,7 +2,7 @@
 
 use std::sync::PoisonError;
 
-use norte_code_protocol::config::Config;
+use norte_code_core::config::Config;
 use norte_code_wire::SessionKey;
 
 use crate::ServiceError;

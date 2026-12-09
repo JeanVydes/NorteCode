@@ -75,7 +75,7 @@ pub(crate) use jobs::job_finished_payload;
 #[cfg(test)]
 pub(crate) use jobs::job_output_from_index;
 pub(crate) use modalities::*;
-pub(crate) use norte_code_protocol::time::now_millis;
+pub(crate) use norte_code_core::time::now_millis;
 pub(crate) use norte_code_wire::{
     ExportRequest, ForkRequest, HistoryGetRequest, JobListRequest, RewindRequest,
 };
@@ -85,7 +85,7 @@ pub(crate) use requests::*;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use capabilities::*;
-use norte_code_protocol::uploads::UploadIndex;
+use norte_code_core::uploads::UploadIndex;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use payloads::*;
@@ -119,7 +119,7 @@ pub struct NorteCodeRaepHost {
     state: Mutex<HostState>,
     pub(crate) create_session_lock: Mutex<()>,
     events: broadcast::Sender<Envelope<Value>>,
-    replay: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
+    replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     emission_locks: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
     upload_index: Option<Arc<dyn UploadIndex>>,
@@ -315,10 +315,7 @@ impl NorteCodeRaepHost {
 
     /// Moves the replay log to another directory.
     #[must_use]
-    pub fn with_replay_log(
-        mut self,
-        log: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
-    ) -> Self {
+    pub fn with_replay_log(mut self, log: Arc<dyn norte_code_core::replay::ReplayJournal>) -> Self {
         self.replay = log;
         self
     }

@@ -401,7 +401,7 @@ impl Service {
             Kind::SaveSecret { provider, key } => {
                 let store = self
                     .key_store()
-                    .ok_or(norte_code_protocol::keys::KeyStoreError::Unsupported)?;
+                    .ok_or(norte_code_core::keys::KeyStoreError::Unsupported)?;
                 store.save(&provider, &key)?;
                 Ok(single(
                     request_id,
@@ -412,7 +412,7 @@ impl Service {
             Kind::DeleteSecret { provider } => {
                 let store = self
                     .key_store()
-                    .ok_or(norte_code_protocol::keys::KeyStoreError::Unsupported)?;
+                    .ok_or(norte_code_core::keys::KeyStoreError::Unsupported)?;
                 store.delete(&provider)?;
                 Ok(single(
                     request_id,

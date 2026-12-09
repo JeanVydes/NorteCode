@@ -4,7 +4,7 @@ use chrono::Utc;
 
 use norte::domain::message::MessageOrigin;
 use norte::id::SessionId;
-use norte_code_protocol::request_record::RequestStatus;
+use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::SessionKey;
 
 use super::Service;
@@ -23,7 +23,7 @@ impl Service {
         &self,
         key: &SessionKey,
         nid: SessionId,
-    ) -> Vec<norte_code_protocol::request_record::RequestRecord> {
+    ) -> Vec<norte_code_core::request_record::RequestRecord> {
         let mut records = self.telemetry.take(nid);
         records.sort_by_key(|record| record.started_at);
         for record in &mut records {
@@ -35,7 +35,7 @@ impl Service {
     pub(super) async fn record_request(
         &self,
         key: &SessionKey,
-        record: &norte_code_protocol::request_record::RequestRecord,
+        record: &norte_code_core::request_record::RequestRecord,
     ) {
         if let Err(error) = self.directory.record_request(record).await {
             tracing::warn!(session = %key, %error, "could not record request telemetry");
@@ -48,9 +48,9 @@ impl Service {
         nid: SessionId,
         turn: u64,
         origin: &MessageOrigin,
-    ) -> norte_code_protocol::request_record::RequestRecord {
+    ) -> norte_code_core::request_record::RequestRecord {
         let usage = &origin.usage;
-        norte_code_protocol::request_record::RequestRecord {
+        norte_code_core::request_record::RequestRecord {
             id: origin.generation.to_string(),
             session: key.to_string(),
             norte_session: nid.to_string(),

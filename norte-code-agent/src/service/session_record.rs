@@ -63,7 +63,7 @@ pub(super) struct SessionRecord {
     pub(super) agent_profile: Option<String>,
     /// A model switch accepted while the session was busy. It replaces the
     /// current spec at the next idle turn boundary.
-    pub(super) pending_model: Option<norte_code_protocol::pending_model::PendingModel>,
+    pub(super) pending_model: Option<norte_code_core::pending_model::PendingModel>,
     pub(super) created_at: DateTime<Utc>,
     pub(super) phase: ProtocolPhase,
     /// Messages of this session already reported for usage.

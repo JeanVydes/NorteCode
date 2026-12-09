@@ -1,7 +1,7 @@
 //! The stores the host keeps: artifacts, uploads and replay.
 
 use async_trait::async_trait;
-use norte_code_protocol::uploads::ArtifactRef;
+use norte_code_core::uploads::ArtifactRef;
 
 use raep_types::{Envelope, FrameId, TurnId};
 use serde_json::Value;

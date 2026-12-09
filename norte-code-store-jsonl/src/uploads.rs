@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use norte_code_protocol::time::now_millis;
-use norte_code_protocol::uploads::{ArtifactRef, UploadError, UploadIndex, UploadRecord};
+use norte_code_core::time::now_millis;
+use norte_code_core::uploads::{ArtifactRef, UploadError, UploadIndex, UploadRecord};
 
 /// Takes one of the index's locks.
 ///

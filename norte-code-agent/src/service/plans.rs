@@ -7,8 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{FnExecutor, Result, SessionId, ToolContext, ToolOutput};
-use norte_code_protocol::directory::{SessionDirectory, StoredSession};
-use norte_code_protocol::plans::{Plan, parse_plan, read_plan_header};
+use norte_code_core::directory::{SessionDirectory, StoredSession};
+use norte_code_core::plans::{Plan, parse_plan, read_plan_header};
 use norte_code_wire::PlanStatus;
 use norte_code_wire::{ServerEventKind, SessionKey};
 use schemars::JsonSchema;
@@ -42,7 +42,7 @@ pub enum PlanError {
     Missing(String),
     /// A plan document could not be parsed.
     #[error(transparent)]
-    Document(#[from] norte_code_protocol::plans::PlanError),
+    Document(#[from] norte_code_core::plans::PlanError),
     /// A filesystem operation failed.
     #[error("{action} {}: {source}", path.display())]
     Io {

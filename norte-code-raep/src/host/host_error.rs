@@ -37,7 +37,7 @@ pub enum HostError {
     Artifact(#[from] crate::host::ArtifactError),
     /// Upload metadata storage failed.
     #[error(transparent)]
-    Upload(#[from] norte_code_protocol::uploads::UploadError),
+    Upload(#[from] norte_code_core::uploads::UploadError),
     /// The session named by the frame does not exist.
     #[error("session not found")]
     SessionNotFound,

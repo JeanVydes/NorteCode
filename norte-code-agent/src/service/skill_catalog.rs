@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use norte_code_protocol::skills::SkillRegistry;
+use norte_code_core::skills::SkillRegistry;
 
 use skills::discover_skills;
 

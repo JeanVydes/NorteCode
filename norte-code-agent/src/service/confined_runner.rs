@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use norte_code_protocol::tools::{PathKind, Workspace};
+use norte_code_core::tools::{PathKind, Workspace};
 use norte_tools::{CommandRunner, ShellRequest, Spawned};
 use tokio::process::Command;
 

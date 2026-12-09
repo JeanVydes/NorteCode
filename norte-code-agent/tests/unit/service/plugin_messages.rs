@@ -4,8 +4,8 @@ use norte::domain::part::Part;
 use norte::{
     Capabilities, InMemoryBlobStore, MediaKind, MediaPart, MediaSource, MimeType, Modality, Role,
 };
+use norte_code_core::config::{Config, PluginMessagesConfig, PluginPolicyConfig};
 use norte_code_plugin_api::{HostEffects, UserMessageDraft};
-use norte_code_protocol::config::{Config, PluginMessagesConfig, PluginPolicyConfig};
 use norte_code_wire::{PluginId, PluginMessageRejection};
 
 use crate::runtime::{
@@ -190,7 +190,7 @@ async fn an_effect_becomes_a_user_message_with_provenance() {
     let interceptor = PluginMessageInterceptor::new(
         Arc::clone(&messages),
         blobs,
-        &norte_code_protocol::config::PluginMessagesConfig {
+        &norte_code_core::config::PluginMessagesConfig {
             enabled: true,
             max_messages_per_turn: 2,
             max_bytes: 4096,
@@ -283,7 +283,7 @@ async fn a_text_only_model_does_not_receive_media() {
     let interceptor = PluginMessageInterceptor::new(
         Arc::clone(&messages),
         blobs,
-        &norte_code_protocol::config::PluginMessagesConfig {
+        &norte_code_core::config::PluginMessagesConfig {
             enabled: true,
             max_messages_per_turn: 2,
             max_bytes: 4096,
@@ -335,7 +335,7 @@ async fn the_second_message_in_a_turn_is_reported_when_the_limit_is_reached() {
     let interceptor = PluginMessageInterceptor::new(
         Arc::clone(&messages),
         blobs,
-        &norte_code_protocol::config::PluginMessagesConfig {
+        &norte_code_core::config::PluginMessagesConfig {
             enabled: true,
             max_messages_per_turn: 1,
             max_bytes: 4096,

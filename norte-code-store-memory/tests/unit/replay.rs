@@ -1,7 +1,7 @@
 use raep_types::{Envelope, FrameType, StandardFrameType};
 use serde_json::json;
 
-use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
+use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use norte_code_store_memory::MemoryReplayJournal;
 
 fn frame(session: &str, seq: u64) -> ReplayFrame {

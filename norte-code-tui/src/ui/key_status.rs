@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
-use norte_code_protocol::keys::{environment_value, read_secret, secrets_path};
+use norte_code_core::keys::{environment_value, read_secret, secrets_path};
 
 thread_local! {
     /// Disk lookups are rare but happen on every catalog refresh, so keep

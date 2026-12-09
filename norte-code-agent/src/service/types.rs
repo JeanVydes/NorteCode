@@ -3,7 +3,7 @@
 use std::pin::Pin;
 
 use futures_core::Stream;
-use norte_code_protocol::config::Config;
+use norte_code_core::config::Config;
 use norte_code_wire::ServerEvent;
 use tokio_util::sync::CancellationToken;
 
@@ -55,8 +55,7 @@ pub(super) struct Stats {
     /// committed after that; a settle that runs in between keeps the telemetry
     /// here instead of dropping it, so the request that follows is measured
     /// with its own numbers.
-    pub(super) pending:
-        std::collections::VecDeque<norte_code_protocol::request_record::RequestRecord>,
+    pub(super) pending: std::collections::VecDeque<norte_code_core::request_record::RequestRecord>,
 }
 
 /// One MCP server, as the startup block reports it.

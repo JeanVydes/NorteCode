@@ -4,7 +4,7 @@ use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 
 #[tokio::test]
 async fn costs_round_trip_and_replace_by_request_index() {
-    use norte_code_protocol::costs::CostRecord;
+    use norte_code_core::costs::CostRecord;
 
     let store = SqliteStore::in_memory().await.expect("open");
     let record = CostRecord {
@@ -558,7 +558,7 @@ async fn seed_conversation(store: &SqliteStore, key: &str, norte: SessionId) -> 
 /// telemetry row, the effect and the question. Some keyed by the logical
 /// key and some by the session id, which is the point.
 async fn seed_rows(store: &SqliteStore, key: &str, norte: SessionId) {
-    use norte_code_protocol::costs::CostRecord;
+    use norte_code_core::costs::CostRecord;
 
     store
         .record_cost(&CostRecord {

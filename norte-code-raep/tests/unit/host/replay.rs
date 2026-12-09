@@ -2,7 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::FileReplayJournal;
-use norte_code_protocol::replay::ReplayJournal;
+use norte_code_core::replay::ReplayJournal;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 

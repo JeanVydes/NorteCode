@@ -6,7 +6,7 @@ use axum::http::Request;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use norte_code_agent::Service;
-use norte_code_protocol::uploads::MemoryUploadIndex;
+use norte_code_core::uploads::MemoryUploadIndex;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{ClientRequest, ClientRequestKind};
 use raep_types::{AttachMode, Envelope, FrameType, SessionAttach, StandardFrameType};
@@ -16,8 +16,8 @@ use tower::ServiceExt;
 fn test_service() -> Arc<Service> {
     Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),

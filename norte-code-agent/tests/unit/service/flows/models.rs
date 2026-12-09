@@ -283,7 +283,7 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
+        record.pending_model = Some(norte_code_core::pending_model::PendingModel {
             provider: "test".to_owned(),
             model: "other".to_owned(),
         });

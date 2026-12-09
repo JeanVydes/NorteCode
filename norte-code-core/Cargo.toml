@@ -1,6 +1,6 @@
 [package]
-name = "norte-code-protocol"
-description = "Versioned serde types for the Norte Code client wire"
+name = "norte-code-core"
+description = "Domain contracts, ports and adapters shared by Norte Code runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

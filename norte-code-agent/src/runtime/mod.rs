@@ -44,7 +44,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub use norte_code_protocol::Commit;
+pub use norte_code_core::Commit;
 
 pub use crate::runtime::domain::conversation::{CONVERSATION_SCHEMA_VERSION, Conversation};
 pub use crate::runtime::event::{EngineEvent, EventSink, StreamDelta};
@@ -73,9 +73,9 @@ use norte::tool::registry::ToolRegistry;
 use norte::tool::{
     ProgressSink, ToolContext, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec,
 };
-pub use norte_code_protocol::Session;
-pub use norte_code_protocol::Store;
-pub use norte_code_protocol::{Node, NodeKind, StoreError, StoreResult};
+pub use norte_code_core::Session;
+pub use norte_code_core::Store;
+pub use norte_code_core::{Node, NodeKind, StoreError, StoreResult};
 pub use norte_code_wire::Phase;
 
 /// The turn-level policy that is not a layer: what a turn inherits and the

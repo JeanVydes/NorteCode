@@ -242,12 +242,12 @@ impl NorteCodeRaepHost {
         // The telemetry records are the service's own `RequestRecord` struct
         // inside the canonical `service_data` payload: decode them through
         // the type instead of reading token counters by string key.
-        let records: Vec<norte_code_protocol::request_record::RequestRecord> = frames
+        let records: Vec<norte_code_core::request_record::RequestRecord> = frames
             .iter()
             .find_map(|frame| {
                 let event: norte_code_wire::CanonicalEventPayload<
                     norte_code_wire::CanonicalServiceData<
-                        Vec<norte_code_protocol::request_record::RequestRecord>,
+                        Vec<norte_code_core::request_record::RequestRecord>,
                     >,
                 > = serde_json::from_value(frame.payload.clone()).ok()?;
                 matches!(
@@ -284,10 +284,10 @@ impl NorteCodeRaepHost {
             }
             cost_usd += row.cost_usd.unwrap_or(0.0);
             match row.status {
-                norte_code_protocol::request_record::RequestStatus::Error => errors += 1,
-                norte_code_protocol::request_record::RequestStatus::Cancelled => cancelled += 1,
-                norte_code_protocol::request_record::RequestStatus::Ok
-                | norte_code_protocol::request_record::RequestStatus::Reconstructed => {}
+                norte_code_core::request_record::RequestStatus::Error => errors += 1,
+                norte_code_core::request_record::RequestStatus::Cancelled => cancelled += 1,
+                norte_code_core::request_record::RequestStatus::Ok
+                | norte_code_core::request_record::RequestStatus::Reconstructed => {}
             }
         }
         let request_count = records.len();

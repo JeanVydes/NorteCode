@@ -703,7 +703,7 @@ async fn detaching_a_call_answers_nothing_and_keeps_the_turn() {
 
 #[tokio::test]
 async fn a_listed_delegate_never_shows_its_mcp_secrets() {
-    use norte_code_protocol::config::McpServerConfig;
+    use norte_code_core::config::McpServerConfig;
 
     let (service, _, _) = service_with_child_session().await;
     let mut profile = Config::clone(&service.config());

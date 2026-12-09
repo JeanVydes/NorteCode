@@ -7,9 +7,7 @@
 use std::sync::Arc;
 
 use norte::{Reasoning as ReasoningCapability, ReasoningEffort, ReasoningRequest, ToolKind};
-use norte_code_protocol::catalog::{
-    Catalog, load_catalog_files, load_catalog_raw, save_catalog_files,
-};
+use norte_code_core::catalog::{Catalog, load_catalog_files, load_catalog_raw, save_catalog_files};
 use norte_code_wire::catalog::{Model, Provider};
 use norte_code_wire::{
     ModelInfo, Reasoning as ProtocolReasoning, ReasoningInfo, ServerEvent, ServerEventKind,
@@ -36,7 +34,7 @@ pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
             // models would be offering a choice that fails when taken.
             continue;
         };
-        let capabilities = norte_code_protocol::catalog::capabilities(entry.model, wire.schema);
+        let capabilities = norte_code_core::catalog::capabilities(entry.model, wire.schema);
         let mut efforts: Vec<String> = capabilities
             .reasoning
             .efforts
@@ -601,7 +599,7 @@ impl Service {
                     let record = sessions
                         .get_mut(&session)
                         .ok_or_else(|| ServiceError::UnknownSession(session.to_string()))?;
-                    record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
+                    record.pending_model = Some(norte_code_core::pending_model::PendingModel {
                         provider: provider.clone(),
                         model: model.clone(),
                     });
@@ -698,7 +696,7 @@ impl Service {
         request_id: u64,
         key: &SessionKey,
     ) -> Result<Option<ServerEvent>, ServiceError> {
-        let Some(norte_code_protocol::pending_model::PendingModel { provider, model }) = self
+        let Some(norte_code_core::pending_model::PendingModel { provider, model }) = self
             .lock_sessions()
             .get(key)
             .and_then(|record| record.pending_model.clone())

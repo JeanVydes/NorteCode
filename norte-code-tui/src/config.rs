@@ -223,7 +223,7 @@ fn default_path() -> PathBuf {
 }
 
 fn config_path() -> Option<PathBuf> {
-    norte_code_protocol::config::user_cli_path()
+    norte_code_core::config::user_cli_path()
 }
 
 fn create_default(path: &Path) -> Result<(), ConfigError> {
@@ -343,7 +343,7 @@ impl<'a> From<&'a crate::ui_model::Preferences> for SavedPreferences<'a> {
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut body = bytes.to_vec();
     body.push(b'\n');
-    norte_code_protocol::config::atomic_write_with(path, &body, false)
+    norte_code_core::config::atomic_write_with(path, &body, false)
         .map_err(|error| io::Error::other(error.to_string()))
 }
 

@@ -26,12 +26,12 @@ fn command_frame(
 
 #[allow(clippy::too_many_lines)]
 async fn attach_delivers_replay_between_attached_and_state(
-    journal: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
+    journal: Arc<dyn norte_code_core::replay::ReplayJournal>,
 ) {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -174,8 +174,8 @@ async fn a_sqlite_journal_replays_between_attached_and_state() {
 async fn attaching_emits_schema_shaped_state_without_replaying_history() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -214,8 +214,8 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
     let service = || {
         Arc::new(
             Service::new(
-                norte_code_protocol::config::Config::default(),
-                Arc::new(norte_code_protocol::catalog::Catalog::default()),
+                norte_code_core::config::Config::default(),
+                Arc::new(norte_code_core::catalog::Catalog::default()),
                 None,
                 Arc::new(norte_code_agent::VendorModels),
                 Arc::new(InMemoryStore::new()),
@@ -268,7 +268,7 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
 }
 #[tokio::test]
 async fn session_summaries_keep_the_confirmed_model_after_reattach() {
-    use norte_code_protocol::{catalog::Catalog, config::Config};
+    use norte_code_core::{catalog::Catalog, config::Config};
 
     use norte_code_wire::catalog::{Models, Providers};
 
@@ -372,8 +372,8 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
 async fn observer_attach_can_read_history_but_cannot_control_session() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -419,8 +419,8 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
 async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_core::config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),

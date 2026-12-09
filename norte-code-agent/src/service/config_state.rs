@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use norte_code_protocol::catalog::{Catalog, load_catalog_files};
-use norte_code_protocol::config::{ApiKey, Config};
-use norte_code_protocol::keys::KeyStore;
+use norte_code_core::catalog::{Catalog, load_catalog_files};
+use norte_code_core::config::{ApiKey, Config};
+use norte_code_core::keys::KeyStore;
 use norte_code_wire::SessionKey;
 
 use crate::ServiceError;
@@ -105,7 +105,7 @@ impl Service {
             .find(|candidate| candidate.exists());
         let current_agent = self.lock_config().id.clone();
         let service =
-            norte_code_protocol::config::ServiceConfig::load(path.as_deref(), project.as_deref())?;
+            norte_code_core::config::ServiceConfig::load(path.as_deref(), project.as_deref())?;
         let mut agent_profiles: BTreeMap<String, Config> = service
             .agents
             .iter()
@@ -126,7 +126,7 @@ impl Service {
             .cloned()
             .or_else(|| service.default_agent().ok())
             .ok_or_else(|| {
-                ServiceError::Config(norte_code_protocol::config::ConfigError::Invalid {
+                ServiceError::Config(norte_code_core::config::ConfigError::Invalid {
                     path: "agents".to_owned(),
                     message: "no configured agent is available".to_owned(),
                 })

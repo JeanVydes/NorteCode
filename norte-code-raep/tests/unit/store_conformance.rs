@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use norte::{Message, NodeId, SessionId};
-use norte_code_protocol::store::{Commit, Node, Store, StoreError};
+use norte_code_core::store::{Commit, Node, Store, StoreError};
 use norte_code_wire::Phase;
 
 fn create(session: SessionId) -> Commit {

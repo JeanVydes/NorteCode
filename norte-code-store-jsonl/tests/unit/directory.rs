@@ -1,7 +1,7 @@
 //! One invariant of one module, against the JSON Lines adapter.
 
-use norte_code_protocol::directory::{SessionDirectory, StoredSession};
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::directory::{SessionDirectory, StoredSession};
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
 use norte_code_store_jsonl::JsonlDirectory;
 use norte_code_wire::Phase;
 

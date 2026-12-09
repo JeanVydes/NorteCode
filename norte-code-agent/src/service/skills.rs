@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use norte_code_protocol::catalog::Catalog;
-use norte_code_protocol::config::Config;
-use norte_code_protocol::skills::SkillRegistry;
+use norte_code_core::catalog::Catalog;
+use norte_code_core::config::Config;
+use norte_code_core::skills::SkillRegistry;
 use norte_code_wire::ServerEventKind;
 
 use super::mapping::single;
@@ -14,7 +14,7 @@ pub(super) fn discover_skills(config: &Config, workspace: &Path) -> SkillRegistr
     if !config.skills.enabled {
         return SkillRegistry::discover(&[], 1, config.skills.limits);
     }
-    let roots = norte_code_protocol::skills::discovery_roots(
+    let roots = norte_code_core::skills::discovery_roots(
         workspace,
         &config.skills.paths,
         config.skills.interop,

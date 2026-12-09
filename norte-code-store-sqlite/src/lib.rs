@@ -1,4 +1,4 @@
-//! A `SQLite` [`norte_code_protocol::Store`] and [`norte::BlobStore`] for Norte Code.
+//! A `SQLite` [`norte_code_core::Store`] and [`norte::BlobStore`] for Norte Code.
 //!
 //! Implements Norte's durability contract with compare-and-swap on the session
 //! version and one transaction per commit, and adds Norte Code's own tables
@@ -18,11 +18,11 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{PendingEffect, SessionDirectory, StoredSession};
-use norte_code_protocol::request_query::RequestQuerySql;
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{PendingEffect, SessionDirectory, StoredSession};
+use norte_code_core::request_query::RequestQuerySql;
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

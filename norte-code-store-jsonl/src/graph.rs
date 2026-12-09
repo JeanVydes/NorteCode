@@ -24,7 +24,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use norte::{Error, Message, NodeId, Result, SessionId};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 use serde::{Deserialize, Serialize};
 
 /// One recorded change to the graph.

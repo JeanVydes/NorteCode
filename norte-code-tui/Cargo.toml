@@ -39,7 +39,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 norte-code-client = { path = "../norte-code-client" }
 norte-code-wire = { path = "../norte-code-wire" }
 raep-types = { workspace = true }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 
 # The file locks of the lifecycle use the Win32 API on Windows.
 [target.'cfg(windows)'.dependencies]

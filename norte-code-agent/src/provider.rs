@@ -25,14 +25,14 @@ use norte::http::{
 use norte::openai::{OpenAiChat, OpenAiResponses};
 use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId, WireFamily};
 
-use norte_code_protocol::catalog::{Catalog, CatalogError};
+use norte_code_core::catalog::{Catalog, CatalogError};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
 pub use norte_code_wire::catalog::Wire as CatalogWire;
 use norte_code_wire::catalog::{
     AuthKind, Model as CatalogModel, Provider as CatalogProvider, WireSchema,
 };
 
-use norte_code_protocol::config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
+use norte_code_core::config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
 
 use crate::ServiceError;
 
@@ -127,7 +127,7 @@ impl ModelSpec {
             api_key,
             schema: wire.schema,
             auth: wire.auth,
-            capabilities: norte_code_protocol::catalog::capabilities(model, wire.schema),
+            capabilities: norte_code_core::catalog::capabilities(model, wire.schema),
             quirks,
             headers: wire.headers.clone(),
             http: config.provider_http,
@@ -364,9 +364,7 @@ fn profile(
     let schema = spec.schema;
     let mut profile = VendorProfile::new(
         provider,
-        WireFamily::new(norte_code_protocol::catalog::map::WireSchemaExt::family(
-            schema,
-        ))?,
+        WireFamily::new(norte_code_core::catalog::map::WireSchemaExt::family(schema))?,
         &spec.endpoint,
     )?;
     profile.quirks.clone_from(&spec.quirks);

@@ -1190,7 +1190,7 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     {
         let mut sessions = service.lock_sessions();
         let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
+        record.pending_model = Some(norte_code_core::pending_model::PendingModel {
             provider: "test".to_owned(),
             model: "other".to_owned(),
         });

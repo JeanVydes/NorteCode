@@ -452,7 +452,7 @@ impl ShellProgress {
             id: job_id.to_owned(),
             label: self.script.clone(),
             tool_call_id: self.call_id.to_string(),
-            started_at: u64::try_from(norte_code_protocol::time::now_millis()).unwrap_or(u64::MAX),
+            started_at: u64::try_from(norte_code_core::time::now_millis()).unwrap_or(u64::MAX),
             limits: Some(self.job_limits.clone()),
             state: norte_code_wire::JobState::Running,
             exit_code: None,

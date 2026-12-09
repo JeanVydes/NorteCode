@@ -7,7 +7,7 @@ use std::fs;
 
 use clap::Subcommand;
 
-use norte_code_protocol::config::{ServiceConfig, ensure_user_service_config, user_config_path};
+use norte_code_core::config::{ServiceConfig, ensure_user_service_config, user_config_path};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -165,7 +165,7 @@ fn load_service_json() -> Result<(std::path::PathBuf, ServiceConfig, serde_json:
 }
 
 fn atomic_write(path: &std::path::Path, body: &str) -> Result<(), String> {
-    norte_code_protocol::config::atomic_write_with(path, body.as_bytes(), false)
+    norte_code_core::config::atomic_write_with(path, body.as_bytes(), false)
         .map_err(|error| error.to_string())
 }
 
@@ -380,7 +380,7 @@ fn list(agent: Option<&str>) -> Result<(), String> {
 }
 
 fn cli_token() -> String {
-    let path = norte_code_protocol::config::user_cli_path();
+    let path = norte_code_core::config::user_cli_path();
     let Some(path) = path else {
         return String::new();
     };

@@ -39,7 +39,7 @@ use crate::output;
 
 fn runtime_config() -> CliRuntimeConfig {
     let fallback = CliRuntimeConfig::default();
-    let Some(path) = norte_code_protocol::config::user_cli_path() else {
+    let Some(path) = norte_code_core::config::user_cli_path() else {
         return fallback;
     };
     let Ok(raw) = fs::read_to_string(&path) else {
@@ -68,7 +68,7 @@ fn runtime_config() -> CliRuntimeConfig {
 pub(crate) fn service_url() -> String {
     // Prefer the cli config's service_url; fall back to the default.
     let mut url = "http://127.0.0.1:8787".to_owned();
-    if let Some(path) = norte_code_protocol::config::user_cli_path()
+    if let Some(path) = norte_code_core::config::user_cli_path()
         && let Ok(raw) = fs::read_to_string(&path)
         && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
         && let Some(s) = value.get("service_url").and_then(|v| v.as_str())
@@ -80,7 +80,7 @@ pub(crate) fn service_url() -> String {
 
 /// The bearer token `cli.json` holds, empty when there is none.
 pub(crate) fn service_auth() -> String {
-    let Some(path) = norte_code_protocol::config::user_cli_path() else {
+    let Some(path) = norte_code_core::config::user_cli_path() else {
         return String::new();
     };
     let Ok(raw) = fs::read_to_string(&path) else {
@@ -99,7 +99,7 @@ pub(crate) fn service_auth() -> String {
 /// The agent `cli.json` attaches as.
 pub(crate) fn agent_id() -> String {
     let mut agent = "norte-code".to_owned();
-    if let Some(path) = norte_code_protocol::config::user_cli_path()
+    if let Some(path) = norte_code_core::config::user_cli_path()
         && let Ok(raw) = fs::read_to_string(&path)
         && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
         && let Some(id) = value.get("agent_id").and_then(|v| v.as_str())

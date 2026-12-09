@@ -1,7 +1,7 @@
 //! One domain of the RAEP host, as `impl NorteCodeRaepHost` blocks.
 
 use crate::payloads::payload;
-use norte_code_protocol::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
+use norte_code_core::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
 use norte_code_wire::UploadReceipt;
 use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;

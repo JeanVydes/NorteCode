@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
 use raep_types::Envelope;
 use serde_json::Value;
 
@@ -154,7 +154,7 @@ impl ReplayJournal for FileReplayJournal {
                 .collect();
             let to_seq = frames
                 .last()
-                .and_then(norte_code_protocol::replay::ReplayFrame::seq)
+                .and_then(norte_code_core::replay::ReplayFrame::seq)
                 .unwrap_or(after);
             ReplayWindow {
                 frames,

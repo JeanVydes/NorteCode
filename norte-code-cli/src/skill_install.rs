@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use norte_code_protocol::config::{CliConfig, ensure_user_cli_config, user_cli_path};
+use norte_code_core::config::{CliConfig, ensure_user_cli_config, user_cli_path};
 use sha2::{Digest, Sha256};
 
 const SKILL: &str = include_str!("../assets/norte-code/SKILL.md");

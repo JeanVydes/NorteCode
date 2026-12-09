@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use norte_code_protocol::uploads::{
+use norte_code_core::uploads::{
     ArtifactDetails, ArtifactRef, UploadError, UploadIndex, UploadRecord,
 };
 use sea_orm::{
@@ -163,19 +163,20 @@ impl UploadIndex for SqliteUploadIndex {
         session: &str,
         owner: Option<&str>,
     ) -> Result<Vec<UploadRecord>, UploadError> {
-        let rows =
-            Uploads::find()
-                .filter(uploads_entity::Column::SessionId.eq(session))
-                .filter(match owner {
-                    Some(owner) => uploads_entity::Column::Owner.eq(owner),
-                    None => uploads_entity::Column::Owner.is_null(),
-                })
-                .filter(uploads_entity::Column::Referenced.eq(true).or(
-                    uploads_entity::Column::ExpiresAt.gt(norte_code_protocol::time::now_millis()),
-                ))
-                .all(&self.db)
-                .await
-                .map_err(index)?;
+        let rows = Uploads::find()
+            .filter(uploads_entity::Column::SessionId.eq(session))
+            .filter(match owner {
+                Some(owner) => uploads_entity::Column::Owner.eq(owner),
+                None => uploads_entity::Column::Owner.is_null(),
+            })
+            .filter(
+                uploads_entity::Column::Referenced
+                    .eq(true)
+                    .or(uploads_entity::Column::ExpiresAt.gt(norte_code_core::time::now_millis())),
+            )
+            .all(&self.db)
+            .await
+            .map_err(index)?;
         rows.into_iter().map(UploadRecord::from_model).collect()
     }
 
@@ -217,7 +218,7 @@ impl UploadIndex for SqliteUploadIndex {
                             uploads_entity::Column::Referenced
                                 .eq(true)
                                 .or(uploads_entity::Column::ExpiresAt
-                                    .gt(norte_code_protocol::time::now_millis())),
+                                    .gt(norte_code_core::time::now_millis())),
                         );
                     update = match &owner {
                         Some(owner) => {

@@ -6,8 +6,8 @@ use norte::domain::part::Part;
 use std::collections::HashMap;
 
 use crate::runtime::EngineEvent;
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::request_record::RequestStatus;
+use norte_code_core::costs::CostRecord;
+use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ServerEvent, ServerEventKind};
 
 use super::compaction::used_context;
@@ -388,9 +388,9 @@ impl Service {
 
 /// Takes the telemetry row that belongs to a committed message.
 fn take_for_message(
-    pending: &mut std::collections::VecDeque<norte_code_protocol::request_record::RequestRecord>,
+    pending: &mut std::collections::VecDeque<norte_code_core::request_record::RequestRecord>,
     request_digest: Option<norte::id::Digest>,
-) -> Option<norte_code_protocol::request_record::RequestRecord> {
+) -> Option<norte_code_core::request_record::RequestRecord> {
     let digest = request_digest?.to_string();
     let position = pending.iter().position(|record| {
         record

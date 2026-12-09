@@ -7,10 +7,8 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
-use norte_code_protocol::skills::{
-    SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool,
-};
-use norte_code_protocol::tools::{GrepTool, TodoTool};
+use norte_code_core::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
+use norte_code_core::tools::{GrepTool, TodoTool};
 use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
 use norte_code_wire::{PluginId, SessionKey};
@@ -333,7 +331,7 @@ impl Service {
             &mut tools,
             selection,
             GrepTool::new(&self.workspace_root)
-                .with_workspace(norte_code_protocol::tools::Workspace::new(
+                .with_workspace(norte_code_core::tools::Workspace::new(
                     self.workspace_root.clone(),
                     self.config().tools.confinement.workspace_only,
                 ))
@@ -590,13 +588,13 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .or_else(norte_code_protocol::config::user_config_path)
+            .or_else(norte_code_core::config::user_config_path)
             .ok_or_else(|| {
                 ServiceError::Approval(
                     "no user config path; set --config before choosing a global rule".to_owned(),
                 )
             })?;
-        norte_code_protocol::config::update_user_approval(&path, tool, allow)?;
+        norte_code_core::config::update_user_approval(&path, tool, allow)?;
         if allow {
             self.approval_rules.allow_global(tool);
         } else {
@@ -620,13 +618,13 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .or_else(norte_code_protocol::config::user_config_path)
+            .or_else(norte_code_core::config::user_config_path)
             .ok_or_else(|| {
                 ServiceError::Approval(
                     "no user config path; set --config before choosing a global rule".to_owned(),
                 )
             })?;
-        norte_code_protocol::config::forget_user_approval(&path, tool)?;
+        norte_code_core::config::forget_user_approval(&path, tool)?;
         self.approval_rules.forget_global(tool);
         Ok(())
     }

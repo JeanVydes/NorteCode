@@ -6,7 +6,7 @@ use std::fs;
 
 use clap::Subcommand;
 
-use norte_code_protocol::catalog::{load_catalog_raw, save_catalog_files};
+use norte_code_core::catalog::{load_catalog_raw, save_catalog_files};
 use norte_code_wire::catalog::{Provider, Wire, WireSchema};
 
 #[derive(Subcommand)]
@@ -116,7 +116,7 @@ fn add(id: &str, name: Option<&str>, keys: &[String]) -> Result<(), String> {
     if id.trim().is_empty() {
         return Err("provider id must not be empty".to_owned());
     }
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (mut providers, models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     let wires = providers
         .providers
@@ -146,7 +146,7 @@ fn add(id: &str, name: Option<&str>, keys: &[String]) -> Result<(), String> {
             keys.join(", ")
         );
     }
-    if let Ok(dir) = norte_code_protocol::catalog::catalog_dir() {
+    if let Ok(dir) = norte_code_core::catalog::catalog_dir() {
         println!(
             "  {} {}",
             crate::output::muted("→"),
@@ -167,7 +167,7 @@ fn add_wire(
     if schemas.is_empty() {
         return Err("at least one --schema is required (openai, anthropic or google)".to_owned());
     }
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (mut providers, models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     let provider = providers.providers.get_mut(id).ok_or_else(|| {
         format!("`{id}` is not in providers.json; add it first with `providers add`")
@@ -206,7 +206,7 @@ fn remove_wires(id: &str, schemas: &[String]) -> Result<(), String> {
     if schemas.is_empty() {
         return Err("at least one --schema is required".to_owned());
     }
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (mut providers, mut models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     let provider = providers
         .providers
@@ -254,7 +254,7 @@ fn auth_label(auth: norte_code_wire::catalog::AuthKind) -> String {
 }
 
 fn get_wires(id: &str) -> Result<(), String> {
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (providers, _models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     let provider = providers
         .providers
@@ -294,7 +294,7 @@ fn get_wires(id: &str) -> Result<(), String> {
 }
 
 fn remove(id: &str) -> Result<(), String> {
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (mut providers, mut models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     if providers.providers.remove(id).is_none() {
         return Err(format!(
@@ -381,7 +381,7 @@ fn print_provider_group(title: &str, providers: &[&norte_code_wire::CatalogProvi
 }
 
 fn print_file_catalog() -> Result<(), String> {
-    norte_code_protocol::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
+    norte_code_core::catalog::ensure_catalog_files().map_err(|e| format!("{e}"))?;
     let (providers, models) = load_catalog_raw().map_err(|e| format!("{e}"))?;
     println!(
         "  {}  {}",
@@ -426,7 +426,7 @@ pub(crate) fn build_client(url: &str) -> Result<norte_code_client::RestClient, S
 }
 
 fn cli_token() -> String {
-    let path = norte_code_protocol::config::user_cli_path();
+    let path = norte_code_core::config::user_cli_path();
     let Some(path) = path else {
         return String::new();
     };

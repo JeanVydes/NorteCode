@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
-use norte_code_protocol::config::SandboxConfig;
+use norte_code_core::config::SandboxConfig;
 use norte_tools::{CommandRunner, LocalRunner, ShellRequest, Spawned};
 use tokio::process::Command;
 

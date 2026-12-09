@@ -13,7 +13,7 @@ use super::sandbox::{macos_profile, sandbox_command};
 use super::*;
 use norte::Model;
 use norte::{FinishReason, Role};
-use norte_code_protocol::directory::SessionDirectory;
+use norte_code_core::directory::SessionDirectory;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::events::*;
 use std::collections::BTreeSet;
@@ -28,8 +28,8 @@ use norte::{
     ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
     ReasoningRequest, SessionId, ToolContext, ToolName, Usage, VendorExtensionKey,
 };
-use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
-use norte_code_protocol::request_record::RequestStatus;
+use norte_code_core::config::{ApiKey, ProviderHttpConfig, RetryConfig};
+use norte_code_core::request_record::RequestStatus;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_store_sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
@@ -297,7 +297,7 @@ fn spec(model: &str) -> ModelSpec {
         api_key: ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        capabilities: norte_code_protocol::catalog::capabilities(entry, WireSchema::OpenAI),
+        capabilities: norte_code_core::catalog::capabilities(entry, WireSchema::OpenAI),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     }
@@ -1229,7 +1229,7 @@ fn plugin_message_config(enabled: bool) -> Config {
     config.tools.plugin_messages.enabled = enabled;
     config.plugins.insert(
         norte_code_wire::PluginId::new("browser"),
-        norte_code_protocol::config::PluginPolicyConfig {
+        norte_code_core::config::PluginPolicyConfig {
             allow_user_messages: true,
         },
     );

@@ -56,15 +56,15 @@ use std::{
 };
 
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
-use norte_code_plugin_host::load_plugins;
-use norte_code_plugin_host::plugins::{Catalogue, Plugins};
-use norte_code_protocol::{
+use norte_code_core::{
     catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files},
     config::{
         Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
     },
     directory::SessionDirectory,
 };
+use norte_code_plugin_host::load_plugins;
+use norte_code_plugin_host::plugins::{Catalogue, Plugins};
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -72,7 +72,7 @@ fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
     agents
         .into_iter()
         .map(|mut agent| {
-            agent.keys = Some(std::sync::Arc::new(norte_code_protocol::keys::FileKeyStore));
+            agent.keys = Some(std::sync::Arc::new(norte_code_core::keys::FileKeyStore));
             agent
         })
         .collect()
@@ -89,7 +89,7 @@ struct ServicePluginData<'a> {
 async fn build_services(
     agents: Vec<Agent>,
     catalog: Arc<Catalog>,
-    session_store: Arc<dyn norte_code_protocol::Store>,
+    session_store: Arc<dyn norte_code_core::Store>,
     blobs: Arc<dyn norte::BlobStore>,
     directory: Arc<dyn SessionDirectory>,
     plugins: &ServicePluginData<'_>,

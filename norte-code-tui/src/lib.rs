@@ -56,11 +56,11 @@ pub fn run_tui() -> Result<(), TuiError> {
     lifecycle::run_with_lifecycle(
         |_| Ok(()),
         || {
-            let path = norte_code_protocol::config::user_cli_path();
-            let config = norte_code_protocol::config::CliConfig::load(path.as_deref(), None)
+            let path = norte_code_core::config::user_cli_path();
+            let config = norte_code_core::config::CliConfig::load(path.as_deref(), None)
                 .map_err(std::io::Error::other)?
                 .config;
-            if config.service_type == norte_code_protocol::config::ServiceType::Remote {
+            if config.service_type == norte_code_core::config::ServiceType::Remote {
                 return Ok(());
             }
             let status = std::process::Command::new("norte")

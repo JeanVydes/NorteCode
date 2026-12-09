@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use norte::{CallId, Result, SessionId};
 use norte_code_wire::Phase;
 
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{PendingEffect, SessionDirectory, StoredSession};
-use norte_code_protocol::request_query_memory::{compare, keeps};
-use norte_code_protocol::request_record::RequestRecord;
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{PendingEffect, SessionDirectory, StoredSession};
+use norte_code_core::request_query_memory::{compare, keeps};
+use norte_code_core::request_record::RequestRecord;
 
 /// A directory that keeps everything in memory, for tests and one-shot runs.
 #[derive(Debug, Default)]

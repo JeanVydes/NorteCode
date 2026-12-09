@@ -11,7 +11,7 @@ use crate::runtime::Harness;
 use crate::runtime::StreamDelta;
 use norte::ToolStream;
 use norte::{CallId, ProviderErrorKind, SessionId, Usage};
-use norte_code_protocol::config::RetryConfig;
+use norte_code_core::config::RetryConfig;
 
 use norte_code_wire::{Delta, ErrorCode, OutputStream, ServerEvent, ServerEventKind, SessionKey};
 use tokio::sync::mpsc;
@@ -49,7 +49,7 @@ pub(super) struct RequestMetrics {
 }
 
 pub(super) fn request_metrics(
-    record: &norte_code_protocol::request_record::RequestRecord,
+    record: &norte_code_core::request_record::RequestRecord,
 ) -> RequestMetrics {
     RequestMetrics {
         duration_ms: record.duration_ms,
@@ -61,7 +61,7 @@ pub(super) fn request_metrics(
 }
 
 pub(super) fn tokens_per_second(
-    record: &norte_code_protocol::request_record::RequestRecord,
+    record: &norte_code_core::request_record::RequestRecord,
 ) -> Option<f64> {
     token_rate(
         record.output_tokens,

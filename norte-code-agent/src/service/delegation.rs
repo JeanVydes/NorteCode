@@ -26,7 +26,7 @@ use super::*;
 
 impl Service {
     /// The delegation bounds in force, shared by spawn and child-session paths.
-    pub(super) fn delegation_limits(&self) -> norte_code_protocol::config::DelegationConfig {
+    pub(super) fn delegation_limits(&self) -> norte_code_core::config::DelegationConfig {
         self.config().delegation
     }
 

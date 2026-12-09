@@ -12,7 +12,7 @@
 
 use super::*;
 use norte::{CallId, Message};
-use norte_code_protocol::costs::CostRecord;
+use norte_code_core::costs::CostRecord;
 use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 use sea_orm::ConnectionTrait;
 

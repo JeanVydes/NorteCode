@@ -4,7 +4,7 @@ members = [
     "norte-code-agent",
     "norte-code-cli",
     "norte-code-client",
-    "norte-code-protocol",
+    "norte-code-core",
     "norte-code-tui",
     "norte-code-wire",
     "norte-code-raep",

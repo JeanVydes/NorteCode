@@ -82,16 +82,16 @@ use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
 use futures_util::StreamExt;
 use norte::BlobStore;
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{SessionDirectory, StoredSession};
-use norte_code_protocol::skills::SkillRegistry;
-use norte_code_protocol::tools::TodoState;
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{SessionDirectory, StoredSession};
+use norte_code_core::skills::SkillRegistry;
+use norte_code_core::tools::TodoState;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use norte_code_protocol::catalog::Catalog;
-use norte_code_protocol::config::Config;
+use norte_code_core::catalog::Catalog;
+use norte_code_core::config::Config;
 use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{JobTurnPolicy, Phase, ServerEvent, ServerEventKind, SessionKey};
 

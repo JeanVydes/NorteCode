@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use norte_code_protocol::Store;
-use norte_code_protocol::directory::SessionDirectory;
-use norte_code_protocol::replay::ReplayJournal;
-use norte_code_protocol::uploads::{MemoryUploadIndex, UploadIndex};
+use norte_code_core::Store;
+use norte_code_core::directory::SessionDirectory;
+use norte_code_core::replay::ReplayJournal;
+use norte_code_core::uploads::{MemoryUploadIndex, UploadIndex};
 use norte_code_store_sqlite::SqliteStore;
 
 use crate::storage::Backend;

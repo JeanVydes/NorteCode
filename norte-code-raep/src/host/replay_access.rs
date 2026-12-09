@@ -1,6 +1,6 @@
 //! Access to the replay journal.
 
-use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayWindow};
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayWindow};
 use raep_types::Envelope;
 use serde_json::Value;
 

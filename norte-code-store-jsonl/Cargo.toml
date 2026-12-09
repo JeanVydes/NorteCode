@@ -10,7 +10,7 @@ authors.workspace = true
 
 [dependencies]
 norte = { workspace = true }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 raep-types = { workspace = true }
 

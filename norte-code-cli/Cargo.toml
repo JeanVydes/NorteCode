@@ -20,7 +20,7 @@ path = "src/bin/schema.rs"
 [dependencies]
 norte-code-tui = { path = "../norte-code-tui" }
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-agent = { path = "../norte-code-agent" }
 norte-code-raep = { path = "../norte-code-raep" }

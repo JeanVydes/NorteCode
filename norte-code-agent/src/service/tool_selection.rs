@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use norte_code_protocol::config::ToolsConfig;
+use norte_code_core::config::ToolsConfig;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

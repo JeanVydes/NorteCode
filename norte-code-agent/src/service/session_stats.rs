@@ -76,7 +76,7 @@ pub(super) struct StoredStats {
     pub(super) pending_steers: Vec<Steered>,
     /// A model switch accepted while the session was busy.
     #[serde(default)]
-    pub(super) pending_model: Option<norte_code_protocol::pending_model::PendingModel>,
+    pub(super) pending_model: Option<norte_code_core::pending_model::PendingModel>,
     /// The tool selection frozen when this session was created.
     #[serde(flatten)]
     pub(super) tool_selection: super::ToolSelection,
