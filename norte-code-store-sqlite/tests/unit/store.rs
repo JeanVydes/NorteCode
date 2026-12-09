@@ -120,6 +120,67 @@ async fn interrupted_streaming_sessions_become_idle() {
 }
 
 #[tokio::test]
+async fn history_walks_the_chain_in_order_and_refuses_a_broken_one() {
+    let store = SqliteStore::in_memory().await.expect("open");
+    let session_id = SessionId::new();
+    store
+        .commit(Commit {
+            session_id,
+            expected_version: None,
+            nodes: Vec::new(),
+            head: None,
+            phase: NortePhase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect("create");
+    let mut head = None;
+    let mut version = 1;
+    for word in ["one", "two", "three"] {
+        let node = Node::message(Message::user(word), head);
+        let committed = store
+            .commit(Commit {
+                session_id,
+                expected_version: Some(version),
+                nodes: vec![node.clone()],
+                head: Some(node.id),
+                phase: NortePhase::Idle,
+                turn: 0,
+                metadata: None,
+            })
+            .await
+            .expect("append");
+        head = committed.head;
+        version = committed.version;
+    }
+    let history = store.history(head).await.expect("history");
+    let words: Vec<String> = history.iter().map(norte::Message::text).collect();
+    assert_eq!(words, ["one", "two", "three"], "oldest first");
+    assert_eq!(store.history(None).await.expect("empty"), Vec::new());
+
+    // A node whose parent is not stored is a broken chain, not a root.
+    let orphan = Node::message(Message::user("orphan"), Some(NodeId::new()));
+    store
+        .commit(Commit {
+            session_id,
+            expected_version: Some(version),
+            nodes: vec![orphan.clone()],
+            head: Some(orphan.id),
+            phase: NortePhase::Idle,
+            turn: 0,
+            metadata: None,
+        })
+        .await
+        .expect("append the orphan");
+    let error = store
+        .history(Some(orphan.id))
+        .await
+        .expect_err("a missing parent is an error");
+    assert!(matches!(error, StoreError::NodeNotFound(_)), "{error:?}");
+}
+
+#[tokio::test]
 async fn the_effect_journal_tracks_intents_until_they_finish() {
     let store = SqliteStore::in_memory().await.expect("open");
     let session = SessionId::new();

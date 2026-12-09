@@ -69,16 +69,16 @@ async fn a_reopened_store_has_the_last_committed_version() {
 }
 
 #[tokio::test]
-async fn concurrent_commits_are_written_in_the_order_they_were_applied() {
+async fn commits_are_written_in_the_order_they_were_applied() {
     let path = file("concurrent");
     let session = SessionId::new();
     let store = Arc::new(JsonlStore::open(&path).expect("open"));
     let created = store.commit(create(session)).await.expect("create");
     let mut head = created.head.expect("head");
     let mut version = created.version;
-    // One at a time from the outside, so the expected version is known, but
-    // each commit's write and publication race with nothing else holding the
-    // lock between them.
+    // One at a time from the outside, so the expected version is known: this
+    // is the sequential order test. The races are below, on a threaded
+    // runtime.
     for _ in 0..8 {
         let committed = store
             .commit(next(session, version, head))
@@ -99,6 +99,76 @@ async fn concurrent_commits_are_written_in_the_order_they_were_applied() {
     let loaded = reopened.load(session).await.expect("load");
     assert_eq!(loaded.version, version, "the file and memory agree");
     assert_eq!(loaded.head, Some(head));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_of_two_commits_of_the_same_version_wins() {
+    let path = file("same-version");
+    let session = SessionId::new();
+    let store = Arc::new(JsonlStore::open(&path).expect("open"));
+    let created = store.commit(create(session)).await.expect("create");
+    let head = created.head.expect("head");
+    // Both expect the same version: exactly one compare-and-swap can win.
+    let first = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move { store.commit(next(session, created.version, head)).await })
+    };
+    let second = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move { store.commit(next(session, created.version, head)).await })
+    };
+    let results = [first.await.expect("task"), second.await.expect("task")];
+    let winners = results.iter().filter(|result| result.is_ok()).count();
+    let conflicts = results
+        .iter()
+        .filter(|result| matches!(result, Err(StoreError::Conflict { .. })))
+        .count();
+    assert_eq!(winners, 1, "one commit wins: {results:?}");
+    assert_eq!(conflicts, 1, "the other conflicts: {results:?}");
+    drop(store);
+    let reopened = JsonlStore::open(&path).expect("reopen");
+    let loaded = reopened.load(session).await.expect("load");
+    assert_eq!(loaded.version, 2, "the winner is the only one on disk");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_successful_commit_of_many_sessions_survives_a_reopen() {
+    let path = file("many-sessions");
+    let store = Arc::new(JsonlStore::open(&path).expect("open"));
+    let sessions: Vec<SessionId> = (0..4).map(|_| SessionId::new()).collect();
+    for session in &sessions {
+        store.commit(create(*session)).await.expect("create");
+    }
+    // Four tasks, each adding to its own session, so no compare-and-swap can
+    // fail and every commit must be recovered.
+    let mut tasks = Vec::new();
+    for session in &sessions {
+        let store = Arc::clone(&store);
+        let session = *session;
+        tasks.push(tokio::spawn(async move {
+            let mut loaded = store.load(session).await.expect("load");
+            for _ in 0..4 {
+                let head = loaded.head.expect("head");
+                loaded = store
+                    .commit(next(session, loaded.version, head))
+                    .await
+                    .expect("commit");
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.expect("task");
+    }
+    drop(store);
+    let reopened = JsonlStore::open(&path).expect("reopen");
+    for session in sessions {
+        let loaded = reopened.load(session).await.expect("load");
+        assert_eq!(loaded.version, 5, "the create and four commits");
+        let history = reopened.history(loaded.head).await.expect("history");
+        assert_eq!(history.len(), 5);
+    }
     let _ = std::fs::remove_file(&path);
 }
 
