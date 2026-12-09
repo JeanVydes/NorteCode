@@ -4,11 +4,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::plans_document::{Plan, parse_plan, read_plan_header};
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{FnExecutor, Result, SessionId, ToolContext, ToolOutput};
 use norte_code_core::directory::{SessionDirectory, StoredSession};
-use norte_code_core::plans::{Plan, parse_plan, read_plan_header};
 use norte_code_wire::PlanStatus;
 use norte_code_wire::{ServerEventKind, SessionKey};
 use schemars::JsonSchema;
@@ -42,7 +42,7 @@ pub enum PlanError {
     Missing(String),
     /// A plan document could not be parsed.
     #[error(transparent)]
-    Document(#[from] norte_code_core::plans::PlanError),
+    Document(#[from] super::plans_document::PlanError),
     /// A filesystem operation failed.
     #[error("{action} {}: {source}", path.display())]
     Io {

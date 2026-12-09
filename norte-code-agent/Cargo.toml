@@ -19,6 +19,10 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
+globset = { workspace = true }
+ignore = { workspace = true }
+regex = { workspace = true }
+serde_norway = { workspace = true }
 norte = { workspace = true }
 norte-mcp = { workspace = true }
 norte-tools = { workspace = true }

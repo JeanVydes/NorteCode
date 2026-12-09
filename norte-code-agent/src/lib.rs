@@ -12,7 +12,9 @@ mod plugin_artifact;
 pub mod provider;
 pub mod runtime;
 pub mod service;
+pub mod skills;
 pub mod telemetry;
+pub mod tools;
 
 pub use error::ServiceError;
 pub use norte_code_prompts::{

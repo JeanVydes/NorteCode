@@ -1036,15 +1036,25 @@ async fn parked_before_a_tool(
 
 async fn release_and_finish(gate: &PauseBeforeTool, mut stream: EventStream) -> bool {
     gate.release.notify_one();
-    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
-        if matches!(
-            event.kind,
-            ServerEventKind::TurnFinished(TurnFinished { .. })
-        ) {
-            return true;
+    // The turn's task may hold the session's turn gate until it ends, so the
+    // wait is on the stream's terminal event with a bound, not on a timeout
+    // that would read a slow turn as a lost one.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, stream.next()).await {
+            Ok(Some(event))
+                if matches!(
+                    event.kind,
+                    ServerEventKind::TurnFinished(TurnFinished { .. })
+                ) =>
+            {
+                return true;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return false,
         }
     }
-    false
 }
 
 /// A symlink inside the workspace must not become a way out of it, even

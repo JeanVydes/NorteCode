@@ -33,6 +33,7 @@ mod media_wire;
 mod models;
 pub use models::ReasoningError;
 mod plans;
+mod plans_document;
 pub use plans::PlanError;
 pub mod pins;
 mod plugin_message_interceptor;
@@ -80,12 +81,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 
 use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
+use crate::skills::SkillRegistry;
+use crate::tools::TodoState;
 use futures_util::StreamExt;
 use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
 use norte_code_core::directory::{SessionDirectory, StoredSession};
-use norte_code_core::skills::SkillRegistry;
-use norte_code_core::tools::TodoState;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;

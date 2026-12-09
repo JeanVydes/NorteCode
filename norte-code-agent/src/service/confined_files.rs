@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::tools::Workspace;
 use async_trait::async_trait;
 use norte::{Error, Result};
-use norte_code_core::tools::Workspace;
 use norte_tools::files::{FileKind, FileSystem, LocalFileSystem};
 
 /// The file system the file tools of this host read and write through.

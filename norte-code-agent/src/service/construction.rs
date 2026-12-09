@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use crate::tools::TodoState;
 use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_core::catalog::Catalog;
 use norte_code_core::config::Config;
 use norte_code_core::directory::SessionDirectory;
-use norte_code_core::tools::TodoState;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::catalog::{Models, Providers};

@@ -6,9 +6,9 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use crate::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
+use crate::tools::{GrepTool, TodoTool};
 use norte::{AnyFunction, ToolArgs, ToolDeclaration, ToolRegistry};
-use norte_code_core::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
-use norte_code_core::tools::{GrepTool, TodoTool};
 use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
 use norte_code_wire::{PluginId, SessionKey};
@@ -331,7 +331,7 @@ impl Service {
             &mut tools,
             selection,
             GrepTool::new(&self.workspace_root)
-                .with_workspace(norte_code_core::tools::Workspace::new(
+                .with_workspace(crate::tools::Workspace::new(
                     self.workspace_root.clone(),
                     self.config().tools.confinement.workspace_only,
                 ))
