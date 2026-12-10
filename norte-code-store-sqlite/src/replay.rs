@@ -1,10 +1,8 @@
 //! The replay journal kept in the session database.
 
-use std::collections::VecDeque;
-
 use async_trait::async_trait;
 use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 
 use crate::SqliteStore;
 
@@ -27,24 +25,6 @@ impl SqliteReplayJournal {
             max_bytes: max_bytes.max(1),
         }
     }
-
-    /// The bytes one session's frames occupy.
-    async fn size(&self, session: &str) -> Result<u64, ReplayError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                self.db.get_database_backend(),
-                "SELECT coalesce(sum(length(frame)), 0) FROM replay_frames WHERE session_id = ?1",
-                [session.to_owned().into()],
-            ))
-            .await
-            .map_err(index_of)?;
-        let total: i64 = match row {
-            Some(row) => row.try_get_by_index(0).map_err(index_of)?,
-            None => 0,
-        };
-        Ok(u64::try_from(total).unwrap_or_default())
-    }
 }
 
 #[async_trait]
@@ -54,96 +34,72 @@ impl ReplayJournal for SqliteReplayJournal {
             return Ok(());
         }
         let body = serde_json::to_string(&frame.envelope)?;
-        self.db
-            .execute_raw(Statement::from_sql_and_values(
-                self.db.get_database_backend(),
-                "INSERT OR REPLACE INTO replay_frames (session_id, seq, frame) VALUES (?1, ?2, ?3)",
-                [
-                    frame.session.clone().into(),
-                    frame
-                        .seq()
-                        .map(i64::try_from)
-                        .transpose()
-                        .ok()
-                        .flatten()
-                        .into(),
-                    body.clone().into(),
-                ],
-            ))
-            .await
+        let db = self.db.begin().await.map_err(index_of)?;
+        let backend = db.get_database_backend();
+        let seq = frame
+            .seq()
+            .map(i64::try_from)
+            .transpose()
             .map_err(index_of)?;
-        // Trim the oldest frames of this session until it fits the cap.
-        while self.size(&frame.session).await? > self.max_bytes {
-            let oldest = self
-                .db
-                .query_one_raw(Statement::from_sql_and_values(
-                    self.db.get_database_backend(),
-                    "SELECT rowid FROM replay_frames WHERE session_id = ?1 ORDER BY rowid LIMIT 1",
-                    [frame.session.clone().into()],
-                ))
-                .await
-                .map_err(index_of)?;
-            let Some(row) = oldest else { break };
-            let rowid: i64 = row.try_get_by_index(0).map_err(index_of)?;
-            self.db
-                .execute_raw(Statement::from_sql_and_values(
-                    self.db.get_database_backend(),
-                    "DELETE FROM replay_frames WHERE rowid = ?1",
-                    [rowid.into()],
-                ))
-                .await
-                .map_err(index_of)?;
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO replay_frames (session_id, seq, frame) VALUES (?1, ?2, ?3)",
+            [frame.session.as_str().into(), seq.into(), body.into()],
+        ))
+        .await
+        .map_err(index_of)?;
+        // A single transaction covers the append, byte accounting, and eviction.
+        let cap = i64::try_from(self.max_bytes).unwrap_or(i64::MAX);
+        loop {
+            let trimmed = db.execute_raw(Statement::from_sql_and_values(
+                backend,
+                "DELETE FROM replay_frames WHERE rowid = CASE
+                    WHEN EXISTS (SELECT 1 FROM replay_usage WHERE session_id = ?1 AND bytes > ?2)
+                    THEN (SELECT rowid FROM replay_frames WHERE session_id = ?1 ORDER BY rowid LIMIT 1)
+                 END",
+                [frame.session.as_str().into(), cap.into()],
+            )).await.map_err(index_of)?;
+            if trimmed.rows_affected() == 0 {
+                return db.commit().await.map_err(index_of);
+            }
         }
-        Ok(())
     }
 
     async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
-        let after = i64::try_from(after).unwrap_or(i64::MAX);
+        let cursor = i64::try_from(after).unwrap_or(i64::MAX);
+        // Read the truncation boundary and the suffix from the same snapshot.
         let rows = self
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
-                "SELECT seq, frame FROM replay_frames WHERE session_id = ?1 ORDER BY rowid",
-                [session.to_owned().into()],
+                "SELECT head.first_seq, f.frame FROM (
+                SELECT (SELECT seq FROM replay_frames
+                    WHERE session_id = ?1 AND seq IS NOT NULL ORDER BY rowid LIMIT 1) AS first_seq
+             ) head LEFT JOIN replay_frames f ON f.session_id = ?1 AND f.seq > ?2
+             ORDER BY f.rowid",
+                [session.into(), cursor.into()],
             ))
             .await
             .map_err(index_of)?;
-        let mut frames = VecDeque::new();
-        let mut first_seq = None;
+        let mut frames = Vec::new();
+        let mut truncated = false;
         for row in rows {
-            let seq: Option<i64> = row.try_get_by_index(0).map_err(index_of)?;
-            let body: String = row.try_get_by_index(1).map_err(index_of)?;
-            let Ok(envelope) = serde_json::from_str(&body) else {
-                continue;
-            };
-            if let Some(seq) = seq {
-                first_seq.get_or_insert(seq);
+            let first: Option<i64> = row.try_get_by_index(0).map_err(index_of)?;
+            truncated = first
+                .and_then(|seq| u64::try_from(seq).ok())
+                .is_some_and(|first| after.saturating_add(1) < first);
+            let body: Option<String> = row.try_get_by_index(1).map_err(index_of)?;
+            if let Some(body) = body {
+                frames.push(ReplayFrame {
+                    session: session.to_owned(),
+                    envelope: serde_json::from_str(&body)?,
+                });
             }
-            frames.push_back(ReplayFrame {
-                session: session.to_owned(),
-                envelope,
-            });
         }
-        let truncated = first_seq.is_some_and(|first| after.saturating_add(1) < first);
-        let kept: Vec<ReplayFrame> = frames
-            .into_iter()
-            .filter(|frame| {
-                frame
-                    .seq()
-                    .is_some_and(|seq| i64::try_from(seq).unwrap_or(i64::MAX) > after)
-            })
-            .collect();
-        let to_seq = kept
-            .last()
-            .and_then(ReplayFrame::seq)
-            .unwrap_or(u64::try_from(after).unwrap_or_default());
+        let to_seq = frames.last().and_then(ReplayFrame::seq).unwrap_or(after);
         Ok(ReplayWindow {
-            frames: kept,
-            meta: norte_code_wire::ReplayMeta::after(
-                u64::try_from(after).unwrap_or_default(),
-                to_seq,
-                truncated,
-            ),
+            frames,
+            meta: norte_code_wire::ReplayMeta::after(after, to_seq, truncated),
         })
     }
 
@@ -169,7 +125,8 @@ impl ReplayJournal for SqliteReplayJournal {
             .db
             .query_one_raw(Statement::from_string(
                 self.db.get_database_backend(),
-                "SELECT count(*), coalesce(sum(length(frame)), 0) FROM replay_frames".to_owned(),
+                "SELECT count(*), coalesce(sum(length(CAST(frame AS BLOB))), 0) FROM replay_frames"
+                    .to_owned(),
             ))
             .await
             .map_err(index_of)?;

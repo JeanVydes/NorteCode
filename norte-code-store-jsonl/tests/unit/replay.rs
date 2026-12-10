@@ -71,3 +71,23 @@ async fn trimming_keeps_the_newest_frames_and_says_it_was_truncated() {
     assert_eq!(seqs.last(), Some(&20), "the newest frame is kept");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn rotation_keeps_exact_utf8_lines_and_validates_skipped_records() {
+    let root = root();
+    let records: Vec<_> = (1..=4).map(|n| frame("é", n)).collect();
+    let mut latest = serde_json::to_vec(&records[3].envelope).expect("encode");
+    latest.push(b'\n');
+    let journal = JsonlReplayJournal::open(&root, 3 * latest.len() as u64);
+    for record in &records {
+        journal.append(record).await.expect("append");
+    }
+    let file = root.join("%C3%A9.jsonl");
+    assert_eq!(std::fs::read(&file).expect("read"), latest);
+    let mut corrupt = b"{}\n".to_vec();
+    corrupt.extend_from_slice(&latest);
+    std::fs::write(file, corrupt).expect("fixture");
+    assert!(journal.after("é", u64::MAX).await.is_err());
+    assert!(journal.last_seq("é").await.is_err());
+    std::fs::remove_dir_all(root).expect("remove fixture");
+}

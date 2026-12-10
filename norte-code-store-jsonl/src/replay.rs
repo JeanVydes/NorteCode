@@ -4,9 +4,13 @@
 //! kept half through a temporary file and a rename, and a read reports what it
 //! could not parse instead of pretending the line was never written.
 
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+mod file;
+use file::{file_stem, write_atomic};
+mod locks;
+use locks::Locks;
 
 use async_trait::async_trait;
 use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
@@ -21,7 +25,7 @@ use raep_types::Envelope;
 pub struct JsonlReplayJournal {
     root: PathBuf,
     max_bytes: u64,
-    lock: Arc<Mutex<()>>,
+    locks: Arc<Locks>,
 }
 
 impl JsonlReplayJournal {
@@ -31,7 +35,7 @@ impl JsonlReplayJournal {
         Self {
             root: root.into(),
             max_bytes: max_bytes.max(1),
-            lock: Arc::new(Mutex::new(())),
+            locks: Arc::default(),
         }
     }
 
@@ -43,105 +47,65 @@ impl JsonlReplayJournal {
     /// The lock outlives a cancelled waiter, along with its file operation.
     async fn locked<T: Send + 'static>(
         &self,
+        session: Option<&str>,
         work: impl FnOnce(&Self) -> Result<T, ReplayError> + Send + 'static,
     ) -> Result<T, ReplayError> {
         let journal = self.clone();
-        norte_code_core::offload::offload(move || {
-            let _guard = journal
-                .lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            work(&journal)
-        })
-        .await
-        .map_err(|error| ReplayError::Backend(error.to_string()))?
+        let stripe = session.and_then(|key| self.locks.stripe(key));
+        norte_code_core::offload::offload(move || journal.locks.with(stripe, || work(&journal)))
+            .await
+            .map_err(|error| ReplayError::Backend(error.to_string()))?
     }
 
-    /// The frames one session's file holds, in order.
-    ///
-    /// A file that does not exist has no frames. A line that cannot be read or
-    /// parsed is an error: it is a frame the client would otherwise never learn
-    /// it lost, and the port's answer is a `Result` for exactly this.
-    fn frames(&self, session: &str) -> Result<Vec<ReplayFrame>, ReplayError> {
-        let text = match std::fs::read_to_string(self.path(session)) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+    /// Validate every line, keeping only envelopes requested by the caller.
+    fn scan(&self, session: &str, mut visit: impl FnMut(Envelope)) -> Result<(), ReplayError> {
+        use std::io::{BufRead as _, BufReader};
+        let file = match std::fs::File::open(self.path(session)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(ReplayError::Backend(format!("replay read: {error}"))),
         };
-        text.lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| {
-                let envelope = serde_json::from_str::<Envelope>(line).map_err(|error| {
-                    ReplayError::Backend(format!("replay line is corrupt: {error}"))
-                })?;
-                Ok(ReplayFrame {
-                    session: session.to_owned(),
-                    envelope,
-                })
-            })
-            .collect()
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        while reader
+            .read_line(&mut line)
+            .map_err(|error| ReplayError::Backend(format!("replay read: {error}")))?
+            != 0
+        {
+            if !line.trim().is_empty() {
+                visit(decode(&line)?);
+            }
+            line.clear();
+        }
+        Ok(())
     }
 
-    /// Rewrites a session's file, keeping the newest half when it is too big.
-    fn trim(&self, session: &str, frames: &mut VecDeque<ReplayFrame>) -> Result<(), ReplayError> {
-        let size = |frames: &VecDeque<ReplayFrame>| {
-            frames.iter().fold(0_u64, |total, frame| {
-                let line = serde_json::to_vec(&frame.envelope).map_or(0, |line| line.len() as u64);
-                total.saturating_add(line.saturating_add(1))
-            })
-        };
-        if size(frames) <= self.max_bytes {
-            return Ok(());
-        }
-        while size(frames) > self.max_bytes / 2 {
-            if frames.pop_front().is_none() {
-                break;
+    /// Keeps whole lines in the newest half; a corrupt record never disappears silently.
+    fn trim(&self, session: &str) -> Result<(), ReplayError> {
+        let text = std::fs::read_to_string(self.path(session))
+            .map_err(|error| ReplayError::Backend(format!("replay read: {error}")))?;
+        let mut offset = 0_usize;
+        let mut remaining = text.len();
+        for line in text.split_inclusive('\n') {
+            if !line.trim().is_empty() {
+                decode(line)?;
+            }
+            if remaining as u64 > self.max_bytes / 2 {
+                offset = offset.saturating_add(line.len());
+                remaining = remaining.saturating_sub(line.len());
             }
         }
-        let mut text = String::new();
-        for frame in frames {
-            let line = serde_json::to_string(&frame.envelope)?;
-            text.push_str(&line);
-            text.push('\n');
-        }
-        let path = self.path(session);
-        write_atomic(&path, text.as_bytes())
+        let kept = text
+            .as_bytes()
+            .get(offset..)
+            .ok_or_else(|| ReplayError::Backend("invalid journal boundary".to_owned()))?;
+        write_atomic(&self.path(session), kept)
     }
 }
 
-/// A session id as a file name: only the bytes a path can hold safely.
-///
-/// Session ids come from the protocol, not the filesystem, so anything outside
-/// the safe set is percent-encoded: an id can never leave the journal root.
-fn file_stem(session: &str) -> String {
-    let mut safe = String::with_capacity(session.len());
-    for byte in session.bytes() {
-        if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
-            safe.push(char::from(byte));
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(safe, "%{byte:02X}");
-        }
-    }
-    safe
-}
-
-/// Writes `bytes` beside `path` and renames them over it.
-///
-/// A trim never truncates the file it is replacing: a crash halfway through
-/// leaves the old journal whole, not the half of the new one that was written.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ReplayError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| ReplayError::Backend(format!("replay directory: {error}")))?;
-    }
-    let temporary = path.with_extension("jsonl.tmp");
-    std::fs::write(&temporary, bytes)
-        .map_err(|error| ReplayError::Backend(format!("replay trim: {error}")))?;
-    std::fs::rename(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        ReplayError::Backend(format!("replay rotate: {error}"))
-    })
+fn decode(line: &str) -> Result<Envelope, ReplayError> {
+    serde_json::from_str(line)
+        .map_err(|error| ReplayError::Backend(format!("replay line is corrupt: {error}")))
 }
 
 #[async_trait]
@@ -155,7 +119,7 @@ impl ReplayJournal for JsonlReplayJournal {
         let mut line = serde_json::to_vec(&frame.envelope)?;
         line.push(b'\n');
         let session = frame.session.clone();
-        self.locked(move |journal| {
+        self.locked(Some(&frame.session), move |journal| {
             let path = journal.path(&session);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
@@ -178,8 +142,7 @@ impl ReplayJournal for JsonlReplayJournal {
                 .len();
             drop(file);
             if size > journal.max_bytes {
-                let mut frames: VecDeque<ReplayFrame> = journal.frames(&session)?.into();
-                journal.trim(&session, &mut frames)?;
+                journal.trim(&session)?;
             }
             Ok(())
         })
@@ -187,15 +150,22 @@ impl ReplayJournal for JsonlReplayJournal {
     }
 
     async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
-        let session = session.to_owned();
-        self.locked(move |journal| {
-            let frames = journal.frames(&session)?;
-            let first = frames.iter().find_map(ReplayFrame::seq);
+        let owned = session.to_owned();
+        self.locked(Some(session), move |journal| {
+            let mut first = None;
+            let mut kept = Vec::new();
+            journal.scan(&owned, |envelope| {
+                if let Some(seq) = envelope.seq {
+                    first.get_or_insert(seq);
+                    if seq > after {
+                        kept.push(ReplayFrame {
+                            session: owned.clone(),
+                            envelope,
+                        });
+                    }
+                }
+            })?;
             let truncated = first.is_some_and(|first| after.saturating_add(1) < first);
-            let kept: Vec<ReplayFrame> = frames
-                .into_iter()
-                .filter(|frame| frame.seq().is_some_and(|seq| seq > after))
-                .collect();
             let to_seq = kept.last().and_then(ReplayFrame::seq).unwrap_or(after);
             Ok(ReplayWindow {
                 frames: kept,
@@ -206,19 +176,21 @@ impl ReplayJournal for JsonlReplayJournal {
     }
 
     async fn last_seq(&self, session: &str) -> Result<Option<u64>, ReplayError> {
-        let session = session.to_owned();
-        self.locked(move |journal| {
-            Ok(journal
-                .frames(&session)?
-                .iter()
-                .rev()
-                .find_map(ReplayFrame::seq))
+        let owned = session.to_owned();
+        self.locked(Some(session), move |journal| {
+            let mut last = None;
+            journal.scan(&owned, |envelope| {
+                if let Some(seq) = envelope.seq {
+                    last = Some(seq);
+                }
+            })?;
+            Ok(last)
         })
         .await
     }
 
     async fn total(&self) -> Result<(u64, u64), ReplayError> {
-        self.locked(move |journal| {
+        self.locked(None, move |journal| {
             let entries = match std::fs::read_dir(&journal.root) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
@@ -258,19 +230,19 @@ impl ReplayJournal for JsonlReplayJournal {
     }
 
     async fn remove(&self, session: &str) -> Result<(), ReplayError> {
-        let session = session.to_owned();
-        self.locked(
-            move |journal| match std::fs::remove_file(journal.path(&session)) {
+        let owned = session.to_owned();
+        self.locked(Some(session), move |journal| {
+            match std::fs::remove_file(journal.path(&owned)) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(ReplayError::Backend(format!("replay removal: {error}"))),
-            },
-        )
+            }
+        })
         .await
     }
 
     async fn clear(&self) -> Result<(), ReplayError> {
-        self.locked(move |journal| {
+        self.locked(None, move |journal| {
             let entries = match std::fs::read_dir(&journal.root) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

@@ -81,3 +81,40 @@ async fn a_session_is_removed_and_the_journal_cleared() {
     journal.clear().await.expect("clear");
     assert_eq!(journal.total().await.expect("total"), (0, 0));
 }
+
+#[tokio::test]
+async fn preexisting_unicode_bytes_are_counted_and_eviction_is_atomic() {
+    let store = SqliteStore::in_memory().await.expect("open");
+    let name = "sesión-東京";
+    let old = frame(name, 1);
+    let next = frame(name, 2);
+    let bytes = serde_json::to_vec(&next.envelope).expect("encode").len() as u64;
+    let journal = store.replay(bytes);
+    journal.append(&old).await.expect("append");
+    // A pre-accounting database has retained frames but no balances.
+    store
+        .execute("DELETE FROM replay_usage", vec![])
+        .await
+        .expect("legacy shape");
+    store.execute("CREATE TRIGGER fail_trim BEFORE DELETE ON replay_frames BEGIN SELECT RAISE(ABORT, 'fixture'); END", vec![])
+        .await.expect("fail eviction");
+    assert!(journal.append(&next).await.is_err());
+    assert_eq!(journal.last_seq(name).await.expect("last"), Some(1));
+    store
+        .execute("DROP TRIGGER fail_trim", vec![])
+        .await
+        .expect("recover");
+    journal.append(&next).await.expect("append and trim");
+    let result = journal.after(name, 0).await.expect("suffix");
+    assert_eq!(result.frames, vec![next]);
+    assert!(result.meta.truncated);
+    assert_eq!(journal.total().await.expect("physical bytes"), (1, bytes));
+    assert!(
+        journal
+            .after(name, u64::MAX)
+            .await
+            .expect("past end")
+            .frames
+            .is_empty()
+    );
+}
