@@ -6,7 +6,37 @@ use std::process::ExitCode;
 
 const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 
+#[derive(clap::Args)]
+pub(super) struct AgentSource {
+    /// Review pending tool invocations on this terminal; never grants automatically.
+    #[arg(long, requires="prompt", conflicts_with_all=["raw","transcript","stream"])]
+    review_tools: bool,
+    /// Use a complete unregistered agent definition, or - for stdin.
+    #[arg(long,requires="prompt",conflicts_with_all=["agent","agent_override","session_id"],value_name="FILE|-")]
+    agent_file: Option<std::path::PathBuf>,
+    /// Apply typed changes to the registered agent named with -a. Use - for stdin.
+    #[arg(long,requires="agent",conflicts_with_all=["agent_file","session_id"],value_name="FILE|-")]
+    agent_override: Option<std::path::PathBuf>,
+}
+
 pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
+    if cli.agent_source.review_tools && !super::prompt::review::available() {
+        return error(
+            "configuration",
+            "--review-tools requires a private interactive terminal",
+        );
+    }
+    let path = cli
+        .agent_source
+        .agent_file
+        .as_deref()
+        .or(cli.agent_source.agent_override.as_deref());
+    if prompt == "-" && path == Some(std::path::Path::new("-")) {
+        return error(
+            "configuration",
+            "stdin cannot supply both the prompt and the agent definition",
+        );
+    }
     let prompt = match prompt_input(prompt) {
         Ok(value) => value,
         Err(reason) => return error("rejected", &reason),
@@ -18,12 +48,16 @@ pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
     } else {
         prompt::Mode::Answer
     };
-    let persona = match cli.agent_file.as_deref().map(read_persona).transpose() {
+    let selection = match path
+        .map(|p| read_selection(p, cli.agent_source.agent_override.is_some()))
+        .transpose()
+    {
         Ok(value) => value,
         Err(reason) => return error("configuration", &reason),
     };
     let options = prompt::Options {
-        persona,
+        selection,
+        review_tools: cli.agent_source.review_tools,
         persists: cli.persists,
         session_id: cli.session_id,
         stream: cli.stream,
@@ -66,20 +100,52 @@ fn read_prompt(input: impl Read) -> Result<String, String> {
     Ok(prompt)
 }
 
-pub(super) fn read_persona(
+pub(super) fn read_selection(
     path: &std::path::Path,
-) -> Result<norte_code_wire::overrides::EphemeralAgent, String> {
+    patch: bool,
+) -> Result<norte_code_config::AgentSelection, String> {
+    let mut input: Box<dyn Read> = if path == std::path::Path::new("-") {
+        Box::new(std::io::stdin().lock())
+    } else {
+        if !std::fs::metadata(path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+        {
+            return Err("agent source is not a regular file".into());
+        }
+        Box::new(std::fs::File::open(path).map_err(|e| format!("cannot open agent source: {e}"))?)
+    };
     let mut bytes = Vec::new();
-    let file = std::fs::File::open(path).map_err(|e| format!("cannot open agent file: {e}"))?;
-    file.take(65537)
+    input
+        .by_ref()
+        .take((MAX_PROMPT_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read agent file: {e}"))?;
-    if bytes.len() > 65536 {
-        return Err("agent file exceeds 64 KiB".into());
+        .map_err(|e| format!("cannot read agent source: {e}"))?;
+    if bytes.len() > MAX_PROMPT_BYTES {
+        return Err("agent source exceeds 1 MiB".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| {
-        "expected a JSON object with only nonblank instructions (at most 16 KiB)".into()
-    })
+    if patch {
+        Ok(norte_code_config::AgentSelection::Override(Box::new(
+            strict(&bytes)?,
+        )))
+    } else {
+        Ok(norte_code_config::AgentSelection::Definition(Box::new(
+            strict(&bytes)?,
+        )))
+    }
+}
+fn strict<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let mut unknown = false;
+    let value = serde_ignored::deserialize(&mut decoder, |_| unknown = true)
+        .map_err(|_| "invalid agent settings".to_owned())?;
+    decoder
+        .end()
+        .map_err(|_| "unexpected content after agent settings".to_owned())?;
+    if unknown {
+        return Err("agent source contains an unknown field".into());
+    }
+    Ok(value)
 }
 
 pub(super) fn error(kind: &str, message: &str) -> ExitCode {

@@ -377,3 +377,22 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
     );
     assert!(model.session().active_turn.is_none());
 }
+
+#[test]
+fn metadata_only_call_does_not_invent_target_diff_or_delegated_agent() {
+    for tool in ["spawn_agent", "edit", "shell"] {
+        let kind = ServerEventKind::ToolStarted(ToolStartedEvent {
+            turn: 1,
+            call_id: "call-1".into(),
+            tool: tool.into(),
+            arguments: None,
+            source: None,
+            origin: None,
+        });
+        let (_, mut tree) = folded(&kind);
+        assert!(tree.find_mut::<ui::Transcript>("stream").unwrap().items().iter().any(|i| matches!(i,
+            ui::Item::Tool { name, target:None, diff:None, console:None, meta:Some(note),.. }
+            if name==tool && note=="arguments private"
+        )));
+    }
+}

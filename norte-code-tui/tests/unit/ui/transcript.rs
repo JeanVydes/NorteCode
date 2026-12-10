@@ -1936,3 +1936,20 @@ fn replace_fixture(transcript: &mut Transcript, items: Vec<norte_code_wire::Hist
 
 #[path = "transcript/paging.rs"]
 mod paging;
+
+#[test]
+fn metadata_only_history_call_preserves_identity_without_an_argument_preview() {
+    let mut transcript = Transcript::new();
+    replace_fixture(
+        &mut transcript,
+        vec![history_item(
+            "call",
+            HistoryItemKind::ToolCall,
+            "spawn_agent",
+        )],
+    );
+    assert!(transcript.items().iter().any(|i| matches!(i,
+        Item::Tool {name,target:None,diff:None,console:None,meta:Some(note),..}
+        if name=="spawn_agent" && note=="arguments private"
+    )));
+}

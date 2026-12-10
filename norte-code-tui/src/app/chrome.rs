@@ -103,3 +103,16 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         rail.set_plugin_views(views);
     }
 }
+
+pub(super) fn contrast_quarters(value: f32) -> u8 {
+    const CUTS: &[f32] = &[
+        0.375, 0.625, 0.875, 1.125, 1.375, 1.625, 1.875, 2.125, 2.375, 2.625, 2.875, 3.125, 3.375,
+        3.625, 3.875,
+    ];
+    let value = value.clamp(0.25, 4.0);
+    let step = CUTS
+        .iter()
+        .position(|cut| value < *cut)
+        .unwrap_or(CUTS.len());
+    u8::try_from(step.saturating_add(1)).unwrap_or(4)
+}

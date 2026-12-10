@@ -21,3 +21,8 @@ pub(in crate::app) fn drain_plan_requests(tree: &mut terminalui::Tree, model: &U
         overlay.open(plan);
     }
 }
+
+pub(super) fn clear_overlay_open(tree: &terminalui::Tree) -> bool {
+    tree.find::<ui::ClearDataOverlay>("clear_data_overlay")
+        .is_some_and(ui::ClearDataOverlay::is_open)
+}

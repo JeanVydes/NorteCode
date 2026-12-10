@@ -13,6 +13,7 @@ mod cancellation;
 mod compaction;
 mod compaction_mechanism;
 mod config_state;
+pub(crate) mod configuration;
 mod confined_files;
 mod confined_runner;
 mod construction;
@@ -29,9 +30,10 @@ mod detach;
 mod dispatch;
 mod effects;
 mod environment;
+mod inference;
 mod job_control;
 mod jobs;
-mod locks;
+
 mod manage;
 mod mapping;
 mod mcp;
@@ -46,10 +48,13 @@ pub mod pins;
 mod plugin_message_interceptor;
 mod plugin_message_provenance;
 mod plugin_messages;
+mod plugin_resources;
 mod prompt;
+mod prompt_revision;
 mod sandbox;
 mod session_archival;
 mod session_artifacts;
+mod session_binding_store;
 mod session_children;
 mod session_cleanup;
 mod session_export;
@@ -67,6 +72,7 @@ mod steering;
 mod subagent_runner;
 mod subagent_views;
 mod subagents;
+mod terminal_boundary;
 mod tool_rules;
 mod tool_selection;
 use tool_selection::ToolSelection;
@@ -80,11 +86,10 @@ mod types;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use crate::runtime::Store;
 use crate::runtime::TurnInterceptor;
-use crate::skills::SkillRegistry;
 use crate::tools::TodoState;
 use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
@@ -92,8 +97,8 @@ use norte_code_core::directory::{SessionDirectory, StoredSession};
 use tokio::sync::Mutex as AsyncMutex;
 
 use norte_code_config::Config;
+#[cfg(test)]
 use norte_code_core::catalog::Catalog;
-use norte_code_wire::catalog::{Models, Providers};
 use norte_code_wire::{JobTurnPolicy, ServerEvent, ServerEventKind, SessionKey};
 
 use crate::ServiceError;
@@ -114,7 +119,10 @@ use plans::PlanRepository;
 use plugin_messages::PluginMessages;
 use tooling::ToolActivity;
 
-pub use approvals::{RuleScope, ToolStatus};
+pub use approvals::{
+    ApprovalDecision, ApprovalEvaluation, ApprovalSource, PendingApproval, RuleScope, ToolStatus,
+    TurnRestriction,
+};
 #[cfg(test)]
 use delegation::job_policy_allows_turn;
 pub use models::{effective_reasoning, model_list};
@@ -133,17 +141,10 @@ pub struct Service {
     /// wire) instead of growing `pending_steers` without bound.
     max_queued_inputs: AtomicUsize,
     session_archiver_started: AtomicBool,
-    profiles: profiles::ProfileRegistry,
+    configuration: Arc<configuration::ConfigAuthority>,
     profile_edit: tokio::sync::Mutex<()>,
-    catalog: RwLock<Arc<Catalog>>,
-    plugin_catalogue: RwLock<(Providers, Models)>,
-    /// Tools contributed by server-loaded plugins, registered per engine.
-    plugin_tools: RwLock<Vec<Arc<dyn norte::AnyFunction>>>,
-    /// Which plugin declared each plugin tool, by tool name.
-    plugin_tool_origins: RwLock<BTreeMap<String, String>>,
     /// Plugin message drafts accepted from tool results and waiting to be applied.
     plugin_messages: Arc<PluginMessages>,
-    default_spec: RwLock<Option<ModelSpec>>,
     store: Arc<dyn Store>,
     blobs: Arc<dyn BlobStore>,
     factory: Arc<dyn ModelFactory>,
@@ -155,13 +156,12 @@ pub struct Service {
     project_path: Option<PathBuf>,
     project_chars: usize,
     workspace_root: PathBuf,
-    skills: RwLock<Arc<SkillRegistry>>,
     todo: Arc<TodoState>,
     /// The children the service has spawned, by parent (RFC 8.2).
     children: SharedChildren,
     /// Service-wide limit shared by every tool registry and parent session.
     subagent_gate: Arc<subagents::Gate>,
-    secrets: RwLock<Vec<String>>,
+    observed_secrets: RwLock<Vec<String>>,
     directory: Arc<dyn SessionDirectory>,
     ledger: Arc<dyn norte_code_core::directory::RequestLedger>,
     effects: Arc<EffectJournal>,
@@ -218,14 +218,46 @@ pub type ChildSessionState = norte_code_wire::ChildState;
 
 impl Service {
     pub(super) fn profile_for_session(&self, key: &SessionKey) -> Result<Config, ServiceError> {
-        match self.stored_agent_profile(key) {
-            None => Err(ServiceError::UnknownSession(key.to_string())),
-            Some(None) => Ok(self.config()),
-            Some(Some(id)) => self
-                .profiles
-                .named(&id)
-                .ok_or(ServiceError::UnknownProfile(id)),
+        self.profile_for_session_in(key, &self.configuration.active())
+    }
+
+    pub(super) fn profile_for_session_in(
+        &self,
+        key: &SessionKey,
+        state: &configuration::RuntimeConfiguration,
+    ) -> Result<Config, ServiceError> {
+        let (registered, binding) = self
+            .sessions
+            .read(key, |r| {
+                (
+                    r.durable.agent_profile.clone(),
+                    r.durable.agent_binding.clone(),
+                )
+            })
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
+        let profile = match registered {
+            Some(id) => state.profile(&id).ok_or(ServiceError::UnknownProfile(id))?,
+            None => state.default_profile(),
+        };
+        match binding {
+            Some(b) => Ok(b.resolve(profile)?),
+            None => Ok(profile.clone()),
         }
+    }
+
+    pub(super) fn session_approval_overlay(
+        &self,
+        key: Option<&SessionKey>,
+    ) -> Result<Option<norte_code_config::ApprovalsConfig>, ServiceError> {
+        let Some(key) = key else { return Ok(None) };
+        self.sessions
+            .read(key, |r| {
+                r.durable
+                    .agent_binding
+                    .as_ref()
+                    .and_then(norte_code_config::SessionAgentBinding::approval_overlay)
+            })
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }
 
     /// Measures the static prompt material: the system prompt and the tool
@@ -244,7 +276,13 @@ impl Service {
             .map(|spec| serde_json::to_string(spec).map_or(0, |json| json.chars().count()))
             .sum();
         Ok(PromptSize {
-            system_chars: self.system_prompt.chars().count(),
+            system_chars: self
+                .config()
+                .system_prompt
+                .as_deref()
+                .unwrap_or(&self.system_prompt)
+                .chars()
+                .count(),
             tool_chars,
             project_chars: self.project_chars,
             project_path: self.project_path.clone(),

@@ -31,17 +31,7 @@ impl Service {
             .unwrap_or(to_turn_id)
             .parse::<u64>()
             .map_err(|_| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
-        let (session_id, phase, boundaries) = {
-            self.sessions
-                .read(key, |record| {
-                    (
-                        record.id(),
-                        record.phase(),
-                        record.durable.turn_boundaries.clone(),
-                    )
-                })
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?
-        };
+        let (_, _, phase) = self.require_record(key)?;
         if phase != ProtocolPhase::Idle {
             if !cancel_pending || !self.cancel_turn(key) {
                 return Err(ServiceError::History(
@@ -64,6 +54,20 @@ impl Service {
                 ServiceError::History("REWIND_BLOCKED: turn cancellation timed out".to_owned())
             })?;
         }
+        // A cancellation's idle notification can precede the runner releasing
+        // its admission. Never move the graph while its final checkpoint is in flight.
+        let _owner = if cancel_pending {
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.turns.admit(key))
+                .await
+                .map_err(|_| ServiceError::SessionBusy)??
+        } else {
+            self.turns.try_admit(key)?
+        };
+        self.recover_pending_terminal(key).await?;
+        let (session_id, boundaries) = self
+            .sessions
+            .read(key, |r| (r.id(), r.durable.turn_boundaries.clone()))
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         if self.jobs.any_running(session_id) {
             if !cancel_pending {
                 return Err(ServiceError::History(

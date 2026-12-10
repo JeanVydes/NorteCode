@@ -69,7 +69,11 @@ pub(in crate::app) fn poll_event(
         return Ok(PollOutcome::Idle);
     }
     let previous = model.preferences.clone();
-    let outcome = match event::read()? {
+    let event = event::read()?;
+    if crate::private_review::handle(model, &event) {
+        return Ok(PollOutcome::Event(InputKind::Other));
+    }
+    let outcome = match event {
         Event::Key(key) => {
             let quit = handle_key(tree, key, commands, events, model, config);
             Ok(if quit {
@@ -252,11 +256,7 @@ fn drain_todo_overlay(tree: &mut terminalui::Tree) {
     }
 }
 
-fn clear_overlay_open(tree: &terminalui::Tree) -> bool {
-    tree.find::<ui::ClearDataOverlay>("clear_data_overlay")
-        .is_some_and(ui::ClearDataOverlay::is_open)
-}
-
+use modals::clear_overlay_open;
 fn handle_clear_action(
     tree: &mut terminalui::Tree,
     commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,

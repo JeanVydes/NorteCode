@@ -174,9 +174,7 @@ async fn idle_child_archival_uses_last_interaction_and_can_be_reopened() {
     let (service, _, child) = service_with_child_session().await;
     let mut profile = service.config();
     profile.delegation.child_idle_ttl_s = 60;
-    service
-        .profiles
-        .replace(profile, service.profiles.snapshot());
+    service.replace_test_profile(profile);
     let now = chrono::Utc::now().timestamp_millis();
     {
         service

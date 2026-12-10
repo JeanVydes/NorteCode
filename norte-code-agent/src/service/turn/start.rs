@@ -11,7 +11,6 @@ use norte_code_wire::{
 };
 
 use crate::service::mapping::to_phase;
-use crate::service::models::resolve_reasoning;
 use crate::service::{EventStream, Service, ServiceError};
 
 use super::history::{compaction_ancestors, replay_events, restored_todos};
@@ -58,8 +57,10 @@ impl Service {
         // Waiting may span a compaction or a model change. Only the owner may
         // resolve the conversation and model used for the next execution.
         let admission = self.turns.admit(&key).await?;
-        let (mut nid, spec, _) = self.require_record(&key)?;
-        let mut spec = spec
+        self.recover_pending_terminal(&key).await?;
+        let (mut nid, _, _) = self.require_record(&key)?;
+        let mut spec = self
+            .effective_spec_at(&key, &self.configuration.active())?
             .filter(|spec| !spec.model.trim().is_empty())
             .ok_or_else(|| self.missing_model_error_for_session(&key))?;
         let cancellation = admission.cancellation();
@@ -115,13 +116,8 @@ impl Service {
             .or(pending_reasoning.clone())
             .or(session_reasoning);
         let session_config = self.profile_for_session(&key)?;
-        let reasoning = resolve_reasoning(
-            requested_reasoning.as_ref(),
-            &session_config.reasoning.default,
-            &spec.capabilities.reasoning,
-        )?;
         let gate = Self::compaction_gate(&spec, &session_config);
-        let engine = self.engine_with_layers(&spec, Some(&key), gate.clone(), None)?;
+        let engine = self.live_engine(&key, gate.clone(), requested_reasoning.clone())?;
         let state = engine.session(nid).await?;
         let last_turn = self
             .sessions
@@ -184,33 +180,43 @@ impl Service {
         // history, not in the request. The check therefore belongs here, before
         // anything is committed: a part that cannot be sent is refused while
         // there is still nothing to undo, and the session carries on.
+        self.begin_terminal_turn(&key, turn).await?;
         if let Some((code, message)) = unsupported_attachment(&spec.capabilities, &attachments) {
             // The session's own phase, not a made-up `Idle`: nothing was
             // committed, so whatever it was before the turn it still is, and a
             // session parked on an approval has to stay parked for the client
             // that is looking at the approval it owes.
             let phase = to_phase(state.phase);
-            self.set_phase(&key, phase).await;
-            let stream: EventStream = Box::pin(futures_util::stream::iter(vec![
+            admission.start(turn);
+            let publication = self
+                .turns
+                .publish(&key, turn)
+                .ok_or(ServiceError::TurnGateClosed)?;
+            let (failure, terminal) = self
+                .checkpoint_report(
+                    request_id,
+                    &key,
+                    &publication,
+                    norte_code_wire::TurnFinished {
+                        cancelled: false,
+                        turn,
+                        phase,
+                        committed: false,
+                        output_schema_valid: None,
+                    },
+                )
+                .await;
+            let mut rejected = vec![
                 ServerEvent::new(
                     request_id,
                     Some(key.clone()),
                     ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
                 ),
-                ServerEvent::error(request_id, Some(key.clone()), code, message),
-                ServerEvent::new(
-                    request_id,
-                    Some(key.clone()),
-                    ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
-                        cancelled: cancellation.is_cancelled(),
-                        turn,
-                        phase,
-                        committed: false,
-                        output_schema_valid: None,
-                    }),
-                ),
-            ]));
-            return Ok(stream);
+                ServerEvent::error(request_id, Some(key), code, message),
+            ];
+            rejected.extend(failure);
+            rejected.push(terminal);
+            return Ok(Box::pin(futures_util::stream::iter(rejected)));
         }
         // The turn starts here, in the stream's prefix, so a client always sees
         // it begin before the transcript it replays. `run_turn` used to be the
@@ -242,8 +248,7 @@ impl Service {
                     turn,
                     input,
                     attachments,
-                    reasoning,
-                    spec.capabilities.max_output,
+                    requested_reasoning,
                     &session_config.retry,
                     &tx,
                     &task_cancellation,
@@ -262,21 +267,20 @@ impl Service {
             // An early error or detached receiver can end the runner before
             // its normal epilogue. Only the outstanding owner may publish.
             if let Some(publication) = this.turns.publish(&task_key, turn) {
-                this.set_phase(&task_key, norte_code_wire::Phase::Idle)
-                    .await;
-                let _ = tx
-                    .send(ServerEvent::new(
-                        request_id,
-                        Some(task_key),
-                        ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
-                            cancelled: publication.cancelled,
-                            turn,
-                            phase: norte_code_wire::Phase::Idle,
-                            committed: false,
-                            output_schema_valid: None,
-                        }),
-                    ))
-                    .await;
+                this.publish_terminal(
+                    request_id,
+                    &task_key,
+                    &tx,
+                    publication,
+                    norte_code_wire::TurnFinished {
+                        cancelled: false,
+                        turn,
+                        phase: norte_code_wire::Phase::Idle,
+                        committed: false,
+                        output_schema_valid: None,
+                    },
+                )
+                .await;
             }
         };
         tokio::spawn(async move {

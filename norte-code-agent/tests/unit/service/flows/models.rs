@@ -42,17 +42,13 @@ async fn missing_model_errors_reveal_invalid_configured_provider_or_model() {
     let mut profile = service.config();
     profile.default_provider = Some("missing-provider".to_owned());
     profile.default_model = Some("missing-model".to_owned());
-    service
-        .profiles
-        .replace(profile.clone(), service.profiles.snapshot());
+    service.replace_test_profile(profile.clone());
     assert!(matches!(
         service.missing_model_error_for_session(&key),
         ServiceError::UnknownProvider(provider) if provider == "missing-provider"
     ));
     profile.default_provider = Some("test".to_owned());
-    service
-        .profiles
-        .replace(profile, service.profiles.snapshot());
+    service.replace_test_profile(profile);
     assert!(matches!(
         service.missing_model_error_for_session(&key),
         ServiceError::UnknownModel { provider, model }
@@ -714,12 +710,7 @@ async fn an_empty_catalogue_names_the_setup_step() {
         .expect("service"),
     );
     let error = service
-        .default_spec_for(
-            &service.config(),
-            &service.catalog_with_plugins(),
-            "missing",
-            "whatever",
-        )
+        .default_spec_for(&service.config(), &service.catalog(), "missing", "whatever")
         .expect_err("no provider");
     let text = error.to_string();
     assert!(text.contains("providers.json"), "{text}");

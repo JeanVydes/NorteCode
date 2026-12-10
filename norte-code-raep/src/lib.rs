@@ -60,9 +60,9 @@ use norte_code_config::{
     Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
 use norte_code_core::catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files};
-use norte_code_plugin_host::plugins::{Catalogue, Plugins};
+use norte_code_plugin_host::PluginPublication;
+use norte_code_plugin_host::plugins::Plugins;
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
-use norte_code_plugin_host::{PluginTools, capture};
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
 /// client writes there is usable on the host.
@@ -90,6 +90,7 @@ async fn build_runtime(
         default_agent,
         factory,
         profiles: agents,
+        tool_policy,
         catalog,
         store: session_store,
         blobs,
@@ -98,6 +99,15 @@ async fn build_runtime(
         plugin_tools,
         max_queued_inputs,
     } = parts;
+    let file_catalog = Arc::clone(&catalog);
+    let mut effective = catalog.as_ref().clone();
+    for skipped in effective.extend(
+        plugin_catalogue.providers.providers.clone(),
+        plugin_catalogue.models.models.clone(),
+    ) {
+        eprintln!("warning: {skipped}");
+    }
+    let catalog = Arc::new(effective);
     let default_spec = match (
         default_agent.default_provider.as_deref(),
         default_agent.default_model.as_deref(),
@@ -132,7 +142,7 @@ async fn build_runtime(
     let default = default_agent.id.clone();
     let service = Arc::new(
         Service::with_directory(
-            (default_agent, profiles),
+            (default_agent, profiles, tool_policy),
             Arc::clone(&catalog),
             default_spec,
             factory,
@@ -143,12 +153,13 @@ async fn build_runtime(
         )
         .await?,
     );
-    service.set_plugin_catalogue(
+    service.initialize_plugin_resources(
+        file_catalog,
+        plugin_tools.functions.clone(),
+        plugin_tools.origins.clone(),
         plugin_catalogue.providers.clone(),
         plugin_catalogue.models.clone(),
-    );
-    service.set_plugin_tools(plugin_tools.functions.clone());
-    service.set_plugin_tool_origins(plugin_tools.origins.clone());
+    )?;
     service.install_subagent_runner();
     if max_queued_inputs > 0 {
         service.configure_input_limit(max_queued_inputs);
@@ -158,38 +169,24 @@ async fn build_runtime(
     )?)
 }
 
-fn load_catalog(offered: Catalogue) -> Result<Catalog, Box<dyn std::error::Error>> {
+fn load_catalog() -> Result<Catalog, Box<dyn std::error::Error>> {
     match load_catalog_files() {
         Ok(catalog) => Ok(catalog),
-        Err(_error) if !offered.providers.is_empty() && !offered.models.is_empty() => {
-            Ok(Catalog::new(
-                Providers {
-                    providers: offered.providers,
-                },
-                Models {
-                    models: offered.models,
-                },
-            )?)
-        }
-        Err(CatalogError::NoProviders { .. } | CatalogError::NoModels { .. })
-            if offered.providers.is_empty() && offered.models.is_empty() =>
-        {
-            eprintln!("catalogue is empty; install a catalogue plugin before starting a session");
+        Err(CatalogError::NoProviders { .. } | CatalogError::NoModels { .. }) => {
             Ok(Catalog::default())
         }
         Err(error) => Err(error.into()),
     }
 }
 
-fn load_plugins_for_host() -> (Arc<Plugins>, PluginTools, Arc<PluginHostAdapter>) {
-    let plugin_host = PluginHostAdapter::new();
+fn load_plugins_for_host() -> (PluginPublication, Arc<PluginHostAdapter>) {
+    let host = PluginHostAdapter::new();
     let mut plugins = Plugins::new();
-    load_plugins(&mut plugins, |name| plugin_host.context(name));
-    let plugins = Arc::new(plugins);
+    load_plugins(&mut plugins, |name| host.context(name));
+    tracing::info!(plugins=?plugins.names(),"plugin loading complete");
     let widgets = plugins.widget_registrations();
-    plugin_host.install_plugins(Arc::clone(&plugins), &widgets);
-    let plugin_tools = capture(&plugins, widgets);
-    (plugins, plugin_tools, plugin_host)
+    host.install_plugins(Arc::new(plugins), &widgets);
+    (host.initial_publication(), host)
 }
 
 fn allowed_origins() -> Vec<String> {
@@ -292,22 +289,21 @@ async fn prepare_host_with(
         agents = service_config.agents.len(),
         "service configuration loaded"
     );
-    let (plugins, plugin_tools, plugin_host) = load_plugins_for_host();
-    tracing::info!(plugins = ?plugins.names(), "plugin loading complete");
-    let offered = plugins.catalogue();
+    let (publication, plugin_host) = load_plugins_for_host();
+    let PluginPublication {
+        tools: plugin_tools,
+        catalogue: offered,
+    } = publication;
     let created = ensure_catalog_files()?;
     if created.providers || created.models {
         eprintln!(
             "created the default server catalogue; edit providers.json and models.json if needed"
         );
     }
-    let mut catalog = load_catalog(offered.clone()).map_err(|error| {
+    let catalog = load_catalog().map_err(|error| {
         tracing::error!(%error, "provider catalogue could not be loaded");
         error
     })?;
-    for skipped in catalog.extend(offered.providers.clone(), offered.models.clone()) {
-        eprintln!("warning: {skipped}");
-    }
     tracing::info!(
         providers = catalog.providers().len(),
         models = catalog.all_models().len(),
@@ -331,6 +327,7 @@ async fn prepare_host_with(
         default_agent: agent,
         factory,
         profiles: service_config.agents,
+        tool_policy: service_config.tool_policy,
         catalog,
         store: session_store,
         blobs: Arc::clone(&blobs),

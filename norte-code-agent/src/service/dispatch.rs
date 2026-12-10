@@ -3,6 +3,7 @@
 //! The parent's imports are in scope through `super`, so the domain
 //! names types the same way the service does.
 
+mod fork;
 use super::turn::media::unsupported_attachment;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
@@ -201,9 +202,10 @@ impl Service {
                 from_turn_id,
                 inclusive,
                 carry_usage,
-                agent_id: _,
-                include: _,
+                agent_id,
+                include,
             } => {
+                fork::validate(agent_id.as_deref(), include)?;
                 let (key, from_turn_id) = self
                     .fork_session(
                         &session,
@@ -344,12 +346,10 @@ impl Service {
                 self.telemetry_overview(request_id, window, recent).await
             }
             Kind::ListTools { session } => Ok(self.tool_list_event(request_id, session.as_ref())),
-            Kind::ListMcp => {
-                Ok(self.mcp_list_event(request_id, &self.profiles.default(|p| p.id.clone())))
-            }
+            Kind::ListMcp => Ok(self.default_mcp_list(request_id)),
             Kind::RefreshMcp => {
                 self.reload_mcp().await;
-                Ok(self.mcp_list_event(request_id, &self.profiles.default(|p| p.id.clone())))
+                Ok(self.default_mcp_list(request_id))
             }
             Kind::ConfigureAgent { agent_id, change } => {
                 self.configure_agent(request_id, &agent_id, &change).await

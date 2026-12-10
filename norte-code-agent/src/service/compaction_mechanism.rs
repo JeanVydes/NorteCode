@@ -131,12 +131,12 @@ pub(super) fn estimate_context(history: &[Message]) -> u64 {
 }
 
 /// Where a verbatim suffix may start without orphaning tool results.
-pub(super) fn recent_start(messages: &[Message], keep: usize) -> usize {
+pub(super) fn recent_start<T>(messages: &[T], keep: usize, role: impl Fn(&T) -> Role) -> usize {
     let mut start = messages.len().saturating_sub(keep);
     while start > 0
         && messages
             .get(start)
-            .is_some_and(|message| message.role == Role::Tool)
+            .is_some_and(|message| role(message) == Role::Tool)
     {
         start = start.saturating_sub(1);
     }

@@ -753,7 +753,7 @@ impl Transcript {
             target,
             state: ToolState::Done,
             expanded: self.tool_preferences.output_expanded,
-            meta: None,
+            meta: crate::tool_kind::private_note(Some(&arguments)),
             diff,
             output: None,
             error: None,

@@ -292,7 +292,7 @@ pub(crate) fn standard_event_from_frame(
                             turn,
                             call_id: decoded.tool_call_id,
                             tool: decoded.tool_name,
-                            arguments: Some(decoded.arguments),
+                            arguments: (!decoded.arguments.is_null()).then_some(decoded.arguments),
                             source: decoded.source,
                             origin: decoded.origin,
                         },

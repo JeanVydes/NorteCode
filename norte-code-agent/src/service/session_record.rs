@@ -42,6 +42,7 @@ pub(super) fn record_from(
     entry: StoredSession,
     spec: Option<ProviderModelSpec>,
     phase: ProtocolPhase,
+    agent_binding: Option<norte_code_config::SessionAgentBinding>,
 ) -> SessionRecord {
     let mut stats = entry.stats.unwrap_or_default();
     for (position, steer) in stats.pending_steers.iter_mut().enumerate() {
@@ -56,6 +57,10 @@ pub(super) fn record_from(
             title_source: entry.title_source,
             spec,
             agent_profile: stats.agent_profile,
+            binding_content: stats.agent_binding,
+            agent_binding,
+            prompt_revisions: stats.prompt_revisions,
+            model_selection: stats.model_selection,
             pending_model: stats.pending_model,
             created_at: entry.created_at,
             reasoning: stats.reasoning,
@@ -67,6 +72,7 @@ pub(super) fn record_from(
             compacted_from: entry.compacted_from,
             compaction_baseline: stats.compaction_baseline,
             turn_boundaries: stats.turn_boundaries,
+            pending_terminal_turn: stats.pending_terminal_turn,
             rewound_history: stats.rewound_history.into_iter().map(Into::into).collect(),
             imported_from: stats.imported_from,
             imported_suspended: stats.imported_suspended,

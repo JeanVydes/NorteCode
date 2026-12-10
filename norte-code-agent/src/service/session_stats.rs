@@ -17,6 +17,7 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             context_used: record.durable.accounting.context_used,
             last_turn: record.live.last_turn,
             turn_boundaries: record.durable.turn_boundaries.clone(),
+            pending_terminal_turn: record.durable.pending_terminal_turn,
             rewound_history: record
                 .durable
                 .rewound_history
@@ -27,10 +28,13 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             imported_from: record.durable.imported_from.clone(),
             imported_suspended: record.durable.imported_suspended,
             agent_profile: record.durable.agent_profile.clone(),
+            agent_binding: record.durable.binding_content,
             compaction_baseline: record.durable.compaction_baseline,
             reasoning: record.durable.reasoning.clone(),
             pending_reasoning: record.durable.pending_reasoning.clone(),
             pending_steers: record.live.pending_steers.clone(),
+            prompt_revisions: record.durable.prompt_revisions.clone(),
+            model_selection: record.durable.model_selection,
             pending_model: record.durable.pending_model.clone(),
             tool_selection: record.durable.tool_selection.clone(),
             parent_client: record.durable.delegation.parent_client.clone(),

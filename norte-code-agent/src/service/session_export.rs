@@ -1,5 +1,7 @@
 //! Exporting, importing and forking a session.
 
+mod summary;
+
 use chrono::Utc;
 
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey, SessionTitleSource};
@@ -12,74 +14,6 @@ use super::session_record::TurnBoundary;
 use super::{Service, ServiceError};
 
 impl Service {
-    /// Returns the usage counters in the portable RAEP usage shape.
-    #[must_use]
-    pub fn session_usage_total(
-        &self,
-        key: &SessionKey,
-    ) -> Option<norte_code_wire::usage::UsageTotal> {
-        self.sessions.inspect(|sessions| {
-            let record = sessions.get(key)?;
-            Some(norte_code_wire::usage::UsageTotal {
-                input_tokens: Some(record.durable.accounting.input_tokens),
-                output_tokens: Some(record.durable.accounting.output_tokens),
-                cached_tokens: Some(
-                    record
-                        .durable
-                        .accounting
-                        .cache_read_tokens
-                        .saturating_add(record.durable.accounting.cache_write_tokens),
-                ),
-                reasoning_tokens: None,
-                tool_calls: None,
-                duration_ms: None,
-                cost: Some(norte_code_wire::usage::UsageCost {
-                    amount: record.durable.accounting.cost.max(0.0),
-                    currency: "USD".to_owned(),
-                }),
-                extra: norte_code_wire::usage::UsageExtra {
-                    requests: Some(record.durable.accounting.requests),
-                    unpriced_requests: Some(record.durable.accounting.unpriced),
-                },
-            })
-        })
-    }
-
-    /// Returns importer provenance stored with a portable session.
-    #[must_use]
-    pub fn session_imported_from(&self, key: &SessionKey) -> Option<norte_code_wire::ImportedFrom> {
-        self.sessions
-            .read(key, |record| record.durable.imported_from.clone())
-            .flatten()
-    }
-
-    /// Whether a portable session is waiting for its first controller attach.
-    #[must_use]
-    pub fn session_imported_suspended(&self, key: &SessionKey) -> bool {
-        self.sessions
-            .read(key, |record| record.durable.imported_suspended)
-            .unwrap_or(false)
-    }
-
-    /// Activates an imported session when its first controller attaches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the session is unknown or the directory write fails.
-    pub async fn activate_imported_session(&self, key: &SessionKey) -> Result<bool, ServiceError> {
-        let was_suspended = {
-            self.sessions.require_mut(key, |record| {
-                let was_suspended = record.durable.imported_suspended;
-                record.durable.imported_suspended = false;
-                was_suspended
-            })?
-        };
-        if was_suspended {
-            self.persist(key).await?;
-        }
-        Ok(was_suspended)
-    }
-
     #[allow(clippy::too_many_lines)]
     pub(super) async fn create_session_with_settings(
         &self,
@@ -88,7 +22,9 @@ impl Service {
         stored_spec: Option<ProviderModelSpec>,
         tool_selection: super::ToolSelection,
         agent_profile: Option<String>,
+        agent_binding: Option<norte_code_config::SessionAgentBinding>,
     ) -> Result<SessionKey, ServiceError> {
+        let binding_content = self.save_agent_binding(agent_binding.as_ref()).await?;
         // The system prompt is durable even when the profile has not selected a model.
         let session = if let Some(spec) = &stored_spec {
             let engine = self.engine(spec, None)?;
@@ -127,21 +63,24 @@ impl Service {
                 title,
                 title_source: SessionTitleSource::User,
                 spec: stored_spec,
+                prompt_revisions: Vec::new(),
+                model_selection: norte_code_core::session_stats::ModelSelection::Profile,
                 agent_profile: Some(owner),
+                agent_binding,
+                binding_content,
                 pending_model: None,
                 created_at: Utc::now(),
                 reasoning: None,
                 pending_reasoning: None,
                 pinned_turn_ids: std::collections::HashSet::new(),
-                // Frozen here, at the one moment the prefix is not yet cached:
-                // the tool declarations are part of it, so the set a session
-                // starts with is the set it keeps.
+                // Optional child/legacy ceiling, not the active profile registry.
                 tool_selection,
                 denied_tools: Vec::new(),
                 allowed_tools: Vec::new(),
                 compacted_from: None,
                 compaction_baseline: 0,
                 turn_boundaries: Vec::new(),
+                pending_terminal_turn: None,
                 rewound_history: Vec::new(),
                 imported_from: None,
                 imported_suspended: false,
@@ -178,7 +117,11 @@ impl Service {
         let (
             source,
             spec,
+            model_selection,
+            mut prompt_revisions,
+            binding_content,
             agent_profile,
+            agent_binding,
             tool_selection,
             last_turn,
             boundaries,
@@ -190,7 +133,11 @@ impl Service {
                     (
                         record.id(),
                         record.durable.spec.clone(),
+                        record.durable.model_selection,
+                        record.durable.prompt_revisions.clone(),
+                        record.durable.binding_content,
                         record.durable.agent_profile.clone(),
+                        record.durable.agent_binding.clone(),
                         record.durable.tool_selection.clone(),
                         record.live.last_turn,
                         record.durable.turn_boundaries.clone(),
@@ -242,6 +189,8 @@ impl Service {
                 .max_by_key(|boundary| boundary.turn)
         };
         let effective_turn = included_boundary.map_or(0, |boundary| boundary.turn);
+        // A historic fork inherits only transitions that were effective on its included turns.
+        prompt_revisions.retain(|r| r.after_turn < effective_turn);
         let first_boundary = boundaries.iter().min_by_key(|boundary| boundary.turn);
         let source_session = included_boundary
             .or(first_boundary)
@@ -314,13 +263,24 @@ impl Service {
         } else {
             (0, 0, 0.0, 0, 0, 0, 0, 0, 0)
         };
+        // Order a fork with durable rule edits at publication, not before the
+        // potentially long history copy. Only negative decisions cross branches.
+        let source_writer = self.sessions.writer(from).await?;
+        let denied_tools = self
+            .sessions
+            .read(from, |r| r.durable.denied_tools.clone())
+            .ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
         let record = SessionRecord::new(
             imported.id,
             DurableSession {
                 title,
                 title_source: SessionTitleSource::User,
                 spec: Some(spec),
+                model_selection,
+                prompt_revisions,
                 agent_profile,
+                agent_binding,
+                binding_content,
                 pending_model: None,
                 created_at: Utc::now(),
                 reasoning: None,
@@ -330,12 +290,13 @@ impl Service {
                 // conversation was held in: a branch that quietly gained a tool the
                 // source did not have would answer the same history differently.
                 tool_selection,
-                denied_tools: Vec::new(),
+                denied_tools,
                 allowed_tools: Vec::new(),
                 // A fork is a new branch, not a compaction of the source.
                 compacted_from: None,
                 compaction_baseline: 0,
                 turn_boundaries,
+                pending_terminal_turn: None,
                 rewound_history: Vec::new(),
                 imported_from: None,
                 imported_suspended: false,
@@ -365,7 +326,11 @@ impl Service {
                 ..EphemeralSession::default()
             },
         );
+        // Inherit restrictions before publishing the branch. Grants and pending consent belong to the source only.
+        self.approval_rules
+            .load_session(imported.id, &record.durable.denied_tools, &[]);
         self.sessions.register(key.clone(), record)?;
+        drop(source_writer);
         self.persist(&key).await?;
         self.plans
             .copy_session(source, imported.id)

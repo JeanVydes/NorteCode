@@ -12,7 +12,9 @@ use tokio_util::{
 
 use crate::ServiceError;
 
+mod publication;
 mod retirement;
+use publication::Release;
 use retirement::Retirement;
 
 #[derive(Default)]
@@ -26,6 +28,7 @@ pub(super) struct TurnCoordinator {
 struct Slot {
     gate: Arc<Semaphore>,
     owner: Weak<Admission>,
+    handoff: Arc<Mutex<()>>,
     retiring: bool,
 }
 
@@ -34,6 +37,7 @@ impl Default for Slot {
         Self {
             gate: Arc::new(Semaphore::new(1)),
             owner: Weak::new(),
+            handoff: Arc::default(),
             retiring: false,
         }
     }
@@ -42,7 +46,7 @@ impl Default for Slot {
 /// Every path out of preflight and execution drops the same ownership token.
 /// The slot references it weakly, so cancelling the caller's future releases it.
 pub(super) struct Admission {
-    _permit: OwnedSemaphorePermit,
+    release: Release,
     _tracked: TaskTrackerToken,
     cancel: CancellationToken,
     state: Mutex<Execution>,
@@ -62,6 +66,10 @@ impl Admission {
 
     pub(super) fn start(&self, turn: u64) {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Running(turn);
+    }
+
+    pub(super) fn is_running(&self, turn: u64) -> bool {
+        matches!(*self.state.lock().unwrap_or_else(PoisonError::into_inner),Execution::Running(id) if id==turn)
     }
 
     fn active(&self) -> Option<u64> {
@@ -87,22 +95,7 @@ impl Admission {
     }
 }
 
-/// Exactly one publisher may settle a turn. Its owner remains visible and the
-/// successor remains gated until the terminal event has been handed off.
-pub(super) struct Publication {
-    owner: Arc<Admission>,
-    pub(super) cancelled: bool,
-}
-
-impl Drop for Publication {
-    fn drop(&mut self) {
-        *self
-            .owner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Execution::Finished;
-    }
-}
+pub(super) use publication::Publication;
 
 impl TurnCoordinator {
     fn gate(&self, session: &SessionKey) -> Result<Arc<Semaphore>, ServiceError> {
@@ -162,9 +155,10 @@ impl TurnCoordinator {
         if slot.retiring || !Arc::ptr_eq(&slot.gate, permit.semaphore()) {
             return Err(ServiceError::TurnGateClosed);
         }
+        let _handoff = slot.handoff.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = Arc::new(Admission {
             _tracked: self.drain.token(),
-            _permit: permit,
+            release: Release::new(permit, Arc::clone(&slot.handoff)),
             cancel: self.stopping.child_token(),
             state: Mutex::new(Execution::Preparing),
         });
@@ -263,6 +257,11 @@ impl TurnCoordinator {
         }
         owner.cancel.cancel();
         Some(Cancelled(Arc::downgrade(&owner)))
+    }
+
+    pub(super) fn active_lease(&self, session: &SessionKey, turn: u64) -> Option<Weak<Admission>> {
+        let owner = self.owner(session)?;
+        owner.is_running(turn).then(|| Arc::downgrade(&owner))
     }
 
     pub(super) fn active(&self, session: &SessionKey) -> Option<u64> {

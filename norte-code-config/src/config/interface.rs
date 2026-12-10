@@ -16,6 +16,8 @@ use super::loading::{merge, read_text, read_value};
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CliConfig {
+    /// Explicitly offer private single-invocation review in the authenticated terminal UI.
+    pub interactive_tool_review: bool,
     /// Install the built-in Norte Code operations skill on CLI startup.
     pub norte_code_skill: bool,
     /// The service endpoint used by the CLI.
@@ -114,6 +116,7 @@ impl CliConfig {
 impl Default for CliConfig {
     fn default() -> Self {
         Self {
+            interactive_tool_review: false,
             norte_code_skill: true,
             service_url: "http://127.0.0.1:8787".to_owned(),
             service_type: ServiceType::Local,

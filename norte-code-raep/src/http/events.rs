@@ -113,6 +113,17 @@ pub(super) async fn events(
             options: None,
         }
     };
+    let review = headers
+        .get(norte_code_wire::approval::REVIEW_REQUEST_HEADER)
+        .is_some_and(|v| v == "interactive");
+    if review
+        && (!host.authentication_enabled()
+            || attach_payload.mode != Some(AttachMode::Controller)
+            || attach_payload.takeover.is_none()
+            || session_id == "new")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut attach = Envelope {
         kind: FrameType::Standard(StandardFrameType::SessionAttach),
         payload: payload(attach_payload),
@@ -161,8 +172,16 @@ pub(super) async fn events(
         .then(|| StreamAttachmentGuard {
             host: Arc::clone(&host),
             session_id: stream_session_id.clone(),
-            attachment: request_id,
+            attachment: request_id.clone(),
         });
+    let review_secret = if review {
+        match host.enable_review(&stream_session_id, &principal, &request_id) {
+            Ok(secret) => Some(secret),
+            Err(_) => return StatusCode::FORBIDDEN.into_response(),
+        }
+    } else {
+        None
+    };
     let seen = Arc::new(std::sync::Mutex::new(SeenFrames::from_initial(
         initial.iter().map(|frame| frame.id.clone()),
     )));
@@ -241,9 +260,18 @@ pub(super) async fn events(
                 .text("keepalive"),
         )
         .into_response();
+    if let Some(secret) = review_secret {
+        let Ok(mut value) = HeaderValue::from_str(&secret.to_string()) else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        value.set_sensitive(true);
+        response
+            .headers_mut()
+            .insert(norte_code_wire::approval::CONTROLLER_HEADER, value);
+    }
     response
         .headers_mut()
-        .insert("cache-control", HeaderValue::from_static("no-cache"));
+        .insert("cache-control", HeaderValue::from_static("no-store"));
     response
         .headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));

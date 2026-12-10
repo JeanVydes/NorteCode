@@ -59,10 +59,8 @@ struct Cli {
     /// and must match the agent of an existing one.
     #[arg(short = 'a', long, value_name = "AGENT", requires = "prompt")]
     agent: Option<String>,
-    /// Load additional user instructions from {"instructions":"…"} for a disposable session.
-    /// The selected agent keeps its tools, policies and credentials.
-    #[arg(long, requires = "prompt", conflicts_with_all = ["persists", "session_id"], value_name = "JSON_FILE")]
-    agent_file: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    agent_source: headless::AgentSource,
     /// With `--prompt`, the reasoning setting: `auto`, `off`, an effort name,
     /// or `budget:<tokens>`.
     #[arg(long, value_name = "SETTING", requires = "prompt")]
@@ -129,10 +127,7 @@ enum ServiceCommand {
     /// Check paths, files and the service.
     Doctor,
     /// Manage plugins.
-    Plugins {
-        #[command(subcommand)]
-        command: Option<plugins::Command>,
-    },
+    Plugins(plugins::Options),
     /// Manage providers.
     Providers {
         #[command(subcommand)]
@@ -308,13 +303,7 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Plugins { command } => match plugins::run(command) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Plugins(options) => plugins::dispatch(options),
             ServiceCommand::Providers { command } => match providers::run(command) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {

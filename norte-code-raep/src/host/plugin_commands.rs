@@ -14,10 +14,14 @@ impl NorteCodeRaepHost {
         session_id: &str,
         request: ClientRequest,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
+        let mut restart = false;
         let event = match request.kind {
             ClientRequestKind::ListPlugins => {
                 ServerEventKind::PluginList(norte_code_wire::PluginList {
-                    plugins: plugin_info(),
+                    plugins: self
+                        .plugin_host
+                        .as_ref()
+                        .map_or_else(plugin_info, |host| host.plugin_info()),
                 })
             }
             ClientRequestKind::RunCommand {
@@ -26,13 +30,19 @@ impl NorteCodeRaepHost {
                 self.run_plugin_command(session_id, command, arguments)
                     .await?
             }
-            ClientRequestKind::InstallPlugin { url, package, all } => {
-                self.install_plugin(session_id, url, package, all).await?
-            }
-            ClientRequestKind::UpdatePlugins { name } => self.update_plugins(name).await?,
-            ClientRequestKind::RemovePlugin { name } => remove_plugin(name).await?,
-            ClientRequestKind::SetPluginEnabled { name, enabled } => {
-                set_plugin_enabled(name, enabled).await?
+            operation @ (ClientRequestKind::InstallPlugin { .. }
+            | ClientRequestKind::UpdatePlugins { .. }
+            | ClientRequestKind::RemovePlugin { .. }
+            | ClientRequestKind::SetPluginEnabled { .. }) => {
+                let host = self.clone();
+                let session = session_id.to_owned();
+                // A client disconnect cannot detach a filesystem change from its reconciliation.
+                let (event, needs_restart) =
+                    tokio::spawn(async move { host.administer_plugin(&session, operation).await })
+                        .await
+                        .map_err(|e| HostError::Service(ServiceFailure::caused_by(e)))??;
+                restart = needs_restart;
+                event
             }
             other => {
                 return Err(HostError::InvalidFrame(format!(
@@ -40,16 +50,90 @@ impl NorteCodeRaepHost {
                 )));
             }
         };
-        self.emit_event(
-            session_id,
-            ServerEvent {
-                request_id: request.request_id,
-                session: None,
-                kind: event,
-            },
-        )
+        let mut frames = vec![
+            self.emit_event(
+                session_id,
+                ServerEvent {
+                    request_id: request.request_id,
+                    session: None,
+                    kind: event,
+                },
+            )
+            .await?,
+        ];
+        if restart && let Some(host) = &self.plugin_host {
+            frames.push(
+                self.emit_event(
+                    session_id,
+                    ServerEvent {
+                        request_id: request.request_id,
+                        session: None,
+                        kind: ServerEventKind::PluginList(norte_code_wire::PluginList {
+                            plugins: host.plugin_info(),
+                        }),
+                    },
+                )
+                .await?,
+            );
+        }
+        Ok(frames)
+    }
+
+    async fn administer_plugin(
+        &self,
+        session_id: &str,
+        operation: ClientRequestKind,
+    ) -> Result<(ServerEventKind, bool), HostError> {
+        let adapter = self.plugin_host.clone();
+        let _guard = match &adapter {
+            Some(a) => Some(a.administration().await),
+            None => None,
+        };
+        let disk = match operation {
+            ClientRequestKind::InstallPlugin { url, package, all } => {
+                self.install_plugin(session_id, url, package, all).await
+            }
+            ClientRequestKind::UpdatePlugins { name } => self.update_plugins(name).await,
+            ClientRequestKind::RemovePlugin { name } => remove_plugin(name).await,
+            ClientRequestKind::SetPluginEnabled { name, enabled } => {
+                set_plugin_enabled(name, enabled).await
+            }
+            _ => {
+                return Err(HostError::InvalidFrame(
+                    "not a plugin administration request".into(),
+                ));
+            }
+        };
+        let Some(adapter) = adapter else {
+            return disk.map(|event| (event, false));
+        };
+        let service = self.runtime.service.clone();
+        let live = tokio::task::spawn_blocking(move || {
+            adapter.reconcile_installed(|p| {
+                service
+                    .publish_plugin_resources(
+                        p.tools.functions.clone(),
+                        p.tools.origins.clone(),
+                        norte_code_wire::catalog::Providers {
+                            providers: p.catalogue.providers.clone(),
+                        },
+                        norte_code_wire::catalog::Models {
+                            models: p.catalogue.models.clone(),
+                        },
+                    )
+                    .map_err(|e| e.to_string())
+            })
+        })
         .await
-        .map(|frame| vec![frame])
+        .map_err(|e| HostError::Service(ServiceFailure::caused_by(e)))?;
+        match (disk, live) {
+            (Ok(event), Ok(report)) => Ok((event, !report.restart_required.is_empty())),
+            (Err(err), Ok(_)) => Err(err),
+            (disk, Err(err)) => Err(HostError::Service(ServiceFailure::message(format!(
+                "{}; active plugin publication failed: {err}",
+                disk.map_or_else(|e| e.to_string(), |_| "plugin files updated".to_owned())
+            )))),
+        }
     }
 
     async fn install_plugin(
@@ -71,16 +155,17 @@ impl NorteCodeRaepHost {
             }
         });
         while let Some((step, total, stage)) = progress.recv().await {
-            self.emit_event(
-                session_id,
-                crate::host::plugin_progress_event(
-                    norte_code_wire::PluginProgressOperation::Install,
-                    step,
-                    total,
-                    &stage,
-                ),
-            )
-            .await?;
+            let _ = self
+                .emit_event(
+                    session_id,
+                    crate::host::plugin_progress_event(
+                        norte_code_wire::PluginProgressOperation::Install,
+                        step,
+                        total,
+                        &stage,
+                    ),
+                )
+                .await;
         }
         let result = work
             .await

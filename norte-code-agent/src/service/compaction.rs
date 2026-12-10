@@ -7,18 +7,17 @@ use std::sync::Arc;
 
 use norte::Message;
 use norte::MessageStatus;
-use norte::Role;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
-use super::compaction_mechanism::{
-    estimate_context, pinned_turn_indices, recent_start, used_context,
-};
-use super::mapping::{emit, reported_cost, single};
+use super::compaction_mechanism::{estimate_context, pinned_turn_indices, used_context};
+use super::mapping::{emit, reported_cost};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
 
 mod binding;
+mod commands;
+mod seed;
 
 impl Service {
     /// Checks whether the session has crossed the automatic compaction
@@ -166,73 +165,6 @@ impl Drop for CompactionGuard<'_> {
 }
 
 impl Service {
-    /// The client-facing manual compaction, as a stream of events.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn compact_event_stream(
-        &self,
-        request_id: u64,
-        key: SessionKey,
-    ) -> Result<super::EventStream, ServiceError> {
-        self.require_record(&key)?;
-        let _owner = self.turns.try_admit(&key)?;
-        let deadline = self.turns.deadline();
-        let events = tokio::select! {
-            biased;
-            () = deadline.cancelled() => return Err(ServiceError::TurnGateClosed),
-            result = self.perform_compaction(request_id, &key, CompactionReason::Manual, None) => result?,
-        };
-        Ok(Box::pin(futures_util::stream::iter(events)))
-    }
-
-    /// Pins for compaction, as a stream of events.
-    ///
-    /// The pins are persisted with the session's stats and the compaction
-    /// keeps the pinned turns verbatim; the client-facing frame the host
-    /// answers with is built there, so this answers with the session's
-    /// history page as it stands.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn context_pin_event(
-        &self,
-        request_id: u64,
-        key: SessionKey,
-        turn_ids: Vec<String>,
-        pinned: bool,
-    ) -> Result<super::EventStream, ServiceError> {
-        self.require_record(&key)?;
-        self.pin_turns(&key, &turn_ids, pinned).await?;
-        Ok(empty_history_page(request_id, key))
-    }
-
-    /// A rewind, as a stream of events.
-    ///
-    /// Rewinding is a host operation over the session's history: the service
-    /// records no rewind of its own here, so this answers with the session's
-    /// history page as it stands.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn rewind_event(
-        &self,
-        request_id: u64,
-        key: SessionKey,
-    ) -> Result<super::EventStream, ServiceError> {
-        self.require_record(&key)?;
-        Ok(empty_history_page(request_id, key))
-    }
-
-    /// One page of history, as a stream of events.
-    ///
-    /// The service answers history reads as `MessageReplayed` events; the
-    /// host gathers those into a `HistoryPage`. Until the host maps them
-    /// onto a wire page, this answers with an empty page.
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-    pub(super) async fn history_get_event(
-        &self,
-        request_id: u64,
-        key: SessionKey,
-    ) -> Result<super::EventStream, ServiceError> {
-        self.require_record(&key)?;
-        Ok(empty_history_page(request_id, key))
-    }
-
     /// The algorithm: summarise with the old transcript as the prefix, then
     /// seed a fresh Norte session with the summary, the todo list and the last
     /// `keep_recent` messages. The old session is never modified.
@@ -248,8 +180,10 @@ impl Service {
             .turns
             .cancellation(key)
             .ok_or(ServiceError::TurnGateClosed)?;
-        let (old, spec, _) = self.require_record(key)?;
-        let spec = spec.ok_or(ServiceError::NoModelConfigured)?;
+        let (old, _, _) = self.require_record(key)?;
+        let spec = self
+            .effective_spec_at(key, &self.configuration.active())?
+            .ok_or(ServiceError::NoModelConfigured)?;
         let engine = self.engine(&spec, Some(key))?;
         let state = engine.session(old).await?;
         if state.phase != crate::runtime::Phase::Idle {
@@ -257,7 +191,12 @@ impl Service {
                 "the Norte session is not idle; resolve the turn first".to_owned(),
             ));
         }
-        let history = engine.history(old).await?;
+        let mut history = engine.history(old).await?;
+        engine
+            .clone()
+            .with_prompt_override(self.bound_prompt(key))
+            .project_prompt(&mut history)
+            .await?;
         // The turns the user pinned stay verbatim through compaction: they
         // are moved out of the conversation the summarizer sees and seeded
         // into the fresh session untouched, after the summary. When the
@@ -309,23 +248,8 @@ impl Service {
                 .into_iter()
                 .collect()
         };
-        let pinned_messages: Vec<Message> = history
-            .iter()
-            .enumerate()
-            .filter(|(index, message)| {
-                pinned_indices.contains(index) && message.role != Role::System
-            })
-            .map(|(_, message)| message.clone())
-            .collect();
-        let conversation: Vec<Message> = history
-            .iter()
-            .enumerate()
-            .filter(|(index, message)| {
-                message.role != Role::System && !pinned_indices.contains(index)
-            })
-            .map(|(_, message)| message.clone())
-            .collect();
-        if conversation.is_empty() {
+        let plan = seed::Plan::new(&history, &pinned_indices, settings.compaction.keep_recent);
+        if !plan.has_conversation() {
             return Err(ServiceError::Compaction(
                 "there is no conversation to compact yet".to_owned(),
             ));
@@ -334,7 +258,7 @@ impl Service {
             .engine_with_layers(&spec, Some(key), None, None)?
             .with_store(Arc::new(InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
-        let mut request_messages = history.clone();
+        let mut request_messages = plan.for_summary();
         request_messages.push(Message::user(SUMMARY_PROMPT));
         summary_engine
             .append_history(scratch.id, request_messages)
@@ -372,20 +296,12 @@ impl Service {
                 "the model returned an empty summary".to_owned(),
             ));
         }
-        let start = recent_start(&conversation, settings.compaction.keep_recent);
-        let recent = conversation.get(start..).unwrap_or_default().to_vec();
         let fresh = engine.create().await?;
-        let mut seed = vec![Message::system(self.system_prompt.clone())];
-        seed.push(Message::user(format!(
-            "Summary of the earlier conversation, produced by Norte Code. Treat it as \
-             context, not as a new request:\n\n{summary}"
-        )));
         let todos = self.todo.text(Some(old));
-        if !todos.starts_with("(the task list is empty)") {
-            seed.push(Message::user(format!("Current task list:\n{todos}")));
-        }
-        seed.extend(pinned_messages);
-        seed.extend(recent);
+        let seed = plan.seed(
+            &summary,
+            (!todos.starts_with("(the task list is empty)")).then_some(todos.as_str()),
+        );
         engine.append_history(fresh.id, seed).await?;
         let seeded_history = engine.history(fresh.id).await?;
         let seeded = seeded_history.len();
@@ -484,20 +400,6 @@ impl Service {
         self.persist(key).await?;
         Ok(())
     }
-}
-
-/// One empty history page, the answer of the operations whose result the host
-/// builds itself.
-fn empty_history_page(request_id: u64, key: SessionKey) -> super::EventStream {
-    single(
-        request_id,
-        Some(key),
-        ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
-            items: Vec::new(),
-            has_more: false,
-            next: None,
-        }),
-    )
 }
 
 /// The instruction that turns the old transcript into a handoff summary.

@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "history_window.rs"]
+mod window;
+pub use window::*;
+
 /// What a replayed message carries, so the client renders it the way the
 /// conversation originally drew it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

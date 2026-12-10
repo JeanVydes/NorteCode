@@ -91,20 +91,32 @@ image when the model has no image input. This stays off until an agent opts in:
 
 A plugin that fails to load is reported and skipped. The server starts either
 way. The host checks the library's `norte_plugin_abi_version` against its own
-before loading it. The current interface is ABI version 4. A mismatch is
-refused with both numbers named, never loaded on a guess.
+before it calls the factory. The current interface is ABI version 5. Matching
+versions do not make native code safe: install only trusted, compatible builds.
 
-Plugins are loaded once at server startup. Tools, commands and catalogue entries are registered then. Widgets are evaluated on demand. Install, update, remove, enable and disable
-change files and emit `PluginChanged`, but they do not load or unload a shared
-library in the running process. Restart the service to apply any of them:
+Use the connected TUI or the explicit live CLI to administer the configured
+running service through its existing authenticated admin API:
 
 ```text
-norte service restart
+norte service plugins --live list
+norte service plugins --live disable <name>
+norte service plugins --live enable <name>
 ```
 
-Until a restart, a plugin disabled after it loaded still reports as loaded,
-and its tools and views can still be supplied by that process. There is
-no explicit plugin reload request.
+Disabling or removing a native plugin through the host withdraws its tools,
+commands, widgets, callbacks and catalogue entries. The next inference reads
+the new catalogue/declarations. A call already admitted can finish, but an old
+tool or callback cannot start new work, even after re-enabling the plugin.
+Unchanged resident binaries can be re-enabled with a fresh host context.
+Plugin-contributed routes never become entries in your on-disk catalogue.
+
+New or replaced native libraries require `norte service restart`. The host
+does not unload old libraries while their Rust objects or in-flight calls may
+still exist. The plugin list distinguishes physical residency (`loaded`) from
+availability, and reports enabled files that require a restart. The CLI without
+`--live` administers local files only. It does not notify a daemon or watch for
+filesystem changes; restart to apply such offline edits. A live request that
+is rejected never falls back to modifying files.
 
 ## The catalogue plugin, in detail
 

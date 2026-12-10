@@ -26,11 +26,9 @@ pub(crate) fn replay_text(message: &Message) -> Vec<ReplayedPart> {
                 out.push((ReplayedKind::Refusal, refusal.text.clone(), None));
             }
             Part::ToolCall(call) => {
-                let arguments = serde_json::to_string_pretty(&call.arguments)
-                    .unwrap_or_else(|_| call.arguments.to_string());
                 out.push((
                     ReplayedKind::ToolCall,
-                    format!("{} {}", call.name, arguments),
+                    call.name.to_string(),
                     Some(call.call_id.to_string()),
                 ));
             }
@@ -132,5 +130,14 @@ pub(super) fn session_phase(phase: norte_code_wire::TurnPhaseName) -> norte_code
         | TurnPhaseName::Responding
         | TurnPhaseName::Compacting
         | TurnPhaseName::Retrying => norte_code_wire::Phase::Running,
+    }
+}
+
+/// Older archive rows may contain a formatted tool name and private input.
+pub(super) fn archived_text(kind: norte_code_wire::ReplayedKind, text: String) -> String {
+    if kind == norte_code_wire::ReplayedKind::ToolCall {
+        "tool call".into()
+    } else {
+        text
     }
 }

@@ -18,7 +18,7 @@ fn a_loaded_library_resolves_to_its_declared_plugin_name() {
     use std::path::Path;
 
     let file = "libidentity_test_plugin.so";
-    super::remember_loaded(Path::new(file), "different-plugin-name");
+    super::identity::remember(Path::new(file), "different-plugin-name", None);
     assert_eq!(
         super::loaded_plugin_name(file).as_deref(),
         Some("different-plugin-name")

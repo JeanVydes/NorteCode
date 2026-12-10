@@ -18,6 +18,7 @@
 - [Configuration](reference/configuration.md)
 - [Protocol](reference/protocol.md)
 - [Runtime ownership](reference/runtime.md)
+- [Plugin runtime design (phase 0)](reference/plugin-runtime-design.md)
 - [Architecture checkpoint](reference/architecture-checkpoint.md)
 - [Dependency policy exceptions](reference/dependency-policy.md)
 - [Events](reference/events.md)

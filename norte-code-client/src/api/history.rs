@@ -78,6 +78,28 @@ impl RestClient {
             .map_err(|error| ApiError::InvalidResponse(error.to_string()))
     }
 
+    /// Reads one hard-bounded item page; does not silently fall back to a legacy turn page.
+    ///
+    /// # Errors
+    /// Returns an error if the server does not implement v2 or sends an uncorrelated response.
+    pub async fn history_window(
+        &self,
+        session: &str,
+        request: &norte_code_wire::HistoryWindowRequest,
+    ) -> Result<norte_code_wire::HistoryWindowReply, ApiError> {
+        let frame = Self::frame(
+            session,
+            FrameType::Standard(StandardFrameType::HistoryGet),
+            request,
+        )?;
+        let response = self.post_command(session, &frame).await?;
+        let reply = response.events.iter().find(|event| {
+            event.reference.as_ref() == Some(&frame.id) && event.session_id == session &&
+            matches!(&event.kind, FrameType::Extension(name) if name == norte_code_wire::HISTORY_WINDOW_FRAME)
+        }).ok_or_else(|| ApiError::InvalidResponse("No correlated v2 history reply; use history_before for legacy pages.".into()))?;
+        decode_payload(&reply.payload)
+    }
+
     /// The session's background jobs.
     ///
     /// # Errors

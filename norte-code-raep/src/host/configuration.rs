@@ -26,19 +26,15 @@ impl NorteCodeRaepHost {
         let session_id = frame.session_id;
         let session = SessionKey::new(session_id.clone());
         if let Some(agent_id) = &configure.agent_id
-            && agent_id != &self.config.agent_id
+            && agent_id != &self.agent_for_session(&session_id)
         {
             return Err(HostError::InvalidFrame(format!(
                 "agent_mismatch: session runs agent `{}`",
-                self.config.agent_id
+                self.agent_for_session(&session_id)
             )));
         }
         let (reasoning, model) = match &configure.agent_override {
-            Some(override_value) => {
-                let decoded = decode_override(override_value)?;
-                validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
-                decoded
-            }
+            Some(override_value) => decode_override(override_value)?,
             None => (None, None),
         };
         let mut output = Vec::new();

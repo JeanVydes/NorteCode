@@ -9,7 +9,7 @@ use super::loading::invalid;
 pub const DEFAULT_MCP_REQUEST_TIMEOUT_MS: u64 = 60_000;
 
 /// Limits shared by every configured MCP server.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct McpLimitsConfig {
     /// Deadline for a handshake, tool listing or tool call.

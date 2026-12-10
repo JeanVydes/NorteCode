@@ -136,8 +136,7 @@ impl Service {
                     }
                 };
                 edit_agent_mcp(path, agent, &edit)?;
-                self.reload_config()?;
-                self.reload_mcp().await;
+                self.reload_config_and_resources().await?;
                 mcp_changed = true;
             }
             AgentEdit::Confinement { setting } => {

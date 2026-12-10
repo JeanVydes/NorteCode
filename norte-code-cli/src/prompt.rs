@@ -11,6 +11,9 @@ use norte_code_client::{AgentClient as _, RestClient};
 use norte_code_wire::{ServerEventKind, SessionKey};
 
 use crate::service;
+mod configure;
+pub(super) mod review;
+use configure::configure;
 
 /// What the run prints.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,8 +29,10 @@ pub enum Mode {
 /// How the run treats the session it uses.
 #[derive(Clone, Default)]
 pub struct Options {
-    /// Live-only additional instructions, on a new session.
-    pub persona: Option<norte_code_wire::overrides::EphemeralAgent>,
+    /// Explicit private local terminal consent; never enabled automatically.
+    pub review_tools: bool,
+    /// A full canonical definition or typed patch resolved by the host before creation.
+    pub selection: Option<norte_code_config::AgentSelection>,
     /// Keep the session when the run ends; otherwise it is deleted.
     pub persists: bool,
     /// Send to this session instead of creating one.
@@ -164,8 +169,15 @@ async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), F
             {
                 let default_agent = service::agent_id();
                 let agent = options.agent.as_deref().unwrap_or(&default_agent);
-                if let Some(persona) = &options.persona {
-                    api.create_ephemeral_session(agent, persona.clone()).await
+                if let Some(selection) = &options.selection {
+                    api.create_defined_session(&norte_code_wire::overrides::DefinedSessionRequest {
+                        agent_id: options.agent.clone(),
+                        agent_selection: selection,
+                        title: None,
+                        provider: options.provider.clone(),
+                        model: options.model.clone(),
+                    })
+                    .await
                 } else {
                     api.create_session(agent, None, None).await
                 }
@@ -249,22 +261,35 @@ async fn converse(
     mode: Mode,
     options: &Options,
 ) -> Result<(), Failure> {
-    api.attach(session, agent).await.map_err(|error| {
-        Failure::new(
-            FailureKind::Attach,
-            format!("could not attach to the session: {error}"),
-        )
-    })?;
-    configure(api, session, provider, model, options).await?;
     let client = api
         .streaming_companion(session, agent)
         .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
-    let mut stream = client.open_events(session).await.map_err(|error| {
-        Failure::new(
-            FailureKind::Stream,
-            format!("could not open the session stream: {error}"),
-        )
-    })?;
+    let (mut stream, review) = if options.review_tools {
+        let (stream, controller) = client.open_review_controller(session).await.map_err(|_| {
+            Failure::new(
+                FailureKind::Attach,
+                "private authenticated controller was not granted",
+            )
+        })?;
+        (stream, Some(controller))
+    } else {
+        api.attach(session, agent).await.map_err(|error| {
+            Failure::new(
+                FailureKind::Attach,
+                format!("could not attach to the session: {error}"),
+            )
+        })?;
+        let stream = client.open_events(session).await.map_err(|error| {
+            Failure::new(
+                FailureKind::Stream,
+                format!("could not open the session stream: {error}"),
+            )
+        })?;
+        (stream, None)
+    };
+    configure(api, session, provider, model, options).await?;
+    let reviewer = review::drive(review);
+    tokio::pin!(reviewer);
     let timeout_s = match options.timeout_s {
         None => Some(DEFAULT_TIMEOUT_S),
         Some(0) => None,
@@ -313,6 +338,7 @@ async fn converse(
         // ends is cut short without waiting the whole timeout from the start.
         let left = budget.map(|limit| limit.saturating_sub(last_event.elapsed()));
         let next = tokio::select! {
+            e = &mut reviewer => return Err(Failure::new(FailureKind::Rejected,e)),
             () = &mut interrupt => {
                 printer.flush();
                 if let Some(turn) = turn.as_deref()
@@ -418,93 +444,6 @@ async fn converse(
         ));
     }
     printer.finish().await
-}
-
-/// Applies the run's reasoning and model overrides to the session.
-async fn configure(
-    api: &RestClient,
-    session: &str,
-    provider: Option<&str>,
-    model: Option<&str>,
-    options: &Options,
-) -> Result<(), Failure> {
-    let key = SessionKey::new(session.to_owned());
-    if let Some((provider, model)) = model_pair(options, provider, model) {
-        api.command(
-            Some(session),
-            norte_code_wire::ClientRequestKind::SetModel {
-                session: key.clone(),
-                provider,
-                model,
-            },
-        )
-        .await
-        .map_err(|error| {
-            Failure::new(
-                FailureKind::ModelIncompatible,
-                format!("the session did not take the model: {error}"),
-            )
-        })?;
-    }
-    if let Some(reasoning) = options.thinking.as_deref().map(thinking_value) {
-        api.command(
-            Some(session),
-            norte_code_wire::ClientRequestKind::SetReasoning {
-                session: key,
-                scope: norte_code_wire::ReasoningScope::Session,
-                reasoning,
-            },
-        )
-        .await
-        .map_err(|error| {
-            Failure::new(
-                FailureKind::ModelIncompatible,
-                format!("the session did not take the reasoning: {error}"),
-            )
-        })?;
-    }
-    Ok(())
-}
-
-/// The provider and model a run asks for.
-///
-/// A model alone keeps the session's provider, so `--model` does not need
-/// `--provider` beside it, and a provider alone switches only the provider.
-fn model_pair(
-    options: &Options,
-    current_provider: Option<&str>,
-    current_model: Option<&str>,
-) -> Option<(String, String)> {
-    let provider = options
-        .provider
-        .clone()
-        .or_else(|| current_provider.map(str::to_owned));
-    let model = options
-        .model
-        .clone()
-        .or_else(|| current_model.map(str::to_owned));
-    // One half without the other is a pair the service could not resolve, and
-    // a change that names only a provider keeps the model it had.
-    match (provider, model) {
-        (Some(provider), Some(model)) => Some((provider, model)),
-        _ => None,
-    }
-}
-
-/// The wire form of a reasoning setting.
-fn thinking_value(setting: &str) -> norte_code_wire::Reasoning {
-    match setting {
-        "auto" => norte_code_wire::Reasoning::Automatic,
-        "off" => norte_code_wire::Reasoning::Disabled,
-        other => match other.strip_prefix("budget:") {
-            Some(tokens) => norte_code_wire::Reasoning::Budget {
-                tokens: tokens.parse().unwrap_or(0),
-            },
-            None => norte_code_wire::Reasoning::Effort {
-                effort: other.to_owned(),
-            },
-        },
-    }
 }
 
 /// The transcript name of a history item.
@@ -731,10 +670,10 @@ enum TranscriptLine<'a> {
     Notice { text: &'a str },
     /// Text the model produced, streamed or joined.
     Text { text_kind: &'a str, text: &'a str },
-    /// A call the model made.
     ToolCall {
         tool: &'a str,
         call_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
         arguments: Option<&'a serde_json::Value>,
     },
     /// What the call answered.

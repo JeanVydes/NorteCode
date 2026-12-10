@@ -13,7 +13,12 @@
 #![forbid(unsafe_code)]
 
 mod agent;
+mod agent_binding;
+#[cfg(test)]
+mod agent_binding_tests;
+mod agent_ceiling;
 mod agent_edit;
+mod agent_fields;
 mod approvals;
 mod delegation;
 mod engine;
@@ -31,14 +36,16 @@ mod read_limits;
 mod schema;
 mod service;
 mod skill_limits;
+mod summary;
 mod tools;
 
-pub use agent::Agent;
+pub use agent::{Agent, AgentPatch};
+pub use agent_binding::{AgentSelection, SessionAgentBinding};
 pub use agent_edit::{
     ApprovalEdit, ConfinementEdit, McpEdit, agent_config_path, edit_agent_approval, edit_agent_mcp,
     set_agent_compaction, set_agent_confinement,
 };
-pub use approvals::ApprovalsConfig;
+pub use approvals::{ApprovalsConfig, ScopedToolPolicy, ToolCeiling};
 pub use delegation::{
     DEFAULT_CHILD_IDLE_TTL_S, DEFAULT_MAX_CONCURRENT_DELEGATES, DEFAULT_MAX_DELEGATION_DEPTH,
     DEFAULT_MAX_HELD_DELEGATOR_MESSAGES, DelegationConfig,

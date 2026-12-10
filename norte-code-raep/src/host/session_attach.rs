@@ -43,7 +43,11 @@ impl NorteCodeRaepHost {
         } else {
             attach.agent_id.clone()
         };
-        let service = self.service_for_agent(&agent_id)?;
+        let service = if frame.session_id.is_empty() {
+            self.service_for_agent(&agent_id)?
+        } else {
+            self.service_for_session(&frame.session_id)?
+        };
         let (session_id, created) = if frame.session_id.is_empty() {
             let key = service
                 .start_session_for(agent_id.clone(), None)

@@ -25,6 +25,8 @@ impl NorteCodeRaepHost {
         event: ServerEvent,
         turn_id_override: Option<TurnId>,
     ) -> Result<Envelope<Value>, HostError> {
+        let mut event = event;
+        super::public_projection::event(&mut event.kind);
         let kind = frame_type_for_event(&event.kind);
         let session_id = event
             .session
@@ -106,15 +108,17 @@ impl NorteCodeRaepHost {
         session_id: &str,
         frame: Envelope<Value>,
     ) -> Result<Envelope<Value>, HostError> {
-        let writer = super::emission::Writer::of(&self.writers, session_id, |queue| {
+        let writer = super::emission::Writer::of(&self.writers, session_id, |queue, closing| {
             emission::start_writer(
                 session_id.to_owned(),
                 queue,
+                closing,
                 Arc::clone(&self.state),
                 Arc::clone(&self.replay),
                 self.events.clone(),
-            );
-        });
+            )
+        })
+        .map_err(HostError::InvalidFrame)?;
         writer.emit(frame).await.map_err(HostError::InvalidFrame)
     }
     pub(crate) fn require_attached(&self, session_id: &str) -> Result<(), HostError> {

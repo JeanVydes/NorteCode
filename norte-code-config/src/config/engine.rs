@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Compaction settings.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CompactionConfig {
     /// Whether compaction may run.
@@ -37,7 +37,7 @@ impl Default for CompactionConfig {
 /// message is never sent twice. Only failures that can clear on their own are
 /// retried: rate limits, overload, server errors and transport errors. A quota
 /// or authentication failure is permanent and fails the turn immediately.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct RetryConfig {
     /// How many times to retry after the first failure. `0` disables retries.
@@ -60,7 +60,7 @@ impl Default for RetryConfig {
 }
 
 /// The default reasoning setting.
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ReasoningConfig {
     /// `auto`, `off`, an effort name, or a `{budget}` object.

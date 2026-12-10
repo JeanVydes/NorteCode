@@ -273,12 +273,9 @@ fn fold_tool_started(
             .and_then(|edit| edit.path.clone())
             .or(target)
             .or_else(|| command.map(str::to_owned));
-        let target = crate::delegation::label(
-            tool,
-            arguments.unwrap_or(&serde_json::Value::Null),
-            Some(model.default_agent_id()),
-        )
-        .or(target);
+        let target = arguments
+            .and_then(|args| crate::delegation::label(tool, args, Some(model.default_agent_id())))
+            .or(target);
         let console = if ToolKind::of(tool).is_shell() {
             command.map(|command| {
                 Box::new(
@@ -304,7 +301,8 @@ fn fold_tool_started(
             expanded: model.preferences.show_tool_output,
             meta: origin
                 .map(|origin| format!("plugin: {}", origin.plugin))
-                .or(meta),
+                .or(meta)
+                .or_else(|| crate::tool_kind::private_note(arguments)),
             diff,
             output: None,
             error: None,

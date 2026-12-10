@@ -26,6 +26,7 @@ use serde::Serialize;
 /// Events the connection reports to the interface.
 #[derive(Clone, Debug)]
 pub(crate) enum ClientEvent {
+    PrivateReview(crate::private_review::Pending),
     /// Something that happened to one particular session.
     Session {
         /// The session it is about.
@@ -899,6 +900,7 @@ async fn connection(
                     pending,
                     retry,
                     take_control,
+                    config.interactive_tool_review,
                 ))
             }
         });
@@ -1211,6 +1213,7 @@ async fn run_session_stream(
     pending: Option<PendingMessage>,
     retry: Arc<tokio::sync::Notify>,
     take_control: Arc<std::sync::atomic::AtomicBool>,
+    review_enabled: bool,
 ) {
     let mut pending = pending;
     let healthy_stream = Duration::from_secs(reconnect.healthy_stream_s);
@@ -1220,28 +1223,11 @@ async fn run_session_stream(
     let mut recovery = StreamRecovery::default();
     while !events.is_closed() {
         let force_control = take_control.swap(false, std::sync::atomic::Ordering::AcqRel);
-        let attachment = match client
-            .open_events_with_mode(
-                session.as_str(),
-                Some(raep_types::AttachMode::Controller),
-                Some(force_control),
-            )
-            .await
-        {
-            Ok(stream) => Ok(stream),
-            Err(error) if !force_control && error.is_session_busy() => {
-                client
-                    .open_events_with_mode(
-                        session.as_str(),
-                        Some(raep_types::AttachMode::Observer),
-                        Some(false),
-                    )
-                    .await
-            }
-            Err(error) => Err(error),
-        };
+        let attachment =
+            crate::private_review::attachment(&client, &session, review_enabled, force_control)
+                .await;
         let reason = match attachment {
-            Ok(mut stream) => {
+            Ok((mut stream, review)) => {
                 if !primed && pending.is_none() {
                     fetch_history(&api, session.as_str(), &events).await;
                 }
@@ -1262,7 +1248,7 @@ async fn run_session_stream(
                 {
                     return;
                 }
-                let requested_takeover = drive_stream(
+                let driving = drive_stream(
                     &mut stream,
                     &events,
                     &session,
@@ -1270,8 +1256,11 @@ async fn run_session_stream(
                     &mut recovery,
                     &retry,
                     &mut pending,
-                )
-                .await;
+                );
+                let requested_takeover = tokio::select! {
+                    result = driving => result,
+                    () = crate::private_review::service(review, &session, &events) => false,
+                };
                 if requested_takeover {
                     attempt = 0;
                     announced = false;

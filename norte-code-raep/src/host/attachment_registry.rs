@@ -14,9 +14,10 @@ const MAX_ATTACHED_SESSIONS: usize = 4096;
 pub(super) struct AttachmentRegistry(Mutex<HashMap<String, SessionLeases>>);
 
 #[derive(Default)]
-struct SessionLeases {
-    active: Attachments,
-    pending: Option<FrameId>,
+pub(super) struct SessionLeases {
+    pub(super) active: Attachments,
+    pub(super) pending: Option<FrameId>,
+    pub(super) approvals: Option<super::approval_channel::ApprovalChannel>,
 }
 
 /// A dropped attach future leaves the previous controller untouched.
@@ -39,6 +40,9 @@ impl Reservation {
             ));
         }
         leases.pending = None;
+        if attachment.mode == AttachMode::Controller {
+            leases.approvals = None;
+        }
         Ok(leases.active.open(attachment).revoked)
     }
 }
@@ -58,7 +62,7 @@ impl Drop for Reservation {
 }
 
 impl AttachmentRegistry {
-    fn leases(&self) -> MutexGuard<'_, HashMap<String, SessionLeases>> {
+    pub(super) fn leases(&self) -> MutexGuard<'_, HashMap<String, SessionLeases>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -78,9 +82,13 @@ impl AttachmentRegistry {
         if leases.pending.is_some()
             || (attachment.mode == AttachMode::Controller
                 && takeover == Some(false)
-                && leases
+                && (leases
                     .active
-                    .has_controller_other_than(attachment.client_id.as_deref()))
+                    .has_controller_other_than(attachment.client_id.as_deref())
+                    || (attachment.lifetime == super::attachments::AttachmentLifetime::Stream
+                        && leases.active.controller().is_some_and(|held| {
+                            held.lifetime == super::attachments::AttachmentLifetime::Stream
+                        }))))
         {
             return Err(HostError::Busy(
                 "another attachment holds or is negotiating control".into(),
@@ -134,7 +142,11 @@ impl AttachmentRegistry {
     fn close(&self, session: &str, operation: impl FnOnce(&mut Attachments)) {
         let mut sessions = self.leases();
         if let Some(leases) = sessions.get_mut(session) {
+            let previous = leases.active.controller().map(|c| c.id.clone());
             operation(&mut leases.active);
+            if leases.active.controller().map(|c| &c.id) != previous.as_ref() {
+                leases.approvals = None;
+            }
             if leases.active.is_empty() && leases.pending.is_none() {
                 sessions.remove(session);
             }

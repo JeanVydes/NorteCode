@@ -15,7 +15,7 @@ pub const DEFAULT_MAX_HELD_DELEGATOR_MESSAGES: usize = 20;
 pub const DEFAULT_CHILD_IDLE_TTL_S: u64 = 48 * 60 * 60;
 
 /// How much delegation one turn may start and keep.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct DelegationConfig {
     /// How deep a chain of child sessions may go.

@@ -29,6 +29,7 @@ preference changes back into `ui` and preserves the other keys.
 | `charts.density` | integer | `82` | >= 0, <= 255 | Probability that a candidate dot is drawn, from 0 to 100. |
 | `charts.dot_size` | string |  | `small` or `medium` or `large` | Character scale for halftone chart marks. |
 | `diff_style` | string |  | `unified` or `split` | How the diff of an `edit` call is drawn. |
+| `interactive_tool_review` | boolean | `false` |  | Explicitly offer private single-invocation review in the authenticated terminal UI. |
 | `norte_code_skill` | boolean | `true` |  | Install the built-in Norte Code operations skill on CLI startup. |
 | `queue_mode` | string | `"queue"` |  | What happens to a message typed while a turn is running: `reject`, `queue` or `interrupt`. An unknown value is reported beside the ones the client knows instead of failing the whole file, so the renderer can name them. |
 | `service_auth` | string or null | `null` |  | Optional raw bearer token for the service. |
