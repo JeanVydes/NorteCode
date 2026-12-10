@@ -113,7 +113,7 @@ async fn imported(service: &Service, lines: &[String], per_turn: usize) -> Sessi
         .map(|(i, line)| ImportedHistoryItem {
             role: TextRole::User,
             content: line.clone(),
-            turn_id: Some(format!("source-{}", i / per_turn)),
+            turn_id: Some(format!("source-{}", i.checked_div(per_turn).unwrap_or(0))),
             timestamp: None,
             origin: None,
         })

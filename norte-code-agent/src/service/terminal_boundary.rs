@@ -15,7 +15,7 @@ impl Service {
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }
 
-    /// The admission owner persists this before exposing TurnStarted or letting
+    /// The admission owner persists this before exposing `TurnStarted` or letting
     /// the model perform work. No graph activity is required to recover an empty turn.
     pub(super) async fn begin_terminal_turn(
         &self,
@@ -122,7 +122,14 @@ impl Service {
             r.live.phase = phase;
             changed
         })?;
-        self.notify_phase_change(key, phase, changed);
+        self.notify_phase_change(
+            key,
+            phase,
+            super::session_state::PhaseChange {
+                own: changed.is_some(),
+                parent: changed.flatten(),
+            },
+        );
         Ok(())
     }
 }

@@ -78,6 +78,7 @@ async fn open(backend: &Backend) -> Service {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn terminal_checkpoint_failure_is_correlated_and_repaired_on_real_stores() {
     // In-memory has no process persistence: the reopened host shares its live backend;
     // both disk variants instead open fresh directory and graph handles.
@@ -149,7 +150,10 @@ async fn terminal_checkpoint_failure_is_correlated_and_repaired_on_real_stores()
             .expect("session row");
         let stats = row.stats.expect("stored stats");
         assert_eq!(stats.pending_terminal_turn, Some(1));
-        assert!(stats.turn_boundaries.is_empty());
+        assert!(
+            stats.turn_boundaries.is_empty(),
+            "no turn boundaries expected"
+        );
         let head = backend.0.load(row.norte).await.expect("graph").head;
         assert!(head.is_some());
         drop(service);

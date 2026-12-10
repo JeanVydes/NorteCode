@@ -61,9 +61,12 @@ impl<'a> PrivateScreen<'a> {
         );
         let more_hint = format!("Type next for more, or deny {}", self.id);
         // Leave room for the entire instruction and one echoed decision line in canonical tty mode.
-        let reserved = end_hint.len().max(more_hint.len()).div_ceil(width)
-            + (self.id.len() + 8).div_ceil(width)
-            + 2;
+        let reserved = end_hint
+            .len()
+            .max(more_hint.len())
+            .div_ceil(width)
+            .saturating_add(self.id.len().saturating_add(8).div_ceil(width))
+            .saturating_add(2);
         let count = height
             .checked_sub(reserved)
             .filter(|n| *n > 0)
@@ -71,7 +74,7 @@ impl<'a> PrivateScreen<'a> {
         let last = self.offset.saturating_add(count).min(self.rows.len());
         self.next = (last < self.rows.len()).then_some(last);
         self.tty.write_all(b"\x1b[2J\x1b[H")?;
-        for row in &self.rows[self.offset..last] {
+        for row in self.rows.get(self.offset..last).unwrap_or_default() {
             writeln!(self.tty, "{row}")?;
         }
         let hint = if self.next.is_some() {

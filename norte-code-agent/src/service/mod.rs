@@ -255,7 +255,7 @@ impl Service {
                 r.durable
                     .agent_binding
                     .as_ref()
-                    .and_then(|b| b.approval_overlay())
+                    .and_then(norte_code_config::SessionAgentBinding::approval_overlay)
             })
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }

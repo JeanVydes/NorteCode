@@ -35,7 +35,7 @@ impl Service {
         let parent_config = self.profile_for_session_in(parent, &state)?;
         let parent_profile = &parent_config.id;
         let (agent_id, target_config) =
-            self.delegation_profile(&parent_config, requested_agent, &state)?;
+            Self::delegation_profile(&parent_config, requested_agent, &state)?;
         if &agent_id != parent_profile
             && self
                 .sessions
@@ -75,7 +75,6 @@ impl Service {
     }
 
     fn delegation_profile(
-        &self,
         parent_config: &Config,
         requested_agent: Option<&str>,
         state: &super::configuration::RuntimeConfiguration,

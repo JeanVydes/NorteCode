@@ -61,7 +61,7 @@ impl Service {
             return Err(ServiceError::Unsupported("prompt revision history is full"));
         }
         let receipt = PromptRevision {
-            sequence: u32::try_from(stats.prompt_revisions.len() + 1)
+            sequence: u32::try_from(stats.prompt_revisions.len().saturating_add(1))
                 .map_err(|_| ServiceError::Unsupported("prompt revision history is full"))?,
             config_revision: reviewed_revision,
             after_turn: stats.last_turn,

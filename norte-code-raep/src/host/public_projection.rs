@@ -92,19 +92,19 @@ pub(super) fn legacy(frame: &mut Envelope<Value>) -> Result<(), HostError> {
                 rewrite::<CanonicalEventPayload<CanonicalToolCallStarted>>(payload, |v| {
                     v.payload.arguments = None;
                     v.payload.source = None;
-                })?
+                })?;
             }
             Some(CanonicalEvent::TokenDelta) => {
                 rewrite::<CanonicalEventPayload<CanonicalTokenDelta>>(payload, |v| {
-                    clear_delta(&mut v.payload.delta)
-                })?
+                    clear_delta(&mut v.payload.delta);
+                })?;
             }
             Some(CanonicalEvent::HistoryMessage) => {
                 rewrite::<CanonicalEventPayload<CanonicalHistoryMessage>>(payload, |v| {
                     if v.payload.kind == ReplayedKind::ToolCall {
-                        v.payload.text = "tool call".into()
+                        v.payload.text = "tool call".into();
                     }
-                })?
+                })?;
             }
             _ => {}
         }
@@ -119,7 +119,7 @@ pub(super) fn legacy(frame: &mut Envelope<Value>) -> Result<(), HostError> {
         }
         FrameType::Standard(StandardFrameType::TokenDelta) => rewrite::<TokenDelta>(payload, |v| {
             if v.channel == TokenChannel::ToolArguments {
-                v.delta.clear()
+                v.delta.clear();
             }
         }),
         FrameType::Standard(StandardFrameType::HistoryPage) => {

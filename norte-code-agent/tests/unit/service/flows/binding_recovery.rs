@@ -87,8 +87,11 @@ async fn corrupt_bindings_isolate_one_session_and_fork_denials_survive_restart()
             fork_row.denied_tools,
             row(&service, &parent).await.denied_tools
         );
-        assert!(!fork_row.denied_tools.is_empty());
-        assert!(fork_row.allowed_tools.is_empty());
+        assert!(!fork_row.denied_tools.is_empty(), "denied tools expected");
+        assert!(
+            fork_row.allowed_tools.is_empty(),
+            "no tools allowed on the fork"
+        );
         let mut healthy_row = row(&service, &parent).await;
         healthy_row.phase = norte_code_wire::Phase::Running;
         service
@@ -136,7 +139,10 @@ async fn corrupt_bindings_isolate_one_session_and_fork_denials_survive_restart()
             resumed.require_record(&fork).expect("restored fork").0,
             "read"
         ));
-        assert!(row(&resumed, &fork).await.allowed_tools.is_empty());
+        assert!(
+            row(&resumed, &fork).await.allowed_tools.is_empty(),
+            "no tools allowed after resume"
+        );
         drop(resumed);
         std::fs::remove_dir_all(&root).expect("remove test fixture");
     }

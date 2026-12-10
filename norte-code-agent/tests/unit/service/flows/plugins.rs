@@ -58,7 +58,7 @@ async fn withdrawing_one_plugin_publication_does_not_leave_tools_or_merge_its_ro
             file.clone(),
             vec![tool],
             BTreeMap::from([(name.clone(), "fixture".into())]),
-            Default::default(),
+            norte_code_wire::catalog::Providers::default(),
             offered,
         )
         .unwrap();
@@ -73,8 +73,8 @@ async fn withdrawing_one_plugin_publication_does_not_leave_tools_or_merge_its_ro
         .publish_plugin_resources(
             vec![],
             BTreeMap::new(),
-            Default::default(),
-            Default::default(),
+            norte_code_wire::catalog::Providers::default(),
+            norte_code_wire::catalog::Models::default(),
         )
         .unwrap();
     let current = service.configuration.active();

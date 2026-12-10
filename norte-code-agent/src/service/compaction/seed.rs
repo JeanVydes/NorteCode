@@ -60,7 +60,7 @@ impl<'a> Plan<'a> {
             tail.iter()
                 .enumerate()
                 .filter(|(offset, m)| {
-                    let index = self.prefix_len + offset;
+                    let index = self.prefix_len.saturating_add(*offset);
                     is_policy(m) || index >= self.suffix || self.pins.contains(&index)
                 })
                 .map(|(_, m)| m.clone()),

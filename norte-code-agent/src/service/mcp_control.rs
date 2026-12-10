@@ -211,7 +211,7 @@ impl Service {
             return (0, 0);
         }
         let mut previous = std::mem::take(&mut *pool);
-        let mut recovered = 0;
+        let mut recovered: usize = 0;
         let default = &base.default_profile().id;
         for (id, profile) in profiles {
             let old = previous.remove(&id).unwrap_or_default();
@@ -235,7 +235,7 @@ impl Service {
                                 server.set_active(old.active);
                             }
                             if &id == default && failed.contains(&name) {
-                                recovered += 1;
+                                recovered = recovered.saturating_add(1);
                             }
                             next.servers.push(server);
                         }

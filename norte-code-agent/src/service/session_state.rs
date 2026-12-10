@@ -233,21 +233,28 @@ impl Service {
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
-        self.notify_phase_change(key, phase, changed);
+        self.notify_phase_change(
+            key,
+            phase,
+            PhaseChange {
+                own: changed.is_some(),
+                parent: changed.flatten(),
+            },
+        );
     }
 
     pub(super) fn notify_phase_change(
         &self,
         key: &SessionKey,
         phase: ProtocolPhase,
-        changed: Option<Option<SessionKey>>,
+        changed: PhaseChange,
     ) {
-        if changed.is_some() {
+        if changed.own {
             // The session's own phase goes to its own stream, with the turn it
             // belongs to, so a late frame is not painted over a later turn.
             self.emit_session_phase(key, phase);
         }
-        if let Some(Some(parent)) = changed {
+        if let Some(parent) = changed.parent {
             // And a child's phase is also its parent's business: the parent
             // rail lists its children, and a phase it only learns when it
             // polls is a child shown idle while it works.
@@ -318,4 +325,12 @@ impl Service {
         self.persist(&key).await?;
         Ok(Box::pin(futures_util::stream::empty()))
     }
+}
+
+/// What a phase write changed: the session's own phase and, when it is a
+/// child, the parent key its rail has to learn about.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PhaseChange {
+    pub(super) own: bool,
+    pub(super) parent: Option<SessionKey>,
 }
