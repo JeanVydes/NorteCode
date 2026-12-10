@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use norte_code_protocol::Store;
-use norte_code_protocol::directory::SessionDirectory;
-use norte_code_protocol::replay::ReplayJournal;
-use norte_code_protocol::uploads::{MemoryUploadIndex, UploadIndex};
+use norte_code_core::Store;
+use norte_code_core::directory::DirectoryBackend;
+use norte_code_core::replay::ReplayJournal;
+use norte_code_core::uploads::{MemoryUploadIndex, UploadIndex};
 use norte_code_store_sqlite::SqliteStore;
 
 use crate::storage::Backend;
@@ -24,7 +24,7 @@ pub struct Storage {
     /// Content-addressed bytes.
     pub blobs: Arc<dyn norte::BlobStore>,
     /// Sessions, telemetry, costs and the effect journal.
-    pub directory: Arc<dyn SessionDirectory>,
+    pub directory: Arc<dyn DirectoryBackend>,
     /// The frames a client can resume from.
     pub replay: Arc<dyn ReplayJournal>,
     /// Upload metadata.
@@ -71,7 +71,11 @@ pub async fn open(
     if !backend.is_durable() {
         return Ok(memory());
     }
-    let root = data_root(data_dir)?;
+    let data_dir = data_dir.map(std::path::Path::to_owned);
+    let root = norte_code_core::offload::offload(move || {
+        data_root(data_dir.as_deref()).map_err(|error| error.to_string())
+    })
+    .await??;
     match backend {
         Backend::Memory => Ok(memory()),
         Backend::Sqlite => {
@@ -86,19 +90,40 @@ pub async fn open(
                 directory: store,
             })
         }
-        Backend::Jsonl => Ok(Storage {
-            directory: Arc::new(norte_code_store_jsonl::JsonlDirectory::open(
-                root.join("jsonl"),
-            )?),
-            ..memory()
-        }),
+        Backend::Jsonl => Ok(norte_code_core::offload::offload(move || {
+            open_jsonl(&root.join("jsonl")).map_err(|e| e.to_string())
+        })
+        .await??),
     }
+}
+
+/// Opens and replays the complete adapter set on one blocking worker.
+fn open_jsonl(root: &std::path::Path) -> Result<Storage, Box<dyn std::error::Error + Send + Sync>> {
+    let directory = Arc::new(norte_code_store_jsonl::JsonlDirectory::open(root)?);
+    let blobs = Arc::new(norte_code_store_jsonl::JsonlBlobStore::open(
+        root.join("blobs"),
+    )?);
+    Ok(Storage {
+        store: Arc::new(norte_code_store_jsonl::JsonlStore::open(
+            root.join("graph"),
+        )?),
+        blobs: blobs.clone(),
+        replay: Arc::new(norte_code_store_jsonl::JsonlReplayJournal::open(
+            root.join("replay"),
+            REPLAY_BYTES,
+        )),
+        uploads: Arc::new(norte_code_store_jsonl::JsonlUploadIndex::open(
+            root.join("uploads"),
+            blobs,
+        )?),
+        directory,
+    })
 }
 
 /// The ports a host gets when nothing is written to disk.
 fn memory() -> Storage {
     Storage {
-        store: Arc::new(norte_code_protocol::InMemoryStore::new()),
+        store: Arc::new(norte_code_store_memory::InMemoryStore::new()),
         blobs: Arc::new(norte::InMemoryBlobStore::new()),
         directory: Arc::new(norte_code_store_memory::InMemoryDirectory::new()),
         replay: Arc::new(norte_code_store_memory::MemoryReplayJournal::new(

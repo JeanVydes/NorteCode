@@ -120,11 +120,11 @@ where
     P: FnOnce(bool) -> io::Result<()>,
     S: FnOnce() -> io::Result<()>,
 {
-    let path = norte_code_protocol::config::user_cli_path();
-    let config = norte_code_protocol::config::CliConfig::load(path.as_deref(), None)
+    let path = norte_code_config::user_cli_path();
+    let config = norte_code_config::CliConfig::load(path.as_deref(), None)
         .map_err(io::Error::other)?
         .config;
-    if config.service_type == norte_code_protocol::config::ServiceType::Remote {
+    if config.service_type == norte_code_config::ServiceType::Remote {
         prepare(false)?;
         return crate::app::run().map_err(io::Error::other);
     }

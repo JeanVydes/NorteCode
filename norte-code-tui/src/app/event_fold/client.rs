@@ -12,6 +12,9 @@ use super::super::DrainOutcome;
 use super::super::input::apply_key_intent;
 use super::history::{fold_history_event, fold_history_failure, fold_older_history};
 use super::{fold, push_attachment_notice, toast};
+#[path = "session_connection.rs"]
+mod session_connection;
+use session_connection::{apply_attached, apply_detached};
 
 fn fold_scoped_event(
     event: ClientEvent,
@@ -24,8 +27,11 @@ fn fold_scoped_event(
             fold(&event, tree, model, commands);
             true
         }
+        ClientEvent::PromptReceipt { ticket, turn } => tree
+            .find_mut::<ui::Transcript>("stream")
+            .is_some_and(|s| s.submitted(ticket, turn)),
         ClientEvent::History(items) => fold_history_event(tree, model, items),
-        ClientEvent::OlderHistory(items) => fold_older_history(tree, items),
+        ClientEvent::OlderHistory { query, result } => fold_older_history(tree, &query, result),
         ClientEvent::HistoryFailed { reason } => fold_history_failure(tree, model, &reason),
         ClientEvent::Children(children) => {
             model.session_mut().subagents = children
@@ -41,7 +47,17 @@ fn fold_scoped_event(
             true
         }
         ClientEvent::Detached { reason } => apply_detached(tree, model, &reason),
+        ClientEvent::ControlRejected { reason } => {
+            model.session_mut().takeover_pending = false;
+            super::notice(
+                tree,
+                format!("Control request declined · {reason}"),
+                ui::Tone::Warn,
+            )
+        }
         ClientEvent::Reconnecting => {
+            model.session_mut().control_mode = None;
+            model.session_mut().takeover_pending = false;
             model.session_mut().attachment = SessionAttachmentState::Connecting;
             true
         }
@@ -77,6 +93,11 @@ fn fold_parked_event(
     let Some(state) = model.registry.state(target) else {
         return false;
     };
+    if let ClientEvent::Server(incoming) = &event
+        && super::attachment_state::outdated(&incoming.kind, state)
+    {
+        return false;
+    }
     let previous_turn = state.turn;
     let previous_attachment = state.attachment.clone();
     let compaction_dock_message = match &event {
@@ -114,15 +135,20 @@ fn fold_parked_event(
         }
         _ => false,
     };
-    let finished = previous_turn != TurnState::Idle
-        && matches!(
-            &event,
-            ClientEvent::Server(event) if matches!(
-                event.kind,
-                norte_code_wire::ServerEventKind::TurnFinished { .. }
-                    | norte_code_wire::ServerEventKind::TurnStopped { .. }
-            )
-        );
+    let end_status = if previous_turn == TurnState::Idle {
+        None
+    } else {
+        match &event {
+            ClientEvent::Server(frame) => match &frame.kind {
+                norte_code_wire::ServerEventKind::TurnStopped(_) => Some("stopped"),
+                norte_code_wire::ServerEventKind::TurnFinished(end) => {
+                    Some(if end.cancelled { "stopped" } else { "finished" })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    };
     let mut parked = model.workspace.take(target).unwrap_or_default();
     let visible = model.registry.replace_focus(Some(target.clone()));
     fold_scoped_event(event, parked.transcript_tree(), model, commands);
@@ -135,7 +161,9 @@ fn fold_parked_event(
     }
     model.registry.replace_focus(visible);
     model.workspace.put(target, parked);
-    if finished && !detached_job_turn {
+    if let Some(status) = end_status
+        && !detached_job_turn
+    {
         let title = model
             .registry
             .state(target)
@@ -143,68 +171,11 @@ fn fold_parked_event(
             .unwrap_or(target.as_str());
         toast(
             tree,
-            &format!("{title} finished its turn"),
+            &format!("{title} {status} its turn"),
             ui::Tone::Neutral,
         );
     }
-    changed || finished
-}
-
-fn apply_attached(
-    tree: &mut terminalui::Tree,
-    model: &mut UiModel,
-    session: &norte_code_wire::SessionSummary,
-    preserve_transcript: bool,
-) -> bool {
-    let title = session
-        .title
-        .clone()
-        .unwrap_or_else(|| session.session_id.clone());
-
-    // Opening a session mounts it: its state is created on first sight, and
-    // the conversation being left is parked so it comes back intact.
-    //
-    // The exception is a session created by the first message of a draft: what
-    // is on screen is already that session's own optimistic message, so it
-    // stays where it is instead of being parked under the draft's placeholder.
-    let key = norte_code_wire::SessionKey::new(session.session_id.clone());
-    let already_open = model.registry.state(&key).is_some();
-    let leaving = model.registry.focused().cloned();
-    model.focus_session(&key);
-    // The screen already holds this session's own optimistic message when the
-    // host is confirming a draft's first send; only a real switch swaps.
-    let same_screen = leaving.as_ref() == Some(&key) || preserve_transcript;
-    if !same_screen {
-        crate::app::swap_session_workspace(tree, model, leaving.as_ref());
-    }
-    if !already_open {
-        let state = model.session_mut();
-        state.attachment = SessionAttachmentState::Connecting;
-        state.model.clone_from(&session.model);
-        state.provider.clone_from(&session.provider);
-        state.reasoning.clone_from(&session.reasoning);
-        state.is_subagent = session.parent_session_id.is_some();
-        state.title = Some(title);
-    }
-    true
-}
-
-fn apply_detached(
-    tree: &mut terminalui::Tree,
-    model: &mut UiModel,
-    reason: &crate::client_error::ClientError,
-) -> bool {
-    let reason = reason.to_string();
-    model.session_mut().attachment = SessionAttachmentState::Failed {
-        reason: reason.clone(),
-    };
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.push(ui::Item::Notice {
-            text: reason,
-            tone: ui::Tone::Error,
-        });
-    }
-    true
+    changed || end_status.is_some()
 }
 
 fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
@@ -242,16 +213,7 @@ fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
     true
 }
 
-fn fold_host_event(event: &ClientEvent, model: &mut UiModel) {
-    match event {
-        ClientEvent::ServerInfo(info) => model.server_info = Some(info.clone()),
-        ClientEvent::Liveness(live) => model.liveness = Some(live.clone()),
-        ClientEvent::Readiness(ready) => model.readiness = Some(ready.clone()),
-        ClientEvent::Quota(quota) => model.quota = Some(quota.clone()),
-        _ => {}
-    }
-}
-
+use session_connection::fold_host_event;
 pub(in crate::app) fn fold_upload_event(event: &ClientEvent, tree: &mut terminalui::Tree) -> bool {
     match event {
         ClientEvent::Uploaded {
@@ -365,9 +327,12 @@ pub(in crate::app) fn drain_server_events(
     while count < EVENTS_PER_FRAME {
         let next_event = receiver.try_recv();
         if next_event.is_ok() {
-            count += 1;
+            count = count.saturating_add(1);
         }
         match next_event {
+            Ok(ClientEvent::PrivateReview(pending)) => {
+                changed |= crate::private_review::admit(model, pending);
+            }
             Ok(ClientEvent::Session { target, event }) => {
                 if model.session().key.as_ref() == Some(&target) {
                     changed |= fold_scoped_event(*event, tree, model, commands);
@@ -375,8 +340,8 @@ pub(in crate::app) fn drain_server_events(
                     changed |= fold_parked_event(model, tree, &target, *event, commands);
                 }
             }
-            Ok(ClientEvent::OlderHistory(items)) => {
-                changed = fold_older_history(tree, items) || changed;
+            Ok(ClientEvent::OlderHistory { query, result }) => {
+                changed = fold_older_history(tree, &query, result) || changed;
             }
             Ok(ClientEvent::Attached {
                 session,
@@ -391,7 +356,11 @@ pub(in crate::app) fn drain_server_events(
             Ok(ClientEvent::Detached { reason }) => {
                 changed = apply_detached(tree, model, &reason) || changed;
             }
-            Ok(ClientEvent::Reconnecting | ClientEvent::Reconnected) => {}
+            Ok(
+                ClientEvent::Reconnecting
+                | ClientEvent::Reconnected
+                | ClientEvent::ControlRejected { .. },
+            ) => {}
             Ok(ClientEvent::ModelSelection {
                 session,
                 provider,
@@ -581,6 +550,11 @@ pub(in crate::app) fn drain_server_events(
                 }
                 changed = true;
             }
+            Ok(ClientEvent::PromptReceipt { ticket, turn }) => {
+                changed |= tree
+                    .find_mut::<ui::Transcript>("stream")
+                    .is_some_and(|s| s.submitted(ticket, turn));
+            }
             Ok(ClientEvent::History(items)) => {
                 changed = fold_history_event(tree, model, items) || changed;
             }
@@ -598,6 +572,7 @@ pub(in crate::app) fn drain_server_events(
                 };
             }
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                changed |= model.registry.transport_lost();
                 *events = None;
                 return DrainOutcome {
                     changed,

@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::tools::Workspace;
 use async_trait::async_trait;
 use norte::{Error, Result};
-use norte_code_protocol::tools::{PathKind, Workspace, check_kind};
 use norte_tools::files::{FileKind, FileSystem, LocalFileSystem};
 
 /// The file system the file tools of this host read and write through.
@@ -43,13 +43,28 @@ impl ConfinedFileSystem {
     }
 
     /// Where `path` lands, if it may be read or written: a regular file, or one
-    /// that does not exist yet. The shared check is what words the refusal.
+    /// that does not exist yet.
+    ///
+    /// The kind is asked of the same file system the bytes come from, so a host
+    /// that keeps its files elsewhere is checked against its own tree. What
+    /// this cannot promise is that the path still names the same file when the
+    /// executor opens it: the resolution and the open are two steps, and a
+    /// concurrent change of the tree lands between them. It is a gate on the
+    /// paths a tool names, not a sandbox.
     async fn checked(&self, path: &Path) -> Result<PathBuf> {
         let path = self.resolve(path)?;
-        if self.inner.kind(&path).await? != FileKind::Missing {
-            check_kind(&path, PathKind::File).map_err(Error::InvalidInput)?;
+        match self.inner.kind(&path).await? {
+            FileKind::File | FileKind::Missing => Ok(path),
+            FileKind::Directory => Err(Error::InvalidInput(format!(
+                "`{}` is a directory; this tool reads and writes files",
+                path.display()
+            ))),
+            FileKind::Other => Err(Error::InvalidInput(format!(
+                "`{}` is not a regular file; special files such as FIFOs, sockets and devices are \
+                 refused because they can block a tool indefinitely",
+                path.display()
+            ))),
         }
-        Ok(path)
     }
 }
 

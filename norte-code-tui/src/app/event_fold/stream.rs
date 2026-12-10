@@ -1,5 +1,4 @@
 //! Turn and tool events that drive the transcript stream.
-
 use norte_code_wire::ServerEventKind;
 
 use crate::client::UiCommand;
@@ -10,6 +9,10 @@ use crate::ui;
 use crate::ui_model::{TurnState, UiModel};
 
 use super::notice;
+#[path = "delta.rs"]
+mod delta;
+use super::attachment_state;
+use delta::fold_delta;
 
 #[allow(clippy::too_many_lines)]
 pub(in crate::app) fn fold_turn_event(
@@ -19,17 +22,9 @@ pub(in crate::app) fn fold_turn_event(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
     if let ServerEventKind::AttachmentState(snapshot) = kind {
-        let session = model.session_mut();
-        if snapshot.revoked {
-            if session.client_id == snapshot.client_id {
-                session.control_mode = snapshot.mode.clone();
-            }
+        if !attachment_state::apply(snapshot, tree, model) {
             return;
         }
-        if snapshot.client_id.is_some() {
-            session.client_id.clone_from(&snapshot.client_id);
-        }
-        session.control_mode = snapshot.mode.clone();
         if let Some(turn) = snapshot.active_turn.clone() {
             resume_turn(tree, model, turn);
         } else if model.session().active_turn.is_some() || model.session().turn.is_active() {
@@ -37,14 +32,26 @@ pub(in crate::app) fn fold_turn_event(
         }
         return;
     }
+    let active = model
+        .session()
+        .active_turn
+        .as_ref()
+        .and_then(|t| ui::parse_turn(Some(&t.id)));
+    if attachment_state::outdated(kind, model.session()) {
+        return;
+    }
     match kind {
         ServerEventKind::TurnFinished(finished) => {
+            model.session_mut().last_finished_turn = Some(finished.turn);
             model
                 .session_mut()
                 .detached_job_turns
                 .remove(&finished.turn);
         }
-        ServerEventKind::TurnStopped(_) => {
+        ServerEventKind::TurnStopped(stopped) => {
+            if let Some(turn) = stopped.turn.or(active) {
+                model.session_mut().last_finished_turn = Some(turn);
+            }
             if let Some(turn) = model
                 .session()
                 .active_turn
@@ -56,7 +63,10 @@ pub(in crate::app) fn fold_turn_event(
         }
         _ => {}
     }
-    if let ServerEventKind::TurnStarted { .. } = kind {
+    if let ServerEventKind::TurnStarted(started) = kind {
+        model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
+            id: format!("turn_{}", started.turn),
+        });
         model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
@@ -65,6 +75,20 @@ pub(in crate::app) fn fold_turn_event(
         return;
     }
     if let ServerEventKind::InputAccepted(accepted) = kind {
+        if accepted.queued {
+            super::toast(
+                tree,
+                "Message queued behind the active turn",
+                ui::Tone::Neutral,
+            );
+            return;
+        }
+        if ui::parse_turn(Some(&accepted.turn_id))
+            .is_some_and(|turn| active.is_some_and(|current| turn < current))
+        {
+            return;
+        }
+
         model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
@@ -109,14 +133,19 @@ pub(in crate::app) fn fold_turn_event(
             }
             notice(
                 tree,
-                format!("{} · {message}", steer_origin(id)),
+                format!("{} · {message}", delta::steer_origin(id)),
                 ui::Tone::Neutral,
             );
         }
         return;
     }
-    if let ServerEventKind::TurnFinished { .. } = kind {
-        finish_turn(tree, model, commands, None);
+    if let ServerEventKind::TurnFinished(finished) = kind {
+        finish_turn(
+            tree,
+            model,
+            commands,
+            finished.cancelled.then_some("cancelled"),
+        );
     }
     if let ServerEventKind::TurnStopped(stopped) = kind {
         finish_turn(tree, model, commands, Some(&stopped.reason));
@@ -244,12 +273,9 @@ fn fold_tool_started(
             .and_then(|edit| edit.path.clone())
             .or(target)
             .or_else(|| command.map(str::to_owned));
-        let target = crate::delegation::label(
-            tool,
-            arguments.unwrap_or(&serde_json::Value::Null),
-            Some(model.default_agent_id()),
-        )
-        .or(target);
+        let target = arguments
+            .and_then(|args| crate::delegation::label(tool, args, Some(model.default_agent_id())))
+            .or(target);
         let console = if ToolKind::of(tool).is_shell() {
             command.map(|command| {
                 Box::new(
@@ -275,36 +301,13 @@ fn fold_tool_started(
             expanded: model.preferences.show_tool_output,
             meta: origin
                 .map(|origin| format!("plugin: {}", origin.plugin))
-                .or(meta),
+                .or(meta)
+                .or_else(|| crate::tool_kind::private_note(arguments)),
             diff,
             output: None,
             error: None,
             console,
         });
-    }
-}
-
-fn fold_delta(delta: &norte_code_wire::Delta, tree: &mut terminalui::Tree, model: &mut UiModel) {
-    match delta {
-        norte_code_wire::Delta::Text { text, .. } => {
-            model.session_mut().turn = TurnState::Streaming;
-            if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-                stream.stop_thinking();
-                stream.push_assistant_text(text, model.session().active_turn.as_ref());
-            }
-        }
-        norte_code_wire::Delta::Reasoning { text, .. } => {
-            if model.session().turn != TurnState::Streaming {
-                model.session_mut().turn = TurnState::Thinking;
-            }
-            if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-                stream.push_reasoning_text(text);
-            }
-        }
-        norte_code_wire::Delta::Refusal { text, .. } => {
-            notice(tree, format!("refusal · {text}"), ui::Tone::Warn);
-        }
-        _ => {}
     }
 }
 
@@ -336,27 +339,7 @@ fn finish_turn(
     }
 }
 
-/// A short header for a message the host injected, read from the id it gave it.
-///
-/// The ids are the host's own names (`job:job-1`, `question:<uuid>`,
-/// `subagent:job-2`), so the origin is already in them and no second field has
-/// to travel to say it.
-fn steer_origin(id: &str) -> String {
-    match id.split_once(':') {
-        Some((kind, name)) => match kind {
-            "job" => format!("job {name}"),
-            "subagent" => format!("subagent {name}"),
-            "question" => format!("question {name}"),
-            other => format!("{other} {name}"),
-        },
-        None => "steering".to_owned(),
-    }
-}
-///
-/// Without it a reopened session looked idle although the host kept working:
-/// the turn's id was unknown, so `Esc` could not cancel it. An attach that
-/// replays the turn's own events first has already set it, and the same id is
-/// not set twice.
+/// Restore a running turn from an attach snapshot when there was no earlier start event.
 fn resume_turn(
     tree: &mut terminalui::Tree,
     model: &mut UiModel,

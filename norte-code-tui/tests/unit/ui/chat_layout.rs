@@ -66,6 +66,6 @@ fn a_narrow_area_never_underflows() {
         height: 2,
         ..area()
     });
-    assert_eq!(rail.expect("rail").width, 4);
-    assert_eq!(stream.width, 0);
+    assert_eq!(rail.expect("parked rail").width, 0);
+    assert_eq!(stream.width, 4);
 }

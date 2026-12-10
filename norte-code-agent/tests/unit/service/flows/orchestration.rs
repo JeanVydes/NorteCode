@@ -159,13 +159,11 @@ async fn restored_interactive_calls_settle_before_accepting_a_new_message() {
         entry.model.clear();
         entry.provider.clear();
         entry.phase = norte_code_wire::Phase::AwaitingTool;
-        let mut stats: super::session_stats::StoredStats =
-            serde_json::from_value(entry.stats).expect("stats");
-        stats.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
+        let stats = entry.stats.as_mut().expect("stats");
+        stats.pending_model = Some(norte_code_core::pending_model::PendingModel {
             provider: "test".to_owned(),
             model: "scripted".to_owned(),
         });
-        entry.stats = serde_json::to_value(stats).expect("stats");
         store
             .save_session(&entry)
             .await

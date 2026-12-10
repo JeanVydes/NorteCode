@@ -17,7 +17,7 @@ fn ended_sink() -> (
         engine: None,
         jobs: Arc::clone(&jobs),
         steering: Arc::clone(&steering),
-        service: Arc::new(RwLock::new(None)),
+        reports: Arc::default(),
         session,
         call_id,
         script: "echo hi".to_owned(),
@@ -64,17 +64,17 @@ fn detached_job_limits_report_the_effective_shell_bounds() {
         max_output_bytes: 4096,
         ..ShellLimits::default()
     };
-    let default_request: ShellRequest =
+    let mut default_request: ShellRequest =
         serde_json::from_value(serde_json::json!({"script": "echo hi"})).expect("request");
     assert_eq!(
-        job_limits(limits, &default_request),
+        job_limits(limits, &mut default_request),
         JobLimits {
             timeout_s: Some(12),
             max_output_bytes: Some(8192),
         }
     );
 
-    let bounded_request: ShellRequest = serde_json::from_value(serde_json::json!({
+    let mut bounded_request: ShellRequest = serde_json::from_value(serde_json::json!({
         "script": "echo hi",
         "timeout_ms": 5_000,
         "max_output_bytes": 100,
@@ -82,7 +82,7 @@ fn detached_job_limits_report_the_effective_shell_bounds() {
     }))
     .expect("request");
     assert_eq!(
-        job_limits(limits, &bounded_request),
+        job_limits(limits, &mut bounded_request),
         JobLimits {
             timeout_s: Some(5),
             max_output_bytes: Some(100),
@@ -141,7 +141,7 @@ fn a_job_adopted_after_its_process_ended_still_reports() {
         engine: None,
         jobs: Arc::clone(&jobs),
         steering: Arc::clone(&steering),
-        service: Arc::new(RwLock::new(None)),
+        reports: Arc::default(),
         session,
         call_id,
         script: "echo hi".to_owned(),

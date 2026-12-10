@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
-use norte_code_protocol::config::SandboxConfig;
+use norte_code_config::SandboxConfig;
 use norte_tools::{CommandRunner, LocalRunner, ShellRequest, Spawned};
 use tokio::process::Command;
 
@@ -70,7 +70,11 @@ impl CommandRunner for SandboxRunner {
 ///
 /// The command's program and arguments become the launcher's own arguments, so
 /// what runs inside the sandbox is exactly what would have run outside it. The
-/// environment and the working directory are the command's too.
+/// environment and the working directory are the command's too, kept as the OS
+/// strings they are: a path that is not UTF-8 must reach the process unchanged.
+/// The launcher itself is the program, so the stdio, the process group and
+/// `kill_on_drop` are [`LocalRunner`]'s to set, exactly as they are for an
+/// unsandboxed call.
 pub(super) fn sandbox_command(
     command: &Command,
     workspace: &Path,
@@ -78,11 +82,9 @@ pub(super) fn sandbox_command(
     writable: &[PathBuf],
 ) -> std::result::Result<Command, String> {
     let original = command.as_std();
-    let program = original.get_program().to_string_lossy().into_owned();
-    let args = original
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
+    let program = original.get_program().to_owned();
+    let args: Vec<std::ffi::OsString> =
+        original.get_args().map(std::ffi::OsStr::to_owned).collect();
     let (launcher, launcher_args) = wrap_command(
         program,
         args,
@@ -107,13 +109,13 @@ pub(super) fn sandbox_command(
 
 /// Wraps a command in the launcher of the platform's sandbox.
 fn wrap_command(
-    program: String,
-    args: Vec<String>,
+    program: std::ffi::OsString,
+    args: Vec<std::ffi::OsString>,
     cwd: Option<&Path>,
     workspace: &Path,
     network: bool,
     writable: &[PathBuf],
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<std::ffi::OsString>), String> {
     #[cfg(target_os = "linux")]
     {
         linux_wrap(program, args, cwd, workspace, network, writable)
@@ -133,44 +135,44 @@ fn wrap_command(
 /// host root, and explicit read-write binds for the workspace and extras.
 #[cfg(target_os = "linux")]
 fn linux_wrap(
-    program: String,
-    args: Vec<String>,
+    program: std::ffi::OsString,
+    args: Vec<std::ffi::OsString>,
     cwd: Option<&Path>,
     workspace: &Path,
     network: bool,
     writable: &[PathBuf],
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<std::ffi::OsString>), String> {
     let workspace = workspace
         .to_str()
         .ok_or_else(|| "the workspace path is not UTF-8".to_owned())?;
-    let mut wrapped = vec![
-        "--die-with-parent".to_owned(),
-        "--new-session".to_owned(),
-        "--unshare-all".to_owned(),
-        "--cap-drop".to_owned(),
-        "ALL".to_owned(),
-        "--ro-bind".to_owned(),
-        "/".to_owned(),
-        "/".to_owned(),
-        "--dev".to_owned(),
-        "/dev".to_owned(),
-        "--proc".to_owned(),
-        "/proc".to_owned(),
-        "--tmpfs".to_owned(),
-        "/tmp".to_owned(),
-        "--bind".to_owned(),
-        workspace.to_owned(),
-        workspace.to_owned(),
+    let mut wrapped: Vec<std::ffi::OsString> = vec![
+        "--die-with-parent".into(),
+        "--new-session".into(),
+        "--unshare-all".into(),
+        "--cap-drop".into(),
+        "ALL".into(),
+        "--ro-bind".into(),
+        "/".into(),
+        "/".into(),
+        "--dev".into(),
+        "/dev".into(),
+        "--proc".into(),
+        "/proc".into(),
+        "--tmpfs".into(),
+        "/tmp".into(),
+        "--bind".into(),
+        workspace.into(),
+        workspace.into(),
     ];
     if network {
-        wrapped.push("--share-net".to_owned());
+        wrapped.push("--share-net".into());
     }
     for path in writable {
         let path = path
             .to_str()
             .ok_or_else(|| "a writable sandbox path is not UTF-8".to_owned())?;
         if path != workspace {
-            wrapped.extend(["--bind".to_owned(), path.to_owned(), path.to_owned()]);
+            wrapped.extend([std::ffi::OsString::from("--bind"), path.into(), path.into()]);
         }
     }
     let cwd = match cwd {
@@ -179,8 +181,12 @@ fn linux_wrap(
             .ok_or_else(|| "the command working directory is not UTF-8".to_owned())?,
         None => workspace,
     };
-    wrapped.extend(["--chdir".to_owned(), cwd.to_owned(), "--".to_owned()]);
-    wrapped.push(program);
+    wrapped.extend([
+        std::ffi::OsString::from("--chdir"),
+        cwd.into(),
+        std::ffi::OsString::from("--"),
+        program,
+    ]);
     wrapped.extend(args);
     Ok(("bwrap".to_owned(), wrapped))
 }
@@ -221,18 +227,18 @@ pub(super) fn macos_profile(
 /// macOS seatbelt: wraps the command in `sandbox-exec` with [`macos_profile`].
 #[cfg(target_os = "macos")]
 fn macos_wrap(
-    program: String,
-    args: Vec<String>,
+    program: std::ffi::OsString,
+    args: Vec<std::ffi::OsString>,
     cwd: Option<&Path>,
     workspace: &Path,
     network: bool,
     writable: &[PathBuf],
-) -> std::result::Result<(String, Vec<String>), String> {
+) -> std::result::Result<(String, Vec<std::ffi::OsString>), String> {
     let _ = cwd;
     let mut wrapped = vec![
-        "-p".to_owned(),
-        macos_profile(workspace, network, writable)?,
-        "--".to_owned(),
+        std::ffi::OsString::from("-p"),
+        macos_profile(workspace, network, writable)?.into(),
+        std::ffi::OsString::from("--"),
         program,
     ];
     wrapped.extend(args);

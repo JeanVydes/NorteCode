@@ -11,6 +11,25 @@ use super::document::{self, DocumentState};
 
 impl PlanOverlay {
     pub(super) fn paint(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        if self.plan.is_none() && self.plans.is_none() {
+            return;
+        }
+        let area = area.intersection(buf.area);
+        self.list_body = Rect::default();
+        self.body = Rect::default();
+        if area.height < 8 || area.width < 12 {
+            self.area = area;
+            if !area.is_empty() {
+                buf.set_stringn(
+                    area.x,
+                    area.y,
+                    "Plans · Esc back",
+                    usize::from(area.width),
+                    Style::default().fg(theme.accent),
+                );
+            }
+            return;
+        }
         if self.plan.is_none() && self.plans.is_some() {
             self.paint_list(area, buf, theme);
             return;
@@ -36,7 +55,7 @@ impl PlanOverlay {
         let footer = layout.footer;
         if footer < inner.bottom() {
             buf.set_stringn(
-                inner.x + 1,
+                inner.x.saturating_add(1),
                 footer,
                 "j/k scroll  ·  g/G top or bottom  ·  Esc back",
                 usize::from(inner.width.saturating_sub(2)),
@@ -53,8 +72,8 @@ impl PlanOverlay {
             return;
         }
         let body = Rect::new(
-            inner.x + 1,
-            inner.y + 2,
+            inner.x.saturating_add(1),
+            inner.y.saturating_add(2),
             inner.width.saturating_sub(2),
             inner.height.saturating_sub(4),
         );
@@ -63,8 +82,8 @@ impl PlanOverlay {
         let visible = usize::from(body.height).max(1);
         if self.list_selected < self.list_offset {
             self.list_offset = self.list_selected;
-        } else if self.list_selected >= self.list_offset + visible {
-            self.list_offset = self.list_selected + 1 - visible;
+        } else if self.list_selected >= self.list_offset.saturating_add(visible) {
+            self.list_offset = self.list_selected.saturating_add(1).saturating_sub(visible);
         }
         if plans.is_empty() {
             buf.set_stringn(
@@ -98,15 +117,17 @@ impl PlanOverlay {
             };
             buf.set_stringn(
                 body.x,
-                body.y + u16::try_from(row - self.list_offset).unwrap_or(u16::MAX),
+                body.y.saturating_add(
+                    u16::try_from(row.saturating_sub(self.list_offset)).unwrap_or(u16::MAX),
+                ),
                 text,
                 usize::from(body.width),
                 style,
             );
         }
         buf.set_stringn(
-            inner.x + 1,
-            inner.bottom() - 1,
+            inner.x.saturating_add(1),
+            inner.bottom().saturating_sub(1),
             "↑/↓ select  ·  Enter preview  ·  Esc close",
             usize::from(inner.width.saturating_sub(2)),
             Style::default().fg(theme.muted),
@@ -125,8 +146,10 @@ fn dialog(area: Rect) -> Rect {
     let width = area.width.saturating_mul(88) / 100;
     let height = area.height.saturating_mul(84) / 100;
     Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
+        x: area.x.saturating_add(area.width.saturating_sub(width) / 2),
+        y: area
+            .y
+            .saturating_add(area.height.saturating_sub(height) / 2),
         width,
         height,
     }
@@ -152,7 +175,7 @@ fn chrome(theme: &Theme) -> Chrome {
 
 fn paint_title(buf: &mut Buffer, inner: Rect, theme: &Theme, title: &str) {
     buf.set_stringn(
-        inner.x + 1,
+        inner.x.saturating_add(1),
         inner.y,
         title,
         usize::from(inner.width.saturating_sub(2)),
@@ -164,8 +187,8 @@ fn paint_title(buf: &mut Buffer, inner: Rect, theme: &Theme, title: &str) {
 
 fn paint_header(buf: &mut Buffer, inner: Rect, theme: &Theme, plan: &norte_code_wire::PlanSummary) {
     buf.set_stringn(
-        inner.x + 1,
-        inner.y + 1,
+        inner.x.saturating_add(1),
+        inner.y.saturating_add(1),
         format!(
             "{}  ·  {}  ·  rev {}  ·  {}",
             plan.id,

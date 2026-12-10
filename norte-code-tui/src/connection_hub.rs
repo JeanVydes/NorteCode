@@ -87,11 +87,16 @@ impl ConnectionHub {
     }
 
     /// Reopen the stream and explicitly take control from its current owner.
-    pub(crate) fn take_control(&self, session: &SessionKey) {
+    pub(crate) fn take_control(&self, session: &SessionKey) -> bool {
         if let Some(stream) = self.streams.get(session) {
+            if stream.task.is_finished() {
+                return false;
+            }
             stream.take_control.store(true, Ordering::Release);
             stream.retry.notify_one();
+            return true;
         }
+        false
     }
 
     pub(crate) async fn unmount(&mut self, session: &SessionKey) {

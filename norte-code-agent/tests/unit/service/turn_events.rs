@@ -1,7 +1,7 @@
 use chrono::Utc;
 use norte::Usage;
 use norte::id::Digest;
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
 
 use super::{Stats, accumulate_usage, take_for_message};
 

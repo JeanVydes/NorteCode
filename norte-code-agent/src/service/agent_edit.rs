@@ -5,7 +5,7 @@
 //! Approvals and MCP reach `service.json`, which a restart reads; compaction is
 //! also applied to the configuration in force, so the change is live.
 
-use norte_code_protocol::config::{
+use norte_code_config::{
     ConfinementEdit, McpEdit, edit_agent_mcp, set_agent_compaction, set_agent_confinement,
 };
 use norte_code_wire::{AgentEdit, RuleScope};
@@ -31,15 +31,16 @@ impl Service {
         } else {
             agent_id.to_owned()
         };
-        let path = norte_code_protocol::config::agent_config_path(self.config_path().as_deref())
-            .ok_or_else(|| {
+        let path = norte_code_config::agent_config_path(self.config_path().as_deref()).ok_or_else(
+            || {
                 ServiceError::Approval(
                     "no config path; set --config before editing an agent".to_owned(),
                 )
-            })?;
+            },
+        )?;
         let mcp_changed = self.apply_agent_edit(&agent, &path, change).await?;
         if mcp_changed {
-            return Ok(self.mcp_list_event(request_id));
+            return Ok(self.mcp_list_event(request_id, &agent));
         }
         Ok(super::mapping::single(
             request_id,
@@ -50,6 +51,21 @@ impl Service {
         ))
     }
 
+    fn require_profile_session(
+        &self,
+        agent: &str,
+        session: Option<&norte_code_wire::SessionKey>,
+    ) -> Result<(), ServiceError> {
+        let key = session
+            .ok_or_else(|| ServiceError::Approval("no session for profile approval".to_owned()))?;
+        if self.profile_for_session(key)?.id != agent {
+            return Err(ServiceError::Approval(
+                "session belongs to another profile".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Applies one edit and refreshes whatever it changed.
     async fn apply_agent_edit(
         &self,
@@ -57,6 +73,12 @@ impl Service {
         path: &std::path::Path,
         change: &AgentEdit,
     ) -> Result<bool, ServiceError> {
+        let _edit = match change {
+            AgentEdit::Approval { .. } | AgentEdit::ForgetApproval { .. } => None,
+            AgentEdit::Mcp { .. }
+            | AgentEdit::Confinement { .. }
+            | AgentEdit::Compaction { .. } => Some(self.profile_edit.lock().await),
+        };
         let mut mcp_changed = false;
         match change {
             AgentEdit::Approval {
@@ -65,18 +87,32 @@ impl Service {
                 scope,
                 session,
             } => {
-                let global = *scope == RuleScope::Global;
-                self.set_approval_rule(session.as_ref(), tool, *allow, global)
-                    .await?;
+                if *scope == RuleScope::Global {
+                    self.edit_profile_approval(agent, tool, (*allow).into())
+                        .await?;
+                } else {
+                    self.require_profile_session(agent, session.as_ref())?;
+                    self.set_approval_rule(session.as_ref(), tool, *allow, false)
+                        .await?;
+                }
             }
             AgentEdit::ForgetApproval {
                 tool,
                 scope,
                 session,
             } => {
-                let global = *scope == RuleScope::Global;
-                self.forget_approval_rule(session.as_ref(), tool, global)
+                if *scope == RuleScope::Global {
+                    self.edit_profile_approval(
+                        agent,
+                        tool,
+                        norte_code_config::ApprovalEdit::Forget,
+                    )
                     .await?;
+                } else {
+                    self.require_profile_session(agent, session.as_ref())?;
+                    self.forget_approval_rule(session.as_ref(), tool, false)
+                        .await?;
+                }
             }
             AgentEdit::Mcp { action } => {
                 let edit = match action {
@@ -100,7 +136,7 @@ impl Service {
                     }
                 };
                 edit_agent_mcp(path, agent, &edit)?;
-                self.reload_mcp().await;
+                self.reload_config_and_resources().await?;
                 mcp_changed = true;
             }
             AgentEdit::Confinement { setting } => {

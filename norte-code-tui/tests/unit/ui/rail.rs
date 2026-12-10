@@ -280,9 +280,9 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> terminalui::InputEvent 
 }
 
 fn painted_text(buf: &Buffer, area: Rect) -> String {
-    (area.y..area.y + area.height)
+    (area.y..area.bottom())
         .map(|y| {
-            (area.x..area.x + 28)
+            (area.x..area.x.saturating_add(28).min(area.right()))
                 .map(|x| buf[(x, y)].symbol())
                 .collect::<String>()
         })

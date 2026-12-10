@@ -1,6 +1,6 @@
 //! What a user input asks the turn to look like.
 
-use super::{AcceptedUserInput, HostError, ResponseFormatKind, decode_override, validate_override};
+use super::{AcceptedUserInput, HostError, ResponseFormatKind, decode_override};
 
 /// The per-turn shaping an input asks for: reasoning, response format and
 /// output modalities it has already checked.
@@ -46,11 +46,7 @@ impl TurnShaping {
         // the turn's own reasoning/budget. Model changes are not a per-turn
         // concept in the service, so a model override here is rejected.
         let (override_reasoning, override_model) = match &input.overrides {
-            Some(value) => {
-                let decoded = decode_override(value);
-                validate_override(decoded.0.as_ref(), decoded.1.as_ref())?;
-                decoded
-            }
+            Some(value) => decode_override(value)?,
             None => (None, None),
         };
         if override_model.is_some() {

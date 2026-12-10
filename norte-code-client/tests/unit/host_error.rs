@@ -58,4 +58,5 @@ fn leaves_other_refusals_alone() {
 fn reports_no_refusal_for_a_body_that_carries_none() {
     assert!(HostError::parse("{\"events\": []}").is_none());
     assert!(HostError::parse("not json").is_none());
+    assert!(HostError::parse(r#"{"payload":{}}"#).is_none());
 }

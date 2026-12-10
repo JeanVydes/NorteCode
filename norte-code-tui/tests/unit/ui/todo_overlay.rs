@@ -50,3 +50,30 @@ fn overlay_lists_each_todo_with_its_full_state_and_closes_on_escape() {
     assert!(outcome.is_consumed());
     assert!(!tree.find::<TodoOverlay>("todos").unwrap().is_open());
 }
+
+#[test]
+fn end_stops_at_the_last_wrapped_task_and_resize_reclamps() {
+    let mut overlay = TodoOverlay::default();
+    overlay.open(
+        (0..12)
+            .map(|i| norte_code_wire::TodoInfo {
+                status: norte_code_wire::TodoStatus::Pending,
+                content: format!("Task {i}: 中 wide words and wrapped text"),
+            })
+            .collect(),
+    );
+    let mut tree = Tree::new(node("todos", overlay));
+    let small = Rect::new(2, 3, 32, 12);
+    let mut buf = Buffer::empty(small);
+    tree.render(small, &mut buf, &Theme::default());
+    for code in [KeyCode::End, KeyCode::PageDown, KeyCode::Down] {
+        tree.handle_event(&InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+    tree.render(small, &mut buf, &Theme::default());
+    let page = tree.find::<TodoOverlay>("todos").unwrap();
+    assert!(page.max_scroll > 0);
+    assert_eq!(page.scroll, page.max_scroll);
+    let large = Rect::new(0, 0, 90, 45);
+    tree.render(large, &mut Buffer::empty(large), &Theme::default());
+    assert_eq!(tree.find::<TodoOverlay>("todos").unwrap().scroll, 0);
+}

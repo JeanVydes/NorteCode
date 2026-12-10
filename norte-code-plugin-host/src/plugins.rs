@@ -14,19 +14,10 @@ use norte_code_wire::plugin_widgets::{
 
 /// The version of the plugin interface a plugin was built against.
 ///
-/// A plugin is a shared library loaded into a process that is already running,
-/// and the two sides have to agree on the shape of what they pass to each
-/// other. They cannot agree at compile time — the plugin is built on its own,
-/// against its own copy of this crate — so the version is a number both sides
-/// carry and the host refuses a plugin whose number is not its own.
-///
-/// Changes to the [`Plugin`] vtable or the layout of its argument and return
-/// types require every plugin to be rebuilt. The host rejects a different version before constructing the
-/// trait object, because calling an old vtable can crash the process.
-///
-/// The check is an exact match on purpose: a plugin built against another
-/// version is a plugin whose method table this host cannot call safely, so it
-/// is refused with the two numbers named rather than loaded on a guess.
+/// The host refuses a known interface mismatch before calling the factory.
+/// Equality does **not** establish ABI compatibility: a Rust trait object has
+/// no stable cross-build ABI. Only install trusted plugins built with the same
+/// compiler, target, crate versions, features, and compatible allocator.
 pub const PLUGIN_ABI_VERSION: u32 = 5;
 
 /// The symbol a plugin exports to say which version it was built against.
@@ -115,6 +106,23 @@ pub struct Catalogue {
     pub models: Vec<Model>,
 }
 
+impl Catalogue {
+    /// Keep the first declaration of each key, in load order.
+    pub(crate) fn merge(offers: impl IntoIterator<Item = Catalogue>) -> Self {
+        let mut catalogue = Self::default();
+        let mut keys = std::collections::BTreeSet::new();
+        for offered in offers {
+            for (id, provider) in offered.providers {
+                catalogue.providers.entry(id).or_insert(provider);
+            }
+            catalogue
+                .models
+                .extend(offered.models.into_iter().filter(|m| keys.insert(m.key())));
+        }
+        catalogue
+    }
+}
+
 /// Request-scoped session information provided by the host to a plugin.
 pub struct PluginInvocation {
     /// The requesting client's session, provider and model.
@@ -196,13 +204,25 @@ impl fmt::Debug for PluginContext {
 
 /// Every plugin this client loaded.
 ///
-/// It is a plain collection with no interior mutability: plugins are loaded
-/// once, at startup, and nothing adds one while a turn runs. A registry that
-/// could change under a frame would need a lock in the drawing path, which is
-/// how a plugin ends up able to stall the interface.
+/// Entries can be shared between immutable active views. Only rebinding the
+/// generation-scoped host context takes an individual plugin write lock.
 #[derive(Default)]
 pub struct Plugins {
-    loaded: Vec<Box<dyn Plugin>>,
+    loaded: Vec<Arc<Resident>>,
+}
+struct Resident {
+    name: String,
+    plugin: std::sync::RwLock<Box<dyn Plugin>>,
+}
+impl Resident {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Box<dyn Plugin>> {
+        self.plugin
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl Plugins {
@@ -219,9 +239,31 @@ impl Plugins {
     /// the person is looking for. What a repeat breaks is the reporting, and
     /// the report says both.
     pub fn add(&mut self, plugin: Box<dyn Plugin>) {
-        self.loaded.push(plugin);
+        self.loaded.push(Arc::new(Resident {
+            name: plugin.name().to_owned(),
+            plugin: std::sync::RwLock::new(plugin),
+        }));
     }
 
+    pub(crate) fn select(&self, active: impl Fn(&str) -> bool) -> Self {
+        Self {
+            loaded: self
+                .loaded
+                .iter()
+                .filter(|p| active(p.name()))
+                .cloned()
+                .collect(),
+        }
+    }
+    pub(crate) fn rebind(&self, name: &str, context: PluginContext) {
+        if let Some(resident) = self.loaded.iter().find(|p| p.name() == name) {
+            resident
+                .plugin
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .set_context(context);
+        }
+    }
     /// Whether any plugin was loaded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -249,7 +291,7 @@ impl Plugins {
     pub fn tools(&self) -> Vec<Arc<dyn AnyFunction>> {
         self.loaded
             .iter()
-            .flat_map(|plugin| plugin.tools())
+            .flat_map(|plugin| plugin.read().tools())
             .collect()
     }
 
@@ -261,6 +303,7 @@ impl Plugins {
             .iter()
             .flat_map(|plugin| {
                 plugin
+                    .read()
                     .widgets()
                     .into_iter()
                     .map(|definition| WidgetRegistration {
@@ -284,6 +327,7 @@ impl Plugins {
         self.loaded
             .iter()
             .find(|plugin| plugin.name() == key.plugin)?
+            .read()
             .widget(&key.widget, invocation)
     }
 
@@ -295,6 +339,7 @@ impl Plugins {
             .flat_map(|plugin| {
                 let name = plugin.name().to_owned();
                 plugin
+                    .read()
                     .tools()
                     .into_iter()
                     .map(move |tool| (name.clone(), tool))
@@ -308,7 +353,7 @@ impl Plugins {
         let mut registry = CommandRegistry::default();
         for (index, plugin) in self.loaded.iter().enumerate() {
             registry.set_registration_owner(index, plugin.name().to_owned());
-            plugin.register_commands(&mut registry);
+            plugin.read().register_commands(&mut registry);
             registry.clear_registration_owner();
         }
         registry
@@ -359,73 +404,15 @@ impl Plugins {
                 "arguments do not match the registered command".to_owned(),
             ));
         }
-        plugin.execute_command(command, arguments, invocation)
+        plugin
+            .read()
+            .execute_command(command, arguments, invocation)
     }
 
-    /// one thing and meaning another.
+    /// Aggregates the first offering for each distinct provider or model key.
     #[must_use]
     pub fn catalogue(&self) -> Catalogue {
-        let mut catalogue = Catalogue::default();
-        let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for plugin in &self.loaded {
-            let plugin_name = plugin.name();
-            let started_at = std::time::Instant::now();
-            tracing::info!(plugin = plugin_name, "loading plugin catalogue");
-            let offered = plugin.catalogue();
-            let providers_offered = offered.providers.len();
-            let models_offered = offered.models.len();
-            let mut providers_added = 0;
-            let mut models_added = 0;
-            for (id, provider) in offered.providers {
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    catalogue.providers.entry(id)
-                {
-                    entry.insert(provider);
-                    providers_added += 1;
-                }
-            }
-            for model in offered.models {
-                let key = model.key();
-                if !keys.insert(key) {
-                    continue;
-                }
-                catalogue.models.push(model);
-                models_added += 1;
-            }
-            let elapsed_ms = started_at.elapsed().as_millis();
-            if providers_offered > 0 && models_added == 0 {
-                tracing::warn!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue added no models"
-                );
-            } else if providers_offered == 0 && models_offered == 0 {
-                tracing::info!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue returned no entries"
-                );
-            } else {
-                tracing::info!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue loaded"
-                );
-            }
-        }
-        catalogue
+        Catalogue::merge(self.loaded.iter().map(|plugin| plugin.read().catalogue()))
     }
 }
 

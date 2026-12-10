@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag to publish, for example v0.1.0.
+        description: Select the tag as the workflow ref, then enter the same tag here (for example v0.1.0).
         required: true
 
 permissions:
@@ -32,15 +32,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.sha }}
 
       - name: Compare
         shell: bash
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$REQUESTED_TAG"
+          if [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "Select the same immutable tag for CI and packaging" >&2
+            exit 1
+          fi
           version=$(cargo metadata --no-deps --format-version 1 \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
           if [[ "$tag" != "v$version" ]]; then
@@ -68,9 +74,9 @@ jobs:
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.sha }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -81,7 +87,7 @@ jobs:
           key: release-${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} --locked --bin norte-code
+        run: cargo build --release --target ${{ matrix.target }} --locked --bin norte
 
       - name: Package Unix archive
         if: runner.os != 'Windows'
@@ -92,13 +98,13 @@ jobs:
           staging="dist/norte-code"
           rm -rf dist
           mkdir -p "$staging"
-          cp LICENSE README.md "$staging/"
-          bin="target/$target/release/norte-code"
+          cp LICENSE README.md THIRD-PARTY-NOTICES.md "$staging/"
+          bin="target/$target/release/norte"
           if [[ ! -f "$bin" ]]; then
             echo "binary not found: $bin" >&2
             exit 1
           fi
-          cp "$bin" "$staging/norte-code"
+          cp "$bin" "$staging/norte"
           tar -czf "norte-code-$target.tar.gz" -C dist "norte-code"
           rm -rf dist
 
@@ -111,14 +117,14 @@ jobs:
           $staging = "dist/norte-code"
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
           New-Item -ItemType Directory -Path $staging | Out-Null
-          Copy-Item LICENSE, README.md $staging
-          $binary = "target/$target/release/norte-code.exe"
+          Copy-Item LICENSE, README.md, THIRD-PARTY-NOTICES.md $staging
+          $binary = "target/$target/release/norte.exe"
           if (!(Test-Path $binary)) { throw "binary not found: $binary" }
-          Copy-Item $binary "$staging/norte-code.exe"
+          Copy-Item $binary "$staging/norte.exe"
           Compress-Archive -Path dist/norte-code -DestinationPath "norte-code-$target.zip"
           Remove-Item -Recurse -Force dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: |
@@ -132,7 +138,7 @@ jobs:
     timeout-minutes: 15
     environment: release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -144,14 +150,14 @@ jobs:
           cat SHA256SUMS
 
       - name: Attest provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/norte-code-*.tar.gz
             dist/norte-code-*.zip
             dist/SHA256SUMS
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true

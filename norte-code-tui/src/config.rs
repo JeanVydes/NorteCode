@@ -127,6 +127,8 @@ fn default_chart_contrast() -> f32 {
 /// The client configuration.
 #[derive(Clone, Deserialize)]
 pub(crate) struct ClientConfig {
+    #[serde(default)]
+    pub(crate) interactive_tool_review: bool,
     /// The raep service the UI attaches to.
     #[serde(default)]
     pub(crate) service: ServiceConfig,
@@ -175,7 +177,7 @@ impl ClientConfig {
     /// a missing file falls back to the default local service, never to an
     /// error.
     pub(crate) fn load() -> Result<Self, ConfigError> {
-        let path = config_path().unwrap_or_else(default_path);
+        let path = config_path();
         if !path.exists() {
             create_default(&path)?;
         }
@@ -218,12 +220,8 @@ fn parse_runtime(path: &Path, raw: &str) -> Result<CliRuntimeConfig, ConfigError
     Ok(config)
 }
 
-fn default_path() -> PathBuf {
-    Path::new(CONFIG_FILE).to_path_buf()
-}
-
-fn config_path() -> Option<PathBuf> {
-    norte_code_protocol::config::user_cli_path()
+fn config_path() -> PathBuf {
+    norte_code_config::user_cli_path().unwrap_or_else(|| Path::new(CONFIG_FILE).to_owned())
 }
 
 fn create_default(path: &Path) -> Result<(), ConfigError> {
@@ -251,7 +249,7 @@ fn create_default(path: &Path) -> Result<(), ConfigError> {
 pub(crate) fn save_preferences(
     preferences: &crate::ui_model::Preferences,
 ) -> Result<(), ConfigError> {
-    let path = config_path().unwrap_or_else(default_path);
+    let path = config_path();
     save_preferences_at(&path, preferences)
 }
 
@@ -343,7 +341,7 @@ impl<'a> From<&'a crate::ui_model::Preferences> for SavedPreferences<'a> {
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut body = bytes.to_vec();
     body.push(b'\n');
-    norte_code_protocol::config::atomic_write_with(path, &body, false)
+    norte_code_config::atomic_write_with(path, &body, false)
         .map_err(|error| io::Error::other(error.to_string()))
 }
 

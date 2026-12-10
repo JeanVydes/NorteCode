@@ -299,8 +299,9 @@ async fn history_preserves_turn_boundaries_in_storage() {
         })
         .await
         .expect("commit first turn");
+    service.begin_terminal_turn(&key, 1).await.expect("intent");
     service
-        .record_turn_boundary(&key, 1)
+        .save_terminal_boundary(&key, 1, norte_code_wire::Phase::Idle)
         .await
         .expect("persist first boundary");
 
@@ -320,8 +321,9 @@ async fn history_preserves_turn_boundaries_in_storage() {
         })
         .await
         .expect("commit second turn");
+    service.begin_terminal_turn(&key, 2).await.expect("intent");
     service
-        .record_turn_boundary(&key, 2)
+        .save_terminal_boundary(&key, 2, norte_code_wire::Phase::Idle)
         .await
         .expect("persist second boundary");
 
@@ -348,8 +350,6 @@ async fn history_preserves_turn_boundaries_in_storage() {
         .into_iter()
         .find(|stored| stored.key == key.to_string())
         .expect("stored session");
-    let boundaries: Vec<super::session_record::TurnBoundary> =
-        serde_json::from_value(stored.stats["turn_boundaries"].clone())
-            .expect("decode persisted boundaries");
+    let boundaries = stored.stats.expect("persisted stats").turn_boundaries;
     assert_eq!(boundaries.len(), 2);
 }

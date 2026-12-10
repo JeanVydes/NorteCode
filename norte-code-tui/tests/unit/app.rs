@@ -99,6 +99,8 @@ fn escape() -> KeyEvent {
 fn model_with_active_turn() -> UiModel {
     let mut model = UiModel::detached();
     model.focus_session(&SessionKey::new("session_1"));
+    model.session_mut().attachment = SessionAttachmentState::Attached;
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Controller);
     model.session_mut().turn = TurnState::Thinking;
     model.session_mut().active_turn = Some(ActiveTurn {
         id: "turn_1".to_owned(),
@@ -133,6 +135,7 @@ fn turn_finished() -> norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
         kind: norte_code_wire::ServerEventKind::TurnFinished(TurnFinished {
+            cancelled: false,
             turn: 1,
             phase: norte_code_wire::Phase::Idle,
             committed: true,
@@ -214,3 +217,47 @@ mod keys;
 mod rendering;
 
 mod sessions;
+
+#[test]
+fn painted_chat_hit_routes_to_transcript_and_modal_fade_eventually_sleeps() {
+    use ratatui::{buffer::Buffer, layout::Rect};
+    use std::time::Duration;
+    let mut model = UiModel::detached();
+    model.tab = crate::ui_model::Tab::Chat;
+    let mut tree = crate::ui::build_tree(&model);
+    let area = Rect::new(0, 0, 96, 28);
+    let mut buf = Buffer::empty(area);
+    let theme = Theme::default();
+    tree.render(area, &mut buf, &theme);
+    for _ in 0..12 {
+        let demand = tree.tick_report(Duration::from_millis(95));
+        assert!(
+            !demand.redraw,
+            "an unpainted spinner must not submit a frame"
+        );
+    }
+    let hit = tree.hit_test(50, 8).expect("chat body is painted");
+    assert_eq!(hit.id, "stream", "actual clipped hit path: {hit:?}");
+    tree.find_mut::<crate::ui::ClearDataOverlay>("clear_data_overlay")
+        .expect("overlay")
+        .open();
+    tree.render(area, &mut buf, &theme);
+    assert!(tree.tick_report(Duration::ZERO).wake_after.is_some());
+    assert!(tree.tick_report(Duration::from_secs(1)).redraw);
+    tree.render(area, &mut buf, &theme);
+    assert!(
+        !tree.tick_report(Duration::from_millis(20)).redraw,
+        "static modal must stop submitting redraw demand"
+    );
+    tree.find_mut::<crate::ui::ClearDataOverlay>("clear_data_overlay")
+        .unwrap()
+        .close();
+    tree.render(area, &mut buf, &theme);
+    assert!(tree.tick_report(Duration::from_millis(10)).redraw);
+    let small = Rect::new(0, 0, 20, 6);
+    let mut small_buf = Buffer::empty(small);
+    tree.render(small, &mut small_buf, &theme);
+    let _ = tree.tick_report(Duration::from_secs(1));
+    tree.render(small, &mut small_buf, &theme);
+    assert!(!tree.tick_report(Duration::from_millis(20)).redraw);
+}

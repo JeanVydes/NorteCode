@@ -1,13 +1,8 @@
-//! Computing the telemetry overview from stored request rows.
-//!
-//! One pass over the window's rows fills every bucket: the summary, the hour
-//! and day series, and the per provider, model and session groupings. The
-//! interface receives distributions, not rows, so its work does not grow with
-//! the size of the history.
+//! One pass groups stored request rows into distributions for the telemetry UI.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use norte_code_protocol::request_record::RequestRecord;
+use norte_code_core::request_record::RequestRecord;
 use norte_code_wire::{
     Bucket, Dist, RequestSummary, SeriesBucket, TelemetryOverview, TelemetryWindow, UsageCoverage,
 };
@@ -15,8 +10,7 @@ use norte_code_wire::{
 /// Below this generation time a tokens-per-second figure is noise, not speed.
 const MIN_DECODE_S: f64 = 0.5;
 
-/// Below this many answer tokens the same is true: a handful of tokens over a
-/// short window reads as an enormous rate, not as a fast provider.
+/// Suppresses unstable decode rates for very short answers.
 const MIN_RATE_TOKENS: u64 = 8;
 
 /// How many recent requests an overview carries when the caller does not say.
@@ -60,14 +54,15 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
-    // The percentile is a position: a request past the last one reads the
-    // last, instead of indexing out of bounds.
-    let k = (sorted.len() - 1) as f64 * p.clamp(0.0, 100.0) / 100.0;
+    // Clamp to the sample range before interpolation.
+    let last = sorted.len().saturating_sub(1) as f64;
+    let k = last * p.clamp(0.0, 100.0) / 100.0;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let lo = k.floor() as usize;
-    if lo + 1 >= sorted.len() {
-        return sorted[lo];
-    }
-    sorted[lo] + (sorted[lo + 1] - sorted[lo]) * (k - lo as f64)
+    let (Some(low), Some(high)) = (sorted.get(lo), sorted.get(lo.saturating_add(1))) else {
+        return sorted.get(lo).copied().unwrap_or(0.0);
+    };
+    low + (high - low) * (k - lo as f64)
 }
 
 fn dist(values: &[f64]) -> Option<Dist> {
@@ -85,8 +80,8 @@ fn dist(values: &[f64]) -> Option<Dist> {
         median: percentile(&sorted, 50.0),
         p90: percentile(&sorted, 90.0),
         p99: percentile(&sorted, 99.0),
-        min: sorted[0],
-        max: sorted[sorted.len() - 1],
+        min: sorted.first().copied().unwrap_or(0.0),
+        max: sorted.last().copied().unwrap_or(0.0),
         sum,
     })
 }
@@ -122,7 +117,7 @@ fn decode_seconds(record: &RequestRecord) -> Option<f64> {
         return None;
     }
     #[allow(clippy::cast_precision_loss)]
-    let seconds = (duration - ttft) as f64 / 1000.0;
+    let seconds = duration.saturating_sub(ttft) as f64 / 1000.0;
     Some(seconds)
 }
 
@@ -176,16 +171,16 @@ impl Acc {
             .retries
             .saturating_add(u64::from(record.retry_count.unwrap_or(0)));
         match record.status {
-            norte_code_protocol::request_record::RequestStatus::Ok => {
+            norte_code_core::request_record::RequestStatus::Ok => {
                 self.ok = self.ok.saturating_add(1);
             }
-            norte_code_protocol::request_record::RequestStatus::Error => {
+            norte_code_core::request_record::RequestStatus::Error => {
                 self.errors = self.errors.saturating_add(1);
             }
-            norte_code_protocol::request_record::RequestStatus::Cancelled => {
+            norte_code_core::request_record::RequestStatus::Cancelled => {
                 self.cancelled = self.cancelled.saturating_add(1);
             }
-            norte_code_protocol::request_record::RequestStatus::Reconstructed => {
+            norte_code_core::request_record::RequestStatus::Reconstructed => {
                 self.reconstructed = self.reconstructed.saturating_add(1);
             }
         }
@@ -243,7 +238,7 @@ impl Acc {
 
         // A failed or rebuilt row has no measured latency: its tokens count in
         // the totals above, its times do not become zero samples here.
-        if record.status != norte_code_protocol::request_record::RequestStatus::Ok {
+        if record.status != norte_code_core::request_record::RequestStatus::Ok {
             return;
         }
         let mut sample = |name: &'static str, value: Option<f64>| {
@@ -319,7 +314,7 @@ impl Acc {
                 {
                     // The same minimum window as the other rates: a few tokens
                     // over a millisecond is noise, not speed.
-                    let seconds = (last - first) as f64 / 1000.0;
+                    let seconds = last.saturating_sub(first) as f64 / 1000.0;
                     (seconds >= MIN_DECODE_S).then(|| {
                         #[allow(clippy::cast_precision_loss)]
                         {
@@ -411,7 +406,7 @@ impl Acc {
                 (duration, Some(ttft), Some(chunks)) if chunks >= 2 && duration > ttft =>
                 {
                     #[allow(clippy::cast_precision_loss)]
-                    Some((duration - ttft) as f64 / (chunks - 1) as f64)
+                    Some(duration.saturating_sub(ttft) as f64 / chunks.saturating_sub(1) as f64)
                 }
                 _ => None,
             },
@@ -490,7 +485,7 @@ impl TimeAcc {
             }
             None => self.unpriced = self.unpriced.saturating_add(1),
         }
-        if record.status == norte_code_protocol::request_record::RequestStatus::Ok
+        if record.status == norte_code_core::request_record::RequestStatus::Ok
             && let Some(ttft) = record.first_token_ms
             && ttft <= record.duration_ms
         {
@@ -636,7 +631,12 @@ pub fn compute(
                 .map(|(key, acc)| acc.into_bucket(key))
                 .collect(),
         ),
-        recent: rows[recent_start..].iter().map(summary_of).collect(),
+        recent: rows
+            .get(recent_start..)
+            .unwrap_or_default()
+            .iter()
+            .map(summary_of)
+            .collect(),
         recent_truncated: recent_start > 0,
     }
 }

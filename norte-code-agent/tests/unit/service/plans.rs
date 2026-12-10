@@ -1,5 +1,5 @@
 use super::*;
-use norte_code_protocol::directory::SessionDirectory;
+use norte_code_core::directory::SessionDirectory;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::{Phase, SessionTitleSource};
 
@@ -13,7 +13,7 @@ fn stored_session(session: SessionId, key: &str) -> StoredSession {
         model: "test-model".to_owned(),
         created_at: chrono::Utc::now(),
         phase: Phase::Idle,
-        stats: serde_json::json!({}),
+        stats: Some(norte_code_core::session_stats::StoredStats::default()),
         denied_tools: Vec::new(),
         allowed_tools: Vec::new(),
         compacted_from: None,
@@ -113,9 +113,8 @@ async fn plans_are_markdown_files_and_survive_repository_reload() {
     assert_eq!(updated.provider.as_deref(), Some("test"));
     assert_eq!(updated.model.as_deref(), Some("test-model"));
     assert!(
-        !directory.sessions().await.expect("list sessions")[0]
-            .stats
-            .to_string()
+        !serde_json::to_string(&directory.sessions().await.expect("list sessions")[0].stats)
+            .expect("serialize stats")
             .contains("plan_state")
     );
 

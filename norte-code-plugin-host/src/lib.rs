@@ -10,12 +10,24 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 mod commands;
+mod context;
+mod identity;
+mod installer;
+mod lifecycle;
+mod offerings;
 pub mod plugins;
 
 pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
+pub use context::{PluginHostAdapter, SessionAccess, SessionView, invocation};
+pub use installer::{
+    install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
+    recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
+};
+pub use lifecycle::{PluginPublication, PluginReloadReport};
+pub use offerings::{PluginTools, capture, commands_for, tools_for, widgets_for};
 pub use plugins::{
     PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION, Plugin, PluginContext, PluginInvocation, Plugins,
     WidgetDefinition,
@@ -23,20 +35,10 @@ pub use plugins::{
 
 static LIBRARIES: Mutex<Vec<(PathBuf, Arc<libloading::Library>)>> = Mutex::new(Vec::new());
 
-/// The plugin files that loaded in this process, by file name.
-///
-/// The host reports what is on disk and what is running separately: a library
-/// that failed to load is on disk and not here, and a plugin that answers a
-/// different name than its file still counts as loaded under that file.
-static LOADED_FILES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
-/// The file names of the plugin libraries that loaded in this process.
+/// The filenames of the resident native libraries, including disabled but pinned ones.
 #[must_use]
 pub fn loaded_files() -> Vec<String> {
-    LOADED_FILES
-        .lock()
-        .map(|files| files.iter().map(|(file, _)| file.clone()).collect())
-        .unwrap_or_default()
+    identity::files()
 }
 
 /// Whether a plugin file loaded in this process.
@@ -48,12 +50,7 @@ pub fn is_loaded(file_name: &str) -> bool {
 /// The name declared by the plugin loaded from a library file.
 #[must_use]
 pub fn loaded_plugin_name(file_name: &str) -> Option<String> {
-    LOADED_FILES.lock().ok().and_then(|files| {
-        files
-            .iter()
-            .find(|(file, _)| file == file_name)
-            .map(|(_, name)| name.clone())
-    })
+    identity::declared_name(file_name)
 }
 
 /// The plugin files that failed to load in this process, with the reason.
@@ -81,24 +78,12 @@ fn remember_failure(path: &Path, reason: &str) {
     }
 }
 
-/// Records a plugin file that loaded, once.
-fn remember_loaded(path: &Path, name: &str) {
-    let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
-        return;
-    };
-    if let Ok(mut files) = LOADED_FILES.lock()
-        && !files.iter().any(|(known, _)| known == file)
-    {
-        files.push((file.to_owned(), name.to_owned()));
-    }
-}
-
 /// Loads all enabled dynamic plugins from the configured plugin directory.
 ///
 /// Invalid or incompatible libraries are reported and skipped so one broken
 /// optional plugin cannot prevent the server from starting.
 pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginContext) {
-    let plugin_dir = plugin_dir();
+    let plugin_dir = installer::plugin_dir();
     let Ok(entries) = std::fs::read_dir(&plugin_dir) else {
         return;
     };
@@ -110,6 +95,7 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
         if !matches!(ext, "so" | "dll" | "dylib") {
             continue;
         }
+        let startup_hash = identity::digest(&path);
         match load_one(&path) {
             Ok(mut plugin) => {
                 let name = plugin.name();
@@ -117,14 +103,14 @@ pub fn load_plugins(plugins: &mut Plugins, context: impl Fn(&str) -> PluginConte
                     remember_failure(&path, "a plugin with this name is already loaded");
                     continue;
                 }
-                remember_loaded(&path, name);
+                identity::remember(&path, name, startup_hash);
                 let ctx = context(name);
                 plugin.set_context(ctx);
                 plugins.add(plugin);
             }
             Err(error) => {
                 remember_failure(&path, &error);
-                eprintln!("warning: could not load plugin {}: {error}", path.display());
+                tracing::warn!(path = %path.display(), %error, "could not load plugin");
             }
         }
     }
@@ -134,12 +120,15 @@ fn load_one(path: &Path) -> Result<Box<dyn Plugin>, String> {
     let library = library(path)?;
     check_abi(&library)?;
     let create: libloading::Symbol<unsafe extern "C" fn() -> *mut dyn Plugin> =
+        // SAFETY: trusted same-build plugins export this exact factory signature.
         unsafe { library.get(b"create_plugin\0") }
             .map_err(|error| format!("does not export create_plugin: {error}"))?;
+    // SAFETY: the plugin factory contract transfers one Box allocation to the host.
     let raw = unsafe { create() };
     if raw.is_null() {
         return Err("create_plugin returned a null pointer".to_owned());
     }
+    // SAFETY: the non-null factory result is uniquely owned; LIBRARIES retains the vtable.
     Ok(unsafe { Box::from_raw(raw) })
 }
 
@@ -151,6 +140,7 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
         return Ok(Arc::clone(library));
     }
     let library = Arc::new(
+        // SAFETY: loading runs native initialization; installation is a trust boundary.
         unsafe { libloading::Library::new(path) }
             .map_err(|error| format!("could not load library: {error}"))?,
     );
@@ -160,8 +150,10 @@ fn library(path: &Path) -> Result<Arc<libloading::Library>, String> {
 
 fn check_abi(library: &libloading::Library) -> Result<(), String> {
     let version: libloading::Symbol<unsafe extern "C" fn() -> u32> =
+        // SAFETY: the plugin contract reserves this symbol for the C version getter.
         unsafe { library.get(PLUGIN_ABI_SYMBOL) }
             .map_err(|error| format!("does not export norte_plugin_abi_version: {error}"))?;
+    // SAFETY: the checked symbol borrows the still-loaded library.
     let theirs = unsafe { version() };
     validate_abi(theirs)
 }
@@ -174,17 +166,6 @@ fn validate_abi(plugin_version: u32) -> Result<(), String> {
             "was built against plugin interface {plugin_version}, host speaks {PLUGIN_ABI_VERSION}"
         ))
     }
-}
-
-fn plugin_dir() -> PathBuf {
-    if let Ok(value) = std::env::var("NORTE_CODE_PLUGINS")
-        && !value.trim().is_empty()
-    {
-        return PathBuf::from(value);
-    }
-    std::env::var_os("HOME").map_or_else(PathBuf::new, |home| {
-        PathBuf::from(home).join(".config/norte-code/plugins")
-    })
 }
 
 #[cfg(test)]

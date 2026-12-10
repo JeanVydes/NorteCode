@@ -8,89 +8,87 @@
 use super::*;
 
 impl Service {
-    pub(super) fn lock_cancels(&self) -> MutexGuard<'_, BTreeMap<SessionKey, CancelRegistration>> {
-        self.cancels
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-    pub(super) fn register_cancel(&self, key: SessionKey, token: CancellationToken) -> u64 {
-        let generation = self.next_cancel_generation.fetch_add(1, Ordering::Relaxed);
-        self.lock_cancels()
-            .insert(key, CancelRegistration { generation, token });
-        generation
-    }
-    pub(super) fn remove_cancel(&self, key: &SessionKey, generation: u64) {
-        let mut cancels = self.lock_cancels();
-        if cancels
-            .get(key)
-            .is_some_and(|registration| registration.generation == generation)
-        {
-            cancels.remove(key);
-        }
-    }
     /// Cancels the turn for `session`, if one is running. Returns whether a
     /// token was found and signalled.
     ///
     pub fn cancel_turn(&self, session: &SessionKey) -> bool {
-        let cancels = self.lock_cancels();
-        match cancels.get(session) {
-            Some(registration) => {
-                registration.token.cancel();
-                true
-            }
-            None => false,
-        }
+        self.turns.cancel(session).is_some()
     }
     /// Cancels a turn and closes it if the engine does not.
     pub fn cancel_turn_and_watch(self: &Arc<Self>, session: &SessionKey) -> bool {
-        let cancelled = self.cancel_turn(session);
-        if cancelled && let Some(turn) = self.active_turn(session) {
-            let service = Arc::clone(self);
-            let key = session.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(CANCEL_CLOSE_GRACE)).await;
-                service.close_cancelled_turn(&key, turn).await;
-            });
-        }
-        cancelled
-    }
-    /// Closes a turn the engine did not close after its cancellation.
-    ///
-    /// The engine owns the turn and normally reports its end; when it cannot -
-    /// it is parked in a tool that never returns: the service is the only one
-    /// left that can put the session back to `Idle` and tell the client.
-    pub(crate) async fn close_cancelled_turn(&self, key: &SessionKey, turn: u64) {
-        self.clear_active_turn(key, turn);
-        let Ok((_, _, phase)) = self.require_record(key) else {
-            return;
+        let Some(cancelled) = self.turns.cancel(session) else {
+            return false;
         };
-        if phase == norte_code_wire::Phase::Idle && self.active_turn(key).is_none() {
-            return;
-        }
-        self.set_phase(key, norte_code_wire::Phase::Idle).await;
+        self.watch_cancellation(session, cancelled);
+        true
+    }
+
+    /// Cancels only the named execution; a late protocol request cannot stop its successor.
+    pub fn cancel_active_turn(self: &Arc<Self>, session: &SessionKey, turn: u64) -> bool {
+        let Some(cancelled) = self.turns.cancel_active(session, turn) else {
+            return false;
+        };
+        self.watch_cancellation(session, cancelled);
+        true
+    }
+
+    /// Whether a turn owns admission, including preflight and terminal publication.
+    #[must_use]
+    pub fn turn_busy(&self, session: &SessionKey) -> bool {
+        self.turns.busy(session)
+    }
+
+    /// Waits for an admission opportunity without reserving it. Queue consumers still
+    /// submit through normal admission; shutdown wakes waiters with a closed gate.
+    ///
+    /// # Errors
+    /// Returns the closed-gate error if the runtime or session is retiring.
+    pub async fn wait_turn_slot(&self, session: &SessionKey) -> Result<(), ServiceError> {
+        self.turns.wait_slot(session).await
+    }
+
+    /// Stops admission, signals all turns, and drains admitted work before returning.
+    pub async fn shutdown_turns(&self) {
+        self.turns.shutdown().await;
+    }
+
+    fn watch_cancellation(
+        self: &Arc<Self>,
+        session: &SessionKey,
+        cancelled: turn_coordinator::Cancelled,
+    ) {
+        let service = Arc::downgrade(self);
+        let key = session.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(CANCEL_CLOSE_GRACE)).await;
+            if let Some(service) = service.upgrade()
+                && let Some((turn, publication)) = cancelled.claim()
+            {
+                service.publish_cancelled(&key, turn, publication);
+            }
+        });
+    }
+
+    fn publish_cancelled(
+        &self,
+        key: &SessionKey,
+        turn: u64,
+        publication: turn_coordinator::Publication,
+    ) {
+        // A watchdog can cancel delivery, but it cannot certify that a stalled
+        // runner has stopped writing. Keep the journal intent for recovery under
+        // the next exclusive admission (or on restart); do not publish a fake head.
         self.emit_delegation(ServerEvent::new(
             0,
             Some(key.clone()),
-            ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
-                reason: norte_code_wire::TURN_CANCELLED_REASON.to_owned(),
+            ServerEventKind::TurnStopped(norte_code_wire::events::TurnStopped {
+                turn: Some(turn),
+                reason: norte_code_wire::TURN_CANCELLED_REASON.into(),
             }),
         ));
-        self.emit_delegation(ServerEvent::new(
-            0,
-            Some(key.clone()),
-            ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
-                turn,
-                phase: norte_code_wire::Phase::Idle,
-                committed: false,
-                output_schema_valid: None,
-            }),
-        ));
+        drop(publication);
     }
     pub(crate) fn active_turn(&self, key: &SessionKey) -> Option<u64> {
-        self.active_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(key)
-            .copied()
+        self.turns.active(key)
     }
 }

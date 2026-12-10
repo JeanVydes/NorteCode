@@ -3,7 +3,7 @@
 use std::any::Any;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Position as RatatuiPosition, Rect};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 use serde::Serialize;
@@ -252,7 +252,7 @@ impl SettingsPage {
         let first_row = match self.focus {
             Focus::Preferences => layout.preference_rows_y(),
             Focus::Plugins => layout.plugin_rows_y(),
-            Focus::ClearData => layout.section(SettingsSection::Data).y + 1,
+            Focus::ClearData => layout.section(SettingsSection::Data).y.saturating_add(1),
         };
         let selected = match self.focus {
             Focus::Preferences => self.pref_selected,
@@ -305,16 +305,18 @@ impl SettingsPage {
             return;
         }
         let current = isize::try_from(self.plugin_selected).unwrap_or(0);
-        let last = isize::try_from(self.plugins.len() - 1).unwrap_or(0);
-        self.plugin_selected = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
+        let last = isize::try_from(self.plugins.len().saturating_sub(1)).unwrap_or(0);
+        self.plugin_selected =
+            usize::try_from(current.saturating_add(delta).clamp(0, last)).unwrap_or(0);
         self.focus = Focus::Plugins;
         self.ensure_selected_visible();
     }
 
     fn move_pref(&mut self, delta: isize) {
         let current = isize::try_from(self.pref_selected).unwrap_or(0);
-        let last = isize::try_from(Setting::ALL.len() - 1).unwrap_or(0);
-        self.pref_selected = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
+        let last = isize::try_from(Setting::ALL.len().saturating_sub(1)).unwrap_or(0);
+        self.pref_selected =
+            usize::try_from(current.saturating_add(delta).clamp(0, last)).unwrap_or(0);
         self.focus = Focus::Preferences;
         self.ensure_selected_visible();
     }
@@ -338,7 +340,9 @@ impl SettingsPage {
                 }
             }
             Focus::Preferences => {
-                let setting = Setting::ALL[self.pref_selected];
+                let Some(&setting) = Setting::ALL.get(self.pref_selected) else {
+                    return;
+                };
                 if matches!(
                     setting,
                     Setting::ChartDensity | Setting::ChartContrast | Setting::ChartDotSize
@@ -353,7 +357,9 @@ impl SettingsPage {
     }
 
     fn adjust_chart_slider(&mut self, delta: i8) {
-        let setting = Setting::ALL[self.pref_selected];
+        let Some(&setting) = Setting::ALL.get(self.pref_selected) else {
+            return;
+        };
         let value = match setting {
             Setting::ChartDensity => {
                 self.prefs.chart_density = self
@@ -459,8 +465,8 @@ impl SettingsPage {
             Prompt::None => {
                 if let Some(job) = &self.job {
                     let box_rect = Rect {
-                        x: area.x + 1,
-                        y: area.y + area.height.saturating_sub(3),
+                        x: area.x.saturating_add(1),
+                        y: area.y.saturating_add(area.height.saturating_sub(3)),
                         width: area.width.saturating_sub(2),
                         height: 3,
                     };
@@ -471,8 +477,8 @@ impl SettingsPage {
                         job.operation, job.step, job.total, job.stage
                     );
                     buf.set_stringn(
-                        box_rect.x + 1,
-                        box_rect.y + 1,
+                        box_rect.x.saturating_add(1),
+                        box_rect.y.saturating_add(1),
                         &text,
                         usize::from(box_rect.width.saturating_sub(2)),
                         Style::default().fg(theme.accent).bg(theme.secondary),
@@ -482,16 +488,16 @@ impl SettingsPage {
             }
         };
         let box_rect = Rect {
-            x: area.x + 2,
-            y: area.y + area.height / 3,
+            x: area.x.saturating_add(2),
+            y: area.y.saturating_add(area.height / 3),
             width: area.width.saturating_sub(4),
             height: 5,
         };
         Clear.render(box_rect.intersection(buf.area), buf);
         buf.set_style(box_rect, Style::default().bg(theme.secondary));
         buf.set_stringn(
-            box_rect.x + 1,
-            box_rect.y + 1,
+            box_rect.x.saturating_add(1),
+            box_rect.y.saturating_add(1),
             title,
             title.len(),
             Style::default()
@@ -500,23 +506,23 @@ impl SettingsPage {
                 .add_modifier(Modifier::BOLD),
         );
         buf.set_stringn(
-            box_rect.x + 1,
-            box_rect.y + 2,
+            box_rect.x.saturating_add(1),
+            box_rect.y.saturating_add(2),
             caption,
             usize::from(box_rect.width.saturating_sub(2)),
             Style::default().fg(theme.muted).bg(theme.secondary),
         );
         buf.set_stringn(
-            box_rect.x + 1,
-            box_rect.y + 3,
+            box_rect.x.saturating_add(1),
+            box_rect.y.saturating_add(3),
             value,
             usize::from(box_rect.width.saturating_sub(2)),
             Style::default().fg(theme.foreground).bg(theme.secondary),
         );
         if let Some(error) = &self.error {
             buf.set_stringn(
-                box_rect.x + 1,
-                box_rect.y + 4,
+                box_rect.x.saturating_add(1),
+                box_rect.y.saturating_add(4),
                 error,
                 usize::from(box_rect.width.saturating_sub(2)),
                 Style::default().fg(theme.destructive).bg(theme.secondary),
@@ -539,11 +545,11 @@ impl SettingsPage {
 
         let prefs = layout.section(SettingsSection::Preferences);
         page.set_stringn(margin, prefs.y, "preferences", 11, heading);
-        self.prefs_y = prefs.y + 1;
+        self.prefs_y = prefs.y.saturating_add(1);
         self.paint_preferences(
             page,
             &layout,
-            prefs.y + 1,
+            prefs.y.saturating_add(1),
             width,
             &preference_style,
             cx,
@@ -559,7 +565,7 @@ impl SettingsPage {
             page,
             Rect {
                 x: margin,
-                y: agents.y + 1,
+                y: agents.y.saturating_add(1),
                 width,
                 height: agents.height.saturating_sub(1),
             },
@@ -584,7 +590,7 @@ impl SettingsPage {
             table.view.render(
                 Rect {
                     x: margin,
-                    y: plugins.y + 1,
+                    y: plugins.y.saturating_add(1),
                     width,
                     height: plugins.height.saturating_sub(1),
                 },
@@ -642,7 +648,7 @@ impl SettingsPage {
             panel.view.render(
                 Rect {
                     x: margin,
-                    y: host.y + 1,
+                    y: host.y.saturating_add(1),
                     width,
                     height: host.height.saturating_sub(1),
                 },
@@ -676,7 +682,13 @@ impl SettingsPage {
             background.fg(theme.destructive)
         };
         let action = "[ clear data ]  erase sessions, telemetry, replays and uploads";
-        page.set_stringn(margin, data.y + 1, action, usize::from(width), row_style);
+        page.set_stringn(
+            margin,
+            data.y.saturating_add(1),
+            action,
+            usize::from(width),
+            row_style,
+        );
     }
 
     fn paint_agents(&mut self, page: &mut Buffer, rect: Rect, cx: &mut Context, theme: &Theme) {
@@ -753,7 +765,7 @@ impl SettingsPage {
             dot_size_label(self.prefs.chart_dot_size).to_owned(),
         ];
         let value_width = width.saturating_sub(layout.label_width().saturating_add(2));
-        for (index, setting) in Setting::ALL.iter().enumerate() {
+        for (index, (setting, value)) in Setting::ALL.iter().zip(&values).enumerate() {
             let row = y.saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
             let selected = self.focus == Focus::Preferences && index == self.pref_selected;
             if selected {
@@ -782,13 +794,13 @@ impl SettingsPage {
             if matches!(setting, Setting::ChartDensity | Setting::ChartContrast)
                 && value_width >= 16
             {
-                let (min, max, value) = if *setting == Setting::ChartDensity {
+                let (min, max, numeric) = if *setting == Setting::ChartDensity {
                     (2.0, 6.0, f64::from(self.prefs.chart_density))
                 } else {
                     (1.0, 16.0, f64::from(self.prefs.chart_contrast))
                 };
                 let slider_width = value_width.min(14);
-                let mut slider = Slider::new(min, max, 1.0).with_value(value);
+                let mut slider = Slider::new(min, max, 1.0).with_value(numeric);
                 slider.render(
                     Rect::new(layout.value_x(), row, slider_width, 1),
                     page,
@@ -801,15 +813,15 @@ impl SettingsPage {
                         .saturating_add(slider_width)
                         .saturating_add(1),
                     row,
-                    &values[index],
-                    usize::from(value_width.saturating_sub(slider_width + 1)),
+                    value,
+                    usize::from(value_width.saturating_sub(slider_width.saturating_add(1))),
                     style.value,
                 );
             } else {
                 page.set_stringn(
                     layout.value_x(),
                     row,
-                    &values[index],
+                    value,
                     usize::from(value_width),
                     style.value,
                 );
@@ -819,6 +831,9 @@ impl SettingsPage {
 
     fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Outcome {
         use crossterm::event::{MouseButton, MouseEventKind};
+        if !self.area.contains(Position::new(mouse.column, mouse.row)) {
+            return Outcome::Ignored;
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 self.scroll = self.scroll.saturating_sub(3);
@@ -829,7 +844,7 @@ impl SettingsPage {
                     .layout()
                     .total_height()
                     .saturating_sub(self.area.height);
-                self.scroll = (self.scroll + 3).min(max);
+                self.scroll = self.scroll.saturating_add(3).min(max);
                 Outcome::Consumed
             }
             MouseEventKind::Down(MouseButton::Left) => {
@@ -840,31 +855,42 @@ impl SettingsPage {
                 if mouse.column >= scrollbar_x {
                     return Outcome::Consumed;
                 }
-                let row = self.scroll + mouse.row.saturating_sub(self.area.y);
+                let row = self
+                    .scroll
+                    .saturating_add(mouse.row.saturating_sub(self.area.y));
                 let layout = self.layout();
                 if let Some(index) = layout.preference_row(row) {
                     self.focus = Focus::Preferences;
                     self.pref_selected = index;
-                    let selected = Setting::ALL[index];
+                    let Some(&selected) = Setting::ALL.get(index) else {
+                        return Outcome::Ignored;
+                    };
                     if matches!(selected, Setting::ChartDensity | Setting::ChartContrast) {
                         let start = self.area.x.saturating_add(layout.value_x());
                         let width = self.area.width.saturating_sub(layout.value_x()).min(14);
                         if mouse.column >= start && width > 1 {
-                            let offset = mouse.column.saturating_sub(start).min(width - 1);
-                            let max = if selected == Setting::ChartDensity {
+                            let offset = mouse
+                                .column
+                                .saturating_sub(start)
+                                .min(width.saturating_sub(1));
+                            let max: u8 = if selected == Setting::ChartDensity {
                                 6
                             } else {
                                 16
                             };
-                            let min = if selected == Setting::ChartDensity {
+                            let min: u8 = if selected == Setting::ChartDensity {
                                 2
                             } else {
                                 1
                             };
-                            let position =
-                                u8::try_from(offset * u16::from(max - min) / (width - 1))
-                                    .unwrap_or(max - min);
-                            let value = min + position;
+                            let position = u8::try_from(
+                                offset
+                                    .saturating_mul(u16::from(max.saturating_sub(min)))
+                                    .checked_div(width.saturating_sub(1))
+                                    .unwrap_or_default(),
+                            )
+                            .unwrap_or(max.saturating_sub(min));
+                            let value = min.saturating_add(position);
                             if selected == Setting::ChartDensity {
                                 self.prefs.chart_density = value;
                             } else {
@@ -877,7 +903,7 @@ impl SettingsPage {
                 } else if let Some(index) = layout.plugin_row(row) {
                     self.focus = Focus::Plugins;
                     self.plugin_selected = index;
-                } else if row == layout.section(SettingsSection::Data).y + 1 {
+                } else if row == layout.section(SettingsSection::Data).y.saturating_add(1) {
                     self.focus = Focus::ClearData;
                     self.clear_data_requested = true;
                 }
@@ -911,7 +937,9 @@ impl SettingsPage {
             KeyCode::Down | KeyCode::Char('j') => {
                 match self.focus {
                     Focus::Plugins => self.move_plugin(1),
-                    Focus::Preferences if self.pref_selected + 1 == Setting::ALL.len() => {
+                    Focus::Preferences
+                        if self.pref_selected.saturating_add(1) == Setting::ALL.len() =>
+                    {
                         self.focus = Focus::ClearData;
                         self.ensure_selected_visible();
                     }
@@ -923,8 +951,10 @@ impl SettingsPage {
             KeyCode::Left | KeyCode::Right
                 if self.focus == Focus::Preferences
                     && matches!(
-                        Setting::ALL[self.pref_selected],
-                        Setting::ChartDensity | Setting::ChartContrast | Setting::ChartDotSize
+                        Setting::ALL.get(self.pref_selected),
+                        Some(
+                            Setting::ChartDensity | Setting::ChartContrast | Setting::ChartDotSize
+                        )
                     ) =>
             {
                 self.adjust_chart_slider(if key.code == KeyCode::Left { -1 } else { 1 });
@@ -963,7 +993,7 @@ impl SettingsPage {
                     .layout()
                     .total_height()
                     .saturating_sub(self.area.height);
-                self.scroll = (self.scroll + self.area.height).min(max);
+                self.scroll = self.scroll.saturating_add(self.area.height).min(max);
                 Outcome::Consumed
             }
             KeyCode::Home => {
@@ -982,26 +1012,7 @@ impl SettingsPage {
     }
 }
 
-fn tool_output_label(expanded: bool) -> &'static str {
-    if expanded {
-        "expanded by default"
-    } else {
-        "collapsed by default"
-    }
-}
-
-fn tool_verbosity_label(grouped: bool) -> &'static str {
-    if grouped { "grouped" } else { "standard" }
-}
-
-fn dot_size_label(size: u8) -> &'static str {
-    match size {
-        0 => "small",
-        2.. => "large",
-        _ => "medium",
-    }
-}
-
+use super::settings_layout::{dot_size_label, tool_output_label, tool_verbosity_label};
 impl View for SettingsPage {
     fn as_any(&mut self) -> &mut dyn Any {
         self
@@ -1030,20 +1041,7 @@ impl View for SettingsPage {
         page.set_style(virtual_area, Style::default().bg(theme.background));
         self.paint_sections(&mut page, virtual_area, cx, theme);
 
-        for row in 0..area.height {
-            let source = row.saturating_add(self.scroll);
-            if source >= total {
-                break;
-            }
-            for column in 0..area.width {
-                if let (Some(cell), Some(source_cell)) = (
-                    buf.cell_mut(RatatuiPosition::new(area.x + column, area.y + row)),
-                    page.cell(RatatuiPosition::new(column, source)),
-                ) {
-                    *cell = source_cell.clone();
-                }
-            }
-        }
+        super::chart_renderer::blit_rows(&page, buf, area, self.scroll);
 
         if total > area.height {
             let scroll_style = ScrollbarStyle {

@@ -161,6 +161,8 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.approvals` | object |  |  | Approval rules that outlive one session. |
 | `agents.<index>.approvals.allow` | array of string | `[]` |  | Tool names always allowed across sessions. |
 | `agents.<index>.approvals.allow.<index>` | string |  |  |  |
+| `agents.<index>.approvals.ask` | array of string | `[]` |  | Require a fresh, invocation-bound decision from a trusted responder. |
+| `agents.<index>.approvals.ask.<index>` | string |  |  |  |
 | `agents.<index>.approvals.deny` | array of string | `[]` |  | Tool names always denied across sessions. |
 | `agents.<index>.approvals.deny.<index>` | string |  |  |  |
 | `agents.<index>.author` | string or null | `null` |  | Person or organization that publishes the agent. |
@@ -279,6 +281,21 @@ by this file; use an extension for any other vendor field.
 | `raep_limits.max_queued_inputs` | integer | `8` | >= 0 | Inputs waiting behind a running turn. |
 | `raep_limits.replay_bytes` | integer | `8388608` | >= 0 | Bytes retained across replay frames. |
 | `raep_limits.replay_capacity` | integer | `2000` | >= 0 | Frames kept for replay. |
+| `tool_policy` | object |  |  | Distinct authorities activated with the host configuration. Project files may supply only the workspace boundary; they cannot replace the host one. |
+| `tool_policy.host` | object |  |  | A mandatory boundary, not a grant. An absent allowlist adds no restriction; an explicit empty list disables every tool. Deny and fresh-ask always win. |
+| `tool_policy.host.ask` | array of string | `[]` |  | Tools that always require invocation-specific confirmation. |
+| `tool_policy.host.ask.<index>` | string |  |  |  |
+| `tool_policy.host.deny` | array of string | `[]` |  | Tools this authority prohibits. |
+| `tool_policy.host.deny.<index>` | string |  |  |  |
+| `tool_policy.host.only` | array or null | `null` |  | Only these registered tool identities may be offered or admitted. |
+| `tool_policy.host.only.<index>` | string |  |  |  |
+| `tool_policy.workspace` | object |  |  | A mandatory boundary, not a grant. An absent allowlist adds no restriction; an explicit empty list disables every tool. Deny and fresh-ask always win. |
+| `tool_policy.workspace.ask` | array of string | `[]` |  | Tools that always require invocation-specific confirmation. |
+| `tool_policy.workspace.ask.<index>` | string |  |  |  |
+| `tool_policy.workspace.deny` | array of string | `[]` |  | Tools this authority prohibits. |
+| `tool_policy.workspace.deny.<index>` | string |  |  |  |
+| `tool_policy.workspace.only` | array or null | `null` |  | Only these registered tool identities may be offered or admitted. |
+| `tool_policy.workspace.only.<index>` | string |  |  |  |
 | `version` | integer | `1` | >= 0 | Schema revision. Must be [`CONFIG_VERSION`]. |
 
 ### Generated reference: cli.json
@@ -291,6 +308,7 @@ by this file; use an extension for any other vendor field.
 | `charts.density` | integer | `82` | >= 0, <= 255 | Probability that a candidate dot is drawn, from 0 to 100. |
 | `charts.dot_size` | string |  | `small` or `medium` or `large` | Character scale for halftone chart marks. |
 | `diff_style` | string |  | `unified` or `split` | How the diff of an `edit` call is drawn. |
+| `interactive_tool_review` | boolean | `false` |  | Explicitly offer private single-invocation review in the authenticated terminal UI. |
 | `norte_code_skill` | boolean | `true` |  | Install the built-in Norte Code operations skill on CLI startup. |
 | `queue_mode` | string | `"queue"` |  | What happens to a message typed while a turn is running: `reject`, `queue` or `interrupt`. An unknown value is reported beside the ones the client knows instead of failing the whole file, so the renderer can name them. |
 | `service_auth` | string or null | `null` |  | Optional raw bearer token for the service. |

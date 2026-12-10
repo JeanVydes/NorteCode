@@ -8,8 +8,9 @@
 //!
 //! What lives here is *only* the data: serde derives, defaults, and the closed
 //! sets the protocol is made of. The server's own machinery (store, config,
-//! catalog files) stays in `norte-code-protocol`.
+//! catalog files) stays in `norte-code-core`.
 
+pub mod approval;
 pub mod artifact;
 pub mod builtin;
 pub mod canonical_payloads;

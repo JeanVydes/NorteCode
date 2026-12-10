@@ -19,6 +19,7 @@ async fn a_refused_send_reports_send_failed() {
         &api,
         &events,
         &SessionKey::new("s1"),
+        1,
         "hello".to_owned(),
         Vec::new(),
         "steer".to_owned(),
@@ -77,6 +78,7 @@ async fn a_stalled_session_does_not_block_events_from_another_session() {
                         &api,
                         &mut StreamRecovery::default(),
                         &retry,
+                        &mut None,
                     )
                     .await;
                 })

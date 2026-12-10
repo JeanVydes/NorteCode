@@ -1,0 +1,38 @@
+# Architecture checkpoint
+
+This continues the existing `refactor/architecture` series at `fd4ef31`. The changes are on the local `astra/architecture-continuation` branch, not in the original checkout. The [runtime reference](runtime.md) describes the user-visible contract; this page explains where to change it and how to falsify it.
+
+| Previous coupling or failure | Authority now | Regression or boundary |
+| --- | --- | --- |
+| Session callers could mutate a shared map; compaction could leave the current process and the persisted directory pointing to different engines. | The session registry maintains both directions of logical-key ↔ engine-ID. Replacement checks the expected engine; compaction publishes the durable binding before the in-memory change. Durable record fields and transient runtime fields are separate. | Admission tests cover waiting behind compaction, deletion during preparation, failed rebinding and index cleanup. Cold reads never restore live leases. |
+| Local executions and remote turn bookkeeping disagreed about occupancy. A cancellation could release admission but still report ordinary completion. | The runtime coordinator alone owns a session's preflight, active execution, cancellation signal, exclusive retirement and terminal publication. The host owns protocol IDs, queues and replies, not another runtime lock. | Before/after cancellation measurements target the same original turn, both before provider headers and during streaming. A released slot on its own does not prove cancellation. |
+| Model restoration, MCP tools, approval rules and retries could use the default profile when running a named session. | Profiles share infrastructure, not default authority. Each session resolves its configured profile; deleted profiles fail closed. Named MCP connections and tool rules remain separate. | Named-profile credentials, policy, model-less prompt, deleted-profile and retry tests; this is not OS isolation between users. |
+| Tool and delegated-task adapters could recover the entire service. | Child tools receive typed operations with weak lifetimes; shell completion and progress receive a job reporting port. Only host-side handlers orchestrate the wider service. Workers are tracked until actual cleanup, including cancellation. | Parent/child authorization, accounting, completion, service-drop and shutdown tests. No general service getter is exposed by the adapters. |
+| One persistence interface and untyped stats made it easy to confuse missing, corrupt and legitimately zero values; independent claimants could both succeed. | Typed directory, ledger, effect, upload and graph contracts. The memory, JSONL and SQLite adapters enforce owner compare-and-set and shared conformance rules. SQLite's ID-only ancestry query reads a chain without loading each body. | Multi-backend races, delete/restart, aborted writes, 2,048-node ancestry. JSONL is not a general multi-process writer database; crash-intent tests are not power-cut tests. |
+| Protocol writers and attachments could reach unrelated mutable host state. A disconnect could delete the entire session's attachment set. | An attachment registry owns controller/observer leases; principal-scoped claims and bundle transfers have separate stores. The protocol journal groups sequences, deduplication and turn receipts. A replay writer cannot touch leases, principals or transfers. | First observer, named controller, rollback on abandoned negotiation, detach and foreign principal tests. Bounded response fingerprints prevent replay from executing an oversized successful mutation twice while the key is retained; not an unbounded exactly-once service. |
+| Stream decoding, history paging and rendering had conflicting notions of progress. | Client/wire share contracts; a malformed event is not acknowledged, an unsupported well-formed event can advance. The history service owns the whole-turn cursor, the TUI owns viewport and request tickets. | Cross-turn history/long-part tests and demand-driven PTY checks. A single very large turn can exceed the target page size. A legacy stop without an identity cannot disambiguate overlapping turns. |
+| Durable accounting was easily confused with operational HTTP observations. | The Norte SDK is pinned to a published revision. The accounting ledger remains authoritative; a feature-gated observer can measure the HTTP transport without adding usage records or enabling external export by default. | A fake transport failure is counted once and propagates no trace headers by default. Deterministic fixtures are distinct from real calls in the benchmark reports. |
+
+## Original plan crosswalk
+
+The handoff reported five of fourteen complete and six in progress at its starting point, but named only **nine** of the fourteen numbers. The original numbered checklist was not a tracked file. This is a crosswalk to the supplied identifiers, not a reconstructed percentage.
+
+| Original step | Implemented, or still open |
+| --- | --- |
+| 03 / 05: Service and session boundaries | Registry/index, identity split, typed operation ports and profile-scoped execution integrated. The Service remains the orchestration facade and some domain handlers are inherent methods; the change does not pretend every domain is an independent crate. |
+| 04: Turn coordinator | Single admission and terminal authority; deferred RAEP cancellation and queued dispatch reuse it. |
+| 08: Persistence ports | Segregated ports, versioned stats and cross-adapter conformance implemented. Power-loss/filesystem guarantees beyond the documented backend contract are not verified. |
+| 09: RAEP host | Separated leases, principals, transfers, replay and runtime scheduling. Per-session delivery IDs and deduplication stay together for consistency. |
+| 11: Wire consolidation | Common history/command/event decoding and protocol DTO module boundaries implemented. Legacy compatibility remains intentional. |
+| 12: Composition and shutdown | RAEP selects storage and configured profiles, wires the runtime explicitly and drains tracked tasks. External process trees and abrupt process death are outside graceful shutdown's guarantee. |
+| 13: Stabilized Norte SDK | Deliberately pinned Git revision, provider endpoints/adapters migrated, structured observation opt-in. No unpublished path replacement. |
+| 14: Enforcement | Workspace lints and graph, drift, documentation and source-growth gates are configured. Local policy violations are not exceptions: see below. A configured hosted CI job is not a completed run. |
+| 01 / 02 / 06 / 07 / 10 | Titles and acceptance criteria were not identified by number in the source handoff. Related work is described by domain above; these numbers are not marked complete by guessing. |
+
+## Checking and limits
+
+Start with `cargo fmt --all -- --check`, `python3 -B tools/architecture_check.py`, `python3 -B tools/source_quality.py --base fd4ef31`, then `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`. Run the feature-specific tests, WASM check, rustdoc and minimum-Rust job from the repository CI definition separately. See the repository's `benchmarks/` directory for command lines, raw outcomes, binary hashes and the distinction between deterministic provider fixtures and bounded real-provider tests. Cross-platform release builds, hosted CI and production behavior cannot be inferred from local Linux tests.
+
+The workspace declares Rust 1.94 because the locked SeaORM 2.0.4, SQLx 0.9.1
+and terminalui crates require that minimum. See [dependency policy exceptions](dependency-policy.md)
+for the scope, notification and review of the existing chrono advisory and TLS-root data license.

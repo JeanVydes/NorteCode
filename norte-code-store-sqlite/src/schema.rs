@@ -53,14 +53,30 @@ pub(super) async fn migrate(connection: &DatabaseConnection, old: &Path) -> Resu
             "SELECT EXISTS(SELECT 1 FROM raep_asset_migration WHERE id = 1) AS present".to_owned(),
         ))
         .await?;
-    let migrated = already.is_some_and(|row| row.try_get::<bool>("", "present").unwrap_or(true));
-    if !old.is_file() || migrated {
+    let migrated = already
+        .map(|row| row.try_get::<bool>("", "present"))
+        .transpose()?
+        .unwrap_or(false);
+    if migrated {
+        return Ok(());
+    }
+    let path = old.to_owned();
+    let exists = norte_code_core::offload::offload(move || match path.metadata() {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    })
+    .await
+    .map_err(|error| DbErr::Custom(error.to_string()))?
+    .map_err(|error| DbErr::Custom(error.to_string()))?;
+    if !exists {
         return Ok(());
     }
     connection
-        .execute_unprepared(&format!(
-            "ATTACH DATABASE '{}' AS old_uploads",
-            old.to_string_lossy().replace('\'', "''")
+        .execute_raw(Statement::from_sql_and_values(
+            connection.get_database_backend(),
+            "ATTACH DATABASE ? AS old_uploads",
+            [old.to_string_lossy().into_owned().into()],
         ))
         .await?;
     let result = async {

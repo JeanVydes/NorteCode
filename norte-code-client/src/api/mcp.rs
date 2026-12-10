@@ -1,3 +1,4 @@
+use super::field;
 use norte_code_wire::{CanonicalEvent, ClientRequestKind};
 
 use super::shared::{decode_payload, find_event};
@@ -27,7 +28,7 @@ impl RestClient {
     async fn read_mcp_catalog(&self) -> Result<McpCatalog, ApiError> {
         let response = self.command(None, ClientRequestKind::ListMcp).await?;
         let payload = find_event(&response, CanonicalEvent::mcp_list())?;
-        let data: McpListResponse = decode_payload(&payload["data"])?;
+        let data: McpListResponse = decode_payload(field(&payload, "data"))?;
         Ok(McpCatalog {
             servers: data.servers,
             failures: data.failures,

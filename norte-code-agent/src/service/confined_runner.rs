@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::tools::{PathKind, Workspace};
 use async_trait::async_trait;
-use norte_code_protocol::tools::{PathKind, Workspace};
 use norte_tools::{CommandRunner, ShellRequest, Spawned};
 use tokio::process::Command;
 

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
-use norte_code_protocol::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 
 use crate::SqliteStore;

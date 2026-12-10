@@ -38,6 +38,8 @@ pub(crate) struct SessionTabs {
     #[serde(skip)]
     spinner: Spinner,
     #[serde(skip)]
+    spinner_visible: bool,
+    #[serde(skip)]
     hits: Vec<(Rect, String, bool)>,
     #[serde(skip)]
     pending: Option<SessionTabsAction>,
@@ -49,6 +51,7 @@ impl SessionTabs {
             tabs: Vec::new(),
             selected: None,
             spinner: Spinner::new(),
+            spinner_visible: false,
             hits: Vec::new(),
             pending: None,
         }
@@ -107,12 +110,15 @@ impl View for SessionTabs {
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
         buf.set_style(area, Style::default().bg(theme.background));
         self.hits.clear();
+        self.spinner_visible = false;
         let mut x = area.x;
         let limit = area.x.saturating_add(area.width);
         for tab in &self.tabs {
             let label = Self::tab_label(tab);
             // glyph, space, label, space, close button
-            let width = u16::try_from(label.chars().count()).unwrap_or(0) + 4;
+            let width = u16::try_from(label.chars().count())
+                .unwrap_or(0)
+                .saturating_add(4);
             if x.saturating_add(width) > limit {
                 break;
             }
@@ -130,6 +136,7 @@ impl View for SessionTabs {
 
             let (glyph, spinning) = Self::status_glyph(tab.status);
             if spinning {
+                self.spinner_visible = true;
                 let mut spinner_cx = cx.clone();
                 self.spinner
                     .render(Rect::new(x, area.y, 1, 1), buf, &mut spinner_cx, theme);
@@ -142,17 +149,23 @@ impl View for SessionTabs {
                     base.fg(Self::status_color(tab.status, theme)),
                 );
             }
-            buf.set_stringn(x + 1, area.y, " ", 1, base);
+            buf.set_stringn(x.saturating_add(1), area.y, " ", 1, base);
             buf.set_stringn(
-                x + 2,
+                x.saturating_add(2),
                 area.y,
                 &label,
                 usize::from(width.saturating_sub(4)),
                 base,
             );
-            buf.set_stringn(x + width - 2, area.y, " ", 1, base);
             buf.set_stringn(
-                x + width - 1,
+                x.saturating_add(width).saturating_sub(2),
+                area.y,
+                " ",
+                1,
+                base,
+            );
+            buf.set_stringn(
+                x.saturating_add(width).saturating_sub(1),
                 area.y,
                 "×",
                 1,
@@ -160,15 +173,16 @@ impl View for SessionTabs {
             );
 
             self.hits.push((cell, tab.id.clone(), false));
-            let close = Rect::new(x + width - 1, area.y, 1, 1);
+            let close = Rect::new(x.saturating_add(width).saturating_sub(1), area.y, 1, 1);
             self.hits.push((close, tab.id.clone(), true));
-            x = x.saturating_add(width + 1);
+            x = x.saturating_add(width.saturating_add(1));
         }
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        let mut spinner_cx = cx.clone();
-        self.spinner.tick(delta, &mut spinner_cx);
+        if self.spinner_visible {
+            self.spinner.tick(delta, cx);
+        }
     }
 
     fn handle_event(&mut self, event: &InputEvent, _cx: &mut Context) -> Outcome {

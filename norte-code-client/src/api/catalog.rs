@@ -1,3 +1,4 @@
+use super::field;
 use norte_code_wire::{CanonicalEvent, ClientRequestKind};
 
 use super::shared::{decode_payload, find_event};
@@ -26,7 +27,7 @@ impl RestClient {
         let payload = find_event(&response, CanonicalEvent::catalog_providers())?;
         // The providers catalogue is an `agent_catalog` envelope: the entries
         // carry both lists, under `entries`, not at the top level.
-        decode_payload(&payload["entries"])
+        decode_payload(field(&payload, "entries"))
     }
 
     /// Writes one provider into `providers.json` and reloads the catalogue.

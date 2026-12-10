@@ -58,3 +58,12 @@ impl ClientError {
             .is_some_and(HostError::is_session_busy)
     }
 }
+
+impl From<crate::ApiError> for ClientError {
+    fn from(error: crate::ApiError) -> Self {
+        match error {
+            crate::ApiError::Host(refusal) => Self::from_host(refusal),
+            other => Self::new(other.to_string()),
+        }
+    }
+}

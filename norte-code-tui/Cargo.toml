@@ -18,14 +18,15 @@ name = "norte-code-tui"
 path = "src/main.rs"
 
 [dependencies]
-terminalui = { git = "https://github.com/JeanVydes/terminalui.git", rev = "f9d63bb" }
+norte-code-config = { path = "../norte-code-config" }
+terminalui = { git = "https://github.com/JeanVydes/terminalui.git", rev = "ec688249c4da8db486749e4a13cc6cb4b2702849" }
 # Wayland's data-control backend is required to read native Wayland apps.
 arboard = { version = "3", features = ["image-data", "wayland-data-control"] }
 base64.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-png = "0.18"
+png = "0.17"
 pulldown-cmark = "0.13"
-ratatui = { version = "0.30", features = ["serde"] }
+ratatui = { version = "0.29", features = ["serde", "unstable-rendered-line-info"] }
 crossterm = { version = "0.29", features = ["bracketed-paste"] }
 chrono = { workspace = true }
 serde = { workspace = true }
@@ -39,7 +40,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 norte-code-client = { path = "../norte-code-client" }
 norte-code-wire = { path = "../norte-code-wire" }
 raep-types = { workspace = true }
-norte-code-protocol = { path = "../norte-code-protocol" }
 
 # The file locks of the lifecycle use the Win32 API on Windows.
 [target.'cfg(windows)'.dependencies]

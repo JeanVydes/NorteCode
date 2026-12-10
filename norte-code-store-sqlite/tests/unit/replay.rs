@@ -1,5 +1,5 @@
 use crate::SqliteStore;
-use norte_code_protocol::replay::{ReplayFrame, ReplayJournal};
+use norte_code_core::replay::{ReplayFrame, ReplayJournal};
 use raep_types::{Envelope, FrameType, StandardFrameType};
 use serde_json::json;
 

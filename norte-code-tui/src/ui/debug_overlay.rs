@@ -145,13 +145,13 @@ impl View for DebugOverlay {
         let width = WIDTH.min(area.width);
         let height = HEIGHT.min(area.height);
         let box_rect = Rect {
-            x: area.x + area.width - width,
+            x: area.right().saturating_sub(width),
             y: area.y,
             width,
             height,
         };
-        for y in box_rect.y..box_rect.y + box_rect.height {
-            for x in box_rect.x..box_rect.x + box_rect.width {
+        for y in box_rect.y..box_rect.bottom() {
+            for x in box_rect.x..box_rect.right() {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
                 }
@@ -168,7 +168,7 @@ impl View for DebugOverlay {
         );
         let inner = draw_box(buf, box_rect, &chrome, theme);
         buf.set_stringn(
-            inner.x + 1,
+            inner.x.saturating_add(1),
             inner.y,
             "performance",
             11,
@@ -179,12 +179,15 @@ impl View for DebugOverlay {
         );
         let text = Style::default().fg(theme.foreground).bg(theme.background);
         for (index, line) in self.lines().iter().enumerate() {
-            let y = inner.y + 2 + u16::try_from(index).unwrap_or(u16::MAX);
-            if y >= inner.y + inner.height {
+            let y = inner
+                .y
+                .saturating_add(2)
+                .saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
+            if y >= inner.bottom() {
                 break;
             }
             buf.set_stringn(
-                inner.x + 1,
+                inner.x.saturating_add(1),
                 y,
                 line,
                 usize::from(inner.width.saturating_sub(2)),

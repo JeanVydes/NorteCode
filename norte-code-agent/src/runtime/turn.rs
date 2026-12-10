@@ -2,6 +2,8 @@
 //! Hosts consume its [`futures_core::Stream`] and join with [`Turn::finish`].
 //! Cancellation never drops an input, consultation or persistence future.
 
+mod preflight;
+
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -109,10 +111,13 @@ impl Harness {
         cancellation: &CancellationToken,
     ) -> Result<TurnOutcome> {
         let mut session = self.store.load(session_id).await?;
-        let effective =
-            options.over(&session_turn_options(&session).over(&self.default_turn_options()));
+        let explicit = if self.activation.is_some() {
+            options
+        } else {
+            options.over(&session_turn_options(&session))
+        };
         let result = self
-            .run_turn_loop(&mut session, &mut input, &effective, sender, cancellation)
+            .run_turn_loop(&mut session, &mut input, &explicit, sender, cancellation)
             .await;
         // A failure while recovering parked tools must not discard the new input.
         // run_tools settles all calls before returning an execution/hook error.
@@ -134,21 +139,24 @@ impl Harness {
         sender: &mpsc::Sender<EngineEvent>,
         cancellation: &CancellationToken,
     ) -> Result<Option<Message>> {
+        let mut current = self.clone();
         let mut last = None;
-        let mut generations = 0;
+        let mut generations = 0usize;
         let mut stopped = false;
         loop {
             match session.phase {
                 Phase::AwaitingTool => {
                     // Even a cancelled turn must settle every committed call.
-                    self.run_tools(session, sender, cancellation).await?;
+                    current
+                        .run_tools(session, sender, cancellation, generations != 0)
+                        .await?;
                     // A tool that ended because the turn was cancelled is not
                     // a result to reason about: asking the provider what to do
                     // next would start a request no one wants.
                     if cancellation.is_cancelled() {
                         return Ok(last);
                     }
-                    stopped = self
+                    stopped = current
                         .consult_with_history(
                             session,
                             sender,
@@ -162,7 +170,7 @@ impl Harness {
                 }
                 Phase::Idle | Phase::Running => {
                     if input.is_some()
-                        && self
+                        && current
                             .append_input(session, input, sender, cancellation)
                             .await?
                     {
@@ -173,10 +181,10 @@ impl Harness {
                     }
 
                     if let Some(head) = session.head {
-                        let message = self.store.node(head).await?.message;
+                        let message = current.store.node(head).await?.message;
                         if message.role == Role::Assistant {
                             let before = session.head;
-                            let stop = self
+                            let stop = current
                                 .consult_with_history(
                                     session,
                                     sender,
@@ -191,24 +199,31 @@ impl Harness {
                         }
                     }
 
-                    if generations >= self.config.max_iterations {
-                        return Err(Error::InvalidInput(format!(
-                            "agent exceeded {} iterations",
-                            self.config.max_iterations
-                        )));
-                    }
-                    let Some((head, history)) = self.prepare_request(session, sender).await? else {
+                    current.refresh_for_inference()?;
+                    let Some((head, history)) = current.prepare_request(session, sender).await?
+                    else {
                         return Ok(last);
                     };
                     if cancellation.is_cancelled() {
                         return Ok(last);
                     }
-                    generations += 1;
-                    let (message, interrupted) = self
-                        .generate(session, history, options, sender, cancellation)
+                    // History and interceptors may have awaited a reload. Acquire the
+                    // executable snapshot here, before publishing any provider request.
+                    current.refresh_for_inference()?;
+                    if generations >= current.config.max_iterations {
+                        return Err(Error::InvalidInput(format!(
+                            "agent exceeded {} iterations",
+                            current.config.max_iterations
+                        )));
+                    }
+                    let effective = current.inference_options(options);
+                    generations = generations.saturating_add(1);
+                    let (message, interrupted) = current
+                        .generate(session, history, &effective, sender, cancellation)
                         .await?;
                     // Never race a generation commit against cancellation.
-                    self.commit_answer(session, &message, head, interrupted, options, sender)
+                    current
+                        .commit_answer(session, &message, head, interrupted, &effective, sender)
                         .await?;
                     last = Some(message);
                     if interrupted {
@@ -332,40 +347,6 @@ impl Harness {
         Ok(())
     }
 
-    /// Consults the host without racing consumed injections against cancellation.
-    async fn prepare_request(
-        &self,
-        session: &mut Session,
-        sender: &mpsc::Sender<EngineEvent>,
-    ) -> Result<Option<(NodeId, Vec<Message>)>> {
-        let before = session.head;
-        let history = if self.interceptors.is_empty() {
-            None
-        } else {
-            Some(self.store.history(before).await?)
-        };
-        if self
-            .consult(
-                session,
-                sender,
-                history.as_deref(),
-                ConsultationPoint::PreflightRequest,
-            )
-            .await?
-            .is_some()
-        {
-            return Ok(None);
-        }
-        let Some(head) = session.head else {
-            return Ok(None);
-        };
-        let history = match history {
-            Some(previous) if session.head == before => previous,
-            _ => self.store.history(Some(head)).await?,
-        };
-        Ok(Some((head, history)))
-    }
-
     /// Consults the host with the current history, loading it when the
     /// consultation needs it.
     ///
@@ -482,17 +463,17 @@ impl Harness {
         sender: &mpsc::Sender<EngineEvent>,
     ) -> Result<Session> {
         let node = Node::message(message, session.head);
-        let head = node.id;
-        let previous_phase = session.phase;
         let committed = self
             .commit(
                 Commit {
                     session_id: session.id,
                     expected_version: Some(session.version),
+                    head: Some(node.id),
                     nodes: vec![node],
-                    head: Some(head),
                     phase: Phase::Running,
-                    turn: session.turn + 1,
+                    turn: session.turn.checked_add(1).ok_or_else(|| {
+                        Error::InvalidInput("session turn number exhausted".into())
+                    })?,
                     metadata: None,
                 },
                 sender,
@@ -502,7 +483,7 @@ impl Harness {
             sender,
             EngineEvent::PhaseChanged {
                 session: session.id,
-                from: previous_phase,
+                from: session.phase,
                 to: Phase::Running,
             },
         )

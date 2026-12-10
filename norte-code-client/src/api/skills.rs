@@ -1,3 +1,4 @@
+use super::field;
 use norte_code_wire::{CanonicalEvent, ClientRequestKind};
 
 use super::shared::{decode_payload, find_event};
@@ -28,7 +29,7 @@ impl RestClient {
     async fn read_skills(&self) -> Result<SkillCatalog, ApiError> {
         let response = self.command(None, ClientRequestKind::ListSkills).await?;
         let payload = find_event(&response, CanonicalEvent::agent_skills())?;
-        let entries: AgentCatalogSkillsResponse = decode_payload(&payload["entries"])?;
+        let entries: AgentCatalogSkillsResponse = decode_payload(field(&payload, "entries"))?;
         Ok(SkillCatalog {
             skills: entries.skills,
             warnings: entries.warnings,
@@ -65,7 +66,7 @@ impl RestClient {
             .command(None, ClientRequestKind::ListTools { session: None })
             .await?;
         let payload = find_event(&response, CanonicalEvent::tool_list())?;
-        decode_payload(&payload["data"])
+        decode_payload(field(&payload, "data"))
     }
 
     /// Allows or denies one tool globally.

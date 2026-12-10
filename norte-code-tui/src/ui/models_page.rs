@@ -8,26 +8,23 @@
 //! key on disk or in the environment. Ctrl+D (or Ctrl+Delete where the
 //! terminal reports it) asks to remove the selected provider's saved key
 //! after a confirmation.
-
-use std::any::Any;
-use std::collections::HashSet;
-
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::Style;
-use serde::Serialize;
-use terminalui::components::autocomplete::Autocomplete;
-use terminalui::components::button::{Button, ButtonVariant};
-use terminalui::components::dialog::Dialog;
-use terminalui::components::table::{Table, TableCell, TableRow};
-use terminalui::{Context, InputEvent, Node, Outcome, Stack, Theme, View, node};
-
 use super::copy::{
     CANCEL, CONFIRM, DELETE_KEY_TITLE, MODELS_KEY_HINT, delete_key_question,
     key_source_label as describe_key_source,
 };
 use super::detail_panel::{DetailPanel, Field};
 use super::node_lookup::find_node_mut;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use serde::Serialize;
+use std::any::Any;
+use std::collections::HashSet;
+use terminalui::components::autocomplete::Autocomplete;
+use terminalui::components::button::{Button, ButtonVariant};
+use terminalui::components::dialog::Dialog;
+use terminalui::components::table::{Table, TableCell, TableRow};
+use terminalui::{Context, InputEvent, Node, Outcome, Stack, Theme, View, node};
 
 const TABLE_INDEX: usize = 0;
 const DETAIL_INDEX: usize = 1;
@@ -567,7 +564,7 @@ impl ModelsPage {
                     return Outcome::Consumed;
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
-                    self.select(self.selected + 1);
+                    self.select(self.selected.saturating_add(1));
                     return Outcome::Consumed;
                 }
                 KeyCode::PageUp => {
@@ -575,7 +572,7 @@ impl ModelsPage {
                     return Outcome::Consumed;
                 }
                 KeyCode::PageDown => {
-                    self.select(self.selected + self.body_rows().max(1));
+                    self.select(self.selected.saturating_add(self.body_rows().max(1)));
                     return Outcome::Consumed;
                 }
                 KeyCode::Home => {
@@ -805,16 +802,16 @@ impl View for ModelsPage {
         &mut self.children
     }
 
-    fn measure(&self) -> Option<(u16, u16)> {
-        None
-    }
-
     fn focusable(&self) -> bool {
         self.mode == Mode::Listing
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
+        let area = area.intersection(buf.area);
         self.area = area;
+        if super::inventory_layout::compact(area, buf, theme, "Models · / filter") {
+            return;
+        }
         let muted = Style::default().fg(theme.muted);
         let filter_label = if self.filter.value().is_empty() {
             " / filter providers and models".to_string()
@@ -825,7 +822,7 @@ impl View for ModelsPage {
             area.x,
             area.y,
             &filter_label,
-            filter_label.chars().count(),
+            usize::from(area.width),
             muted,
         );
 
@@ -833,18 +830,16 @@ impl View for ModelsPage {
         self.clamp_view();
         self.sync_detail();
 
-        let detail_width = (area.width / 2)
-            .clamp(30, 52)
-            .min(area.width.saturating_sub(30));
-        let table_width = area.width.saturating_sub(detail_width + 1);
+        let (table_width, detail_width) =
+            super::inventory_layout::master_detail_widths(area.width, 30, 52);
         let table_rect = Rect {
             x: area.x,
-            y: area.y + 1,
+            y: area.y.saturating_add(1),
             width: table_width,
             height: area.height.saturating_sub(1),
         };
         let detail_rect = Rect {
-            x: area.x + table_width + 1,
+            x: area.right().saturating_sub(detail_width),
             y: area.y,
             width: detail_width,
             height: area.height,
@@ -862,7 +857,9 @@ impl View for ModelsPage {
         if let Some(child) = self.children.get_mut(TABLE_INDEX) {
             child.render(table_rect, buf, cx, theme);
         }
-        if let Some(child) = self.children.get_mut(DETAIL_INDEX) {
+        if detail_width > 0
+            && let Some(child) = self.children.get_mut(DETAIL_INDEX)
+        {
             child.render(detail_rect, buf, cx, theme);
         }
         if self.mode != Mode::Listing
@@ -887,17 +884,16 @@ impl View for ModelsPage {
                     }
                     MouseEventKind::ScrollDown => {
                         let last = self.rows().len().saturating_sub(1);
-                        self.selected = (self.selected + 3).min(last);
+                        self.selected = self.selected.saturating_add(3).min(last);
                     }
                     MouseEventKind::Down(MouseButton::Left) => {
-                        let Some(table) = self.children[TABLE_INDEX]
-                            .view
-                            .as_any_ref()
-                            .downcast_ref::<Table>()
-                        else {
+                        let Some(child) = self.children.get(TABLE_INDEX) else {
                             return Outcome::Ignored;
                         };
-                        let area = self.children[TABLE_INDEX].area();
+                        let Some(table) = child.view.as_any_ref().downcast_ref::<Table>() else {
+                            return Outcome::Ignored;
+                        };
+                        let area = child.area();
                         let body_top = area.y.saturating_add(2);
                         let row_width = area.width.saturating_sub(u16::from(
                             self.rows().len() > usize::from(area.height.saturating_sub(2)),
@@ -909,7 +905,10 @@ impl View for ModelsPage {
                         {
                             return Outcome::Ignored;
                         }
-                        let index = table.state.offset + usize::from(mouse.row - body_top);
+                        let index = table
+                            .state
+                            .offset
+                            .saturating_add(usize::from(mouse.row.saturating_sub(body_top)));
                         if index >= self.rows().len() {
                             return Outcome::Ignored;
                         }

@@ -1,13 +1,14 @@
-//! A `SQLite` [`norte_code_protocol::Store`] and [`norte::BlobStore`] for Norte Code.
+//! A `SQLite` [`norte_code_core::Store`] and [`norte::BlobStore`] for Norte Code.
 //!
 //! Implements Norte's durability contract with compare-and-swap on the session
 //! version and one transaction per commit, and adds Norte Code's own tables
 //! (logical sessions, settings and blobs). It passes Norte's
 //! `store_conformance` test suite.
 //!
-//! `SQLite` is synchronous, so every call runs on the blocking pool behind one
-//! connection guarded by a mutex. That is enough for a single desktop host; a
-//! server build would pool connections instead.
+//! The connection is a single `SeaORM` pool member: `SQLite` allows one writer,
+//! so a pool of writers would only turn lock contention into `database is
+//! locked` errors. WAL lets readers proceed while that writer works, but the
+//! pool is still one connection, so operations wait for each other.
 
 #![forbid(unsafe_code)]
 
@@ -17,13 +18,14 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{PendingEffect, SessionDirectory, StoredSession};
-use norte_code_protocol::request_query::RequestQuerySql;
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{
+    EffectLog, PendingEffect, RequestLedger, SessionDirectory, StoredSession,
+};
+use norte_code_core::request_query::RequestQuerySql;
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// A failure opening or configuring the database file.
@@ -38,6 +40,10 @@ pub enum SqliteError {
 }
 
 mod blobs;
+mod codec;
+use codec::{decode, decode_session, encode, encode_session, encode_text};
+mod directory;
+mod effects;
 pub mod entity;
 mod graph;
 mod replay;
@@ -88,7 +94,10 @@ impl SqliteStore {
         if let Some(parent) = path.as_ref().parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent)?;
+            let parent = parent.to_owned();
+            norte_code_core::offload::offload(move || std::fs::create_dir_all(parent))
+                .await
+                .map_err(std::io::Error::other)??;
         }
         let store =
             Self::connect(&format!("sqlite://{}?mode=rwc", path.as_ref().display())).await?;
@@ -371,44 +380,6 @@ impl From<Fault> for StoreError {
             fault => Self::Failure(fault.to_string()),
         }
     }
-}
-
-fn encode<T: Serialize>(value: &T, what: &str) -> std::result::Result<String, Fault> {
-    serde_json::to_string(value).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-fn decode<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> std::result::Result<T, Fault> {
-    serde_json::from_str(text).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-/// One closed-set value as the JSON text its column holds.
-fn encode_text<T: Serialize>(value: &T) -> std::result::Result<String, Fault> {
-    encode(value, "column value")
-}
-
-/// A session as stored.
-fn encode_session(session: &Session) -> std::result::Result<String, Fault> {
-    encode(session, "session")
-}
-
-/// A session as stored: either a bare session or a legacy envelope from when
-/// grants were stored beside the session.
-#[derive(Deserialize)]
-struct SessionEnvelope {
-    session: Session,
-}
-
-fn decode_session(text: &str) -> std::result::Result<Session, Fault> {
-    if let Ok(envelope) = decode::<SessionEnvelope>(text, "session envelope") {
-        return Ok(envelope.session);
-    }
-    decode::<Session>(text, "session")
 }
 
 /// The columns a request row selects.

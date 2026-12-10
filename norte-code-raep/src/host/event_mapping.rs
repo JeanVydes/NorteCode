@@ -14,6 +14,7 @@ pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
         ServerEventKind::ToolFinished(finished) => Some(finished.turn),
         ServerEventKind::RequestReconstructed(request) => Some(request.turn),
         ServerEventKind::TurnFinished(finished) => Some(finished.turn),
+        ServerEventKind::TurnStopped(stopped) => stopped.turn,
         ServerEventKind::RetryScheduled(retry) => Some(retry.turn),
         ServerEventKind::RetryStarted(retry) => Some(retry.turn),
         _ => None,
@@ -146,6 +147,38 @@ pub(crate) fn is_read_only_request(kind: &ClientRequestKind) -> bool {
             | ClientRequestKind::ListTools { .. }
             | ClientRequestKind::ListPlans { .. }
             | ClientRequestKind::ListSessions
+    )
+}
+
+/// Raw commands with host-wide effects, unfiltered cross-session reads, or no
+/// owner binding. Ordinary clients use the principal-aware resource routes.
+pub(super) fn requires_admin(kind: &ClientRequestKind) -> bool {
+    use ClientRequestKind as K;
+    matches!(
+        kind,
+        K::CreateSession { .. }
+            | K::ForkSession { .. }
+            | K::ListSessions
+            | K::SendMessage { session: None, .. }
+            | K::SessionImport { .. }
+            | K::RefreshCatalog
+            | K::CatalogUpsertProvider { .. }
+            | K::CatalogRemoveProvider { .. }
+            | K::CatalogUpsertModel { .. }
+            | K::CatalogRemoveModel { .. }
+            | K::RefreshSkills
+            | K::RefreshMcp
+            | K::ConfigureAgent { .. }
+            | K::InstallPlugin { .. }
+            | K::UpdatePlugins { .. }
+            | K::RemovePlugin { .. }
+            | K::SetPluginEnabled { .. }
+            | K::RunCommand { .. }
+            | K::SaveSecret { .. }
+            | K::DeleteSecret { .. }
+            | K::CostReport { session: None }
+            | K::ListTelemetry { .. }
+            | K::ListTelemetryOverview { .. }
     )
 }
 

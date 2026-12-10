@@ -151,3 +151,28 @@ fn a_single_newline_in_a_message_stays_a_line_break() {
         ]
     );
 }
+
+#[test]
+fn links_follow_wrapped_unicode_cells_and_soft_lines_wrap_before_breaking() {
+    let doc = Markdown::render(
+        "go [漢字 abc](https://example.test)\nabcdefghi\nend",
+        5,
+        &Theme::default(),
+    );
+    assert_eq!(text(&doc), ["go", "漢字", "abc", "abcde", "fghi", "end"]);
+    assert_eq!(doc.link_at(0, 0), None);
+    for (row, column) in [(1, 0), (1, 3), (2, 0), (2, 2)] {
+        assert_eq!(doc.link_at(row, column), Some("https://example.test"));
+    }
+    assert_eq!(doc.link_at(2, 3), None);
+}
+
+#[test]
+fn fenced_code_keeps_indentation_and_wraps_before_the_terminal_edge() {
+    let doc = Markdown::render(
+        "\x60\x60\x60rust\n    let x\n\t42\n\x60\x60\x60",
+        6,
+        &Theme::default(),
+    );
+    assert_eq!(text(&doc), ["    le", "t x", "    42"]);
+}

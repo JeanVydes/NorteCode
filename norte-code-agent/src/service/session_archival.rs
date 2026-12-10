@@ -20,19 +20,44 @@ impl Service {
         {
             return;
         }
+        let Ok(worker) = self.jobs.admit_worker() else {
+            return;
+        };
         let service = Arc::downgrade(self);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(ARCHIVAL_CHECK_INTERVAL);
-            loop {
-                interval.tick().await;
-                let Some(service) = service.upgrade() else {
-                    break;
-                };
-                if let Err(error) = service.archive_expired_child_sessions().await {
-                    tracing::warn!(%error, "could not archive idle child sessions");
-                }
-            }
+            let cancel = norte::Cancellation::new();
+            worker
+                .run(&cancel, async {
+                    let mut interval = tokio::time::interval(ARCHIVAL_CHECK_INTERVAL);
+                    loop {
+                        tokio::select! { biased;
+                            () = cancel.cancelled() => break,
+                            _ = interval.tick() => {}
+                        }
+                        let Some(service) = service.upgrade() else {
+                            break;
+                        };
+                        if let Err(error) = service.archive_expired_child_sessions().await {
+                            tracing::warn!(%error, "could not archive idle child sessions");
+                        }
+                    }
+                })
+                .await;
         });
+    }
+
+    /// Closes job and turn admission, cancels their work and waits for the executors
+    /// and maintenance worker. A timeout means cleanup was not confirmed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the elapsed deadline if a task does not acknowledge cancellation.
+    pub async fn shutdown(&self) -> Result<(), tokio::time::error::Elapsed> {
+        self.jobs.close();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(self.shutdown_turns(), self.jobs.wait_closed());
+        })
+        .await
     }
 
     /// Records an attachment or message as a session interaction.
@@ -45,12 +70,10 @@ impl Service {
         key: &norte_code_wire::SessionKey,
     ) -> Result<(), ServiceError> {
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.last_interaction_at_ms = Some(Utc::now().timestamp_millis());
-            record.archived = false;
+            self.sessions.require_mut(key, |record| {
+                record.live.last_interaction_at_ms = Some(Utc::now().timestamp_millis());
+                record.durable.archived = false;
+            })?;
         }
         self.persist(key).await
     }
@@ -64,45 +87,47 @@ impl Service {
             .cast_signed();
         let cutoff = Utc::now().timestamp_millis().saturating_sub(ttl_ms);
         let candidates = {
-            let sessions = self.lock_sessions();
-            let parents_with_children: std::collections::BTreeSet<_> = sessions
-                .values()
-                .filter_map(|record| record.parent_client.clone())
-                .collect();
-            sessions
-                .iter()
-                .filter_map(|(key, record)| {
-                    (record.parent_client.is_some()
-                        && archive_eligible(record, cutoff)
-                        && !parents_with_children.contains(key))
-                    .then_some((key.clone(), record.id))
-                })
-                .collect::<Vec<_>>()
+            self.sessions.inspect(|sessions| {
+                let parents_with_children: std::collections::BTreeSet<_> = sessions
+                    .values()
+                    .filter_map(|record| record.durable.delegation.parent_client.clone())
+                    .collect();
+                sessions
+                    .iter()
+                    .filter_map(|(key, record)| {
+                        (record.durable.delegation.parent_client.is_some()
+                            && archive_eligible(record, cutoff)
+                            && !parents_with_children.contains(key))
+                        .then_some((key.clone(), record.id()))
+                    })
+                    .collect::<Vec<_>>()
+            })
         };
-        let mut archived = 0;
+        let mut archived = 0usize;
         for (key, id) in candidates {
             if self.jobs.any_running(id) {
                 continue;
             }
             let changed = {
-                let mut sessions = self.lock_sessions();
-                sessions.get_mut(&key).is_some_and(|record| {
-                    if !archive_eligible(record, cutoff) {
-                        return false;
-                    }
-                    record.archived = true;
-                    true
-                })
+                self.sessions
+                    .edit(&key, |record| {
+                        if !archive_eligible(record, cutoff) {
+                            return false;
+                        }
+                        record.durable.archived = true;
+                        true
+                    })
+                    .unwrap_or(false)
             };
             if !changed {
                 continue;
             }
             match self.persist(&key).await {
-                Ok(()) => archived += 1,
+                Ok(()) => archived = archived.saturating_add(1),
                 Err(error) => {
-                    if let Some(record) = self.lock_sessions().get_mut(&key) {
-                        record.archived = false;
-                    }
+                    self.sessions.edit(&key, |record| {
+                        record.durable.archived = false;
+                    });
                     return Err(error);
                 }
             }
@@ -111,17 +136,24 @@ impl Service {
     }
 }
 
-fn archive_eligible(record: &super::session_record::SessionRecord, cutoff: i64) -> bool {
-    !record.archived
-        && record.phase == Phase::Idle
-        && !record.compacting
-        && !record.delegator_suspended
-        && record.delegator_queue.is_empty()
-        && record.pending_delegator_messages.is_empty()
-        && record.pending_delegator_question_id.is_none()
-        && record.pending_steers.is_empty()
+fn archive_eligible(record: &super::session_index::SessionRecord, cutoff: i64) -> bool {
+    !record.durable.archived
+        && record.phase() == Phase::Idle
+        && !record.live.compacting
+        && !record.live.delegator_suspended
+        && record.live.delegator_queue.is_empty()
+        && record.live.pending_delegator_messages.is_empty()
+        && record.live.pending_delegator_question_id.is_none()
+        && record.live.pending_steers.is_empty()
         && record
+            .live
             .last_interaction_at_ms
-            .or(record.activity_at_ms)
+            .or(record.live.activity_at_ms)
             .is_some_and(|activity| activity <= cutoff)
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.jobs.close();
+    }
 }

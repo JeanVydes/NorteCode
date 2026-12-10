@@ -12,20 +12,6 @@ use super::*;
 use super::NorteCodeRaepHost;
 
 impl NorteCodeRaepHost {
-    fn emission_lock(&self, session_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self
-            .emission_locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.retain(|_, lock| lock.strong_count() > 0);
-        if let Some(lock) = locks.get(session_id).and_then(std::sync::Weak::upgrade) {
-            return lock;
-        }
-        let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
-        locks.insert(session_id.to_owned(), std::sync::Arc::downgrade(&lock));
-        lock
-    }
-
     pub(crate) async fn emit_event(
         &self,
         session_id: &str,
@@ -39,6 +25,8 @@ impl NorteCodeRaepHost {
         event: ServerEvent,
         turn_id_override: Option<TurnId>,
     ) -> Result<Envelope<Value>, HostError> {
+        let mut event = event;
+        super::public_projection::event(&mut event.kind);
         let kind = frame_type_for_event(&event.kind);
         let session_id = event
             .session
@@ -110,38 +98,31 @@ impl NorteCodeRaepHost {
         }
         self.emit_frame(session_id, frame).await
     }
+    /// Numbers, writes and publishes one frame.
+    ///
+    /// The write happens in the session's own writer task: this only hands the
+    /// frame over and waits for its receipt, so an emitter never holds a lock
+    /// while a journal is written.
     pub(crate) async fn emit_frame(
         &self,
         session_id: &str,
-        mut frame: Envelope<Value>,
+        frame: Envelope<Value>,
     ) -> Result<Envelope<Value>, HostError> {
-        let emission_lock = self.emission_lock(session_id);
-        let _guard = emission_lock.lock().await;
-        let current =
-            if let Some(current) = self.state.lock().await.sequences.get(session_id).copied() {
-                current
-            } else {
-                self.replay_last_seq(session_id).await?.unwrap_or(0)
-            };
-        frame.seq = Some(current.saturating_add(1));
-        self.append_replay(&frame).await?;
-        {
-            let mut state = self.state.lock().await;
-            state
-                .sequences
-                .insert(session_id.to_owned(), frame.seq.unwrap_or(current));
-            if let Some(turn_id) = &frame.turn_id {
-                let key = (session_id.to_owned(), turn_id.clone());
-                if state.turn_request_fingerprints.contains_key(&key) {
-                    state.turn_request_frames.insert(key, frame.clone());
-                }
-            }
-        }
-        let _ = self.events.send(frame.clone());
-        Ok(frame)
+        let writer = super::emission::Writer::of(&self.writers, session_id, |queue, closing| {
+            emission::start_writer(
+                session_id.to_owned(),
+                queue,
+                closing,
+                Arc::clone(&self.state),
+                Arc::clone(&self.replay),
+                self.events.clone(),
+            )
+        })
+        .map_err(HostError::InvalidFrame)?;
+        writer.emit(frame).await.map_err(HostError::InvalidFrame)
     }
-    pub(crate) async fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
-        if self.state.lock().await.attachments.contains_key(session_id) {
+    pub(crate) fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
+        if self.leases.contains(session_id) {
             Ok(())
         } else {
             Err(HostError::InvalidFrame(

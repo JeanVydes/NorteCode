@@ -3,7 +3,8 @@
 //! The parent's imports are in scope through `super`, so the domain
 //! names types the same way the service does.
 
-use super::turn_media::unsupported_attachment;
+mod fork;
+use super::turn::media::unsupported_attachment;
 #[allow(unused_imports)]
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -201,9 +202,10 @@ impl Service {
                 from_turn_id,
                 inclusive,
                 carry_usage,
-                agent_id: _,
-                include: _,
+                agent_id,
+                include,
             } => {
+                fork::validate(agent_id.as_deref(), include)?;
                 let (key, from_turn_id) = self
                     .fork_session(
                         &session,
@@ -296,14 +298,16 @@ impl Service {
                 // A job's token is its own: stopping one is not cancelling the
                 // turn, and this is the path that says so.
                 let stopped = {
-                    let sessions = self.lock_sessions();
-                    match sessions.get(&session) {
-                        Some(record) => match id.as_deref() {
-                            Some(id) => usize::from(self.jobs.cancel_in_session(record.id, id)),
-                            None => self.jobs.cancel_session(record.id),
-                        },
-                        None => 0,
-                    }
+                    self.sessions
+                        .inspect(|sessions| match sessions.get(&session) {
+                            Some(record) => match id.as_deref() {
+                                Some(id) => {
+                                    usize::from(self.jobs.cancel_in_session(record.id(), id))
+                                }
+                                None => self.jobs.cancel_session(record.id()),
+                            },
+                            None => 0,
+                        })
                 };
                 Ok(Box::pin(futures_util::stream::iter([ServerEvent::new(
                     request_id,
@@ -318,16 +322,16 @@ impl Service {
                 // output. A `TurnStopped` here ended the turn in every client
                 // that read it, so the answer is empty and the call's own
                 // `ToolFinished` (with `detached: true`) is what reports it.
-                if let Some(record) = self.lock_sessions().get(&session) {
-                    let _ = self.detaches.detach(record.id);
-                }
+                self.sessions.read(&session, |record| {
+                    let _ = self.detaches.detach(record.id());
+                });
                 Ok(Box::pin(futures_util::stream::empty()))
             }
             Kind::ListJobs { session } => {
-                let jobs = match self.lock_sessions().get(&session) {
-                    Some(record) => self.jobs.list(Some(record.id)),
-                    None => Vec::new(),
-                };
+                let jobs = self
+                    .sessions
+                    .read(&session, |r| self.jobs.list(Some(r.id())))
+                    .unwrap_or_default();
                 Ok(single(
                     request_id,
                     Some(session),
@@ -342,10 +346,10 @@ impl Service {
                 self.telemetry_overview(request_id, window, recent).await
             }
             Kind::ListTools { session } => Ok(self.tool_list_event(request_id, session.as_ref())),
-            Kind::ListMcp => Ok(self.mcp_list_event(request_id)),
+            Kind::ListMcp => Ok(self.default_mcp_list(request_id)),
             Kind::RefreshMcp => {
                 self.reload_mcp().await;
-                Ok(self.mcp_list_event(request_id))
+                Ok(self.default_mcp_list(request_id))
             }
             Kind::ConfigureAgent { agent_id, change } => {
                 self.configure_agent(request_id, &agent_id, &change).await
@@ -401,7 +405,7 @@ impl Service {
             Kind::SaveSecret { provider, key } => {
                 let store = self
                     .key_store()
-                    .ok_or(norte_code_protocol::keys::KeyStoreError::Unsupported)?;
+                    .ok_or(norte_code_config::keys::KeyStoreError::Unsupported)?;
                 store.save(&provider, &key)?;
                 Ok(single(
                     request_id,
@@ -412,7 +416,7 @@ impl Service {
             Kind::DeleteSecret { provider } => {
                 let store = self
                     .key_store()
-                    .ok_or(norte_code_protocol::keys::KeyStoreError::Unsupported)?;
+                    .ok_or(norte_code_config::keys::KeyStoreError::Unsupported)?;
                 store.delete(&provider)?;
                 Ok(single(
                     request_id,
@@ -450,7 +454,7 @@ impl Service {
         query: &norte_code_wire::request_query::RequestQuery,
     ) -> Result<EventStream, ServiceError> {
         let records = self
-            .directory
+            .ledger
             .requests_query(query)
             .await
             .map_err(|error| ServiceError::Telemetry(error.to_string()))?;
@@ -473,9 +477,11 @@ impl Service {
     ) -> Result<EventStream, ServiceError> {
         let since = window
             .seconds()
-            .map(|seconds| (chrono::Utc::now() - chrono::Duration::seconds(seconds)).to_rfc3339());
+            .and_then(chrono::Duration::try_seconds)
+            .and_then(|duration| chrono::Utc::now().checked_sub_signed(duration))
+            .map(|start| start.to_rfc3339());
         let records = self
-            .directory
+            .ledger
             .requests_since(since.as_deref())
             .await
             .map_err(|error| ServiceError::Telemetry(error.to_string()))?;
@@ -513,46 +519,25 @@ impl Service {
             ServerEventKind::ToolList(norte_code_wire::ToolList { tools }),
         )
     }
-    pub(crate) fn mcp_list_event(&self, request_id: u64) -> EventStream {
-        let servers = self
-            .mcp_status()
-            .into_iter()
-            .map(|server| norte_code_wire::McpInfo {
-                name: server.name,
-                command: server.command,
-                tools: server.tools,
-                filtered: server.filtered,
-                active: server.active,
-            })
-            .collect();
-        let failures = self
-            .mcp_failures()
-            .into_iter()
-            .map(|(name, reason)| norte_code_wire::McpFailure { name, reason })
-            .collect();
-        single(
-            request_id,
-            None,
-            ServerEventKind::McpList(norte_code_wire::McpList { servers, failures }),
-        )
-    }
     pub(crate) fn cost_report(&self, request_id: u64, session: Option<&SessionKey>) -> EventStream {
-        let lock = self.lock_sessions();
-        let (cost, requests, unpriced) = match session {
+        let (cost, requests, unpriced) = self.sessions.inspect(|lock| match session {
             Some(key) => lock.get(key).map_or((0.0, 0, 0), |record| {
-                (record.cost, record.requests, record.unpriced)
+                (
+                    record.durable.accounting.cost,
+                    record.durable.accounting.requests,
+                    record.durable.accounting.unpriced,
+                )
             }),
             None => lock
                 .values()
-                .fold((0.0, 0, 0), |(cost, requests, unpriced), record| {
+                .fold((0.0, 0u64, 0u64), |(cost, requests, unpriced), record| {
                     (
-                        cost + record.cost,
-                        requests + record.requests,
-                        unpriced + record.unpriced,
+                        cost + record.durable.accounting.cost,
+                        requests.saturating_add(record.durable.accounting.requests),
+                        unpriced.saturating_add(record.durable.accounting.unpriced),
                     )
                 }),
-        };
-        drop(lock);
+        });
         let mut events = vec![ServerEvent::new(
             request_id,
             session.cloned(),
@@ -597,7 +582,7 @@ impl Service {
         attachments: Vec<norte_code_wire::Attachment>,
     ) -> Result<SteerOutcome, ServiceError> {
         let (nid, spec, _) = self.require_record(key)?;
-        let busy = self.turn_lock(key).try_lock().is_err();
+        let busy = self.turns.busy(key);
         if !busy {
             let stream = self
                 .submit(norte_code_wire::ClientRequest {
@@ -646,14 +631,17 @@ impl Service {
         let steered =
             Steered::new(id, text, parts, attachments).from(norte_code_wire::MessageOrigin::User);
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
-                return Err(ServiceError::SessionBusy);
-            }
-            record.pending_steers.push(steered.clone());
+            self.sessions
+                .require_mut(key, |record| -> Result<_, ServiceError> {
+                    if record.live.pending_steers.len()
+                        >= self.max_queued_inputs.load(Ordering::Relaxed)
+                    {
+                        return Err(ServiceError::SessionBusy);
+                    }
+                    record.live.pending_steers.push(steered.clone());
+
+                    Ok(())
+                })??;
         }
         self.persist(key).await?;
         self.steering.push(nid, steered.clone());
@@ -663,7 +651,7 @@ impl Service {
         // so a turn starting later has nothing to re-queue, and one that took
         // the message already reports it as applied. The guard is dropped
         // before the submit: the new turn takes the lock itself.
-        let free = self.turn_lock(key).try_lock().is_ok();
+        let free = !self.turns.busy(key);
         if free {
             self.clear_applied_steers(key, std::slice::from_ref(&steered))
                 .await;
@@ -695,26 +683,24 @@ impl Service {
         steered: &steering::Steered,
     ) -> Result<(), ServiceError> {
         let key = self
-            .lock_sessions()
-            .iter()
-            .find(|(_, record)| record.id == session)
-            .map(|(key, _)| key.clone())
+            .sessions
+            .key_for(session)
             .ok_or_else(|| ServiceError::UnknownSession(session.to_string()));
         let key = match key {
             Ok(key) => key,
             Err(error) => return Err(error),
         };
         let queued = {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(&key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            if record.pending_steers.len() >= self.max_queued_inputs.load(Ordering::Relaxed) {
-                false
-            } else {
-                record.pending_steers.push(steered.clone());
-                true
-            }
+            self.sessions.require_mut(&key, |record| {
+                if record.live.pending_steers.len()
+                    >= self.max_queued_inputs.load(Ordering::Relaxed)
+                {
+                    false
+                } else {
+                    record.live.pending_steers.push(steered.clone());
+                    true
+                }
+            })?
         };
         if !queued {
             return Err(ServiceError::SessionBusy);

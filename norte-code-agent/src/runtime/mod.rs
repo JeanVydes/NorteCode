@@ -1,23 +1,9 @@
 #![forbid(unsafe_code)]
-#![doc = "One reference agent harness over Norte's contracts: turns, the tool loop, approvals and streaming.
+//! The reference turn loop over Norte's [`Model`] and the
+//! host's [`Store`]. [`Harness`] drives
+//! tool calls, approvals and streaming over those ports.
 
-Norte's contracts live in [`norte`]: the [`Model`](norte::Model) port, the
-[`Store`](norte::Store), the [`ToolRegistry`](norte::ToolRegistry), the
-policies, the layers and the observers. This crate is one way to drive them:
-[`Harness`] walks a session forward one turn at a time.
-
-It is deliberately *a* harness and not *the* harness. Nothing in the core refers
-to it, nothing forces a host to use it, and a host that wants a different turn
-policy: a different loop, its own scheduling, a graph instead of a session -
-depends on `norte-core` alone and writes it. What the core owns is the contracts
-and the durable state; what this crate owns is one order of operations over them.
-
-
-[`Model`]: norte::Model
-[`Store`]: norte::Store
-[`ToolRegistry`]: norte::ToolRegistry
-"]
-
+pub(crate) mod authorization;
 /// The events the harness emits while a turn runs.
 pub mod domain;
 #[allow(missing_docs)]
@@ -26,6 +12,8 @@ pub mod event;
 pub mod interceptor;
 /// Observers and transforms that watch a turn's events.
 pub mod observer;
+/// Parsing, validating and resolving reasoning settings.
+pub mod reasoning;
 /// Building and reconstructing one request.
 pub mod request;
 /// Reading and committing a session's durable state.
@@ -44,7 +32,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub use norte_code_protocol::Commit;
+pub use norte_code_core::Commit;
 
 pub use crate::runtime::domain::conversation::{CONVERSATION_SCHEMA_VERSION, Conversation};
 pub use crate::runtime::event::{EngineEvent, EventSink, StreamDelta};
@@ -52,6 +40,7 @@ pub use crate::runtime::interceptor::{
     ConsultationPoint, Interception, InterceptionContext, InterceptorSet, TurnInterceptor,
 };
 pub use crate::runtime::observer::{Observer, ObserverSet, StreamTransform};
+mod activation;
 mod builder;
 pub use crate::runtime::builder::{HarnessBuilder, TurnBuilder};
 pub use crate::runtime::turn::Turn;
@@ -73,9 +62,9 @@ use norte::tool::registry::ToolRegistry;
 use norte::tool::{
     ProgressSink, ToolContext, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec,
 };
-pub use norte_code_protocol::Session;
-pub use norte_code_protocol::Store;
-pub use norte_code_protocol::{Node, NodeKind, StoreError, StoreResult};
+pub use norte_code_core::Session;
+pub use norte_code_core::Store;
+pub use norte_code_core::{Node, NodeKind, StoreError, StoreResult};
 pub use norte_code_wire::Phase;
 
 /// The turn-level policy that is not a layer: what a turn inherits and the
@@ -271,12 +260,15 @@ fn cache_boundaries(messages: &[Message]) -> Vec<u32> {
 /// one atomic commit.
 #[derive(Clone)]
 pub struct Harness {
+    activation: Option<activation::Activation>,
+    prompt_override: Option<norte::BlobId>,
     store: Arc<dyn Store>,
     blobs: Arc<dyn BlobStore>,
     model: Arc<dyn Model>,
     tools: Arc<ToolRegistry>,
     layers: Arc<LayerStack>,
     interceptors: Arc<InterceptorSet>,
+    authorization: Option<Arc<dyn authorization::ExecutionPolicy>>,
     observers: Arc<ObserverSet>,
     config: Arc<HarnessConfig>,
     media: Option<Arc<dyn MediaPreprocessor>>,
@@ -316,16 +308,6 @@ impl Harness {
     #[must_use]
     pub fn turn(&self, session: SessionId) -> TurnBuilder<'_> {
         TurnBuilder::new(self, session)
-    }
-
-    /// The engine-level defaults a turn inherits (FR-ENG-7).
-    fn default_turn_options(&self) -> TurnOptions {
-        TurnOptions {
-            params: self.config.params.clone(),
-            reasoning: Some(self.config.reasoning),
-            tools: None,
-            extensions: BTreeMap::new(),
-        }
     }
 
     /// The tool specs to expose for a turn: every registered tool when the turn
@@ -484,9 +466,8 @@ impl ProgressSink for CallProgress {
 /// free function keeps a short signature (FR-TOOL-1).
 struct PreparedCall {
     call: ToolCallPart,
-    tool: ToolName,
-    arguments: Value,
     metadata: BTreeMap<String, Value>,
+    claim: Option<authorization::Claim>,
 }
 
 /// Executes one prepared tool call and emits its lifecycle events (FR-TOOL-1).
@@ -499,11 +480,11 @@ async fn execute_call(
     cancellation: CancellationToken,
 ) -> ToolResultPart {
     let PreparedCall {
-        call,
-        tool,
-        arguments,
+        mut call,
         metadata,
+        claim,
     } = prepared;
+    let tool = call.name.clone();
     let started = EngineEvent::ToolCallStarted {
         session: site.session,
         turn: site.turn,
@@ -535,8 +516,13 @@ async fn execute_call(
     // The started event may have waited for channel capacity after approval.
     let output = if cancellation.is_cancelled() {
         Err(Error::Cancelled)
+    } else if let Some(reason) = claim.and_then(|claim| claim(site.session, site.turn, &call).err())
+    {
+        Err(Error::InvalidInput(reason))
     } else {
-        tools.execute(&context, &tool, arguments).await
+        tools
+            .execute(&context, &tool, std::mem::take(&mut call.arguments))
+            .await
     };
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (result, is_error) = match output {

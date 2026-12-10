@@ -7,9 +7,10 @@ pub(crate) fn logs(args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--live" || a == "-f" || a == "--follow");
     let line_count = args
-        .windows(2)
-        .find(|pair| pair[0] == "--lines" || pair[0] == "-n")
-        .and_then(|pair| pair[1].parse::<usize>().ok())
+        .iter()
+        .zip(args.iter().skip(1))
+        .find(|(flag, _)| flag.as_str() == "--lines" || flag.as_str() == "-n")
+        .and_then(|(_, count)| count.parse::<usize>().ok())
         .unwrap_or(200)
         .max(1);
     output::print_heading(if follow {
@@ -24,11 +25,9 @@ pub(crate) fn logs(args: &[String]) -> Result<(), String> {
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("{e}"))?;
     let lines: Vec<&str> = raw.lines().collect();
-    let tail = if lines.len() > line_count {
-        &lines[lines.len() - line_count..]
-    } else {
-        &lines
-    };
+    let tail = lines
+        .get(lines.len().saturating_sub(line_count)..)
+        .unwrap_or_default();
     if tail.is_empty() {
         println!("  {} log is empty", output::muted("○"));
     } else {
@@ -92,7 +91,7 @@ pub(crate) fn doctor() -> Result<(), String> {
     macro_rules! check {
         ($label:expr, $cond:expr, $good:expr, $bad:expr) => {{
             if $cond {
-                ok_count += 1;
+                ok_count = ok_count.saturating_add(1);
                 println!(
                     "  {}  {}  {}",
                     output::ok("✓"),
@@ -100,7 +99,7 @@ pub(crate) fn doctor() -> Result<(), String> {
                     output::muted($good)
                 );
             } else {
-                fail_count += 1;
+                fail_count = fail_count.saturating_add(1);
                 println!(
                     "  {}  {}  {}",
                     output::red("✗"),
@@ -112,14 +111,14 @@ pub(crate) fn doctor() -> Result<(), String> {
     }
 
     // Paths
-    let cfg_dir = norte_code_protocol::config::user_config_path()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()));
+    let cfg_dir =
+        norte_code_config::user_config_path().and_then(|p| p.parent().map(|p| p.to_path_buf()));
     output::print_heading("paths");
     if let Some(dir) = &cfg_dir {
         check!("config dir", dir.exists(), "found", "missing");
         output::print_kv("  config dir", &dir.display().to_string());
     } else {
-        fail_count += 1;
+        fail_count = fail_count.saturating_add(1);
         println!(
             "  {}  config dir  {}",
             output::red("✗"),
@@ -152,18 +151,18 @@ pub(crate) fn doctor() -> Result<(), String> {
 
     // Files
     output::print_heading("files");
-    let service_path = norte_code_protocol::config::user_config_path();
+    let service_path = norte_code_config::user_config_path();
     match service_path {
         Some(p) if p.exists() => {
-            ok_count += 1;
+            ok_count = ok_count.saturating_add(1);
             println!(
                 "  {}  service.json  {}",
                 output::ok("✓"),
                 output::muted(&p.display().to_string())
             );
-            match norte_code_protocol::config::ServiceConfig::load(Some(&p), None) {
+            match norte_code_config::ServiceConfig::load(Some(&p), None) {
                 Ok(cfg) => {
-                    ok_count += 1;
+                    ok_count = ok_count.saturating_add(1);
                     println!(
                         "  {}  service.json parses  ({} agents)",
                         output::ok("✓"),
@@ -171,13 +170,13 @@ pub(crate) fn doctor() -> Result<(), String> {
                     );
                 }
                 Err(e) => {
-                    fail_count += 1;
+                    fail_count = fail_count.saturating_add(1);
                     println!("  {}  service.json parses  {}", output::red("✗"), e);
                 }
             }
         }
         Some(p) => {
-            fail_count += 1;
+            fail_count = fail_count.saturating_add(1);
             println!(
                 "  {}  service.json  missing at {}",
                 output::red("✗"),
@@ -185,23 +184,23 @@ pub(crate) fn doctor() -> Result<(), String> {
             );
         }
         None => {
-            fail_count += 1;
+            fail_count = fail_count.saturating_add(1);
             println!(
                 "  {}  service.json  no config path resolvable",
                 output::red("✗")
             );
         }
     }
-    if let Some(p) = norte_code_protocol::config::user_cli_path() {
+    if let Some(p) = norte_code_config::user_cli_path() {
         if p.exists() {
-            ok_count += 1;
+            ok_count = ok_count.saturating_add(1);
             println!(
                 "  {}  cli.json  {}",
                 output::ok("✓"),
                 output::muted(&p.display().to_string())
             );
         } else {
-            warn_count += 1;
+            warn_count = warn_count.saturating_add(1);
             println!(
                 "  {}  cli.json  missing at {}",
                 output::warn("!"),
@@ -209,20 +208,20 @@ pub(crate) fn doctor() -> Result<(), String> {
             );
         }
     }
-    let cat_dir = norte_code_protocol::catalog::catalog_dir();
+    let cat_dir = norte_code_core::catalog::catalog_dir();
     match cat_dir {
         Ok(dir) => {
             let prov = dir.join("providers.json");
             let models = dir.join("models.json");
             if prov.exists() && models.exists() {
-                ok_count += 1;
+                ok_count = ok_count.saturating_add(1);
                 println!(
                     "  {}  catalogue files  {}",
                     output::ok("✓"),
                     output::muted(&dir.display().to_string())
                 );
             } else {
-                warn_count += 1;
+                warn_count = warn_count.saturating_add(1);
                 println!(
                     "  {}  catalogue files  missing in {}",
                     output::warn("!"),
@@ -231,7 +230,7 @@ pub(crate) fn doctor() -> Result<(), String> {
             }
         }
         Err(e) => {
-            fail_count += 1;
+            fail_count = fail_count.saturating_add(1);
             println!("  {}  catalogue dir  {}", output::red("✗"), e);
         }
     }
@@ -241,7 +240,7 @@ pub(crate) fn doctor() -> Result<(), String> {
     let url = service_url();
     output::print_kv("endpoint", &url);
     if probe(&url) {
-        ok_count += 1;
+        ok_count = ok_count.saturating_add(1);
         println!("  {}  service up", output::ok("✓"));
         if let Some(body) = http_get(&format!("{url}/raep/v1/health/ready")) {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
@@ -254,7 +253,7 @@ pub(crate) fn doctor() -> Result<(), String> {
             }
         }
     } else {
-        fail_count += 1;
+        fail_count = fail_count.saturating_add(1);
         println!(
             "  {}  service offline  (run `norte service up`)",
             output::red("✗")
@@ -262,14 +261,14 @@ pub(crate) fn doctor() -> Result<(), String> {
     }
     if let Some(pid) = read_pidfile() {
         if pid_alive(pid) {
-            ok_count += 1;
+            ok_count = ok_count.saturating_add(1);
             println!("  {}  pidfile  {} (running)", output::ok("✓"), pid);
         } else {
-            warn_count += 1;
+            warn_count = warn_count.saturating_add(1);
             println!("  {}  pidfile  {} (stale)", output::warn("!"), pid);
         }
     } else {
-        warn_count += 1;
+        warn_count = warn_count.saturating_add(1);
         println!("  {}  pidfile  none", output::warn("!"));
     }
 

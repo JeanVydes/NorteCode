@@ -18,9 +18,11 @@ pub(crate) fn model_with_two_sessions() -> (UiModel, Tree) {
     model.registry.focus(&SessionKey::new("first"));
     model.session_mut().title = Some("First".to_owned());
     model.session_mut().attachment = crate::ui_model::SessionAttachmentState::Attached;
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Controller);
     model.registry.focus(&SessionKey::new("second"));
     model.session_mut().title = Some("Second".to_owned());
     model.session_mut().attachment = crate::ui_model::SessionAttachmentState::Attached;
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Controller);
     model.focus_session(&SessionKey::new("first"));
     let mut tree = ui::build_tree(&model);
     ui::sync_views(&mut tree, &model);

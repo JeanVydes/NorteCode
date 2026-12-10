@@ -50,6 +50,24 @@ fn the_command_sandbox_wraps_the_original_command_without_losing_it() {
         "the network is shared when asked"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_command_sandbox_keeps_arguments_that_are_not_utf8() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let workspace = PathBuf::from("/work");
+        let raw = std::ffi::OsStr::from_bytes(b"not-utf8-\xff");
+        let mut command = tokio::process::Command::new("sh");
+        command.arg("-c").arg(raw);
+        let wrapped = sandbox_command(&command, &workspace, false, &[]).expect("wrap");
+        assert!(
+            wrapped.as_std().get_args().any(|arg| arg == raw),
+            "an argument that is not UTF-8 reaches the launcher unchanged"
+        );
+    }
+}
 #[test]
 
 fn the_macos_profile_limits_writes_and_the_network() {
@@ -180,7 +198,7 @@ fn configured_skill_limits_reach_discovery() {
 
 async fn shell_limits_from_config_reach_the_registered_tool() {
     let mut config = Config::default();
-    config.tools.shell_limits = norte_code_protocol::config::ShellLimitsConfig {
+    config.tools.shell_limits = norte_code_config::ShellLimitsConfig {
         allow_indefinite: false,
         default_timeout_ms: 50,
         max_timeout_ms: 5_000,

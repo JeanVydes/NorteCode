@@ -1,6 +1,7 @@
 /// The client name a Norte Code client advertises when it attaches.
 pub const CLIENT_NAME: &str = "norte-code";
 
+use super::field;
 use raep_types::{FrameType, StandardFrameType, TurnId};
 
 use super::shared::accepted;
@@ -196,7 +197,7 @@ impl RestClient {
             .events
             .iter()
             .find(|event| event.kind == FrameType::Standard(StandardFrameType::ContextUpdated))
-            .and_then(|event| event.payload["pinned_turn_ids"].as_array().cloned())
+            .and_then(|event| field(&event.payload, "pinned_turn_ids").as_array().cloned())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|value| value.as_str().map(str::to_owned))

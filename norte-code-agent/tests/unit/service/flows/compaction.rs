@@ -185,7 +185,7 @@ fn a_recent_suffix_never_orphans_tool_results() {
         assistant,
         tool,
     ];
-    assert_eq!(recent_start(&messages, 1), 2);
+    assert_eq!(recent_start(&messages, 1, |m| m.role), 2);
 }
 #[tokio::test]
 

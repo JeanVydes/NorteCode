@@ -12,24 +12,25 @@
 //! [`VendorProfile`], so there is one path for a vendor this build has never
 //! heard of and one for the three everyone knows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use norte::anthropic::AnthropicMessages;
 use norte::gemini::GeminiGenerate;
-use norte::http::{AuthScheme, HttpClient, Quirks, TransportPolicy, VendorProfile};
+use norte::http::{
+    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, HttpTransport, Quirks, VendorProfile,
+};
 use norte::openai::{OpenAiChat, OpenAiResponses};
-use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId, WireFamily};
+use norte::{Capabilities, Model, ModelRef, ProviderId, WireFamily};
 
-use norte_code_protocol::catalog::{Catalog, CatalogError};
+use norte_code_core::catalog::{Catalog, CatalogError};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
 pub use norte_code_wire::catalog::Wire as CatalogWire;
 use norte_code_wire::catalog::{
     AuthKind, Model as CatalogModel, Provider as CatalogProvider, WireSchema,
 };
 
-use norte_code_protocol::config::{ApiKey, Config, ProviderHttpConfig};
+use norte_code_config::{ApiKey, Config, ConfigError, ProviderHttpConfig};
 
 use crate::ServiceError;
 
@@ -88,7 +89,38 @@ impl ModelSpec {
         schema: Option<WireSchema>,
     ) -> Result<Self, ServiceError> {
         let wire = select_wire(provider, model, schema)?;
-        let api_key = config.resolve_api_key(&model.provider_id, &provider.environment_keys)?;
+        // The credential depends on the scheme: a Bedrock wire signs with AWS
+        // credentials and has no API key, and a wire that needs none must not
+        // be asked for one either.
+        let auth = wire
+            .auth
+            .unwrap_or_else(|| AuthKind::for_schema(wire.schema));
+        let api_key = match auth {
+            AuthKind::AwsSigV4 | AuthKind::Disabled => ApiKey::new(String::new()),
+            AuthKind::Bearer | AuthKind::XApiKey | AuthKind::XGoogApiKey => {
+                config.resolve_api_key(&model.provider_id, &provider.environment_keys)?
+            }
+        };
+        // The wire and the model each declare quirks for this wire, and a set
+        // cannot hold two values of one variant: the second would be dropped
+        // without a word, and which one survived would be enum order. The
+        // catalogue validates each side alone, so the union is checked here.
+        let quirks = Quirks::from_iter(
+            wire.quirks
+                .iter()
+                .chain(model.quirks.get(&wire.schema).into_iter().flatten())
+                .cloned(),
+        );
+        let declared = wire
+            .quirks
+            .len()
+            .saturating_add(model.quirks.get(&wire.schema).map_or(0, BTreeSet::len));
+        if declared != quirks.len() {
+            return Err(ServiceError::Catalog(CatalogError::ConflictingQuirk {
+                entry: model.key(),
+                wire: wire.schema,
+            }));
+        }
         Ok(Self {
             provider: model.provider_id.clone(),
             model: model.id.clone(),
@@ -96,13 +128,8 @@ impl ModelSpec {
             api_key,
             schema: wire.schema,
             auth: wire.auth,
-            capabilities: norte_code_protocol::catalog::capabilities(model, wire.schema),
-            quirks: wire
-                .quirks
-                .iter()
-                .chain(model.quirks.get(&wire.schema).into_iter().flatten())
-                .cloned()
-                .collect(),
+            capabilities: norte_code_core::catalog::capabilities(model, wire.schema),
+            quirks,
             headers: wire.headers.clone(),
             http: config.provider_http,
         })
@@ -200,45 +227,68 @@ pub trait ModelFactory: Send + Sync {
     ) -> Result<Arc<dyn Model>, ServiceError>;
 }
 
-/// Builds every provider the catalogue names.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct VendorModels;
+mod factory;
+pub use factory::VendorModels;
 
-impl ModelFactory for VendorModels {
-    fn build(
-        &self,
-        spec: &ModelSpec,
-        capabilities: &Capabilities,
-    ) -> Result<Arc<dyn Model>, ServiceError> {
-        let key = spec.api_key.expose().to_owned();
-        if spec.provider.trim().is_empty() || spec.model.trim().is_empty() {
-            return Err(ServiceError::NoModelConfigured);
-        }
-        let provider = ProviderId::new(spec.provider.clone())?;
-        let model_id = ModelId::new(spec.model.clone())?;
-        let reference = ModelRef::new(provider.clone(), model_id);
-        // One path for every provider: the endpoint is the one its own entry
-        // named, and the profile carries the credential header the schema
-        // implies. There is no branch for a vendor this build has heard of,
-        // because knowing the vendor is not what makes the request work: the
-        // wire is.
-        let profile = profile(spec, provider, key)?;
-        let client = HttpClient::with_policy(TransportPolicy {
-            max_retries: spec.http.connect_max_retries,
-            base: Duration::from_millis(500),
-            max: Duration::from_secs(8),
-            connect_timeout: Duration::from_millis(spec.http.connect_timeout_ms),
-            request_timeout: Some(Duration::from_millis(spec.http.request_timeout_ms)),
-            stream_idle_timeout: Some(Duration::from_millis(spec.http.stream_idle_timeout_ms)),
+/// The AWS credentials a lookup resolves.
+///
+/// Norte never reads them: resolving a credential is the host's job, and this
+/// is where this host does it, from the environment the process runs in. The
+/// temporary-credential token is passed when it is set, because a session
+/// credential is useless without it.
+fn aws_credentials(
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<AwsCredentials, ServiceError> {
+    let read = |name: &str| {
+        lookup(name).ok_or_else(|| {
+            ServiceError::Config(ConfigError::Secret {
+                provider: "bedrock".to_owned(),
+                message: format!("{name} is not set"),
+            })
+        })
+    };
+    let credentials =
+        AwsCredentials::new(read("AWS_ACCESS_KEY_ID")?, read("AWS_SECRET_ACCESS_KEY")?);
+    Ok(match lookup("AWS_SESSION_TOKEN") {
+        Some(token) => credentials.with_session_token(token),
+        None => credentials,
+    })
+}
+
+/// The AWS region a Bedrock endpoint names, such as the `us-east-1` of
+/// `https://bedrock-runtime.us-east-1.amazonaws.com`.
+///
+/// It is read from the endpoint the catalogue already carries rather than from
+/// the environment: the URL is where the request goes, so it is the one that
+/// says which region signs it. A gateway that serves Bedrock under its own name
+/// has no region in its URL, and says so rather than signing for the wrong one.
+fn aws_region(endpoint: &str) -> Result<String, ServiceError> {
+    let host = endpoint
+        .split("//")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or_default();
+    let region = host
+        .split('.')
+        .find(|label| {
+            label.len() > 2
+                && label.starts_with(|c: char| c.is_ascii_lowercase())
+                && label.contains('-')
+                && label
+                    .rsplit('-')
+                    .next()
+                    .is_some_and(|tail| tail.chars().all(|c| c.is_ascii_digit()))
+        })
+        .ok_or_else(|| {
+            ServiceError::Config(ConfigError::Invalid {
+                path: "provider.endpoint".to_owned(),
+                message: format!(
+                    "`{endpoint}` names no AWS region; a Bedrock endpoint is \
+                     `https://bedrock-runtime.<region>.amazonaws.com`"
+                ),
+            })
         })?;
-        build_with_profile(
-            spec.schema,
-            reference,
-            profile,
-            capabilities.clone(),
-            client,
-        )
-    }
+    Ok(region.to_owned())
 }
 
 /// Adds the headers a spec carries to a vendor profile.
@@ -266,16 +316,32 @@ fn profile(
     let schema = spec.schema;
     let mut profile = VendorProfile::new(
         provider,
-        WireFamily::new(norte_code_protocol::catalog::map::WireSchemaExt::family(
-            schema,
-        ))?,
+        WireFamily::new(norte_code_core::catalog::map::WireSchemaExt::family(schema))?,
         &spec.endpoint,
-    )?;
+    )?
+    .with_endpoints(match schema {
+        WireSchema::OpenAI | WireSchema::Responses => norte::openai::presets::openai_endpoints(),
+        WireSchema::Anthropic => norte::anthropic::presets::anthropic_endpoints(),
+        WireSchema::Google => norte::gemini::presets::gemini_endpoints(),
+        WireSchema::Bedrock => norte::bedrock::presets::bedrock_endpoints(),
+    });
     profile.quirks.clone_from(&spec.quirks);
     let profile = match spec.auth.unwrap_or_else(|| AuthKind::for_schema(schema)) {
         AuthKind::Bearer => profile.with_auth(AuthScheme::bearer(key)),
         AuthKind::XApiKey => profile.with_auth(AuthScheme::header("x-api-key", key)),
         AuthKind::XGoogApiKey => profile.with_auth(AuthScheme::header("x-goog-api-key", key)),
+        // The signature covers the whole request, so it is the profile's
+        // scheme, not a header: the host resolves the credentials and Norte
+        // signs. A Bedrock endpoint reached with a plain key is a gateway's
+        // `Bearer`, which the wire names explicitly.
+        AuthKind::AwsSigV4 => {
+            let credentials = aws_credentials(&|name| std::env::var(name).ok())?;
+            let region = aws_region(&spec.endpoint)?;
+            profile.with_auth(AuthScheme::AwsSigV4(AwsSigV4::new(
+                credentials,
+                AwsSigningConfig::new(region, "bedrock"),
+            )))
+        }
         AuthKind::Disabled => profile,
     };
     let profile = if schema == WireSchema::Anthropic {
@@ -286,28 +352,33 @@ fn profile(
     Ok(with_headers(profile, &spec.headers))
 }
 
-/// Builds the adapter that speaks `schema` over `profile`.
+/// Builds the adapter that speaks `schema` over `profile`, sending through
+/// `transport`.
 fn build_with_profile(
     schema: WireSchema,
     reference: ModelRef,
     profile: VendorProfile,
     capabilities: Capabilities,
-    client: HttpClient,
+    transport: Arc<dyn HttpTransport>,
 ) -> Result<Arc<dyn Model>, ServiceError> {
     use norte::http::WireAdapter as _;
     Ok(match schema {
         WireSchema::OpenAI => {
-            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_client(client))
+            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_transport(transport))
         }
-        WireSchema::Anthropic => {
-            Arc::new(AnthropicMessages::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Google => {
-            Arc::new(GeminiGenerate::new(reference, profile, capabilities)?.with_client(client))
-        }
-        WireSchema::Responses => {
-            Arc::new(OpenAiResponses::new(reference, profile, capabilities)?.with_client(client))
-        }
+        WireSchema::Anthropic => Arc::new(
+            AnthropicMessages::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Google => Arc::new(
+            GeminiGenerate::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Responses => Arc::new(
+            OpenAiResponses::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Bedrock => Arc::new(
+            norte::bedrock::BedrockConverse::new(reference, profile, capabilities)?
+                .with_transport(transport),
+        ),
     })
 }
 

@@ -1,3 +1,10 @@
+#[path = "review.rs"]
+pub(super) mod review;
+use super::{RemoteClient, SessionCache};
+use crate::agent::EventStream;
+use crate::decode::{percent_encode, timestamp_millis};
+use crate::error::ClientError;
+use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 use futures_util::stream;
 use norte_code_wire::{ClientRequest, ServerEvent};
 use raep_types::{Ack, Envelope, FrameType, StandardFrameType, TurnId, UserInput};
@@ -6,15 +13,7 @@ use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
 use tokio::sync::{oneshot, watch};
-
-use super::{RemoteClient, SessionCache};
-use crate::agent::EventStream;
-use crate::decode::{percent_encode, timestamp_millis};
-use crate::error::ClientError;
-use crate::frame::CommandResponseBody;
-use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 
 type CommandOutcome = oneshot::Receiver<Result<(), ClientError>>;
 
@@ -148,18 +147,7 @@ impl RemoteClient {
                     .send()
                     .await
                     .map_err(|error| ClientError::new(format!("RAEP command failed: {error}")))?;
-                if !response.status().is_success() {
-                    let status = response.status();
-                    let body: CommandResponseBody =
-                        response.json().await.unwrap_or(CommandResponseBody {
-                            events: Vec::new(),
-                            error: None,
-                        });
-                    return Err(ClientError::new(format!(
-                        "RAEP command returned HTTP {status}: {}",
-                        body.error_message()
-                    )));
-                }
+                RemoteClient::command_response(response).await?;
                 Ok(())
             }
             .await;
@@ -214,28 +202,7 @@ impl RemoteClient {
             .await
             .map_err(|error| ClientError::new(format!("RAEP event stream failed: {error}")))?;
         if !response.status().is_success() {
-            let status = response.status();
-            let body = response
-                .text()
-                .await
-                .map_err(|error| {
-                    ClientError::new(format!(
-                        "RAEP event stream returned HTTP {status}; could not read error response: {error}"
-                    ))
-                })?;
-            let detail = serde_json::from_str::<raep_types::Envelope<Value>>(&body)
-                .ok()
-                .and_then(|frame| {
-                    frame
-                        .payload
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .unwrap_or(body);
-            return Err(ClientError::new(format!(
-                "RAEP event stream returned HTTP {status}: {detail}"
-            )));
+            return Err(crate::api::response::status_error(response).await.into());
         }
         self.attached_sessions
             .lock()
@@ -319,6 +286,18 @@ impl ReaderState {
     async fn next_event(&mut self) -> Option<ServerEvent> {
         while !self.finished {
             if let Some(mut frame) = self.pending.pop_front() {
+                if let Some(reason) = frame.lost.take() {
+                    self.finished = true;
+                    // A frame the reader could not decode is not a frame that
+                    // never arrived: say so, and say that a replay closes the
+                    // hole, instead of continuing as if the stream were whole.
+                    return Some(self.error_event(
+                        norte_code_wire::ErrorCode::ReplayUnavailable,
+                        format!(
+                            "A stream frame was lost ({reason}); the session history needs to be reloaded."
+                        ),
+                    ));
+                }
                 if frame.attached && frame.seq.is_some_and(|seq| self.reset_if_restarted(seq)) {
                     frame.attached = false;
                     self.pending.push_front(frame);
@@ -356,9 +335,17 @@ impl ReaderState {
                     }
                 }
                 chunk = self.response.chunk() => {
-                    let Ok(Some(chunk)) = chunk else {
-                        self.finished = true;
-                        return None;
+                    let chunk = match chunk {
+                        Ok(Some(chunk)) => chunk,
+                        Ok(None) if self.buffer.is_empty() => {
+                            self.finished = true;
+                            return None;
+                        }
+                        _ => {
+                            self.finished = true;
+                            return Some(self.error_event(norte_code_wire::ErrorCode::ReplayUnavailable,
+                                "The event stream was interrupted; reconnect from the last complete frame.".to_owned()));
+                        }
                     };
                     self.buffer.extend_from_slice(&chunk);
                     self.pending.extend(take_sse_frames(&mut self.buffer));

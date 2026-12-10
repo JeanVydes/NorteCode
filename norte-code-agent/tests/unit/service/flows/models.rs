@@ -34,23 +34,23 @@ async fn a_reload_applies_a_good_config_and_discards_a_bad_one() {
 #[tokio::test]
 
 async fn missing_model_errors_reveal_invalid_configured_provider_or_model() {
-    let mut provider_config = config();
-    provider_config.default_provider = Some("missing-provider".to_owned());
-    provider_config.default_model = Some("missing-model".to_owned());
-    let (provider_service, _) =
-        persistent_service_with_config(provider_config, scripted_model()).await;
-    let key = norte_code_wire::SessionKey::new("unconfigured-session");
+    let (service, _) = persistent_service_with_config(config(), scripted_model()).await;
+    let key = service
+        .start_session(None)
+        .await
+        .expect("registered session");
+    let mut profile = service.config();
+    profile.default_provider = Some("missing-provider".to_owned());
+    profile.default_model = Some("missing-model".to_owned());
+    service.replace_test_profile(profile.clone());
     assert!(matches!(
-        provider_service.missing_model_error_for_session(&key),
+        service.missing_model_error_for_session(&key),
         ServiceError::UnknownProvider(provider) if provider == "missing-provider"
     ));
-
-    let mut model_config = config();
-    model_config.default_provider = Some("test".to_owned());
-    model_config.default_model = Some("missing-model".to_owned());
-    let (model_service, _) = persistent_service_with_config(model_config, scripted_model()).await;
+    profile.default_provider = Some("test".to_owned());
+    service.replace_test_profile(profile);
     assert!(matches!(
-        model_service.missing_model_error_for_session(&key),
+        service.missing_model_error_for_session(&key),
         ServiceError::UnknownModel { provider, model }
             if provider == "test" && model == "missing-model"
     ));
@@ -59,7 +59,10 @@ async fn missing_model_errors_reveal_invalid_configured_provider_or_model() {
 
 async fn missing_model_errors_explain_an_unconfigured_default() {
     let (service, _) = persistent_service_with_config(config(), scripted_model()).await;
-    let key = norte_code_wire::SessionKey::new("unconfigured-session");
+    let key = service
+        .start_session(None)
+        .await
+        .expect("registered session");
     assert_eq!(
         service.missing_model_error_for_session(&key).to_string(),
         "no model is configured; choose one from the Models page or create a session with `/new`"
@@ -281,12 +284,15 @@ async fn a_model_switch_and_a_compaction_at_the_same_boundary_are_both_reported(
 
     // The next boundary applies a queued switch and compacts.
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
-            provider: "test".to_owned(),
-            model: "other".to_owned(),
-        });
+        service
+            .sessions
+            .edit(&key, |record| {
+                record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
+                    provider: "test".to_owned(),
+                    model: "other".to_owned(),
+                });
+            })
+            .expect("record");
     }
     let second = drain(
         &service,
@@ -474,10 +480,9 @@ async fn a_steer_with_media_the_model_cannot_take_is_refused_before_it_waits() {
     assert!(error.to_string().contains("`photo.png`"), "{error}");
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.live.pending_steers.clone())
             .expect("record")
-            .pending_steers
             .is_empty(),
         "nothing was queued"
     );
@@ -588,18 +593,13 @@ async fn too_many_subagents_is_an_error_the_model_reads() {
         .expect("service"),
     );
     service.install_subagent_runner();
-    let runner = service
-        .subagent_runner
-        .read()
-        .unwrap()
-        .clone()
-        .expect("runner");
+    let runner = service.delegation_ports.runner.clone();
     let tool = SubagentTool::new(
         runner,
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
         1,
     );
     // Take the one slot.
@@ -710,12 +710,7 @@ async fn an_empty_catalogue_names_the_setup_step() {
         .expect("service"),
     );
     let error = service
-        .default_spec_for(
-            &service.lock_config(),
-            &service.catalog_with_plugins(),
-            "missing",
-            "whatever",
-        )
+        .default_spec_for(&service.config(), &service.catalog(), "missing", "whatever")
         .expect_err("no provider");
     let text = error.to_string();
     assert!(text.contains("providers.json"), "{text}");

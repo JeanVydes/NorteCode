@@ -6,11 +6,8 @@
 //! and [`take_sse_events`]; only the transport differs, and that is the one
 //! thing a platform has to supply.
 //!
-//! The implementation is split by what it is made of: the frames a server
-//! sends ([`frame`]), the canonical payloads inside them ([`canonical`]), the
-//! mapping onto wire events ([`decode`]), the SSE reader ([`sse`]), the error
-//! type ([`error`]), the trait every adapter implements ([`agent`]), and the
-//! HTTP adapter itself, compiled only with the `native` feature ([`remote`]).
+//! Implement [`AgentClient`] to supply a transport. Its operations return
+//! [`ClientError`]; the native feature supplies the HTTP implementation.
 
 #![forbid(unsafe_code)]
 
@@ -39,7 +36,7 @@ pub use error::ClientError;
 pub use host_error::HostError;
 pub use raep_types::TurnId;
 #[cfg(feature = "native")]
-pub use remote::{RemoteClient, RemoteSessionStats};
+pub use remote::{ApprovalReview, RemoteClient, RemoteSessionStats};
 pub use sse::take_sse_events;
 pub use upload::{input_part_kind, mime_of_path, modality_of, modality_word, upload_part};
 

@@ -2,9 +2,8 @@
 
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
-use norte_code_wire::plugin_widgets::PluginSelection;
-use norte_code_wire::{ClientRequest, ClientRequestKind, ServerEvent, ServerEventKind};
-use raep_types::{AttachMode, Envelope, FrameType, StandardFrameType, WIRE_VERSION};
+use norte_code_wire::{ClientRequest, ClientRequestKind};
+use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -17,8 +16,8 @@ use payloads::{
 
 /// Largest response body the host keeps for a duplicate frame.
 ///
-/// A response above this is re-run instead of held: the journal is a cache of
-/// answers, not a second copy of the conversation.
+/// Larger successful mutations keep only the fingerprint, never running twice
+/// while the completion remains in the bounded journal.
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
 use super::NorteCodeRaepHost;
@@ -95,15 +94,31 @@ impl NorteCodeRaepHost {
             ));
         }
         let frame_fingerprint = crate::bundle::sha256(&serde_json::to_vec(&frame)?);
-        let idempotency_key = (frame.session_id.clone(), frame.id.clone());
+        let idempotency_key = (
+            principal.map(str::to_owned),
+            frame.session_id.clone(),
+            frame.id.clone(),
+        );
         // A read is safe to run again, and its answer is often the largest
         // thing the host ever produces: the catalogue and the telemetry report
         // are single frames of megabytes, and caching each request's copy
         // filled the journal with hundreds of megabytes nobody reads.
         let read_only = match &frame.kind {
             FrameType::Extension(name) if name == NorteCodeExtension::Command.as_str() => {
-                serde_json::from_value::<norte_code_wire::ClientRequest>(frame.payload.clone())
-                    .is_ok_and(|request| is_read_only_request(&request.kind))
+                let request: ClientRequest = serde_json::from_value(frame.payload.clone())?;
+                if requires_admin(&request.kind)
+                    && principal.is_some_and(|owner| !self.is_administrator(owner))
+                {
+                    return Err(HostError::Forbidden);
+                }
+                if let Some(session) = session_for_request(&request.kind)
+                    && session.as_str() != frame.session_id
+                {
+                    return Err(HostError::InvalidFrame(
+                        "command session must match its envelope".to_owned(),
+                    ));
+                }
+                is_read_only_request(&request.kind)
             }
             _ => false,
         };
@@ -120,54 +135,59 @@ impl NorteCodeRaepHost {
         ) && !observer_read_only_frame(&frame.kind)
             && !read_only;
         let client_id = super::client_id_from_frame(&frame);
-        let lacks_control = if requires_controller {
-            let state = self.state.lock().await;
-            // A session with no attachment is not this check's business: the
-            // paths that need one say so themselves (`require_attached`).
-            state
-                .attachments
-                .get(&frame.session_id)
-                .is_some_and(|attachments| {
-                    let attachment = client_id
-                        .as_deref()
-                        .and_then(|client_id| attachments.for_client(client_id))
-                        .or_else(|| attachments.current());
-                    attachment.is_none_or(|attachment| attachment.mode == AttachMode::Observer)
-                })
-        } else {
-            false
-        };
+        let lacks_control = requires_controller
+            && self
+                .leases
+                .controls(&frame.session_id, client_id.as_deref())
+                == Some(false);
         if lacks_control {
             return Err(HostError::InvalidFrame(
                 "FORBIDDEN: observer attachments are read-only".to_owned(),
             ));
         }
-        {
-            let state = self.state.lock().await;
-            if let Some(previous) = state.idempotency.get(&idempotency_key) {
-                if previous.fingerprint != frame_fingerprint {
-                    return Err(HostError::IdempotencyConflict(
-                        "frame id was reused with a different request".to_owned(),
-                    ));
+        // Claiming the key and checking it is one step: two copies of the same
+        // request that both found it absent would both run. A key already
+        // running is waited for, then read as it would have been.
+        let _claim = loop {
+            let in_flight = {
+                let state = self.state.lock().await;
+                match state.requests.get(&idempotency_key) {
+                    Some(previous) if previous.fingerprint != frame_fingerprint => {
+                        return Err(HostError::IdempotencyConflict(
+                            "frame id was reused with a different request".to_owned(),
+                        ));
+                    }
+                    Some(previous) => {
+                        if matches!(
+                            &frame.kind,
+                            FrameType::Standard(StandardFrameType::UserInput)
+                        ) && let Some(turn_id) = &frame.turn_id
+                            && let Some(latest) = state
+                                .turn_request_frames
+                                .get(&(frame.session_id.clone(), turn_id.clone()))
+                        {
+                            return Ok(vec![latest.clone()]);
+                        }
+                        return previous
+                            .response
+                            .clone()
+                            .ok_or(HostError::ResponseNotRetained);
+                    }
+                    None => state.requests.running.claim(idempotency_key.clone()),
                 }
-                if matches!(
-                    &frame.kind,
-                    FrameType::Standard(StandardFrameType::UserInput)
-                ) && let Some(turn_id) = &frame.turn_id
-                    && let Some(latest) = state
-                        .turn_request_frames
-                        .get(&(frame.session_id.clone(), turn_id.clone()))
-                {
-                    return Ok(vec![latest.clone()]);
+            };
+            match in_flight {
+                Err(mut pending) => {
+                    let _ = pending.changed().await;
                 }
-                return Ok(previous.response.clone());
+                Ok(claim) => break claim,
             }
-        }
+        };
         let is_attach = matches!(
             &frame.kind,
             FrameType::Standard(StandardFrameType::SessionAttach)
         );
-        let result = match frame.kind {
+        let outcome = match frame.kind {
             FrameType::Standard(StandardFrameType::SessionAttach) => {
                 self.attach(frame, lifetime).await
             }
@@ -175,7 +195,7 @@ impl NorteCodeRaepHost {
                 self.user_input(frame, principal, admission).await
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
-            FrameType::Standard(StandardFrameType::SessionDetach) => self.detach(frame).await,
+            FrameType::Standard(StandardFrameType::SessionDetach) => Ok(self.detach(&frame)),
             FrameType::Standard(StandardFrameType::SessionClose) => self.close(frame).await,
             FrameType::Standard(StandardFrameType::Ack) => self.ack(frame).await,
             FrameType::Standard(StandardFrameType::SessionConfigure) => {
@@ -215,7 +235,8 @@ impl NorteCodeRaepHost {
                 self.extension_command(frame, admission).await
             }
             kind => Err(HostError::UnknownType(format!("{kind:?}"))),
-        }?;
+        };
+        let result = outcome?;
         if is_attach && let Some(principal) = principal {
             for attached in &result {
                 if !attached.session_id.is_empty() {
@@ -223,22 +244,20 @@ impl NorteCodeRaepHost {
                 }
             }
         }
-        let response_bytes = serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len());
-        if !read_only && response_bytes <= MAX_CACHED_RESPONSE_BYTES {
+        if !read_only {
+            let response = serde_json::to_vec(&result)
+                .ok()
+                .filter(|bytes| bytes.len() <= MAX_CACHED_RESPONSE_BYTES)
+                .map(|_| result.clone());
             let mut state = self.state.lock().await;
-            state.idempotency.insert(
+            state.requests.remember(
                 idempotency_key.clone(),
                 CachedRequest {
                     fingerprint: frame_fingerprint,
-                    response: result.clone(),
+                    response,
                 },
+                self.config.idempotency_capacity,
             );
-            state.idempotency_order.push_back(idempotency_key);
-            while state.idempotency_order.len() > self.config.idempotency_capacity {
-                if let Some(oldest) = state.idempotency_order.pop_front() {
-                    state.idempotency.remove(&oldest);
-                }
-            }
         }
         Ok(result)
     }
@@ -256,7 +275,7 @@ impl NorteCodeRaepHost {
         kind: ClientRequestKind,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let service = if session_id.is_empty() {
-            Arc::clone(&self.service)
+            Arc::clone(&self.runtime.service)
         } else {
             self.service_for_session(session_id)?
         };
@@ -273,16 +292,18 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: DelegatorControlRequest = serde_json::from_value(frame.payload)
             .map_err(|error| HostError::InvalidFrame(format!("DELEGATOR_CONTROL: {error}")))?;
         let (suspended, queued) = match request.action {
             DelegatorControlAction::Suspend => self
+                .runtime
                 .service
                 .set_delegator_suspended(&request.child_session_id, true)
                 .await
                 .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?,
             DelegatorControlAction::Release => self
+                .runtime
                 .service
                 .set_delegator_suspended(&request.child_session_id, false)
                 .await
@@ -324,10 +345,10 @@ impl NorteCodeRaepHost {
         // would otherwise have to attach — and displace the stream a
         // conversation page is already holding.
         if !session_id.is_empty() && !is_read_only_request(&request.kind) {
-            self.require_attached(&session_id).await?;
+            self.require_attached(&session_id)?;
         }
         let service = if session_id.is_empty() {
-            Arc::clone(&self.service)
+            Arc::clone(&self.runtime.service)
         } else {
             self.service_for_session(&session_id)?
         };
@@ -338,181 +359,4 @@ impl NorteCodeRaepHost {
         admission.accept();
         self.collect_service_events(&session_id, events).await
     }
-    pub(crate) async fn plugin_command(
-        &self,
-        session_id: &str,
-        request: ClientRequest,
-    ) -> Result<Vec<Envelope<Value>>, HostError> {
-        let event = match request.kind {
-            ClientRequestKind::ListPlugins => {
-                ServerEventKind::PluginList(norte_code_wire::PluginList {
-                    plugins: crate::plugin_manager::plugin_info(),
-                })
-            }
-            ClientRequestKind::RunCommand {
-                command, arguments, ..
-            } => {
-                self.run_plugin_command(session_id, command, arguments)
-                    .await?
-            }
-            ClientRequestKind::InstallPlugin { url, package, all } => {
-                self.install_plugin(session_id, url, package, all).await?
-            }
-            ClientRequestKind::UpdatePlugins { name } => self.update_plugins(name).await?,
-            ClientRequestKind::RemovePlugin { name } => remove_plugin(name).await?,
-            ClientRequestKind::SetPluginEnabled { name, enabled } => {
-                set_plugin_enabled(name, enabled).await?
-            }
-            other => {
-                return Err(HostError::InvalidFrame(format!(
-                    "UNSUPPORTED_REQUEST: {other:?}"
-                )));
-            }
-        };
-        self.emit_event(
-            session_id,
-            ServerEvent {
-                request_id: request.request_id,
-                session: None,
-                kind: event,
-            },
-        )
-        .await
-        .map(|frame| vec![frame])
-    }
-
-    async fn install_plugin(
-        &self,
-        session_id: &str,
-        url: String,
-        package: Option<String>,
-        all: bool,
-    ) -> Result<ServerEventKind, HostError> {
-        let (steps, mut progress) = tokio::sync::mpsc::unbounded_channel();
-        let report = move |step: usize, total: usize, stage: &str| {
-            let _ = steps.send((step, total, stage.to_owned()));
-        };
-        let work = tokio::task::spawn_blocking(move || {
-            if all {
-                crate::plugin_manager::install_all_plugins(&url, &report)
-                    .map(|names| names.join(", "))
-            } else {
-                crate::plugin_manager::install_plugin(&url, package.as_deref(), &report)
-            }
-        });
-        while let Some((step, total, stage)) = progress.recv().await {
-            self.emit_event(
-                session_id,
-                crate::host::plugin_progress_event(
-                    norte_code_wire::PluginProgressOperation::Install,
-                    step,
-                    total,
-                    &stage,
-                ),
-            )
-            .await?;
-        }
-        let result = work
-            .await
-            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
-        Ok(ServerEventKind::PluginChanged(
-            norte_code_wire::PluginChanged {
-                operation: norte_code_wire::PluginChangeOperation::Installed,
-                name: result,
-            },
-        ))
-    }
-
-    async fn update_plugins(&self, name: Option<String>) -> Result<ServerEventKind, HostError> {
-        let result = tokio::task::spawn_blocking(move || {
-            crate::plugin_manager::update_plugins(name.as_deref())
-        })
-        .await
-        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-        .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
-        let updated = summarize_plugin_updates(result)
-            .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
-        Ok(ServerEventKind::PluginChanged(
-            norte_code_wire::PluginChanged {
-                operation: norte_code_wire::PluginChangeOperation::Updated,
-                name: updated,
-            },
-        ))
-    }
-
-    async fn run_plugin_command(
-        &self,
-        session_id: &str,
-        command: String,
-        arguments: Vec<String>,
-    ) -> Result<ServerEventKind, HostError> {
-        let plugin_host = self
-            .plugin_host
-            .as_ref()
-            .ok_or_else(|| {
-                HostError::Service(ServiceFailure::message("plugin commands are unavailable"))
-            })?
-            .clone();
-        let session = norte_code_wire::SessionKey::new(session_id);
-        let service = self.service_for_session(session_id).ok();
-        let invocation = service.as_ref().and_then(|service| {
-            let spec = service.session_spec(&session)?;
-            Some(crate::plugin_host::invocation(
-                PluginSelection {
-                    session: Some(session),
-                    provider: Some(spec.provider),
-                    model: Some(spec.model),
-                },
-                Some(service),
-            ))
-        });
-        let command_for_run = command.clone();
-        let output = tokio::task::spawn_blocking(move || {
-            plugin_host.execute_command(&command_for_run, &arguments, invocation.as_ref())
-        })
-        .await
-        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-        .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-        Ok(ServerEventKind::PluginCommandCompleted(
-            norte_code_wire::PluginCommandCompleted {
-                command,
-                message: output.message,
-            },
-        ))
-    }
-}
-
-async fn remove_plugin(name: String) -> Result<ServerEventKind, HostError> {
-    tokio::task::spawn_blocking({
-        let name = name.clone();
-        move || crate::plugin_manager::remove_plugin(&name)
-    })
-    .await
-    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
-    Ok(ServerEventKind::PluginChanged(
-        norte_code_wire::PluginChanged {
-            operation: norte_code_wire::PluginChangeOperation::Removed,
-            name,
-        },
-    ))
-}
-
-async fn set_plugin_enabled(name: String, enabled: bool) -> Result<ServerEventKind, HostError> {
-    tokio::task::spawn_blocking({
-        let name = name.clone();
-        move || crate::plugin_manager::set_plugin_enabled(&name, enabled)
-    })
-    .await
-    .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?
-    .map_err(|message| HostError::Service(ServiceFailure::message(message)))?;
-    let operation = if enabled {
-        norte_code_wire::PluginChangeOperation::Enabled
-    } else {
-        norte_code_wire::PluginChangeOperation::Disabled
-    };
-    Ok(ServerEventKind::PluginChanged(
-        norte_code_wire::PluginChanged { operation, name },
-    ))
 }
