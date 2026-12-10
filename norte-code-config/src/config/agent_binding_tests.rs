@@ -116,3 +116,20 @@ fn one_resolver_applies_last_model_fields_and_rejects_authority_broadening() {
         );
     }
 }
+
+#[test]
+fn narrowing_the_trusted_parent_profile_also_narrows_existing_child_budget() {
+    let mut host = Agent::default();
+    let patch: AgentPatch = serde_json::from_str(r#"{"delegation":{"max_concurrent":2}}"#).unwrap();
+    let binding = SessionAgentBinding::new(
+        AgentSelection::Override(Box::new(patch)),
+        &host,
+        1,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(binding.resolve(&host).unwrap().delegation.max_concurrent, 2);
+    host.delegation.max_concurrent = 1;
+    assert_eq!(binding.resolve(&host).unwrap().delegation.max_concurrent, 1);
+}

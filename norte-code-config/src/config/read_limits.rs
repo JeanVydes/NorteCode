@@ -27,10 +27,13 @@ pub struct ReadLimitsConfig {
     #[schemars(range(min = 1))]
     pub max_output_bytes: u64,
     /// Number of lines returned by a read without a line range.
+    #[schemars(range(min = 1))]
     pub max_lines: usize,
     /// Number of matches returned by a regex read.
+    #[schemars(range(min = 1))]
     pub max_matches: usize,
     /// Width at which a long line is cut.
+    #[schemars(range(min = 1))]
     pub max_line_width: usize,
 }
 

@@ -21,6 +21,7 @@ mod telemetry;
 mod tui;
 
 use clap::{Parser, Subcommand};
+use config::ConfigCommand;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -158,30 +159,6 @@ enum ServiceCommand {
     },
 }
 
-/// Read, change and check `service.json`.
-#[derive(Subcommand)]
-enum ConfigCommand {
-    /// Print one value by path, such as `agents.0.tools.disabled`.
-    Get {
-        /// The path to read.
-        path: String,
-    },
-    /// Set values by path; the file is written only when it still loads.
-    ///
-    /// Each argument is `PATH=VALUE`, so a pair that is only valid together
-    /// can be set in one call.
-    Set {
-        /// One or more `PATH=VALUE` assignments.
-        #[arg(value_name = "PATH=VALUE", num_args = 1..)]
-        assignments: Vec<String>,
-    },
-    /// Check that a file loads, without changing anything.
-    Validate {
-        /// The file to check; the user `service.json` when omitted.
-        file: Option<std::path::PathBuf>,
-    },
-}
-
 fn main() -> ExitCode {
     let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -201,8 +178,17 @@ fn main() -> ExitCode {
     if let Some(prompt) = cli.prompt.take() {
         return headless::invoke(prompt, cli);
     }
-    if !matches!(cli.command, Some(Command::Agents { .. }))
-        && let Err(error) = skill_install::sync()
+    if !matches!(
+        &cli.command,
+        Some(
+            Command::Agents { .. }
+                | Command::Service {
+                    command: ServiceCommand::Config {
+                        command: Some(ConfigCommand::Validate { .. })
+                    }
+                }
+        )
+    ) && let Err(error) = skill_install::sync()
     {
         eprintln!("norte: could not update the built-in skill: {error}");
         return ExitCode::FAILURE;
@@ -271,8 +257,8 @@ fn main() -> ExitCode {
                     None => service::config(),
                     Some(ConfigCommand::Get { path }) => config::get(&path),
                     Some(ConfigCommand::Set { assignments }) => config::set(&assignments),
-                    Some(ConfigCommand::Validate { file }) => {
-                        config::validate_file(file.as_deref())
+                    Some(ConfigCommand::Validate { file, workspace }) => {
+                        config::validate_file(file.as_deref(), workspace.as_deref())
                     }
                 };
                 match result {

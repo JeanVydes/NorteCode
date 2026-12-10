@@ -22,12 +22,16 @@ pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 300_000;
 #[serde(default)]
 pub struct ProviderHttpConfig {
     /// Attempts made while establishing a connection.
+    #[schemars(range(min = 0, max = 10))]
     pub connect_max_retries: u32,
     /// Deadline for one connection attempt.
+    #[schemars(range(min = 1, max = 60000))]
     pub connect_timeout_ms: u64,
     /// Deadline for the whole request, including the streamed body.
+    #[schemars(range(min = 1, max = 3600000))]
     pub request_timeout_ms: u64,
     /// Time a stream may send no bytes before it is treated as stuck.
+    #[schemars(range(min = 1, max = 3600000))]
     pub stream_idle_timeout_ms: u64,
 }
 

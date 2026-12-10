@@ -15,6 +15,7 @@ pub mod artifact;
 pub mod builtin;
 pub mod canonical_payloads;
 pub mod catalog;
+pub mod document;
 pub mod event;
 pub mod events;
 pub mod imported_from;

@@ -2339,6 +2339,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "serde_path_to_error",
  "thiserror",
  "url",
  "uuid",
@@ -2355,6 +2356,7 @@ dependencies = [
  "raep-types",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "thiserror",
  "tokio",
  "url",
@@ -2518,6 +2520,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_path_to_error",
 ]
 
 [[package]]

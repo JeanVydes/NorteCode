@@ -33,8 +33,10 @@ pub struct ToolsConfig {
     ///
     /// The tool still captures up to its own larger ceiling; this bounds only
     /// the text the model sees, eliding the middle with a marker.
+    #[schemars(range(min = 1024, max = 1048576))]
     pub command_max_model_bytes: usize,
     /// Longest tool output the verbose client renderer shows.
+    #[schemars(range(min = 1, max = 100000))]
     pub verbose_tool_output_chars: usize,
     /// Runtime bounds for shell calls, detached jobs included.
     pub shell_limits: ShellLimitsConfig,
@@ -104,8 +106,10 @@ pub struct ShellLimitsConfig {
     /// Whether a request of `0` runs without a bound.
     pub allow_indefinite: bool,
     /// Bound used when the request asks for none, in milliseconds.
+    #[schemars(range(min = 1, max = 86400000))]
     pub default_timeout_ms: u64,
     /// Ceiling for a requested bound, in milliseconds.
+    #[schemars(range(min = 1, max = 86400000))]
     pub max_timeout_ms: u64,
 }
 
@@ -216,6 +220,7 @@ pub struct SkillsConfig {
     /// Whether `skill_script` is registered. Off by default.
     pub allow_scripts: bool,
     /// The largest number of valid skills kept.
+    #[schemars(range(min = 1))]
     pub max_skills: usize,
     /// Size and time bounds for skills and bundled scripts.
     pub limits: SkillLimitsConfig,

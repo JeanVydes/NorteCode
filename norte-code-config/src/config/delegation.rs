@@ -19,12 +19,16 @@ pub const DEFAULT_CHILD_IDLE_TTL_S: u64 = 48 * 60 * 60;
 #[serde(default)]
 pub struct DelegationConfig {
     /// How deep a chain of child sessions may go.
+    #[schemars(range(min = 1, max = 8))]
     pub max_depth: usize,
-    /// How many child sessions may run at once.
+    /// Direct children that may run concurrently for one parent. Set `delegates: []` to disable delegation; omit this bound to keep its positive default.
+    #[schemars(range(min = 1, max = 64))]
     pub max_concurrent: usize,
     /// How many parent messages are replayed when a child finishes.
+    #[schemars(range(min = 1, max = 1000))]
     pub max_held_messages: usize,
     /// Idle time after a child's last completed interaction before archiving it.
+    #[schemars(range(min = 60, max = 31536000))]
     pub child_idle_ttl_s: u64,
 }
 
@@ -52,7 +56,7 @@ impl DelegationConfig {
         if !(1..=64).contains(&self.max_concurrent) {
             return Err(invalid(
                 "delegation.max_concurrent",
-                "must be between 1 and 64",
+                "must be between 1 and 64; to disable delegation, set delegates to [] and omit max_concurrent",
             ));
         }
         if !(1..=1_000).contains(&self.max_held_messages) {

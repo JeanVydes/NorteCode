@@ -29,22 +29,31 @@ pub const DEFAULT_MAX_SCRIPT_TIMEOUT_MS: u64 = 600_000;
 #[serde(default)]
 pub struct SkillLimitsConfig {
     /// Largest `SKILL.md` accepted.
+    #[schemars(range(min = 1))]
     pub max_skill_file_bytes: usize,
     /// Largest body returned by the `skill` tool.
+    #[schemars(range(min = 1))]
     pub max_body_bytes: usize,
     /// Largest file returned by `skill_resource`.
+    #[schemars(range(min = 1))]
     pub default_resource_bytes: usize,
     /// Line count after which a skill reports a warning.
+    #[schemars(range(min = 1))]
     pub recommended_lines: usize,
     /// Longest shebang line accepted from a bundled script.
+    #[schemars(range(min = 1))]
     pub max_shebang_bytes: usize,
     /// Script output kept per stream.
+    #[schemars(range(min = 1))]
     pub max_script_output_bytes: usize,
     /// Script output that reaches the model per stream.
+    #[schemars(range(min = 1))]
     pub max_script_model_bytes: usize,
     /// Timeout used when a script call asks for none.
+    #[schemars(range(min = 1))]
     pub default_script_timeout_ms: u64,
     /// Longest timeout a script call may ask for.
+    #[schemars(range(min = 1))]
     pub max_script_timeout_ms: u64,
 }
 

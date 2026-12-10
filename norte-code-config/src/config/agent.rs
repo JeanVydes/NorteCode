@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::keys::KeyStore;
 
-use super::loading::{invalid, merge, read_text, read_value, validate_pair};
+use super::loading::{invalid, merge, read_text, read_value};
 use super::{
     ApiKey, ApprovalsConfig, CONFIG_VERSION, CliConfig, CompactionConfig, Config, ConfigError,
     DelegationConfig, Loaded, MAX_SHELL_TIMEOUT_MS, McpLimitsConfig, McpServerConfig,
@@ -18,13 +18,15 @@ use super::{
 
 super::agent_fields::agent_fields!({
     /// Schema revision. Must be [`CONFIG_VERSION`].
+    #[schemars(extend("const" = CONFIG_VERSION))]
     version: u32,
     /// Stable identifier of this agent, written by hand in `service.json`.
     ///
     /// It is the only key anything refers to an agent by: `default_agent`,
     /// `delegates`, `default_subagent_delegation` and every session's stored
     /// profile. The name is a label for people and carries no meaning.
-    #[schemars(length(min = 1))]
+    #[serde(default)]
+    #[schemars(required, length(min = 1))]
     id: String,
     /// The label a person reads: the rail of the terminal interface is the
     /// only place it is shown. Nothing refers to an agent by it.
@@ -75,6 +77,7 @@ super::agent_fields::agent_fields!({
     /// Tools always allowed or denied across sessions.
     approvals: ApprovalsConfig,
     /// How many model iterations one turn may run, or `None` for no limit.
+    #[schemars(range(min = 1))]
     max_iterations: Option<usize>,
     /// Vendor request extras, keyed `<wire-family>:<dotted.path>`.
     ///
@@ -226,7 +229,8 @@ impl Agent {
     /// # Errors
     ///
     /// Returns [`ConfigError`] when the value does not match the schema.
-    pub fn from_value(value: Value) -> Result<Loaded, ConfigError> {
+    pub fn from_value(mut value: Value) -> Result<Loaded, ConfigError> {
+        Self::default_flat_identity(&mut value);
         let mut warnings = Vec::new();
         let config: Config = serde_ignored::deserialize(value, |path| {
             warnings.push(path.to_string());
@@ -237,27 +241,6 @@ impl Agent {
         })?;
         config.validate()?;
         Ok(Loaded { config, warnings })
-    }
-
-    /// Checks every provider and model that are written together.
-    ///
-    /// Both or neither: a model with no provider cannot be resolved, and a
-    /// provider with no model names half a session. Neither is checked for a
-    /// slash — a model name is a string that may carry one, and the provider is
-    /// its own key.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::Invalid`] when exactly one of a pair is set, or
-    /// when a provider is blank.
-    fn validate_model_pairs(&self) -> Result<(), ConfigError> {
-        validate_pair(
-            "default_provider",
-            "default_model",
-            self.default_provider.as_deref(),
-            self.default_model.as_deref(),
-        )?;
-        Ok(())
     }
 
     /// Checks the invariants the loader cannot express.
@@ -271,32 +254,6 @@ impl Agent {
         self.validate_mcp_servers()?;
         self.validate_session_limits()?;
         self.validate_tools()
-    }
-
-    fn validate_identity(&self) -> Result<(), ConfigError> {
-        if self.id.trim().is_empty() {
-            return Err(invalid(
-                "id",
-                format!("agent `{}` must set an id", self.name),
-            ));
-        }
-        if self.version != CONFIG_VERSION {
-            return Err(invalid(
-                "version",
-                format!(
-                    "expected {CONFIG_VERSION}, found {}; migrate the file",
-                    self.version
-                ),
-            ));
-        }
-        if self.max_iterations == Some(0) {
-            return Err(invalid("max_iterations", "must be at least 1"));
-        }
-        self.validate_model_pairs()?;
-        if self.skills.max_skills == 0 {
-            return Err(invalid("skills.max_skills", "must be at least 1"));
-        }
-        Ok(())
     }
 
     fn validate_runtime_limits(&self) -> Result<(), ConfigError> {

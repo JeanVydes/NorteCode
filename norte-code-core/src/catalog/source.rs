@@ -26,13 +26,13 @@ pub enum CatalogLocationError {
 }
 
 /// The built-in provider catalogue.
-const DEFAULT_PROVIDERS: &str = include_str!(concat!(
+pub(super) const DEFAULT_PROVIDERS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../default/providers.json"
 ));
 
 /// The built-in model catalogue.
-const DEFAULT_MODELS: &str = include_str!(concat!(
+pub(super) const DEFAULT_MODELS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../default/models.json"
 ));

@@ -162,16 +162,15 @@ the header shows the remote endpoint. Nothing restarts.
 In `<workspace>/.norte-code/service.json` (inside the workspace):
 
 ```json
-{"agents": [{"name": "norte-code", "tools": {"disabled": ["shell"]}}]}
+{"agents": [{"id": "norte-code", "tools": {"disabled": ["shell"]}}]}
 ```
 
 The overlay merges key by key and arrays replace the user value, so this file
 replaces the whole user `agents` array: list every agent the project needs.
 
-Verify: `norte service config` prints the merged result (it shows the user
-file, so use `norte service doctor` for the parse check of the merged file) and
-`norte service config validate <workspace>/.norte-code/service.json` checks the
-overlay itself.
+Verify: `norte service config validate --workspace <workspace>` checks the
+combined service document and startup catalogue without starting the service or
+changing either file. A positional FILE checks only a standalone host document.
 
 ### 8. Allow plugin-injected messages for one plugin
 

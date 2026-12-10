@@ -15,6 +15,7 @@
 pub mod map;
 pub mod schema;
 pub mod source;
+mod startup;
 
 pub use map::{capabilities, reasoning};
 pub use schema::{

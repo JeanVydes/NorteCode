@@ -59,7 +59,7 @@ use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, 
 use norte_code_config::{
     Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
-use norte_code_core::catalog::{Catalog, CatalogError, ensure_catalog_files, load_catalog_files};
+use norte_code_core::catalog::{Catalog, ensure_catalog_files, models_path, providers_path};
 use norte_code_plugin_host::PluginPublication;
 use norte_code_plugin_host::plugins::Plugins;
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
@@ -170,13 +170,7 @@ async fn build_runtime(
 }
 
 fn load_catalog() -> Result<Catalog, Box<dyn std::error::Error>> {
-    match load_catalog_files() {
-        Ok(catalog) => Ok(catalog),
-        Err(CatalogError::NoProviders { .. } | CatalogError::NoModels { .. }) => {
-            Ok(Catalog::default())
-        }
-        Err(error) => Err(error.into()),
-    }
+    Ok(Catalog::for_startup(&providers_path()?, &models_path()?)?)
 }
 
 fn load_plugins_for_host() -> (PluginPublication, Arc<PluginHostAdapter>) {

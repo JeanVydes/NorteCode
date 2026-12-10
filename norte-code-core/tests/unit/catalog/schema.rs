@@ -392,3 +392,65 @@ fn catalogue_rejects_model_quirks_for_another_wire() {
         })
     ));
 }
+
+#[test]
+fn startup_reads_historic_parameter_names_without_rewriting_the_catalogue() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).expect("directory");
+    let providers = dir.join("providers.json");
+    let models = dir.join("models.json");
+    let provider = Providers {
+        providers: BTreeMap::from([("p".into(), provider("p"))]),
+    };
+    std::fs::write(&providers, serde_json::to_vec(&provider).expect("json")).expect("fixture");
+    let original = r#"{"models":[{"id":"stop","provider_id":"p","name":"max_tokens","supported_params":["max_tokens","stop","temperature"]}]}"#;
+    std::fs::write(&models, original).expect("fixture");
+    let result = Catalog::load(&providers, &models).expect("existing installation");
+    let resolved = result.find("p", "stop").expect("existing model");
+    assert_eq!(resolved.name, "max_tokens");
+    let canonical = serde_json::to_value(resolved).expect("canonical");
+    assert_eq!(
+        canonical["supported_params"],
+        serde_json::json!(["max_output_tokens", "stop_sequences", "temperature"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(&models).expect("unchanged"),
+        original
+    );
+    let canonical_document = serde_json::to_string(&Models {
+        models: vec![resolved.clone()],
+    })
+    .expect("canonical file");
+    std::fs::write(&models, &canonical_document).expect("fixture");
+    let roundtrip = Catalog::for_startup(&providers, &models).expect("canonical startup");
+    assert_eq!(
+        roundtrip
+            .find("p", "stop")
+            .expect("canonical model")
+            .supported_params,
+        resolved.supported_params
+    );
+    let invalid = original.replace("temperature", "SENSITIVE_UNKNOWN_PARAMETER");
+    std::fs::write(&models, &invalid).expect("fixture");
+    let error = Catalog::load(&providers, &models).expect_err("unsupported");
+    assert!(
+        error.to_string().contains("models[0].supported_params[2]"),
+        "{error}"
+    );
+    assert!(!format!("{error:?}").contains("SENSITIVE_UNKNOWN_PARAMETER"));
+    assert_eq!(
+        std::fs::read_to_string(&models).expect("preserved"),
+        invalid
+    );
+    std::fs::remove_dir_all(dir).expect("remove fixture");
+}
+
+#[test]
+fn diagnostic_masks_map_keys_as_well_as_deserialization_values() {
+    let raw = br#"{"providers":{"SENSITIVE_PROVIDER":{"wires":[{"api":"https://example.invalid","schema":"openai","headers":{"SENSITIVE_HEADER":["SENSITIVE_CONTENT"]}}]}}}"#;
+    let error = parse::<Providers>(std::path::Path::new("providers.json"), raw)
+        .expect_err("invalid fixture");
+    let diagnostic = format!("{error:?}: {error}");
+    assert!(diagnostic.contains("providers.*."), "{diagnostic}");
+    assert!(!diagnostic.contains("SENSITIVE"), "{diagnostic}");
+}

@@ -204,6 +204,10 @@ pub(super) fn refresh(host: &Agent, agent: &mut Agent) {
         p.allow_user_messages &= base.allow_user_messages;
         true
     });
+    agent.delegation.max_concurrent = agent
+        .delegation
+        .max_concurrent
+        .min(host.delegation.max_concurrent);
     agent.delegates.retain(|id| host.delegates.contains(id));
     if agent
         .default_subagent_delegation

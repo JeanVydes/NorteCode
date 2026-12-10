@@ -22,7 +22,7 @@ pub fn user_config_path() -> Option<PathBuf> {
 }
 
 /// Default server configuration shipped with this build.
-const DEFAULT_SERVICE_JSON: &str = include_str!(concat!(
+pub(super) const DEFAULT_SERVICE_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../default/service.json"
 ));

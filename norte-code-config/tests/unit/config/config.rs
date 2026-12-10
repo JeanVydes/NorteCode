@@ -667,7 +667,7 @@ fn service_json_reads_raep_limits() {
         r#"{
             "version": 1,
             "default_agent": "norte-code",
-            "agents": [{"name": "norte-code"}],
+            "agents": [{"id": "norte-code", "name": "norte-code"}],
             "raep_limits": {
                 "replay_capacity": 25,
                 "max_concurrent_jobs": 2,
@@ -733,4 +733,77 @@ fn scoped_tool_policy_keeps_trusted_host_and_bound_workspace_separate() {
     for path in [user, project, misplaced] {
         fs::remove_file(path).expect("remove fixture");
     }
+}
+
+#[test]
+fn startup_does_not_invent_profile_ids_when_overlay_replaces_the_list() {
+    let host = temp_file(r#"{"default_agent":"old","agents":[{"id":"old"}]}"#);
+    let workspace =
+        temp_file(r#"{"default_agent":"renamed","agents":[{"id":"renamed"},{"id":"peer"}]}"#);
+    let cfg = ServiceConfig::load(Some(&host), Some(&workspace)).expect("merged");
+    assert_eq!(cfg.default_agent().expect("selected").id, "renamed");
+    assert_eq!(cfg.agents.len(), 2);
+    for (profiles, diagnostic) in [
+        (r#"[{"name":"first"},{"name":"second"}]"#, "agents[0].id"),
+        (r#"[{"id":"renamed"},{"id":"renamed"}]"#, "agents[1].id"),
+        (r#"[{"id":"renamed","delegates":["absent"]}]"#, "delegates"),
+        (
+            r#"[{"id":"renamed","retry":{"max_attempts":11}}]"#,
+            "retry.max_attempts",
+        ),
+        (
+            r#"[{"id":"renamed","delegates":[],"delegation":{"max_concurrent":0}}]"#,
+            "set delegates to []",
+        ),
+    ] {
+        let raw = format!(r#"{{"agents":{profiles},"default_agent":"renamed"}}"#);
+        fs::write(&workspace, &raw).expect("replace fixture");
+        let error = ServiceConfig::load(Some(&host), Some(&workspace)).expect_err("invalid");
+        assert!(error.to_string().contains(diagnostic), "{error}");
+        assert_eq!(fs::read_to_string(&workspace).expect("unchanged"), raw);
+    }
+    let flat = temp_file(r#"{"retry":{"max_attempts":10},"delegates":[]}"#);
+    assert_eq!(
+        ServiceConfig::load(Some(&flat), None)
+            .expect("flat")
+            .default_agent,
+        Agent::default().id
+    );
+}
+
+#[test]
+fn workspace_cannot_assign_or_clear_host_wide_child_budget() {
+    let host = temp_file(r#"{"raep_limits":{"max_concurrent_subagents_global":7}}"#);
+    for overlay in [
+        r#"{"raep_limits":{"max_concurrent_subagents_global":1}}"#,
+        r#"{"raep_limits":{"max_concurrent_subagents_global":null}}"#,
+        r#"{"raep_limits":null}"#,
+    ] {
+        let workspace = temp_file(overlay);
+        assert!(
+            ServiceConfig::load(Some(&host), Some(&workspace))
+                .expect_err("host only")
+                .to_string()
+                .contains("global child budget")
+        );
+    }
+    let workspace = temp_file(r#"{"raep_limits":{"max_connections":4}}"#);
+    let effective = ServiceConfig::load(Some(&host), Some(&workspace)).expect("merged limits");
+    assert_eq!(
+        effective
+            .raep_limits
+            .max_concurrent_subagents_global
+            .map(std::num::NonZeroUsize::get),
+        Some(7)
+    );
+    assert_eq!(effective.raep_limits.max_connections, 4);
+    let invalid =
+        temp_file(r#"{"raep_limits":{"max_concurrent_subagents_global":"SECRET_SENTINEL"}}"#);
+    let message = ServiceConfig::load(Some(&invalid), None)
+        .expect_err("invalid type")
+        .to_string();
+    assert!(
+        message.contains("max_concurrent_subagents_global") && !message.contains("SECRET_SENTINEL"),
+        "{message}"
+    );
 }

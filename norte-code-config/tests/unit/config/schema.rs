@@ -51,3 +51,61 @@ fn a_default_in_the_schema_is_the_one_the_loader_uses() {
         0.9
     );
 }
+
+#[test]
+fn schema_and_startup_agree_at_numeric_boundaries() {
+    let schema = json(&config_schema().service);
+    let defs = &schema["$defs"];
+    assert!(
+        defs["Agent"]["required"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|v| v == "id"))
+    );
+    for (name, path, field, low, high) in [
+        (
+            "DelegationConfig",
+            "delegation",
+            "max_concurrent",
+            1u32,
+            64u32,
+        ),
+        ("DelegationConfig", "delegation", "max_depth", 1, 8),
+        (
+            "DelegationConfig",
+            "delegation",
+            "max_held_messages",
+            1,
+            1000,
+        ),
+        (
+            "DelegationConfig",
+            "delegation",
+            "child_idle_ttl_s",
+            60,
+            31536000,
+        ),
+        ("RetryConfig", "retry", "max_attempts", 0, 10),
+        ("RetryConfig", "retry", "max_delay_ms", 0, 600000),
+        ("RetryConfig", "retry", "backoff_ms", 0, 600000),
+    ] {
+        let spec = &defs[name]["properties"][field];
+        assert_eq!(
+            spec["maximum"].as_f64(),
+            Some(f64::from(high)),
+            "{name}.{field}"
+        );
+        assert_eq!(
+            spec["minimum"].as_f64().unwrap_or_default().to_bits(),
+            f64::from(low).to_bits(),
+            "{name}.{field}"
+        );
+        for (value, valid) in [(low, true), (high, true), (high.saturating_add(1), false)] {
+            let doc = serde_json::json!({"default_agent":"root", "agents":[{"id":"root", (path):{(field):value}}]});
+            assert_eq!(
+                super::super::ServiceConfig::from_user_document(doc).is_ok(),
+                valid,
+                "{name}.{field}={value}"
+            );
+        }
+    }
+}

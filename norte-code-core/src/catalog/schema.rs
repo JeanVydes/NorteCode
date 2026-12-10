@@ -11,6 +11,7 @@ use norte_code_wire::catalog::{
 };
 
 use super::map::WireSchemaExt;
+use super::startup::parse;
 
 /// Which catalogue file a write error concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +88,18 @@ pub enum CatalogError {
         source: std::io::Error,
     },
     /// A file is not valid JSON, or does not match the shape.
-    #[error("{path} is not a valid catalogue: {source}")]
+    #[error(
+        "{path} is not a valid catalogue at {field} ({line}:{column}); check this field against its schema"
+    )]
     Parse {
+        /// Field in the document, never its value.
+        field: String,
         /// The path.
         path: PathBuf,
-        /// The underlying error.
-        source: serde_json::Error,
+        /// Line in the file (when provided by its JSON parser).
+        line: usize,
+        /// Column in the file.
+        column: usize,
     },
     /// No providers are configured.
     #[error(
@@ -164,12 +171,10 @@ pub enum CatalogError {
         wire: WireSchema,
     },
     /// A provider wire endpoint is not a safe HTTP base URL.
-    #[error("provider `{provider}` has an invalid API endpoint `{api}`: {reason}")]
+    #[error("provider `{provider}` has an invalid wire API endpoint: {reason}")]
     InvalidWireEndpoint {
         /// The provider id.
         provider: String,
-        /// The configured endpoint.
-        api: String,
         /// Why the endpoint is invalid.
         reason: WireEndpointError,
     },
@@ -567,27 +572,23 @@ fn validate_provider(id: &str, provider: &Provider) -> Result<(), CatalogError> 
         validate_quirks(wire.schema, &wire.quirks, || format!("provider {id}"))?;
         let url = url::Url::parse(&wire.api).map_err(|_| CatalogError::InvalidWireEndpoint {
             provider: id.to_owned(),
-            api: wire.api.clone(),
             reason: WireEndpointError::InvalidUrl,
         })?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(CatalogError::InvalidWireEndpoint {
                 provider: id.to_owned(),
-                api: wire.api.clone(),
                 reason: WireEndpointError::UnsupportedScheme,
             });
         }
         if url.host_str().is_none() {
             return Err(CatalogError::InvalidWireEndpoint {
                 provider: id.to_owned(),
-                api: wire.api.clone(),
                 reason: WireEndpointError::MissingHost,
             });
         }
         if !url.username().is_empty() || url.password().is_some() {
             return Err(CatalogError::InvalidWireEndpoint {
                 provider: id.to_owned(),
-                api: wire.api.clone(),
                 reason: WireEndpointError::EmbeddedCredentials,
             });
         }
@@ -706,7 +707,7 @@ pub fn save_catalog_files(providers: &Providers, models: &Models) -> Result<(), 
 
 /// Reads a file with a hard size cap, so a pathological file cannot be read
 /// into memory before it is rejected.
-fn read_limited(path: &std::path::Path) -> Result<Vec<u8>, CatalogError> {
+pub(super) fn read_limited(path: &std::path::Path) -> Result<Vec<u8>, CatalogError> {
     let metadata = std::fs::metadata(path).map_err(|source| CatalogError::Read {
         path: path.to_path_buf(),
         source,
@@ -730,17 +731,6 @@ fn read_limited(path: &std::path::Path) -> Result<Vec<u8>, CatalogError> {
         });
     }
     Ok(bytes)
-}
-
-/// Parses one of the two files, naming it in the error.
-fn parse<T: serde::de::DeserializeOwned>(
-    path: &std::path::Path,
-    bytes: &[u8],
-) -> Result<T, CatalogError> {
-    serde_json::from_slice(bytes).map_err(|source| CatalogError::Parse {
-        path: path.to_path_buf(),
-        source,
-    })
 }
 
 #[cfg(test)]

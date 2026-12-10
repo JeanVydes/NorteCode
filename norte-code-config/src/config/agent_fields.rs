@@ -4,7 +4,7 @@ macro_rules! agent_fields {
         /// One server-owned or session-bound agent definition.
         #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
         #[serde(default)]
-        #[schemars(rename = "Agent")]
+        #[schemars(rename = "Agent", transform = super::agent_fields::require_profile_id)]
         pub struct Agent {
             $( $(#[$meta])* $(#[serde(rename = $name)])? pub $field: $ty, )*
             $($runtime)*
@@ -46,4 +46,25 @@ pub(super) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'d
     decoder: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(decoder).map(Some)
+}
+
+/// Container defaults cover optional profile fields; only the historical flat
+/// loader supplies an omitted ID. A profile in the service array must name one.
+pub(super) fn require_profile_id(schema: &mut schemars::Schema) {
+    let root = schema.ensure_object();
+    if let Some(id) = root
+        .get_mut("properties")
+        .and_then(|props| props.get_mut("id"))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        id.remove("default");
+    }
+    let required = root
+        .entry("required")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    if let Some(keys) = required.as_array_mut()
+        && !keys.iter().any(|member| member == "id")
+    {
+        keys.push(serde_json::Value::from("id"));
+    }
 }
