@@ -6,6 +6,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Replay(ThreadingHTTPServer):
     daemon_threads = True
 
+    def plain_reply(self, user):
+        return 'bench-ok'
+
+    def before_text_write(self, text):
+        pass
+
     def __init__(self, read_path='fixture.txt'):
         self.read_path = read_path
         super().__init__(('127.0.0.1', 0), Handler)
@@ -48,14 +54,17 @@ class Handler(BaseHTTPRequestHandler):
             found = re.search('fixture-value-[0-9a-f]+', str(last['content']))
             delta = {'content': found.group() if found else 'fixture-not-observed'}
         else:
-            delta = {'content': 'bench-ok'}
+            delta = {'content': self.server.plain_reply(user)}
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         try:
             for change, reason in [({'role': 'assistant'}, None), (delta, None), ({}, finish)]:
                 chunk = {'id': 'bench-completion', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'replayed', 'choices': [{'index': 0, 'delta': change, 'finish_reason': reason}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                data = ('data: ' + json.dumps(chunk) + '\n\n').encode()
+                if 'content' in change:
+                    self.server.before_text_write(change['content'])
+                self.wfile.write(data)
                 if 'BENCH_WAIT_STREAM' in user and change.get('role')=='assistant':
                     self.wfile.flush()
                     self.server.waiting.set()
