@@ -43,7 +43,7 @@ raep-types = { workspace = true }
 
 # The file locks of the lifecycle use the Win32 API on Windows.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
