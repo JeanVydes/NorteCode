@@ -6,7 +6,7 @@ impl HarnessBuilder {
     /// Everything optional is folded in here: the registry, the policy set and
     /// the layer stack are shared behind an `Arc`, and the observers and
     /// transforms become one [`ObserverSet`] bounded by
-    /// [`HarnessConfig::limits`].
+    /// [`HarnessConfig::limits`](crate::runtime::HarnessConfig::limits).
     ///
     /// # Errors
     ///
