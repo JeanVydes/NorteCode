@@ -30,7 +30,7 @@ impl NorteCodeRaepHost {
                 let state = self.state.lock().await;
                 if !state.turns.defer_cancel(session.as_str(), &id)
                     && let Some(turn) = service.session_active_turn_id(session)
-                    && state.turns.alias(session.as_str(), turn).as_ref() == Some(&id)
+                    && service.public_turn_id(session, turn).as_ref() == Some(&id)
                 {
                     service.cancel_active_turn(session, turn);
                 }
@@ -61,10 +61,19 @@ impl NorteCodeRaepHost {
                         .await;
                     continue;
                 }
-                if host.runtime.service.wait_turn_slot(&session).await.is_err() {
-                    break;
-                }
+                // A missing session is handled by submit below, which publishes a
+                // failure for the exact queued input rather than abandoning it.
+                let _ = host.runtime.service.wait_turn_slot(&session).await;
+                host.runtime
+                    .service
+                    .wait_autonomous_publication(&session)
+                    .await;
                 let mut state = host.state.lock().await;
+                if let Some(mut terminal) = state.turns.pending_publication(session.as_str()) {
+                    drop(state);
+                    let _ = terminal.changed().await;
+                    continue;
+                }
                 if state.turns.reserved(session.as_str()).is_some() {
                     continue;
                 }
@@ -80,13 +89,6 @@ impl NorteCodeRaepHost {
                 }
             }
         });
-    }
-
-    pub(super) async fn reserve_next_queued_turn(
-        &self,
-        session_id: &str,
-    ) -> Option<QueuedDispatch> {
-        Self::reserve_next(&mut self.state.lock().await.turns, session_id)
     }
 
     fn reserve_next(
@@ -114,19 +116,22 @@ impl NorteCodeRaepHost {
         let stream = self
             .runtime
             .service
-            .submit(ClientRequest {
-                request_id: 0,
-                kind: ClientRequestKind::SendMessage {
-                    session: Some(SessionKey::new(session_id)),
-                    text: turn.text,
-                    attachments: turn.attachments,
-                    reasoning: turn.reasoning,
-                    output: Vec::new(),
-                    response_format: turn.response_format,
-                    metadata: turn.metadata,
-                    replay: false,
+            .submit_named_input(
+                ClientRequest {
+                    request_id: 0,
+                    kind: ClientRequestKind::SendMessage {
+                        session: Some(SessionKey::new(session_id)),
+                        text: turn.text,
+                        attachments: turn.attachments,
+                        reasoning: turn.reasoning,
+                        output: Vec::new(),
+                        response_format: turn.response_format,
+                        metadata: turn.metadata,
+                        replay: false,
+                    },
                 },
-            })
+                turn.turn_id.clone(),
+            )
             .await;
         match stream {
             Ok(stream) => {
@@ -162,11 +167,7 @@ impl NorteCodeRaepHost {
                         turn.turn_id,
                     )
                     .await?;
-                let mut output = vec![terminal];
-                if let Some(next) = self.reserve_next_queued_turn(session_id).await {
-                    output.extend(Box::pin(self.start_queued_turn(session_id, next)).await?);
-                }
-                Ok(output)
+                Ok(vec![terminal])
             }
         }
     }

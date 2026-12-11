@@ -82,11 +82,11 @@ fn schema_and_startup_agree_at_numeric_boundaries() {
             "delegation",
             "child_idle_ttl_s",
             60,
-            31536000,
+            31_536_000,
         ),
         ("RetryConfig", "retry", "max_attempts", 0, 10),
-        ("RetryConfig", "retry", "max_delay_ms", 0, 600000),
-        ("RetryConfig", "retry", "backoff_ms", 0, 600000),
+        ("RetryConfig", "retry", "max_delay_ms", 0, 600_000),
+        ("RetryConfig", "retry", "backoff_ms", 0, 600_000),
     ] {
         let spec = &defs[name]["properties"][field];
         assert_eq!(

@@ -146,9 +146,9 @@ impl AgentClient for RemoteClient {
             )
             .await?;
         for frame in events {
-            if let Some(event) = server_event_from_frame(&frame).ok().flatten()
-                && let norte_code_wire::ServerEventKind::SessionForked { .. } = event.kind
-                && let Some(key) = event.session
+            if let Some(event) = decode_frame(&frame).ok().flatten()
+                && let norte_code_wire::ServerEventKind::SessionForked { .. } = event.event.kind
+                && let Some(key) = event.event.session
             {
                 return Ok(SessionSummary {
                     session_id: key.as_str().to_owned(),
@@ -171,7 +171,7 @@ impl AgentClient for RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Box::pin(iter(events)))
     }
@@ -190,7 +190,7 @@ impl AgentClient for RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Box::pin(iter(events)))
     }
@@ -294,7 +294,7 @@ impl AgentClient for RemoteClient {
 
 use super::RemoteClient;
 use crate::agent::{AgentClient, EventStream, SessionSummary};
-use crate::decode::{percent_encode, server_event_from_frame};
+use crate::decode::{decode_frame, percent_encode};
 use crate::error::ClientError;
 
 /// The `SESSION_IMPORT` request: the bundle to import.

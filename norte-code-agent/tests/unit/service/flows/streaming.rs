@@ -299,7 +299,10 @@ async fn history_preserves_turn_boundaries_in_storage() {
         })
         .await
         .expect("commit first turn");
-    service.begin_terminal_turn(&key, 1).await.expect("intent");
+    service
+        .begin_terminal_turn(&key, 1, None)
+        .await
+        .expect("intent");
     service
         .save_terminal_boundary(&key, 1, norte_code_wire::Phase::Idle)
         .await
@@ -321,7 +324,10 @@ async fn history_preserves_turn_boundaries_in_storage() {
         })
         .await
         .expect("commit second turn");
-    service.begin_terminal_turn(&key, 2).await.expect("intent");
+    service
+        .begin_terminal_turn(&key, 2, None)
+        .await
+        .expect("intent");
     service
         .save_terminal_boundary(&key, 2, norte_code_wire::Phase::Idle)
         .await

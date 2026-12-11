@@ -40,6 +40,24 @@ impl AutoTurns {
         Some(session)
     }
 
+    /// Waits until another completion no longer holds the session reservation.
+    pub(in crate::service) async fn wait_idle(&self, key: &SessionKey) {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(key)
+            {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     /// Records the turn a reservation became.
     pub(in crate::service) fn started(&self, job: &str, turn: u64) {
         if let Some(reservation) = self

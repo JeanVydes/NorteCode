@@ -9,6 +9,29 @@ class Replay(ThreadingHTTPServer):
     def plain_reply(self, user):
         return 'bench-ok'
 
+    def select_reply(self, payload, user, last):
+        """Override the scripted reply, not the HTTP/SSE transport."""
+        finish = 'stop'
+        if 'BENCH_WAIT_HEADERS' in user:
+            self.waiting.set()
+            self.release.wait(12)
+        if 'BENCH_REPAIR' in user and last['role'] != 'tool':
+            args = {'path': 'calc.py', 'content': 'def triangular(n):\n    return n * (n + 1) // 2\n', 'overwrite': True}
+            delta = {'tool_calls': [{'index': 0, 'id': 'bench-write', 'type': 'function', 'function': {'name': 'write', 'arguments': json.dumps(args)}}]}
+            finish = 'tool_calls'
+        elif 'BENCH_REPAIR' in user:
+            delta = {'content': 'patch-applied'}
+        elif 'BENCH_READ' in user and last['role'] != 'tool':
+            delta = {'tool_calls': [{'index': 0, 'id': 'bench-read', 'type': 'function', 'function': {'name': 'read', 'arguments': json.dumps({'path': self.read_path})}}]}
+            finish = 'tool_calls'
+        elif last['role'] == 'tool':
+            import re
+            found = re.search('fixture-value-[0-9a-f]+', str(last['content']))
+            delta = {'content': found.group() if found else 'fixture-not-observed'}
+        else:
+            delta = {'content': self.plain_reply(user)}
+        return delta, finish
+
     def before_text_write(self, text):
         pass
 
@@ -36,25 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         last = messages[-1]
         with self.server.lock:
             self.server.calls.append({'messages': len(messages), 'request_bytes': int(self.headers['Content-Length']), 'tool_result': last['role'] == 'tool'})
-        finish = 'stop'
-        if 'BENCH_WAIT_HEADERS' in user:
-            self.server.waiting.set()
-            self.server.release.wait(12)
-        if 'BENCH_REPAIR' in user and last['role'] != 'tool':
-            args = {'path': 'calc.py', 'content': 'def triangular(n):\n    return n * (n + 1) // 2\n', 'overwrite': True}
-            delta = {'tool_calls': [{'index': 0, 'id': 'bench-write', 'type': 'function', 'function': {'name': 'write', 'arguments': json.dumps(args)}}]}
-            finish = 'tool_calls'
-        elif 'BENCH_REPAIR' in user:
-            delta = {'content': 'patch-applied'}
-        elif 'BENCH_READ' in user and last['role'] != 'tool':
-            delta = {'tool_calls': [{'index': 0, 'id': 'bench-read', 'type': 'function', 'function': {'name': 'read', 'arguments': json.dumps({'path': self.server.read_path})}}]}
-            finish = 'tool_calls'
-        elif last['role'] == 'tool':
-            import re
-            found = re.search('fixture-value-[0-9a-f]+', str(last['content']))
-            delta = {'content': found.group() if found else 'fixture-not-observed'}
-        else:
-            delta = {'content': self.server.plain_reply(user)}
+        delta, finish = self.server.select_reply(payload, user, last)
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()

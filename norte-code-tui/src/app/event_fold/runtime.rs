@@ -11,7 +11,7 @@ use super::jobs::{
 };
 
 pub(in crate::app) fn fold_runtime_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {
@@ -42,9 +42,9 @@ pub(in crate::app) fn fold_runtime_event(
     }
     if let ServerEventKind::JobFinished(finished) = kind {
         if finished.triggered_new_turn
-            && let Some(turn) = finished.new_turn_id
+            && let Some(turn) = &finished.new_turn_id
         {
-            model.session_mut().detached_job_turns.insert(turn);
+            model.session_mut().detached_job_turns.insert(turn.clone());
         }
         fold_job_finished(&finished.job, tree, model);
         return;

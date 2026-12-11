@@ -9,7 +9,11 @@ pub(in crate::app) fn fold_history_event(
     page: norte_code_wire::HistoryPage,
 ) -> bool {
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        let gap = page.earlier_history_unavailable;
         stream.replace_history(page);
+        if gap {
+            show_frontier(stream);
+        }
     }
     push_attach_notice(tree, model);
     true
@@ -23,7 +27,14 @@ pub(in crate::app) fn fold_older_history(
 ) -> bool {
     tree.find_mut::<ui::Transcript>("stream")
         .is_some_and(|stream| match result {
-            Ok(page) => stream.prepend_history(query, page),
+            Ok(page) => {
+                let gap = page.earlier_history_unavailable;
+                let accepted = stream.prepend_history(query, page);
+                if accepted && gap {
+                    show_frontier(stream);
+                }
+                accepted
+            }
             Err(error) => stream.fail_history_query(query, &error.to_string()),
         })
 }
@@ -84,4 +95,12 @@ pub(super) fn rewound(
             ui::Tone::Warn,
         );
     }
+}
+
+/// An incomplete historical range is not the failure of the active turn.
+pub(super) fn show_frontier(stream: &mut ui::Transcript) {
+    stream.push(ui::Item::Notice {
+        text: "Earlier history predates verifiable compaction boundaries. The retained messages are shown.".into(),
+        tone: ui::Tone::Warn,
+    });
 }

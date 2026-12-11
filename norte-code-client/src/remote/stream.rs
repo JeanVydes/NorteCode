@@ -6,7 +6,7 @@ use crate::decode::{percent_encode, timestamp_millis};
 use crate::error::ClientError;
 use crate::sse::{SeqStep, SseFrame, seq_step, take_sse_frames};
 use futures_util::stream;
-use norte_code_wire::{ClientRequest, ServerEvent};
+use norte_code_wire::ClientRequest;
 use raep_types::{Ack, Envelope, FrameType, StandardFrameType, TurnId, UserInput};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
@@ -240,7 +240,7 @@ impl EventReader {
         session_id: String,
         response: reqwest::Response,
         command_result: Option<CommandOutcome>,
-    ) -> impl futures_util::Stream<Item = ServerEvent> + Send {
+    ) -> impl futures_util::Stream<Item = crate::DecodedEvent> + Send {
         let (ack, acknowledgements) = watch::channel(None);
         tokio::spawn(send_acks(
             self.http,
@@ -283,7 +283,7 @@ struct ReaderState {
 }
 
 impl ReaderState {
-    async fn next_event(&mut self) -> Option<ServerEvent> {
+    async fn next_event(&mut self) -> Option<crate::DecodedEvent> {
         while !self.finished {
             if let Some(mut frame) = self.pending.pop_front() {
                 if let Some(reason) = frame.lost.take() {
@@ -291,7 +291,8 @@ impl ReaderState {
                     // A frame the reader could not decode is not a frame that
                     // never arrived: say so, and say that a replay closes the
                     // hole, instead of continuing as if the stream were whole.
-                    return Some(self.error_event(
+                    return Some(crate::DecodedEvent::stream_error(
+                        self.session.clone(),
                         norte_code_wire::ErrorCode::ReplayUnavailable,
                         format!(
                             "A stream frame was lost ({reason}); the session history needs to be reloaded."
@@ -301,7 +302,7 @@ impl ReaderState {
                 if frame.attached && frame.seq.is_some_and(|seq| self.reset_if_restarted(seq)) {
                     frame.attached = false;
                     self.pending.push_front(frame);
-                    return Some(self.error_event(
+                    return Some(crate::DecodedEvent::stream_error(self.session.clone(),
                         norte_code_wire::ErrorCode::ReplayUnavailable,
                         "The host reset its event sequence; the session history needs to be reloaded.".to_owned(),
                     ));
@@ -312,14 +313,18 @@ impl ReaderState {
                     Some(SeqStep::Gap { expected }) => {
                         self.reported_gap = frame.seq;
                         self.pending.push_front(frame);
-                        return Some(self.error_event(
+                        return Some(crate::DecodedEvent::stream_error(
+                            self.session.clone(),
                             norte_code_wire::ErrorCode::ReplayUnavailable,
-                            format!("Events starting at {expected} are no longer available; the session history needs to be reloaded."),
+                            format!(
+                                "Events starting at {expected} are no longer available; the session history needs to be reloaded."
+                            ),
                         ));
                     }
                     Some(SeqStep::Apply) | None => {
                         if frame.event.is_some() {
-                            return frame.event.map(|event| event.event);
+                            self.finished = frame.reattach;
+                            return frame.event;
                         }
                         continue;
                     }
@@ -331,7 +336,7 @@ impl ReaderState {
                     self.command_result = None;
                     if let Ok(Err(error)) = result {
                         self.finished = true;
-                        return Some(self.error_event(norte_code_wire::ErrorCode::Internal, error.to_string()));
+                        return Some(crate::DecodedEvent::stream_error(self.session.clone(), norte_code_wire::ErrorCode::Internal, error.to_string()));
                     }
                 }
                 chunk = self.response.chunk() => {
@@ -343,7 +348,7 @@ impl ReaderState {
                         }
                         _ => {
                             self.finished = true;
-                            return Some(self.error_event(norte_code_wire::ErrorCode::ReplayUnavailable,
+                            return Some(crate::DecodedEvent::stream_error(self.session.clone(), norte_code_wire::ErrorCode::ReplayUnavailable,
                                 "The event stream was interrupted; reconnect from the last complete frame.".to_owned()));
                         }
                     };
@@ -399,17 +404,6 @@ impl ReaderState {
         seqs.insert(key.to_owned(), seq);
         self.ack.send_replace(Some(seq));
         SeqStep::Apply
-    }
-
-    fn error_event(&self, code: norte_code_wire::ErrorCode, message: String) -> ServerEvent {
-        ServerEvent {
-            request_id: 0,
-            session: Some(self.session.clone()),
-            kind: norte_code_wire::ServerEventKind::Error(norte_code_wire::ErrorEvent {
-                code,
-                message,
-            }),
-        }
     }
 }
 

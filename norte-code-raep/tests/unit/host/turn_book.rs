@@ -93,15 +93,19 @@ fn removing_a_queued_turn_reports_whether_it_was_there() {
 }
 
 #[test]
-fn aliases_are_bounded_and_find_each_other() {
+fn publication_receipts_are_scoped_and_disappear_at_terminal_or_drop() {
     let mut book = TurnBook::default();
-    book.set_alias("s", 1, id("client-1"), 2);
-    book.set_alias("s", 2, id("client-2"), 2);
-    book.set_alias("s", 3, id("client-3"), 2);
-
-    assert_eq!(book.alias("s", 1), None, "the oldest alias is dropped");
-    assert_eq!(book.alias("s", 3), Some(id("client-3")));
-    assert_eq!(book.alias("s", 2), Some(id("client-2")));
+    let first = book.publishing("a", 1, id("opaque"));
+    let second = book.publishing("b", 1, id("other"));
+    assert!(book.awaiting("a", &first));
+    assert_eq!(book.alias("a", 1), Some(id("opaque")));
+    assert_eq!(book.alias("b", 1), Some(id("other")));
+    book.published("a", 1);
+    assert!(!book.awaiting("a", &first));
+    assert_eq!(book.alias("a", 1), None);
+    assert!(book.awaiting("b", &second));
+    drop(second);
+    assert_eq!(book.alias("b", 1), None);
 }
 
 #[tokio::test]

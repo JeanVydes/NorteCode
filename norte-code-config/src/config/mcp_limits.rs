@@ -13,7 +13,7 @@ pub const DEFAULT_MCP_REQUEST_TIMEOUT_MS: u64 = 60_000;
 #[serde(default)]
 pub struct McpLimitsConfig {
     /// Deadline for a handshake, tool listing or tool call.
-    #[schemars(range(min = 1000, max = 600000))]
+    #[schemars(range(min = 1000, max = 600_000))]
     pub request_timeout_ms: u64,
 }
 

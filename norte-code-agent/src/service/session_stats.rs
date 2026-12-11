@@ -18,13 +18,8 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             last_turn: record.live.last_turn,
             turn_boundaries: record.durable.turn_boundaries.clone(),
             pending_terminal_turn: record.durable.pending_terminal_turn,
-            rewound_history: record
-                .durable
-                .rewound_history
-                .iter()
-                .cloned()
-                .map(Into::into)
-                .collect(),
+            pending_public_id: record.durable.pending_public_id.clone(),
+            rewound_history: record.durable.rewound_history.clone(),
             imported_from: record.durable.imported_from.clone(),
             imported_suspended: record.durable.imported_suspended,
             agent_profile: record.durable.agent_profile.clone(),

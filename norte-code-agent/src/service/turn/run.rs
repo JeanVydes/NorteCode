@@ -8,13 +8,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::{EngineEvent, Harness};
-use norte::domain::part::Part;
+use norte::MessageStatus;
 use norte::id::SessionId;
-use norte::{Message, MessageStatus};
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 
 use super::context::TurnContext;
-use super::history::{compaction_ancestors, replay_events};
 use crate::service::compaction_mechanism::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
@@ -54,31 +52,12 @@ impl Service {
         loop {
             let mut turn_builder = engine.turn(current_nid);
             if let Some(text) = input.take() {
-                // Text and media are one message, not two: the model reads the
-                // sentence and sees the image it is about in the same turn, which
-                // is what makes a line naming the image mean something.
-                let mut message = Message::user(text);
-                for attachment in &attachments {
-                    match self.media_part(attachment).await {
-                        Ok(Some(media)) => message.parts.push(Part::Media(media)),
-                        Ok(None) => {}
-                        Err(error) => {
-                            let _ = tx
-                                .send(ServerEvent::error(
-                                    request_id,
-                                    Some(key.clone()),
-                                    ErrorCode::InvalidRequest,
-                                    error,
-                                ))
-                                .await;
-                            return Ok(());
-                        }
-                    }
-                }
+                let message = self.input_message(text, &attachments).await?;
                 turn_builder = turn_builder.input(message);
             }
             let mut running_turn = turn_builder.cancellation(cancellation.clone()).start();
 
+            let mut policy_stop = None;
             let mut interrupted = false;
             let mut cancelled_without_close = false;
             let mut failure: Option<String> = None;
@@ -112,6 +91,15 @@ impl Service {
                     tx,
                     cancellation,
                 );
+                if let EngineEvent::TurnStopped { reason, .. } = &event {
+                    policy_stop = Some(
+                        reason
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(512)
+                            .collect(),
+                    );
+                }
                 if is_compaction_abort(&event) {
                     failure = Some(COMPACTION_SAFE_POINT.to_owned());
                 }
@@ -149,7 +137,7 @@ impl Service {
                             output_schema_valid: None,
                         },
                         norte_code_wire::Phase::Idle,
-                        false,
+                        Ok(false),
                     )
                     .await;
                     return Ok(());
@@ -216,7 +204,7 @@ impl Service {
                         output_schema_valid: None,
                     },
                     norte_code_wire::Phase::Idle,
-                    false,
+                    Ok(false),
                 )
                 .await;
                 return Ok(());
@@ -250,7 +238,7 @@ impl Service {
                         output_schema_valid: None,
                     },
                     norte_code_wire::Phase::Idle,
-                    false,
+                    Ok(false),
                 )
                 .await;
                 return Ok(());
@@ -302,7 +290,7 @@ impl Service {
                                 output_schema_valid: None,
                             },
                             norte_code_wire::Phase::Idle,
-                            false,
+                            Ok(false),
                         )
                         .await;
                         return Ok(());
@@ -330,7 +318,7 @@ impl Service {
                                 output_schema_valid: None,
                             },
                             norte_code_wire::Phase::Idle,
-                            false,
+                            Err(ErrorCode::Internal),
                         )
                         .await;
                         return Ok(());
@@ -402,7 +390,7 @@ impl Service {
                             output_schema_valid: None,
                         },
                         phase,
-                        false,
+                        Ok(false),
                     )
                     .await;
                     return Ok(());
@@ -459,7 +447,10 @@ impl Service {
                                 output_schema_valid: None,
                             },
                             phase,
-                            outcome.message.is_some(),
+                            super::finish::Completion::after_inference(
+                                outcome.message.is_some(),
+                                policy_stop,
+                            ),
                         )
                         .await;
                     if published
@@ -534,11 +525,7 @@ impl Service {
                         // Send the committed history before closing the stream so
                         // a client can reconcile its view without resending the
                         // user's message or requiring a manual resume.
-                        let ancestors =
-                            compaction_ancestors(self.directory.as_ref(), current_nid).await;
-                        for replay in
-                            replay_events(request_id, key, &engine, current_nid, &ancestors).await
-                        {
+                        for replay in self.recent_replay_events(request_id, key).await {
                             if !emit(tx, replay).await {
                                 break;
                             }
@@ -556,7 +543,7 @@ impl Service {
                             output_schema_valid: None,
                         },
                         phase,
-                        false,
+                        Err(code),
                     )
                     .await;
                 }

@@ -19,9 +19,11 @@ mod confined_runner;
 mod construction;
 mod ephemeral_agent;
 mod profiles;
+mod turn_names;
 pub use profiles::ServiceProfiles;
 mod data_clear;
 mod delegation;
+pub use delegation::channel::{DelegationError, DelegationReceiver};
 mod delegation_settings;
 mod delegator;
 mod delegator_protocol;
@@ -184,8 +186,8 @@ pub struct Service {
     /// subscribes and emits the `CHILD_SESSION_*` frames on the parent's
     /// stream. Events carry no request id (0); the host only reads `kind`
     /// and `session`.
-    delegation_events: Arc<tokio::sync::broadcast::Sender<ServerEvent>>,
-    delegation_rx: Arc<Mutex<Option<tokio::sync::broadcast::Receiver<ServerEvent>>>>,
+    delegation_events: delegation::channel::Sender,
+    delegation_rx: Mutex<Option<DelegationReceiver>>,
     /// Narrow, late-bound ports for shell reports and child operations.
     delegation_ports: delegation::ports::Ports,
     /// The turns jobs and the automatic turn reserved, and what they became.

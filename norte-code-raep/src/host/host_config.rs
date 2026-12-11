@@ -33,6 +33,8 @@ pub struct HostConfig {
     pub replay_capacity: usize,
     /// Maximum number of concurrently running jobs per session.
     pub max_concurrent_jobs: usize,
+    /// Optional service-wide cap on active delegated executions across all parents.
+    pub max_concurrent_subagents_global: Option<std::num::NonZeroUsize>,
     /// Duration for which terminal job output remains queryable.
     pub job_output_retention_s: u64,
     /// Maximum number of command results retained for idempotent retries.
@@ -75,6 +77,10 @@ impl std::fmt::Debug for HostConfig {
             .field("server_version", &self.server_version)
             .field("replay_capacity", &self.replay_capacity)
             .field("max_concurrent_jobs", &self.max_concurrent_jobs)
+            .field(
+                "max_concurrent_subagents_global",
+                &self.max_concurrent_subagents_global,
+            )
             .field("job_output_retention_s", &self.job_output_retention_s)
             .field("idempotency_capacity", &self.idempotency_capacity)
             .field("max_queued_inputs", &self.max_queued_inputs)
@@ -105,6 +111,7 @@ impl Clone for HostConfig {
             server_version: self.server_version.clone(),
             replay_capacity: self.replay_capacity,
             max_concurrent_jobs: self.max_concurrent_jobs,
+            max_concurrent_subagents_global: self.max_concurrent_subagents_global,
             job_output_retention_s: self.job_output_retention_s,
             idempotency_capacity: self.idempotency_capacity,
             max_queued_inputs: self.max_queued_inputs,
@@ -129,6 +136,7 @@ impl Default for HostConfig {
             server_version: env!("CARGO_PKG_VERSION").to_owned(),
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", DEFAULT_REPLAY_CAPACITY),
             max_concurrent_jobs: 8,
+            max_concurrent_subagents_global: None,
             job_output_retention_s: 86_400,
             idempotency_capacity: 4_096,
             max_queued_inputs: 8,
@@ -163,6 +171,7 @@ impl HostConfig {
             agent_id,
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity),
             max_concurrent_jobs: limits.max_concurrent_jobs,
+            max_concurrent_subagents_global: limits.max_concurrent_subagents_global,
             job_output_retention_s: limits.job_output_retention_s,
             idempotency_capacity: limits.idempotency_capacity,
             max_queued_inputs: limits.max_queued_inputs,

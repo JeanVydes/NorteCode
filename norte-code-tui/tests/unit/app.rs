@@ -130,18 +130,21 @@ fn image_event() -> ClientEvent {
     }
 }
 
-fn turn_finished() -> norte_code_wire::ServerEvent {
+fn turn_finished() -> norte_code_client::DecodedEvent {
     norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
         kind: norte_code_wire::ServerEventKind::TurnFinished(TurnFinished {
+            policy_stop: None,
+            error: None,
             cancelled: false,
-            turn: 1,
+            turn: Some(1),
             phase: norte_code_wire::Phase::Idle,
             committed: true,
             output_schema_valid: None,
         }),
     }
+    .into()
 }
 
 fn plan(id: &str) -> norte_code_wire::PlanSummary {
@@ -190,12 +193,12 @@ fn painted_text(tree: &mut Tree, model: &UiModel) -> String {
         .collect()
 }
 
-fn tool_finished(tool: &str, is_error: bool) -> norte_code_wire::ServerEvent {
+fn tool_finished(tool: &str, is_error: bool) -> norte_code_client::DecodedEvent {
     norte_code_wire::ServerEvent {
         request_id: 1,
         session: Some(SessionKey::new("session_1")),
         kind: ServerEventKind::ToolFinished(ToolFinishedEvent {
-            turn: 1,
+            turn: Some(1),
             call_id: "call_1".to_owned(),
             tool: tool.to_owned(),
             is_error,
@@ -206,6 +209,7 @@ fn tool_finished(tool: &str, is_error: bool) -> norte_code_wire::ServerEvent {
             duration_ms: 1,
         }),
     }
+    .into()
 }
 
 mod commands;

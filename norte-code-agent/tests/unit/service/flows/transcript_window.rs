@@ -7,9 +7,19 @@ use norte_code_wire::{
 };
 use std::time::Instant;
 
+mod sealed;
+
 type Graph = Arc<dyn crate::runtime::Store>;
 
 async fn backend(name: &str, root: &Path) -> (Arc<Service>, Graph) {
+    backend_with_model(name, root, scripted_model()).await
+}
+
+async fn backend_with_model(
+    name: &str,
+    root: &Path,
+    model: Arc<dyn Model>,
+) -> (Arc<Service>, Graph) {
     let (graph, directory): (Graph, Arc<dyn DirectoryBackend>) = match name {
         "memory" => (
             Arc::new(InMemoryStore::new()),
@@ -38,9 +48,7 @@ async fn backend(name: &str, root: &Path) -> (Arc<Service>, Graph) {
         config(),
         catalog(),
         Some(spec("scripted")),
-        Arc::new(ScriptedFactory {
-            model: scripted_model(),
-        }),
+        Arc::new(ScriptedFactory { model }),
         graph.clone(),
         Arc::new(InMemoryBlobStore::new()),
         directory,

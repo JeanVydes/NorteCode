@@ -6,7 +6,7 @@ use crate::session_state::SubagentRow;
 use crate::ui_model::UiModel;
 
 pub(in crate::app) fn fold_child_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {

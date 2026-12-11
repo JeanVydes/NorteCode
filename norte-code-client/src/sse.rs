@@ -1,6 +1,9 @@
+mod frame;
+pub(crate) use frame::SseFrame;
+
 use norte_code_wire::{ErrorCode, ServerEvent, SessionKey};
 
-use crate::decode::{DecodedEvent, decode_frame};
+use crate::{DecodedEvent, decode_frame};
 
 /// The largest SSE byte buffer one stream keeps between flushes.
 pub(crate) const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
@@ -109,42 +112,16 @@ pub fn take_sse_events(buffer: &mut Vec<u8>) -> Vec<DecodedEvent> {
     let mut events = Vec::new();
     for frame in take_sse_frames(buffer) {
         if let Some(reason) = frame.lost {
-            events.push(DecodedEvent {
-                event: ServerEvent::error(0, None, ErrorCode::ReplayUnavailable, reason),
-                seq: None,
-                job_id: None,
-                turn_id: None,
-                timestamp: 0,
-            });
+            events.push(DecodedEvent::stream_error(
+                None,
+                ErrorCode::ReplayUnavailable,
+                reason,
+            ));
             break;
         }
         events.extend(frame.event);
     }
     events
-}
-
-pub(crate) struct SseFrame {
-    pub(crate) event: Option<DecodedEvent>,
-    /// Why a frame was dropped, when one was.
-    pub(crate) lost: Option<String>,
-    #[cfg(feature = "native")]
-    pub(crate) seq: Option<u64>,
-    #[cfg(feature = "native")]
-    pub(crate) attached: bool,
-}
-
-impl SseFrame {
-    /// A frame the reader could not decode, kept so the loss is reported.
-    fn lost(reason: &str) -> Self {
-        Self {
-            event: None,
-            lost: Some(reason.to_owned()),
-            #[cfg(feature = "native")]
-            seq: None,
-            #[cfg(feature = "native")]
-            attached: false,
-        }
-    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -213,7 +190,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                     }),
                 },
                 seq,
-                turn_id: frame.turn_id.as_ref().map(ToString::to_string),
+                turn_id: frame.turn_id.clone(),
                 job_id: frame.job_id.as_ref().map(ToString::to_string),
                 timestamp: frame.timestamp,
             })
@@ -227,6 +204,10 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
             }
         };
         events.push(SseFrame {
+            #[cfg(feature = "native")]
+            reattach: frame.kind == raep_types::FrameType::Standard(raep_types::StandardFrameType::Error)
+                && event.as_ref().is_some_and(|event| matches!(&event.kind,
+                    norte_code_wire::ServerEventKind::Error(error) if error.code == ErrorCode::ReplayUnavailable)),
             event,
             lost: None,
             #[cfg(feature = "native")]
@@ -263,6 +244,8 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                 seq: None,
                 #[cfg(feature = "native")]
                 attached: false,
+                #[cfg(feature = "native")]
+                reattach: false,
             });
         }
     }
@@ -279,7 +262,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
 #[cfg(all(test, feature = "native"))]
 pub(crate) fn drain_sse_buffer(
     buffer: &mut Vec<u8>,
-) -> Vec<(Option<ServerEvent>, bool, Option<u64>)> {
+) -> Vec<(Option<crate::ReceivedEvent>, bool, Option<u64>)> {
     take_sse_frames(buffer)
         .into_iter()
         .map(|frame| {

@@ -138,10 +138,7 @@ fn sanitize(s: &str) -> String {
 }
 fn context(m: &UiModel, p: &Pending) -> bool {
     let state = m.session();
-    let active = state
-        .active_turn
-        .as_ref()
-        .and_then(|t| crate::ui::parse_turn(Some(&t.id)));
+    let active = state.active_runtime_turn;
     m.terminal_focused
         && m.tab == Tab::Chat
         && active.is_none_or(|turn| turn == p.row.turn)

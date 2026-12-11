@@ -9,7 +9,7 @@ use raep_types::{FrameType, StandardFrameType};
 use norte_code_wire::{JobInfo, ServerEventKind};
 
 use super::RemoteClient;
-use crate::decode::server_event_from_frame;
+use crate::decode::decode_frame;
 use crate::error::ClientError;
 
 /// A `CANCEL_JOB` body.
@@ -36,11 +36,11 @@ impl RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(events
             .into_iter()
-            .find_map(|event| match event.kind {
+            .find_map(|event| match event.event.kind {
                 ServerEventKind::JobList(list) => Some(list.jobs),
                 _ => None,
             })
@@ -63,11 +63,11 @@ impl RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         events
             .into_iter()
-            .find_map(|event| match event.kind {
+            .find_map(|event| match event.event.kind {
                 ServerEventKind::JobFinished(finished) => Some(finished.job),
                 _ => None,
             })

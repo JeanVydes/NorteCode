@@ -6,6 +6,25 @@ use norte_code_wire::{Attachment, ErrorCode};
 
 use crate::service::Service;
 impl Service {
+    /// Text and its attachments form one input, before any inference or commit.
+    pub(super) async fn input_message(
+        &self,
+        text: String,
+        attachments: &[Attachment],
+    ) -> norte::Result<norte::Message> {
+        let mut message = norte::Message::user(text);
+        for attachment in attachments {
+            if let Some(media) = self
+                .media_part(attachment)
+                .await
+                .map_err(norte::Error::InvalidInput)?
+            {
+                message.parts.push(norte::Part::Media(media));
+            }
+        }
+        Ok(message)
+    }
+
     /// One attachment as the media part the model sees.
     ///
     /// The bytes never travel on the wire: the client that pasted them put them

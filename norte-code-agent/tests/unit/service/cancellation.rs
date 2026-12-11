@@ -23,7 +23,7 @@ async fn a_watchdog_does_not_close_a_later_turn() {
     // Turn 8 began in the meantime.
     let next = service.turns.admit(&key).await.expect("admission");
     service
-        .begin_terminal_turn(&key, 8)
+        .begin_terminal_turn(&key, 8, None)
         .await
         .expect("journal the new runner");
     next.start(8);
@@ -119,6 +119,8 @@ async fn completed_receipt_follows_last_runner_and_admits_successor() {
         1,
         Some(key.clone()),
         ServerEventKind::TurnFinished(norte_code_wire::TurnFinished {
+            policy_stop: None,
+            error: None,
             cancelled: false,
             turn: 1,
             phase: norte_code_wire::Phase::Idle,

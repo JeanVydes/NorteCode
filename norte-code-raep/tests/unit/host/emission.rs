@@ -25,7 +25,6 @@ async fn a_sessions_writer_is_the_same_one_for_every_emitter() {
 
 #[tokio::test]
 async fn cancelled_emitters_and_shutdown_waiters_do_not_lose_accepted_frames() {
-    use norte_code_core::replay::ReplayJournal;
     let registry = Arc::new(Writers::default());
     let state = Arc::new(tokio::sync::Mutex::new(super::ProtocolJournal::default()));
     let replay: Arc<dyn ReplayJournal> =
@@ -89,4 +88,119 @@ async fn cancelled_emitters_and_shutdown_waiters_do_not_lose_accepted_frames() {
         );
     }
     assert!(observed.try_recv().is_err());
+}
+
+use norte_code_core::replay::{ReplayError, ReplayFrame, ReplayJournal, ReplayWindow};
+use norte_code_store_memory::MemoryReplayJournal;
+use std::sync::atomic::{AtomicBool, Ordering};
+struct FailOnce(MemoryReplayJournal, AtomicBool);
+#[async_trait::async_trait]
+impl ReplayJournal for FailOnce {
+    async fn append(&self, f: &ReplayFrame) -> Result<(), ReplayError> {
+        if f.session == "broken" && self.1.swap(false, Ordering::AcqRel) {
+            return Err(ReplayError::Backend("injected reject-before-append".into()));
+        }
+        self.0.append(f).await
+    }
+    async fn after(&self, s: &str, n: u64) -> Result<ReplayWindow, ReplayError> {
+        self.0.after(s, n).await
+    }
+    async fn last_seq(&self, s: &str) -> Result<Option<u64>, ReplayError> {
+        self.0.last_seq(s).await
+    }
+    async fn total(&self) -> Result<(u64, u64), ReplayError> {
+        self.0.total().await
+    }
+    async fn remove(&self, s: &str) -> Result<(), ReplayError> {
+        self.0.remove(s).await
+    }
+    async fn clear(&self) -> Result<(), ReplayError> {
+        self.0.clear().await
+    }
+}
+
+/// A failing append must not be published or stop writers belonging to other sessions.
+#[tokio::test]
+async fn journal_failure_is_scoped_and_recovered_in_publication_order() {
+    let writers = Arc::new(Writers::default());
+    let journal: Arc<dyn ReplayJournal> = Arc::new(FailOnce(
+        MemoryReplayJournal::new(16_384),
+        AtomicBool::new(true),
+    ));
+    let state = Arc::new(tokio::sync::Mutex::new(super::ProtocolJournal::default()));
+    let (live, mut rx) = tokio::sync::broadcast::channel(8);
+    let create = |s: &'static str| {
+        Writer::of(&writers, s, |q, c| {
+            super::start_writer(
+                s.into(),
+                q,
+                c,
+                Arc::clone(&state),
+                Arc::clone(&journal),
+                live.clone(),
+            )
+        })
+        .expect("writer")
+    };
+    let broken = create("broken");
+    let healthy = create("healthy");
+    let named = |session: &str, body: &str| {
+        let mut f = frame();
+        f.session_id = session.into();
+        f.payload = serde_json::Value::String(body.into());
+        f
+    };
+    let mut terminal = named("broken", "not durable");
+    terminal.kind =
+        raep_types::FrameType::Standard(raep_types::StandardFrameType::TurnStateChanged);
+    terminal.payload = serde_json::json!({"state":"COMPLETED"});
+    assert!(broken.emit(terminal).await.is_err());
+    // No subsequent input or appended frame is needed to wake a tailing viewer.
+    let control = rx.try_recv().expect("immediate recovery control");
+    assert_eq!(control.session_id, "broken");
+    assert_eq!(control.seq, None);
+    assert_eq!(
+        control.kind,
+        raep_types::FrameType::Standard(raep_types::StandardFrameType::Error)
+    );
+    assert_eq!(
+        control.payload["code"],
+        norte_code_wire::ErrorCode::ReplayUnavailable.to_string()
+    );
+    let persisted = journal.after("broken", 0).await.expect("replay").frames;
+    assert_eq!(persisted.len(), 0, "a failed append must not be durable");
+    assert!(rx.try_recv().is_err());
+    assert!(state.lock().await.publication_gaps.contains("broken"));
+    let other = healthy
+        .emit(named("healthy", "healthy content"))
+        .await
+        .expect("unaffected");
+    assert_eq!(rx.try_recv().expect("healthy published"), other);
+    assert_eq!(other.seq, Some(1));
+    let next = broken
+        .emit(named("broken", "next durable"))
+        .await
+        .expect("recovered");
+    let barrier = rx.try_recv().expect("signal to resync");
+    assert_eq!(barrier.session_id, "broken");
+    assert_eq!(
+        barrier.payload["code"],
+        norte_code_wire::ErrorCode::ReplayUnavailable.to_string()
+    );
+    assert_eq!(barrier.seq, Some(1));
+    assert_eq!(next.seq, Some(2));
+    assert_eq!(rx.try_recv().expect("after barrier"), next);
+    assert_eq!(
+        journal
+            .after("broken", 0)
+            .await
+            .expect("durable view")
+            .frames
+            .into_iter()
+            .map(|f| f.envelope)
+            .collect::<Vec<_>>(),
+        [barrier, next]
+    );
+    assert!(!state.lock().await.publication_gaps.contains("broken"));
+    writers.shutdown().await;
 }

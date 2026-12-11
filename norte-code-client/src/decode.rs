@@ -1,3 +1,4 @@
+use crate::{DecodedEvent, ReceivedEvent, ReceivedKind};
 #[cfg(feature = "native")]
 use norte_code_wire::ClientRequest;
 use norte_code_wire::{AgentChange, CanonicalEvent, CatalogKind, ServerEvent, ServiceDataKind};
@@ -31,26 +32,6 @@ pub(crate) fn percent_encode(value: &str) -> String {
         })
         .collect()
 }
-/// One frame decoded for a client.
-///
-/// The event is the protocol-level fact; the rest is the envelope metadata a
-/// UI needs to route it (which turn, which job, when, and where in the
-/// stream it landed). Every client decodes through this, so no client can
-/// drift from the protocol on its own.
-#[derive(Clone, Debug)]
-pub struct DecodedEvent {
-    /// What happened.
-    pub event: ServerEvent,
-    /// The frame's position in the session stream, when the server sent one.
-    pub seq: Option<u64>,
-    /// The turn the frame belongs to, as the envelope names it.
-    pub turn_id: Option<String>,
-    /// The job the frame belongs to, as the envelope names it.
-    pub job_id: Option<String>,
-    /// The server's timestamp for the frame.
-    pub timestamp: i64,
-}
-
 /// Decodes a `HISTORY_PAGE` payload into the shared history items.
 ///
 /// The page travels both as a frame payload and as the body of a plain
@@ -82,7 +63,7 @@ pub fn decode_frame(frame: &Envelope<Value>) -> Result<Option<DecodedEvent>, Cli
     Ok(Some(DecodedEvent {
         event,
         seq: frame.seq,
-        turn_id: frame.turn_id.as_ref().map(ToString::to_string),
+        turn_id: frame.turn_id.clone(),
         job_id: frame.job_id.as_ref().map(ToString::to_string),
         timestamp: frame.timestamp,
     }))
@@ -110,12 +91,13 @@ fn job_info(finished: &norte_code_wire::JobFinished) -> norte_code_wire::JobInfo
 #[allow(clippy::too_many_lines)]
 pub(crate) fn standard_event_from_frame(
     frame: &Envelope<Value>,
-) -> Result<Option<ServerEvent>, ClientError> {
+) -> Result<Option<ReceivedEvent>, ClientError> {
+    let policy_stop = norte_code_wire::FrameExtension::of(frame.ext.as_ref()).policy_stop();
     let envelope_turn_id = frame.turn_id.as_ref().map(ToString::to_string);
     let frame = FrameView::from_envelope(frame);
     let frame_type = frame.frame_type;
     let numeric_turn = frame.turn;
-    let turn = numeric_turn.unwrap_or(0);
+    let turn = numeric_turn;
     let job_id = frame.job_id;
     let payload = frame.payload;
     let session = frame.session;
@@ -188,6 +170,8 @@ pub(crate) fn standard_event_from_frame(
                             // honest pair: idle and committed.
                             event(norte_code_wire::ServerEventKind::TurnFinished(
                                 norte_code_wire::TurnFinished {
+                                    policy_stop: None,
+                                    error: None,
                                     cancelled: false,
                                     turn,
                                     phase: norte_code_wire::Phase::Idle,
@@ -201,10 +185,16 @@ pub(crate) fn standard_event_from_frame(
                             // host wrote for the person reading it. Prefer it
                             // over the stop reason: "provider said no" is
                             // actionable, "error" is not.
-                            let reason = changed
-                                .error
-                                .map(|error| error.message)
-                                .filter(|message| !message.trim().is_empty())
+                            let reason = (changed.state == raep_types::TurnState::Cancelled)
+                                .then_some(policy_stop)
+                                .flatten()
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    changed
+                                        .error
+                                        .map(|error| error.message)
+                                        .filter(|message| !message.trim().is_empty())
+                                })
                                 .unwrap_or_else(|| {
                                     match changed.stop_reason {
                                         Some(raep_types::StopReason::EndTurn) => "end_turn",
@@ -415,10 +405,16 @@ pub(crate) fn standard_event_from_frame(
                         norte_code_wire::JobFinishedEvent {
                             job,
                             triggered_new_turn: decoded.triggered_new_turn,
-                            new_turn_id: decoded.new_turn_id.and_then(|id| id.parse().ok()),
+                            new_turn_id: decoded
+                                .new_turn_id
+                                .map(raep_types::TurnId::new)
+                                .transpose()
+                                .map_err(|e| ClientError::new(e.to_string()))?,
                             injected_into_turn_id: decoded
                                 .injected_into_turn_id
-                                .and_then(|id| id.parse().ok()),
+                                .map(raep_types::TurnId::new)
+                                .transpose()
+                                .map_err(|e| ClientError::new(e.to_string()))?,
                         },
                     ))
                 }
@@ -444,8 +440,12 @@ pub(crate) fn standard_event_from_frame(
                 FrameKind::Error => {
                     let decoded: ErrorPayload = from_payload(payload)?;
                     let code = decoded.code.to_ascii_lowercase();
-                    let code = serde_json::from_value(serde_json::Value::String(code))
-                        .unwrap_or(norte_code_wire::ErrorCode::Internal);
+                    let code = if code == "replay_truncated" {
+                        norte_code_wire::ErrorCode::ReplayUnavailable
+                    } else {
+                        serde_json::from_value(serde_json::Value::String(code))
+                            .unwrap_or(norte_code_wire::ErrorCode::Internal)
+                    };
                     event(norte_code_wire::ServerEventKind::Error(
                         norte_code_wire::ErrorEvent {
                             code,
@@ -482,10 +482,7 @@ struct RetryStartedExtension {
 /// shape it travels bare, and when it does not the payload is the canonical
 /// one (with an `event` tag), which the canonical path decodes. This handles
 /// the bare half, so no frame depends on a second, mirrored copy of the event.
-fn extension_event(
-    name: &str,
-    payload: Value,
-) -> Result<Option<norte_code_wire::ServerEventKind>, ClientError> {
+fn extension_event(name: &str, payload: Value) -> Result<Option<ReceivedKind>, ClientError> {
     use norte_code_wire::ServerEventKind as Kind;
     if payload.get("event").is_some() {
         return Ok(None);
@@ -574,7 +571,7 @@ fn is_retired_question_frame(frame: &Envelope<Value>) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn server_event_from_frame(
     frame: &Envelope<Value>,
-) -> Result<Option<ServerEvent>, ClientError> {
+) -> Result<Option<ReceivedEvent>, ClientError> {
     if frame.version != raep_types::WIRE_VERSION {
         return Err(ClientError::new(format!(
             "unsupported RAEP wire version `{}`; this client speaks {}",
@@ -594,7 +591,7 @@ pub(crate) fn server_event_from_frame(
             message,
         })
     };
-    let decode_canonical = || -> Result<norte_code_wire::ServerEventKind, ClientError> {
+    let decode_canonical = || -> Result<ReceivedKind, ClientError> {
         let canonical = CanonicalPayload::from_value(frame.payload.clone())?;
         let kind = match canonical.kind {
             CanonicalEvent::SessionCreated => {
@@ -623,7 +620,7 @@ pub(crate) fn server_event_from_frame(
             CanonicalEvent::TurnStarted => {
                 let decoded: CanonicalTurnStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::TurnStarted(norte_code_wire::TurnStarted {
-                    turn: decoded.turn,
+                    turn: Some(decoded.turn),
                 })
             }
             CanonicalEvent::AttachmentState => {
@@ -649,7 +646,7 @@ pub(crate) fn server_event_from_frame(
             CanonicalEvent::TokenDelta => {
                 let decoded: CanonicalTokenDelta = canonical.decode()?;
                 norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
-                    turn: decoded.turn,
+                    turn: Some(decoded.turn),
                     delta: decoded.delta,
                 })
             }
@@ -687,7 +684,7 @@ pub(crate) fn server_event_from_frame(
             CanonicalEvent::ToolCallStarted => {
                 let decoded: CanonicalToolCallStarted = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolStarted(norte_code_wire::ToolStartedEvent {
-                    turn: decoded.turn,
+                    turn: Some(decoded.turn),
                     call_id: decoded.call_id,
                     tool: decoded.tool,
                     arguments: decoded.arguments,
@@ -698,7 +695,7 @@ pub(crate) fn server_event_from_frame(
             CanonicalEvent::JobProgressDelta => {
                 let decoded: CanonicalJobProgressDelta = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolOutput(norte_code_wire::ToolOutputEvent {
-                    turn: decoded.turn,
+                    turn: Some(decoded.turn),
                     call_id: decoded.call_id,
                     tool: decoded.tool,
                     stream: decoded.stream,
@@ -709,7 +706,7 @@ pub(crate) fn server_event_from_frame(
             CanonicalEvent::ToolCallFinished => {
                 let decoded: CanonicalToolCallFinished = canonical.decode()?;
                 norte_code_wire::ServerEventKind::ToolFinished(norte_code_wire::ToolFinishedEvent {
-                    turn: decoded.turn,
+                    turn: Some(decoded.turn),
                     call_id: decoded.call_id,
                     tool: decoded.tool,
                     is_error: decoded.is_error,
@@ -922,25 +919,25 @@ pub(crate) fn server_event_from_frame(
                 match state.state {
                     CanonicalTurnState::Queued => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase: norte_code_wire::TurnPhaseName::Queued,
                         })
                     }
                     CanonicalTurnState::CallingProvider => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase: norte_code_wire::TurnPhaseName::CallingProvider,
                         })
                     }
                     CanonicalTurnState::ExecutingTool => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase: norte_code_wire::TurnPhaseName::ExecutingTool,
                         })
                     }
                     CanonicalTurnState::AwaitingApproval => {
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase: norte_code_wire::TurnPhaseName::AwaitingApproval,
                         })
                     }
@@ -979,14 +976,16 @@ pub(crate) fn server_event_from_frame(
                             }
                         };
                         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase,
                         })
                     }
                     CanonicalTurnState::Finished => norte_code_wire::ServerEventKind::TurnFinished(
                         norte_code_wire::TurnFinished {
+                            policy_stop: None,
+                            error: None,
                             cancelled: false,
-                            turn: require_turn()?,
+                            turn: Some(require_turn()?),
                             phase: state.phase.ok_or_else(|| {
                                 ClientError::new("finished turn omitted its phase")
                             })?,

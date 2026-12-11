@@ -6,6 +6,10 @@ mod cancellation;
 
 mod compaction;
 
+mod delegation_quotas;
+
+#[cfg(unix)]
+mod job_steering_boundary;
 mod jobs;
 
 mod mcp;

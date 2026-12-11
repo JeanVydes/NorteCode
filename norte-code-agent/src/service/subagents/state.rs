@@ -1,6 +1,8 @@
 //! Reading a child's state from the session records.
 
 use std::sync::Arc;
+mod committed;
+use committed::assistant_response_for_turn;
 
 use norte::Cancellation;
 use norte::id::SessionId;
@@ -10,7 +12,7 @@ use crate::service::Service;
 use crate::service::subagents::child_state_label;
 use crate::service::subagents::{MAX_CHILD_ID_CHARS, SubagentOutcome};
 use futures_util::StreamExt;
-use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
+use norte_code_wire::{ServerEvent, ServerEventKind};
 
 pub(crate) fn parent_key(service: &Service, parent: SessionId) -> Option<SessionKey> {
     service.sessions.key_for(parent)
@@ -135,10 +137,7 @@ pub(crate) async fn run_session_message(
     text: String,
     cancel: Option<&Cancellation>,
 ) -> SubagentOutcome {
-    let history_len = match service.session_history(child).await {
-        Ok(history) => history.len(),
-        Err(error) => return history_error(child, &error),
-    };
+    let _publication = service.track_autonomous_publication(child);
     let request_id = service.next_auto_request_id();
     let mut stream = match service
         .start_turn(
@@ -167,6 +166,7 @@ pub(crate) async fn run_session_message(
     let mut failed = false;
     let mut failure_details = Vec::new();
     let mut cancellation_requested = false;
+    let mut committed_turn = None;
     let cancel_wait: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
         match cancel {
             Some(cancel) => Box::pin(cancel.cancelled()),
@@ -187,14 +187,22 @@ pub(crate) async fn run_session_message(
             () = &mut cancel_wait, if !cancellation_requested => Next::Cancel,
         };
         match next {
-            Next::Event(event) => {
-                let Some(detail) = turn_error_detail(&event.kind) else {
-                    continue;
-                };
-                failed = true;
-                if !failure_details.contains(&detail) {
-                    failure_details.push(detail);
+            Next::Event(mut event) => {
+                if let ServerEventKind::TurnFinished(end) = &event.kind
+                    && end.committed
+                {
+                    committed_turn = Some(end.turn);
                 }
+                if let Some(detail) = turn_error_detail(&event.kind) {
+                    failed = true;
+                    if !failure_details.contains(&detail) {
+                        failure_details.push(detail);
+                    }
+                }
+                // Child work has no client request collecting this stream. Its
+                // transcript belongs to the child, not the parent's status rail.
+                event.session.get_or_insert_with(|| child.clone());
+                service.publish_autonomous(*event).await;
             }
             Next::End => break,
             Next::Cancel => {
@@ -203,16 +211,12 @@ pub(crate) async fn run_session_message(
             }
         }
     }
-    let text = match assistant_response_since(service, child, history_len).await {
-        Ok(text) => text,
-        Err(error) => {
-            return SubagentOutcome {
-                text: format!("could not read child history: {error}"),
-                is_error: true,
-                child: Some(child.clone()),
-                output_schema_valid: None,
-            };
-        }
+    let text = match committed_turn {
+        Some(turn) => match assistant_response_for_turn(service, child, turn).await {
+            Ok(text) => text,
+            Err(error) => return history_error(child, &error),
+        },
+        None => String::new(),
     };
     let no_assistant_response = text.is_empty();
     let text = format_child_turn_result(&text, &failure_details, cancellation_requested);
@@ -222,23 +226,6 @@ pub(crate) async fn run_session_message(
         child: Some(child.clone()),
         output_schema_valid: None,
     }
-}
-
-async fn assistant_response_since(
-    service: &Service,
-    child: &SessionKey,
-    history_len: usize,
-) -> Result<String, crate::ServiceError> {
-    Ok(service
-        .session_history(child)
-        .await?
-        .into_iter()
-        .skip(history_len)
-        .rev()
-        .find_map(|(role, kind, text)| {
-            (role == MessageRole::Assistant && kind == ReplayedKind::Text).then_some(text)
-        })
-        .unwrap_or_default())
 }
 
 fn turn_error_detail(kind: &ServerEventKind) -> Option<String> {

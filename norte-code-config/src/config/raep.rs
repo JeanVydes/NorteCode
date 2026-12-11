@@ -72,7 +72,7 @@ pub struct RaepLimitsConfig {
     #[schemars(range(min = 1))]
     pub max_connections: usize,
     /// Deadline for handling one command.
-    #[schemars(range(min = 1, max = 600000))]
+    #[schemars(range(min = 1, max = 600_000))]
     pub command_timeout_ms: u64,
 }
 

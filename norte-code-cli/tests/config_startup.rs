@@ -1,27 +1,27 @@
 //! Drives the real offline CLI without loading the user's settings or contacting a service.
-use std::{fs, path::Path, process::Command};
+use std::{fs, io, path::Path, process::Command};
 
-fn validate(home: &Path, workspace: &Path) -> (bool, String) {
+fn validate(home: &Path, workspace: &Path) -> io::Result<(bool, String)> {
     let output = Command::new(env!("CARGO_BIN_EXE_norte"))
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .current_dir(workspace)
         .args(["service", "config", "validate"])
-        .output()
-        .expect("run CLI");
-    (
+        .output()?;
+    Ok((
         output.status.success(),
         format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ),
-    )
+    ))
 }
 
 #[test]
-fn check_effective_startup_sources_without_writing_files_or_disclosing_configuration() {
+fn check_effective_startup_sources_without_writing_files_or_disclosing_configuration()
+-> io::Result<()> {
     let root = std::env::temp_dir().join(format!(
         "norte-config-startup-{}-{}",
         std::process::id(),
@@ -35,15 +35,15 @@ fn check_effective_startup_sources_without_writing_files_or_disclosing_configura
     let overlay = workspace.join(".norte-code");
     let directory = root.join("config/norte-code");
     fs::create_dir_all(&overlay).expect("overlay");
-    let (ok, first) = validate(&root, &workspace);
+    let (ok, first) = validate(&root, &workspace)?;
     assert!(ok && !directory.exists(), "{first}");
     let entries: Vec<_> = fs::read_dir(&root)
         .expect("untouched home")
         .map(|entry| entry.expect("fixture").path())
         .collect();
     assert_eq!(
-        entries,
-        [workspace.clone()],
+        entries.as_slice(),
+        std::slice::from_ref(&workspace),
         "offline validation must not install a skill, create configuration or write cache files"
     );
     fs::create_dir_all(&directory).expect("sources");
@@ -62,7 +62,7 @@ fn check_effective_startup_sources_without_writing_files_or_disclosing_configura
     let legacy =
         r#"{"models":[{"id":"m","provider_id":"p","supported_params":["max_tokens","stop"]}]}"#;
     fs::write(&models, legacy).expect("models");
-    let (ok, text) = validate(&root, &workspace);
+    let (ok, text) = validate(&root, &workspace)?;
     assert!(
         ok && text.contains("renamed")
             && text.contains("catalogue models")
@@ -77,7 +77,7 @@ fn check_effective_startup_sources_without_writing_files_or_disclosing_configura
     .expect("invalid profile");
     let invalid = legacy.replace("max_tokens", "PRIVATE_VALUE");
     fs::write(&models, &invalid).expect("invalid catalogue");
-    let (ok, text) = validate(&root, &workspace);
+    let (ok, text) = validate(&root, &workspace)?;
     assert!(
         !ok && text.contains("agents[0].id")
             && text.contains("models[0].supported_params[0]")
@@ -85,5 +85,5 @@ fn check_effective_startup_sources_without_writing_files_or_disclosing_configura
         "{text}"
     );
     assert_eq!(fs::read_to_string(&models).expect("unchanged"), invalid);
-    fs::remove_dir_all(root).expect("cleanup");
+    fs::remove_dir_all(root)
 }

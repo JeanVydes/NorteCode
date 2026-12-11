@@ -39,12 +39,7 @@ impl NorteCodeRaepHost {
         }
         let turn = service
             .session_active_turn_id(&session)
-            .filter(|turn| {
-                state.turns.alias(&frame.session_id, *turn).map_or_else(
-                    || requested_turn.as_str() == turn.to_string(),
-                    |id| id == *requested_turn,
-                )
-            })
+            .filter(|turn| service.public_turn_id(&session, *turn).as_ref() == Some(requested_turn))
             .ok_or(HostError::TurnNotActive)?;
         drop(state);
         if !service.cancel_active_turn(&session, turn) {

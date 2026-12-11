@@ -27,6 +27,12 @@ impl NorteCodeRaepHost {
             .after(session_id, sequence)
             .await
             .map_err(|error| failure(&error))?;
+        window.meta.truncated |= self
+            .state
+            .lock()
+            .await
+            .publication_gaps
+            .contains(session_id);
         for frame in &mut window.frames {
             super::public_projection::legacy(&mut frame.envelope)?;
         }
@@ -42,7 +48,9 @@ impl NorteCodeRaepHost {
             .remove(session_id)
             .await
             .map_err(|error| failure(&error))?;
-        self.state.lock().await.sequences.remove(session_id);
+        let mut state = self.state.lock().await;
+        state.sequences.remove(session_id);
+        state.publication_gaps.remove(session_id);
         Ok(())
     }
 }

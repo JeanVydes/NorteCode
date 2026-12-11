@@ -2,6 +2,7 @@
 //! The runtime coordinator owns running executions; this book correlates the protocol.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Weak};
 
 use raep_types::TurnId;
 
@@ -21,13 +22,20 @@ pub(super) enum DispatchStage {
     Started,
 }
 
+/// The collector owns this receipt. Its cancellation also releases any queue
+/// waiter; dropping a collector cannot strand a session behind a dead writer.
+pub(super) struct LiveTurn {
+    pub(super) number: u64,
+    id: TurnId,
+    done: tokio::sync::watch::Sender<()>,
+}
+
 /// What the host knows about the turns of every session.
 #[derive(Default)]
 pub(super) struct TurnBook {
+    publications: HashMap<String, HashMap<u64, Weak<LiveTurn>>>,
     reservations: HashMap<String, std::sync::Weak<DispatchLease>>,
     queue: HashMap<String, VecDeque<QueuedTurn>>,
-    aliases: HashMap<(String, u64), TurnId>,
-    alias_order: VecDeque<(String, u64)>,
 }
 
 impl TurnBook {
@@ -144,21 +152,61 @@ impl TurnBook {
 
     /// The client id the service's numeric turn was given.
     pub(super) fn alias(&self, session: &str, turn: u64) -> Option<TurnId> {
-        self.aliases.get(&(session.to_owned(), turn)).cloned()
+        self.publications
+            .get(session)
+            .and_then(|turns| turns.get(&turn))
+            .and_then(Weak::upgrade)
+            .map(|receipt| receipt.id.clone())
     }
 
-    /// Records the client id for a service turn, bounded like the requests.
-    pub(super) fn set_alias(&mut self, session: &str, turn: u64, id: TurnId, capacity: usize) {
-        let key = (session.to_owned(), turn);
-        if self.aliases.insert(key.clone(), id).is_some() {
-            return;
-        }
-        self.alias_order.push_back(key);
-        while self.alias_order.len() > capacity {
-            if let Some(oldest) = self.alias_order.pop_front() {
-                self.aliases.remove(&oldest);
+    /// Holds correlation until this turn's terminal frame has reached the journal.
+    pub(super) fn publishing(&mut self, session: &str, number: u64, id: TurnId) -> Arc<LiveTurn> {
+        self.publications.retain(|_, turns| {
+            turns.retain(|_, receipt| receipt.strong_count() != 0);
+            !turns.is_empty()
+        });
+        let turn = Arc::new(LiveTurn {
+            number,
+            id,
+            done: tokio::sync::watch::channel(()).0,
+        });
+        self.publications
+            .entry(session.to_owned())
+            .or_default()
+            .insert(number, Arc::downgrade(&turn));
+        turn
+    }
+
+    pub(super) fn published(&mut self, session: &str, number: u64) {
+        if let Some(turns) = self.publications.get_mut(session) {
+            if let Some(receipt) = turns.remove(&number).and_then(|receipt| receipt.upgrade()) {
+                receipt.done.send_replace(());
+            }
+            if turns.is_empty() {
+                self.publications.remove(session);
             }
         }
+    }
+
+    pub(super) fn pending_publication(
+        &self,
+        session: &str,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        self.publications
+            .get(session)?
+            .values()
+            .find_map(Weak::upgrade)
+            .map(|turn| turn.done.subscribe())
+    }
+
+    /// A watchdog can certify a terminal publication while the direct collector still
+    /// holds its receipt. An already completed receipt is not a missing terminal at EOF.
+    pub(super) fn awaiting(&self, session: &str, record: &Arc<LiveTurn>) -> bool {
+        self.publications
+            .get(session)
+            .and_then(|turns| turns.get(&record.number))
+            .and_then(Weak::upgrade)
+            .is_some_and(|owned| Arc::ptr_eq(&owned, record))
     }
 }
 

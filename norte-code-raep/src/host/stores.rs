@@ -63,6 +63,8 @@ impl ArtifactStore for BlobArtifactStore {
 
 #[derive(Default)]
 pub(super) struct ProtocolJournal {
+    /// Sessions requiring a durable recovery barrier before publishing a later frame.
+    pub(super) publication_gaps: HashSet<String>,
     pub(super) sequences: super::bounded_map::BoundedMap<String, u64>,
     /// The answer of every request id already run, and the ones running now.
     pub(super) requests: RequestCache,

@@ -9,7 +9,7 @@ use norte::SessionId;
 use std::sync::Arc;
 
 use super::{
-    CallId, Gate, JobRegistry, Slot, SpawnControl, Steering, SubagentArgs, SubagentOutcome,
+    CallId, JobRegistry, Permit, Slot, SpawnControl, SubagentArgs, SubagentOutcome,
     SubagentRequest, SubagentTool, connected, report, started, subagent_label,
 };
 
@@ -35,11 +35,11 @@ impl SubagentTool {
             args,
             cancel,
             token,
+            permit,
         } = run;
         let worker = match self.jobs.admit_worker() {
             Ok(worker) => worker,
             Err(error) => {
-                self.gate.release_slot();
                 self.detaches.release(parent, &token);
                 return ToolOutput::error(error.to_string());
             }
@@ -50,16 +50,12 @@ impl SubagentTool {
         {
             Ok(id) => id,
             Err(error) => {
-                self.gate.release_slot();
                 self.detaches.release(parent, &token);
                 return ToolOutput::error(error.to_string());
             }
         };
         let runner = Arc::clone(&self.runner);
-        let jobs = Arc::clone(&self.jobs);
-        let steering = Arc::clone(&self.steering);
         let control = Arc::clone(&self.control);
-        let gate = Arc::clone(&self.gate);
         let (child_started, child_reported) = tokio::sync::oneshot::channel();
         let request = SubagentRequest {
             prompt: args.prompt,
@@ -73,14 +69,17 @@ impl SubagentTool {
             delete_after: args.delete_after,
             child_started: Some(child_started),
         };
-        let job_id = id.clone();
+        let job = RunningChildJob {
+            jobs: Arc::clone(&self.jobs),
+            id: id.clone(),
+            permit: Some(permit),
+            settled: false,
+        };
         tokio::spawn(async move {
             worker
                 .run(&cancel, async {
                     let outcome = runner.run(request, Arc::clone(&cancel)).await;
-                    finish_job(
-                        &jobs, &steering, &control, &gate, &job_id, parent, &cancel, &outcome,
-                    );
+                    job.finish(&control, &cancel, &outcome).await;
                 })
                 .await;
         });
@@ -102,47 +101,66 @@ impl SubagentTool {
     }
 }
 
-/// Closes a job with what its run produced: the report for the model, the job's
-/// own state, and the child update.
-#[allow(clippy::too_many_arguments)]
-fn finish_job(
-    jobs: &JobRegistry,
-    steering: &Steering,
-    control: &Slot<dyn SpawnControl>,
-    gate: &Gate,
-    job_id: &str,
-    parent: SessionId,
-    cancel: &Cancellation,
-    outcome: &SubagentOutcome,
-) {
-    // The runner is done: the child's turn is over, whatever the job does
-    // afterwards with its report. Holding the slot until the report is steered
-    // would refuse new subagents while none runs.
-    gate.release_slot();
-    jobs.write_id(job_id, &outcome.text);
-    if cancel.is_cancelled() {
-        jobs.cancel(job_id);
+/// Owns both admission and the registry row, even if a worker is dropped
+/// before its first poll. Only the runner that owns this value can settle it.
+struct RunningChildJob {
+    jobs: Arc<JobRegistry>,
+    id: String,
+    permit: Option<Permit>,
+    settled: bool,
+}
+
+impl Drop for RunningChildJob {
+    fn drop(&mut self) {
+        if !self.settled {
+            drop(self.permit.take());
+            self.jobs.finish(&self.id, Some(1));
+        }
     }
-    // `finish` is a no-op for a job already marked terminal, so calling it
-    // here closes a job the runner left open (a panicked or aborted task)
-    // instead of leaving it `running` forever.
-    jobs.finish(job_id, outcome.is_error.then_some(1));
-    let child = outcome
-        .child
-        .as_ref()
-        .map(|child| child.as_str().to_owned());
-    let mut message = Steered::new(
-        format!("subagent:{job_id}"),
-        report(job_id, outcome),
-        Vec::new(),
-        Vec::new(),
-    );
-    if let Some(child_session_id) = child {
-        message = message.from(norte_code_wire::MessageOrigin::Child { child_session_id });
-    }
-    steering.push(parent, message);
-    if let Some(control) = connected(control) {
-        control.completed(parent, outcome);
+}
+
+impl RunningChildJob {
+    async fn finish(
+        mut self,
+        control: &Slot<dyn SpawnControl>,
+        cancel: &Cancellation,
+        outcome: &SubagentOutcome,
+    ) {
+        let Some(permit) = self.permit.take() else {
+            return;
+        };
+        let jobs = &self.jobs;
+        let job_id = &self.id;
+        jobs.write_id(job_id, &outcome.text);
+        if cancel.is_cancelled() {
+            jobs.cancel(job_id);
+        }
+        let child = outcome
+            .child
+            .as_ref()
+            .map(|child| child.as_str().to_owned());
+        let mut message = Steered::new(
+            format!("subagent:{job_id}"),
+            report(job_id, outcome),
+            Vec::new(),
+            Vec::new(),
+        );
+        if let Some(child_session_id) = child {
+            message = message.from(norte_code_wire::MessageOrigin::Child { child_session_id });
+        }
+        let parent = permit.parent().clone();
+        let control = connected(control);
+        if let Some(host) = control.as_ref() {
+            Arc::clone(host).settled(outcome, permit).await;
+        } else {
+            drop(permit);
+        }
+        // A terminal receipt allows the parent to admit a replacement immediately.
+        jobs.finish(job_id, outcome.is_error.then_some(1));
+        self.settled = true;
+        if let Some(host) = control {
+            host.report(&parent, message);
+        }
     }
 }
 
@@ -178,18 +196,13 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
             return Ok(ToolOutput::error(message));
         }
         let tool_call_id = call_id.to_string();
-        if let Some(host) = connected(&self.control) {
-            if let Err(reason) = host.authorize(parent, args.agent_id.as_deref()) {
-                return Ok(ToolOutput::error(reason));
-            }
-        } else {
-            return Ok(ToolOutput::error(
-                "spawn_agent needs a client attached: runtime unavailable",
-            ));
-        }
-        if let Err(message) = self.gate.acquire() {
-            return Ok(ToolOutput::error(message));
-        }
+        let Some(host) = connected(&self.control) else {
+            return Ok(ToolOutput::error("spawn_agent: runtime unavailable"));
+        };
+        let permit = match host.reserve(parent, args.agent_id.as_deref()) {
+            Ok(permit) => permit,
+            Err(message) => return Ok(ToolOutput::error(message)),
+        };
         let label = subagent_label(&args);
         let cancel = Arc::new(Cancellation::new());
         // The detach token this call watches, published so `Ctrl-G` reaches
@@ -205,6 +218,7 @@ impl FnExecutor<SubagentArgs, ToolOutput> for SubagentTool {
                 args,
                 cancel,
                 token,
+                permit,
             })
             .await)
     }
@@ -219,4 +233,5 @@ struct SpawnRun {
     args: SubagentArgs,
     cancel: Arc<Cancellation>,
     token: Arc<Cancellation>,
+    permit: Permit,
 }

@@ -18,18 +18,32 @@ impl NorteCodeRaepHost {
             window::Get::Turn(request) => request,
             window::Get::Items(request) => return self.item_history_reply(frame, request).await,
         };
+        let key = SessionKey::new(frame.session_id.clone());
         let before_turn = request
             .before_turn_id
             .as_deref()
-            .map(|id| id.strip_prefix("turn_").unwrap_or(id).parse::<u64>())
-            .transpose()
-            .map_err(|_| HostError::InvalidFrame("before_turn_id must name a turn".to_owned()))?;
+            .map(|id| {
+                self.runtime
+                    .service
+                    .history_turn_number(&key, id)
+                    .or_else(|| {
+                        request
+                            .include_rewound
+                            .then(|| self.runtime.service.archived_turn_number(&key, id))
+                            .flatten()
+                    })
+                    .ok_or_else(|| {
+                        HostError::InvalidFrame(
+                            "TURN_NOT_FOUND: before_turn_id is unknown for this session".to_owned(),
+                        )
+                    })
+            })
+            .transpose()?;
         let limit = history_limit(request.limit)?;
-        let key = SessionKey::new(frame.session_id.clone());
-        let (mut history, cursor_in_active_history) = self
+        let (mut history, cursor_in_active_history, frontier) = self
             .runtime
             .service
-            .transcript_candidates(&key, before_turn, limit)
+            .transcript_page_candidates(&key, before_turn, limit)
             .await
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
         if request.include_rewound {
@@ -40,7 +54,7 @@ impl NorteCodeRaepHost {
                 .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
             history.extend(rewound.into_iter().map(
                 |(turn, role, kind, text, timestamp, call_id)| {
-                    let item = payloads::history_item_value(payloads::HistoryItemView {
+                    let mut item = payloads::history_item_value(payloads::HistoryItemView {
                         turn,
                         role,
                         kind,
@@ -50,11 +64,17 @@ impl NorteCodeRaepHost {
                         rewound: true,
                         call_id,
                     });
+                    item.turn_id = turn
+                        .and_then(|n| self.runtime.service.public_turn_id(&key, n))
+                        .map(|id| id.to_string());
                     (turn, item)
                 },
             ));
         }
-        let page = pagination::page(history, before_turn, limit, cursor_in_active_history)?;
+        let mut page = pagination::page(history, before_turn, limit, cursor_in_active_history)?;
+        if frontier && !page.has_more {
+            page.earlier_history_unavailable = true;
+        }
         Ok(vec![
             self.emit(
                 &frame.session_id,

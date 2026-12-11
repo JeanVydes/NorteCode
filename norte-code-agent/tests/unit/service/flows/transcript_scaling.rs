@@ -35,6 +35,7 @@ async fn transcript_window_scaling_baseline() {
             nodes.push(node);
             if (index + 1) % width == 0 {
                 boundaries.push(crate::service::session_record::TurnBoundary {
+                    public_id: None,
                     turn: ((index + 1) / width) as u64,
                     session: id,
                     head,

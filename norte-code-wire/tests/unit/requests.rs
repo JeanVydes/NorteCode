@@ -302,6 +302,7 @@ fn a_history_page_event_round_trips() {
         1,
         Some(SessionKey::new("s")),
         ServerEventKind::HistoryPage(HistoryPage {
+            earlier_history_unavailable: false,
             items: vec![HistoryItem {
                 id: "1".to_owned(),
                 kind: HistoryItemKind::User,
@@ -322,6 +323,7 @@ fn a_history_page_event_round_trips() {
     let back: ServerEvent = serde_json::from_str(&json).expect("a history page reads back");
     match back.kind {
         ServerEventKind::HistoryPage(HistoryPage {
+            earlier_history_unavailable: false,
             items,
             has_more,
             next,

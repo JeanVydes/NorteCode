@@ -33,6 +33,9 @@ pub(crate) struct SessionScopedState {
     pub(crate) control_mode: Option<raep_types::AttachMode>,
     /// The request is in flight, not a locally granted lease.
     pub(crate) takeover_pending: bool,
+    /// Runtime order is supplied explicitly; the protocol ID is never parsed.
+    pub(crate) active_runtime_turn: Option<u64>,
+    pub(crate) last_finished_id: Option<raep_types::TurnId>,
     pub(crate) last_finished_turn: Option<u64>,
     /// Identity used by this TUI process for controller notifications.
     pub(crate) client_id: Option<String>,
@@ -44,7 +47,7 @@ pub(crate) struct SessionScopedState {
     pub(crate) active_turn: Option<ActiveTurn>,
     /// Auto-turns started to deliver a detached job result; ending these is
     /// normal job delivery and should not produce a separate turn-finished toast.
-    pub(crate) detached_job_turns: HashSet<u64>,
+    pub(crate) detached_job_turns: HashSet<raep_types::TurnId>,
     /// The session's key, when the host assigned one.
     pub(crate) key: Option<norte_code_wire::SessionKey>,
     /// Whether the session has a parent session.
@@ -83,6 +86,8 @@ impl Default for SessionScopedState {
             attachment: SessionAttachmentState::Disconnected,
             control_mode: None,
             takeover_pending: false,
+            active_runtime_turn: None,
+            last_finished_id: None,
             last_finished_turn: None,
             client_id: None,
             turn: TurnState::Idle,

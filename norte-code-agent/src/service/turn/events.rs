@@ -232,16 +232,10 @@ impl Service {
                 }
                 None
             }
-            EngineEvent::TurnStopped { reason, .. } => {
-                Some(ServerEventKind::TurnStopped(norte_code_wire::TurnStopped {
-                    turn: Some(stats.turn),
-                    reason: reason.clone(),
-                }))
-            }
             EngineEvent::InterceptionApplied { messages, .. } => {
-                // The engine applied the steering messages, so the durable copy
-                // in the session is no longer pending.
+                // A committed steering message is no longer pending.
                 let applied = self.steering.applied(nid, *messages);
+                self.jobs.record_applied(nid, &applied, stats.turn);
                 let ids: Vec<String> = applied.iter().map(|steered| steered.id.clone()).collect();
                 // The text travels with the ids so a client can print what
                 // reached the request, which for a message the human did not

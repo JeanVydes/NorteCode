@@ -20,10 +20,16 @@ pub(super) fn page(
     let target = rows.len().saturating_sub(limit);
     let boundary = rows.get(target).and_then(|(turn, _)| *turn);
     let start = rows.partition_point(|(turn, _)| *turn < boundary);
-    let next = boundary
-        .filter(|_| start > 0)
-        .map(|turn| format!("turn_{turn}"));
+    let next = if start > 0 {
+        rows.iter()
+            .skip(start)
+            .take_while(|(group, _)| *group == boundary)
+            .find_map(|(_, item)| item.turn_id.clone())
+    } else {
+        None
+    };
     Ok(HistoryPagePayload {
+        earlier_history_unavailable: false,
         items: rows.into_iter().skip(start).map(|(_, item)| item).collect(),
         has_more: next.is_some(),
         next,

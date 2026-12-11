@@ -1,5 +1,12 @@
+#[path = "host/child_publication.rs"]
+mod child_publication;
+#[path = "host/failed_turn.rs"]
+mod failed_turn;
 #[path = "host/history_window.rs"]
 mod history_window;
+#[cfg(unix)]
+#[path = "host/job_continuation.rs"]
+mod job_continuation;
 use super::*;
 use crate::runtime::AgentRuntime;
 use norte_code_config::RaepLimitsConfig;
@@ -72,6 +79,7 @@ fn host_config_from_limits_applies_service_and_env_limits() {
         replay_capacity: 321,
         replay_bytes: 4_096,
         max_concurrent_jobs: 3,
+        max_concurrent_subagents_global: std::num::NonZeroUsize::new(18),
         job_output_retention_s: 42,
         idempotency_capacity: 128,
         max_queued_inputs: 5,
@@ -91,6 +99,10 @@ fn host_config_from_limits_applies_service_and_env_limits() {
         super::env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity)
     );
     assert_eq!(config.max_concurrent_jobs, limits.max_concurrent_jobs);
+    assert_eq!(
+        config.max_concurrent_subagents_global,
+        limits.max_concurrent_subagents_global
+    );
     assert_eq!(config.job_output_retention_s, limits.job_output_retention_s);
     assert_eq!(config.idempotency_capacity, limits.idempotency_capacity);
     assert_eq!(config.max_queued_inputs, limits.max_queued_inputs);
@@ -256,20 +268,112 @@ async fn upload_index_keeps_session_and_owner_boundaries() {
     );
 }
 
+fn audio_service() -> Arc<Service> {
+    let mut spec = scripted_spec();
+    // Keep the scripted model's function tools: the real host offers them
+    // even when this particular prompt only asks for audio.
+    spec.capabilities = norte_testing::text_capabilities();
+    spec.capabilities
+        .modalities
+        .allow_output(norte::Modality::Audio);
+    let reference = norte::ModelRef::new(
+        norte::ProviderId::new("test").expect("provider"),
+        norte::ModelId::new("scripted").expect("model"),
+    );
+    let model = norte_testing::ScriptedModel::new(reference)
+        .with_capabilities(spec.capabilities.clone())
+        .turn(vec![
+            norte::StreamEvent::MediaStart {
+                index: 0,
+                kind: norte::MediaKind::Audio,
+                mime: norte::MimeType::new("audio/wav").expect("mime"),
+                metadata: norte::MediaMetadata::default(),
+            },
+            norte::StreamEvent::MediaChunk {
+                index: 0,
+                bytes: b"generated audio".to_vec(),
+                last: true,
+            },
+            norte::StreamEvent::Finish(norte::FinishReason::Stop),
+        ]);
+    test_service(Some(spec), SingleModel(Arc::new(model)))
+}
+
+async fn produce_requested_audio(host: &NorteCodeRaepHost, session: &str) -> Vec<Envelope<Value>> {
+    let mut attach = Envelope::new(
+        standard(StandardFrameType::SessionAttach),
+        json!({"agent_id":"norte-code","capabilities":{"render":["audio"],"features":["output.parts"]}}),
+        1,
+    );
+    attach.session_id = session.into();
+    host.handle_as(attach, Some("alice"))
+        .await
+        .expect("negotiate media");
+    let input = user_input(
+        session,
+        "opaque/audio-fixture",
+        2,
+        json!({"prompt":"respond with audio","output":["audio"]}),
+    );
+    let events = host
+        .handle_as(input, Some("alice"))
+        .await
+        .expect("real input");
+    assert!(
+        events
+            .iter()
+            .all(|f| f.kind != standard(StandardFrameType::Error)),
+        "the generated-media turn failed: {events:?}"
+    );
+    let terminal = events
+        .iter()
+        .find(|f| {
+            f.kind == standard(StandardFrameType::TurnStateChanged)
+                && f.payload["state"] == "COMPLETED"
+        })
+        .expect("completed generated-media turn");
+    let is_part = |f: &Envelope<Value>| {
+        f.kind == standard(StandardFrameType::OutputPartStarted)
+            || f.kind == standard(StandardFrameType::OutputPartFinished)
+    };
+    let parts: Vec<_> = events.iter().filter(|f| is_part(f)).cloned().collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(
+        parts[0].kind,
+        standard(StandardFrameType::OutputPartStarted)
+    );
+    assert_eq!(
+        parts[1].kind,
+        standard(StandardFrameType::OutputPartFinished)
+    );
+    assert_eq!(parts[0].payload["part_id"], parts[1].payload["part_id"]);
+    assert!(parts[0].seq.is_some() && parts[0].seq < parts[1].seq && parts[1].seq < terminal.seq);
+    assert!(
+        parts.iter().chain(std::iter::once(terminal)).all(|f| f
+            .turn_id
+            .as_ref()
+            .map(TurnId::as_str)
+            == Some("opaque/audio-fixture"))
+    );
+    let replay: Vec<_> = host
+        .replay_after(session, 0)
+        .await
+        .expect("replay")
+        .frames
+        .into_iter()
+        .map(|record| record.envelope)
+        .filter(is_part)
+        .collect();
+    assert_eq!(
+        parts, replay,
+        "replay must retain the output ID, order and scope"
+    );
+    parts
+}
+
 #[tokio::test]
 async fn generated_audio_output_is_durable_and_owner_scoped() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_config::Config::default(),
-            Arc::new(norte_code_core::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
+    let service = audio_service();
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
     let host = NorteCodeRaepHost::new(
         AgentRuntime::new(
@@ -293,16 +397,7 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
         .create_session("", None, None, "alice")
         .await
         .expect("session");
-    let media = norte_code_wire::MediaPart {
-        kind: norte_code_wire::MediaKind::Audio,
-        source: norte_code_wire::MediaSource::Inline(b"generated audio".to_vec()),
-        mime: "audio/wav".to_owned(),
-        metadata: norte_code_wire::MediaMetadata::default(),
-    };
-    let events = host
-        .emit_media_output(&session, 7, 0, &media)
-        .await
-        .expect("emit media output");
+    let events = produce_requested_audio(&host, &session).await;
 
     assert_eq!(events.len(), 2);
     assert_eq!(
@@ -331,18 +426,7 @@ async fn generated_audio_output_is_durable_and_owner_scoped() {
 
 #[tokio::test]
 async fn generated_output_http_download_supports_ranges_and_auth() {
-    let service = Arc::new(
-        Service::new(
-            norte_code_config::Config::default(),
-            Arc::new(norte_code_core::catalog::Catalog::default()),
-            None,
-            Arc::new(norte_code_agent::VendorModels),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(norte::InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
+    let service = audio_service();
     let blobs = Arc::new(norte::InMemoryBlobStore::new());
     let host = Arc::new(
         NorteCodeRaepHost::new(
@@ -374,16 +458,7 @@ async fn generated_output_http_download_supports_ranges_and_auth() {
         .create_session("", None, None, "alice")
         .await
         .expect("session");
-    let media = norte_code_wire::MediaPart {
-        kind: norte_code_wire::MediaKind::Audio,
-        source: norte_code_wire::MediaSource::Inline(b"generated audio".to_vec()),
-        mime: "audio/wav".to_owned(),
-        metadata: norte_code_wire::MediaMetadata::default(),
-    };
-    let events = host
-        .emit_media_output(&session, 7, 0, &media)
-        .await
-        .expect("emit media output");
+    let events = produce_requested_audio(&host, &session).await;
     let output_id = events[1].payload["source"]["output_id"]
         .as_str()
         .expect("output id");
@@ -627,6 +702,7 @@ async fn service_turn_events_keep_the_client_turn_id() {
             false,
         );
     }
+    let mut live = host.subscribe();
     let events = client_turn_events();
     let frames = host
         .collect_turn_events(
@@ -637,7 +713,11 @@ async fn service_turn_events_keep_the_client_turn_id() {
         )
         .await
         .expect("turn events");
-    assert_eq!(frames.len(), 7);
+    assert_eq!(
+        frames.len(),
+        6,
+        "a request does not consume another turn's frames"
+    );
     assert_eq!(frames[0].payload["state"], "STARTED");
     assert_eq!(frames[1].payload["state"], "EXECUTING_TOOL");
     assert_eq!(frames[2].kind, standard(StandardFrameType::ToolCallStarted));
@@ -653,8 +733,22 @@ async fn service_turn_events_keep_the_client_turn_id() {
             .iter()
             .all(|frame| frame.turn_id.as_ref() == Some(&client_turn_id))
     );
-    assert_eq!(frames[6].turn_id.as_ref(), Some(&queued_turn_id));
-    assert_eq!(frames[6].payload["state"], "FAILED");
+    host.wake_queued("session").await;
+    let queued = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let frame = live.recv().await.expect("host published frame");
+            if frame.turn_id.as_ref() == Some(&queued_turn_id) {
+                break frame;
+            }
+        }
+    })
+    .await
+    .expect("failed queued input has a terminal");
+    assert_eq!(queued.payload["state"], "FAILED");
+    assert!(
+        queued.seq > frames[5].seq,
+        "successor follows predecessor's terminal"
+    );
 }
 
 fn client_turn_events() -> Vec<ServerEvent> {
@@ -1204,9 +1298,9 @@ impl norte_code_agent::runtime::TurnInterceptor for PauseBeforeTestTool {
     }
 }
 
-fn intercepted_host(
+fn intercepted_host<T: norte_code_agent::runtime::TurnInterceptor + 'static>(
     model: Arc<norte_testing::ScriptedModel>,
-    gate: &Arc<PauseBeforeTestTool>,
+    gate: &Arc<T>,
 ) -> Arc<NorteCodeRaepHost> {
     let configured_service = test_service(Some(scripted_spec()), SingleModel(model));
     let service = Arc::new(

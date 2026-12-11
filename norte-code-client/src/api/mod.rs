@@ -16,6 +16,7 @@ mod history;
 mod import;
 mod mcp;
 mod plugins;
+mod prompt_submission;
 pub(crate) mod response;
 mod secrets;
 mod sessions;
@@ -29,6 +30,7 @@ pub use endpoint::{
     CreateSessionRequest, Endpoint, RenameSessionRequest, SessionEventsRequest, TelemetryQuery,
 };
 pub use import::{ImportPreview, ImportedSession};
+pub use prompt_submission::PromptSubmission;
 pub use types::*;
 
 use raep_types::Envelope;

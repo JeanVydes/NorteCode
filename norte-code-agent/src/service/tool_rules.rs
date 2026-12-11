@@ -358,13 +358,11 @@ impl Service {
             selection,
             TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
         )?;
-        let subagent = SubagentTool::with_gate(
+        let subagent = SubagentTool::new(
             self.delegation_ports.runner.clone(),
             Arc::clone(&self.jobs),
-            Arc::clone(&self.steering),
             Arc::clone(&self.detaches),
             Arc::clone(&self.delegation_ports.spawn),
-            Arc::clone(&self.subagent_gate),
         );
         self.register_tool(
             &mut tools,

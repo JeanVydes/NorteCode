@@ -74,6 +74,9 @@ pub struct HistoryItem {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryPage {
+    /// An older compaction cannot be verified. Not an execution or transport error.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier_history_unavailable: bool,
     /// The page's items, oldest first.
     pub items: Vec<HistoryItem>,
     /// Whether an earlier page remains.
@@ -91,6 +94,9 @@ pub struct HistoryPage {
 /// older host wrote.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HistoryPagePayload {
+    /// True only at the end of the verified suffix of a pre-anchor transcript.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier_history_unavailable: bool,
     /// The page's items, oldest first.
     #[serde(default)]
     pub items: Vec<HistoryItemPayload>,
@@ -107,6 +113,7 @@ impl HistoryPagePayload {
     #[must_use]
     pub fn into_page(self) -> crate::HistoryPage {
         crate::HistoryPage {
+            earlier_history_unavailable: self.earlier_history_unavailable,
             has_more: self.has_more || self.next.is_some(),
             next: self.next,
             items: self

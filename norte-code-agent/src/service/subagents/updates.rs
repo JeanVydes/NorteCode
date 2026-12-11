@@ -1,21 +1,22 @@
 //! Host-owned fan-out when a child stops or a queued child turn begins.
 use super::{
-    REPORT_LIMIT, SubagentOutcome, child_result, clip_report, parent_key, phase_of,
-    run_session_message,
+    Permit, REPORT_LIMIT, SubagentOutcome, child_result, clip_report, phase_of, run_session_message,
 };
 use crate::service::{Service, delegator};
-use norte::{Cancellation, SessionId};
+use norte::Cancellation;
 use norte_code_wire::{ChildState, ServerEvent, ServerEventKind, SessionKey};
 use std::sync::Arc;
 
-pub(super) fn emit_child_update(
+pub(super) async fn emit_child_update(
     service: Arc<Service>,
-    parent: SessionId,
     outcome: &SubagentOutcome,
+    permit: Permit,
 ) {
-    if let Some(child) = &outcome.child
-        && let Some(parent_key) = parent_key(&service, parent)
-    {
+    if let Some(child) = &outcome.child {
+        let parent_key = permit.parent().clone();
+        let Ok(writer) = service.sessions.writer(child).await else {
+            return;
+        };
         let children = &service.children;
         let was_terminal = children
             .get(&parent_key, child)
@@ -44,14 +45,15 @@ pub(super) fn emit_child_update(
             },
             awaiting_parent_answer,
         );
+        // A queued continuation transfers this worker's reservation. An idle or
+        // terminal child releases it before publishing its terminal update.
+        let next_message = next_message.map(|message| (message, permit));
         let service_for_persist = Arc::clone(&service);
-        let parent_for_persist = parent_key.clone();
+        service.sync_child_queue(&parent_key, child);
+        drop(writer);
         let child_for_persist = child.clone();
         tokio::spawn(async move {
-            if let Err(error) = service_for_persist
-                .persist_pending_child_messages(&parent_for_persist, &child_for_persist)
-                .await
-            {
+            if let Err(error) = service_for_persist.persist(&child_for_persist).await {
                 tracing::warn!(%error, child = %child_for_persist, "could not persist child message queue");
             }
         });
@@ -75,8 +77,8 @@ pub(super) fn emit_child_update(
                 output_schema_valid: outcome.output_schema_valid,
             }),
         ));
-        if let Some(message) = next_message {
-            schedule_child_turn(service, parent, child.clone(), message);
+        if let Some((message, permit)) = next_message {
+            schedule_child_turn(service, child.clone(), message, permit);
         }
     }
 }
@@ -126,18 +128,19 @@ pub(super) fn emit_child_state(
 
 pub(super) fn schedule_child_turn(
     service: Arc<Service>,
-    parent: SessionId,
     child: SessionKey,
     message: String,
+    permit: Permit,
 ) {
     let cancel = Arc::new(Cancellation::new());
-    if let Some(parent_key) = parent_key(&service, parent) {
+    {
+        let parent_key = permit.parent();
         service
             .children
-            .set_cancel(&parent_key, &child, Arc::clone(&cancel));
+            .set_cancel(parent_key, &child, Arc::clone(&cancel));
         emit_child_state(
             &service,
-            &parent_key,
+            parent_key,
             &child,
             ChildState::Running,
             norte_code_wire::ChildStateReason::StateChange,
@@ -145,6 +148,6 @@ pub(super) fn schedule_child_turn(
     }
     tokio::spawn(async move {
         let outcome = run_session_message(&service, &child, message, Some(&cancel)).await;
-        emit_child_update(service, parent, &outcome);
+        emit_child_update(service, &outcome, permit).await;
     });
 }

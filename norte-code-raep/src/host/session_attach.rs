@@ -137,10 +137,7 @@ impl NorteCodeRaepHost {
                 let book = &self.state.lock().await.turns;
                 let running = service
                     .session_active_turn_id(&session_key)
-                    .and_then(|turn| {
-                        book.alias(&session_id, turn)
-                            .or_else(|| raep_types::TurnId::new(turn.to_string()).ok())
-                    });
+                    .and_then(|turn| service.public_turn_id(&session_key, turn));
                 let active = running.is_some();
                 running
                     .or_else(|| book.reserved(&session_id))

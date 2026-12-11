@@ -17,7 +17,6 @@
 //!: is the host's business, and the engine knows nothing about it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use norte::{CallId, Cancellation, FnExecutor, SessionId, ToolContext, ToolOutput};
@@ -28,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use super::delegation::ports::{Slot, connected};
 use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
-use super::steering::Steering;
 use super::subagent_views::ChildResult;
 use super::turn::parts::clip_report;
 
@@ -114,128 +112,29 @@ pub(super) trait SubagentRunner: Send + Sync {
     ) -> SubagentOutcome;
 }
 
-/// A gate that enforces a cap on concurrent subagents.
-pub(super) struct Gate {
-    cap: usize,
-    running: AtomicUsize,
-}
-
-impl Gate {
-    pub(super) fn new(cap: usize) -> Self {
-        Self {
-            cap: cap.max(1),
-            running: AtomicUsize::new(0),
-        }
-    }
-
-    /// Takes a slot, or reports that there is none.
-    pub(super) fn acquire(&self) -> std::result::Result<(), String> {
-        let mut running = self.running.load(Ordering::Acquire);
-        loop {
-            if running >= self.cap {
-                return Err(format!(
-                    "too many subagents running ({} at once); stop one with manage_jobs or wait",
-                    self.cap
-                ));
-            }
-            match self.running.compare_exchange_weak(
-                running,
-                running.saturating_add(1),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(observed) => running = observed,
-            }
-        }
-    }
-
-    /// Gives a slot back when a run ends.
-    pub(super) fn release_slot(&self) {
-        // `load` followed by `fetch_sub` can underflow if two callers release
-        // the last slot concurrently. Update atomically and keep the count
-        // valid even if a caller accidentally releases twice.
-        let mut running = self.running.load(Ordering::Acquire);
-        while running > 0 {
-            match self.running.compare_exchange_weak(
-                running,
-                running.saturating_sub(1),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => break,
-                Err(observed) => running = observed,
-            }
-        }
-    }
-}
-
-impl std::fmt::Debug for Gate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Gate")
-            .field("cap", &self.cap)
-            .finish_non_exhaustive()
-    }
-}
-
 /// The tool itself: a runner, plus where its jobs and its detach tokens live.
 pub(super) struct SubagentTool {
     runner: Arc<dyn SubagentRunner>,
     jobs: Arc<JobRegistry>,
-    steering: Arc<Steering>,
     detaches: Arc<DetachRegistry>,
     /// The service, so a finished subagent can start a turn of its own when
     /// the flag is on.
     control: Slot<dyn SpawnControl>,
-    gate: Arc<Gate>,
 }
 
-#[cfg(test)]
 impl SubagentTool {
-    /// A tool backed by `runner`, capped at `max_concurrent` runs.
     pub(super) fn new(
         runner: Arc<dyn SubagentRunner>,
         jobs: Arc<JobRegistry>,
-        steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
         control: Slot<dyn SpawnControl>,
-        max_concurrent: usize,
-    ) -> Self {
-        Self::with_gate(
-            runner,
-            jobs,
-            steering,
-            detaches,
-            control,
-            Arc::new(Gate::new(max_concurrent)),
-        )
-    }
-}
-
-impl SubagentTool {
-    /// Use the same admission gate for every tool registry built by the host.
-    pub(super) fn with_gate(
-        runner: Arc<dyn SubagentRunner>,
-        jobs: Arc<JobRegistry>,
-        steering: Arc<Steering>,
-        detaches: Arc<DetachRegistry>,
-        control: Slot<dyn SpawnControl>,
-        gate: Arc<Gate>,
     ) -> Self {
         Self {
             runner,
             jobs,
-            steering,
             detaches,
             control,
-            gate,
         }
-    }
-
-    /// The gate, for tests.
-    #[cfg(test)]
-    pub(super) fn gate_for_test(&self) -> &Gate {
-        &self.gate
     }
 
     /// RAEP delegation equivalent: `spawn_agent`.
@@ -454,6 +353,8 @@ pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
 /// How much of a child's answer a result keeps.
 pub(super) const CHILD_RESULT_LIMIT: usize = 2048;
 
+mod admission;
+pub(super) use admission::{Gate, Permit};
 mod args;
 mod command;
 mod dispatch;

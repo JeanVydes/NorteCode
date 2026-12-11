@@ -50,7 +50,13 @@ impl ChildCommand<StopArgs> for Service {
             })));
         }
         let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(30));
-        self.children.clear_pending_messages(&parent_key, &child);
+        {
+            let Ok(_writer) = self.sessions.writer(&child).await else {
+                return Ok(ToolOutput::error(child_not_found(&child)));
+            };
+            self.children.clear_pending_messages(&parent_key, &child);
+            self.sync_child_queue(&parent_key, &child);
+        }
         if mode == StopMode::Kill {
             if let Some(cancel) = &registered.cancel {
                 cancel.cancel();
@@ -105,7 +111,13 @@ impl ChildCommand<StopArgs> for Service {
         {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        self.children.mark_stopped(&parent_key, &child);
+        {
+            let Ok(_writer) = self.sessions.writer(&child).await else {
+                return Ok(ToolOutput::error(child_not_found(&child)));
+            };
+            self.children.mark_stopped(&parent_key, &child);
+            self.sync_child_queue(&parent_key, &child);
+        }
         // A question the child asked can no longer be answered once it is
         // stopped; leaving it pending would make its next turn refuse new
         // questions with DELEGATOR_QUESTION_PENDING.

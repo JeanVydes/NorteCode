@@ -1,9 +1,7 @@
 //! Starting a turn: its boundary and its replay.
 
-use std::sync::Arc;
-
 use futures_util::StreamExt;
-
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use norte_code_wire::{
@@ -13,7 +11,7 @@ use norte_code_wire::{
 use crate::service::mapping::to_phase;
 use crate::service::{EventStream, Service, ServiceError};
 
-use super::history::{compaction_ancestors, replay_events, restored_todos};
+use super::history::restored_todos;
 use super::media::unsupported_attachment;
 
 impl Service {
@@ -22,7 +20,7 @@ impl Service {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) async fn start_turn(
         self: &Arc<Self>,
-        request_id: u64,
+        origin: impl Into<crate::service::turn_names::TurnOrigin>,
         session: Option<SessionKey>,
         input: Option<String>,
         attachments: Vec<Attachment>,
@@ -33,20 +31,21 @@ impl Service {
         tokio::select! {
             biased;
             () = deadline.cancelled() => Err(ServiceError::TurnGateClosed),
-            stream = self.prepare_turn(request_id, session, input, attachments, reasoning, replay) => stream,
+            stream = self.prepare_turn(origin.into(), session, input, attachments, reasoning, replay) => stream,
         }
     }
 
     #[allow(clippy::too_many_lines)]
     async fn prepare_turn(
         self: &Arc<Self>,
-        request_id: u64,
+        origin: crate::service::turn_names::TurnOrigin,
         session: Option<SessionKey>,
         input: Option<String>,
         attachments: Vec<Attachment>,
         reasoning: Option<ProtocolReasoning>,
         replay: bool,
     ) -> Result<EventStream, ServiceError> {
+        let request_id = origin.request;
         let key = match session {
             Some(key) => {
                 self.require_record(&key)?;
@@ -57,6 +56,9 @@ impl Service {
         // Waiting may span a compaction or a model change. Only the owner may
         // resolve the conversation and model used for the next execution.
         let admission = self.turns.admit(&key).await?;
+        if !origin.needed(self, &key) {
+            return Ok(Box::pin(futures_util::stream::empty()));
+        }
         self.recover_pending_terminal(&key).await?;
         let (mut nid, _, _) = self.require_record(&key)?;
         let mut spec = self
@@ -146,12 +148,11 @@ impl Service {
         // but `run --session KEY` sends a message to a session with a history
         // and wants both.
         let replay = if replay {
-            let ancestors = compaction_ancestors(self.directory.as_ref(), nid).await;
             let mut events = Vec::new();
             if let Some(stats) = self.resume_stats(request_id, &key, &spec) {
                 events.push(stats);
             }
-            events.extend(replay_events(request_id, &key, &engine, nid, &ancestors).await);
+            events.extend(self.recent_replay_events(request_id, &key).await);
             // The task list is the model's, written through `todo`, and it lives
             // in the call it made: which is committed with the conversation and
             // therefore survived the restart. Reading it back puts the widget on
@@ -172,15 +173,9 @@ impl Service {
         } else {
             Vec::new()
         };
-        // A turn starts by committing the user's message and only then checks
-        // it against the model, so an attachment the model cannot take used to
-        // be committed first and rejected second: every later turn rebuilt the
-        // history, met the same part and failed the same way, which left the
-        // session unusable. A new model did not help, because the part is in the
-        // history, not in the request. The check therefore belongs here, before
-        // anything is committed: a part that cannot be sent is refused while
-        // there is still nothing to undo, and the session carries on.
-        self.begin_terminal_turn(&key, turn).await?;
+        // Refuse unsupported input before committing it; otherwise every later
+        // request would replay a part the model cannot consume.
+        self.begin_terminal_turn(&key, turn, origin.name).await?;
         if let Some((code, message)) = unsupported_attachment(&spec.capabilities, &attachments) {
             // The session's own phase, not a made-up `Idle`: nothing was
             // committed, so whatever it was before the turn it still is, and a
@@ -198,6 +193,8 @@ impl Service {
                     &key,
                     &publication,
                     norte_code_wire::TurnFinished {
+                        policy_stop: None,
+                        error: Some(code),
                         cancelled: false,
                         turn,
                         phase,
@@ -218,10 +215,7 @@ impl Service {
             rejected.push(terminal);
             return Ok(Box::pin(futures_util::stream::iter(rejected)));
         }
-        // The turn starts here, in the stream's prefix, so a client always sees
-        // it begin before the transcript it replays. `run_turn` used to be the
-        // only sender, and its event arrives after this prefix is read, which
-        // put `TurnStarted` after the replayed messages.
+        // Publish the start before replaying the transcript; the runner emits later.
         leading.push(ServerEvent::new(
             request_id,
             Some(key.clone()),
@@ -254,12 +248,13 @@ impl Service {
                     &task_cancellation,
                 )
                 .await;
-            if let Err(error) = result {
+            let failure_code = result.as_ref().err().map(super::finish::runner_error_code);
+            if let (Err(error), Some(code)) = (&result, failure_code) {
                 let _ = tx
                     .send(ServerEvent::error(
                         request_id,
                         Some(task_key.clone()),
-                        ErrorCode::Internal,
+                        code,
                         error.to_string(),
                     ))
                     .await;
@@ -273,6 +268,8 @@ impl Service {
                     &tx,
                     publication,
                     norte_code_wire::TurnFinished {
+                        policy_stop: None,
+                        error: failure_code,
                         cancelled: false,
                         turn,
                         phase: norte_code_wire::Phase::Idle,

@@ -5,8 +5,7 @@
 //! A small HTTP server built on the runtime keeps the client free of a test
 //! dependency.
 
-use raep_types::StandardFrameType;
-use std::fmt::Write as _;
+mod replay;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -59,6 +58,10 @@ pub(crate) async fn start_with_truncated_gap() -> MockHost {
     serve(Answer::TruncatedGap).await
 }
 
+pub(crate) async fn start_with_publication_gap(durable: bool) -> MockHost {
+    serve(Answer::PublicationGap { durable }).await
+}
+
 pub(crate) async fn start_with_sequence_reset() -> MockHost {
     serve(Answer::SequenceReset).await
 }
@@ -81,6 +84,9 @@ enum Answer {
     Gap,
     TruncatedGap,
     SequenceReset,
+    PublicationGap {
+        durable: bool,
+    },
     Corrupt,
 }
 
@@ -107,48 +113,15 @@ async fn serve(answer: Answer) -> MockHost {
                 let request = read_request(&mut stream).await;
                 if matches!(
                     answer,
-                    Answer::Gap | Answer::TruncatedGap | Answer::SequenceReset | Answer::Corrupt
+                    Answer::Gap
+                        | Answer::TruncatedGap
+                        | Answer::SequenceReset
+                        | Answer::Corrupt
+                        | Answer::PublicationGap { .. }
                 ) && request.contains("/events")
                 {
                     let count = attaches.fetch_add(1, Ordering::SeqCst);
-                    let reset = matches!(answer, Answer::SequenceReset);
-                    let seqs: &[u64] = if reset {
-                        if count == 0 { &[10] } else { &[1, 2] }
-                    } else if count == 0 {
-                        &[1, 3]
-                    } else if matches!(answer, Answer::TruncatedGap) {
-                        &[3]
-                    } else {
-                        &[2, 3]
-                    };
-                    let mut body = String::new();
-                    for seq in seqs {
-                        if matches!(answer, Answer::Corrupt) && count == 0 && *seq == 3 {
-                            body.push_str("data: {invalid}\n\n");
-                        }
-                        let (kind, payload) = if reset && *seq == 1 {
-                            (StandardFrameType::SessionAttached, serde_json::json!({}))
-                        } else {
-                            (
-                                StandardFrameType::TokenDelta,
-                                serde_json::json!({"delta": seq.to_string(), "index": 0, "channel": "text"}),
-                            )
-                        };
-                        let mut frame = raep_types::Envelope::new(
-                            raep_types::FrameType::Standard(kind),
-                            payload,
-                            0,
-                        );
-                        frame.session_id = "session-1".to_owned();
-                        frame.seq = Some(*seq);
-                        frame.turn_id = raep_types::TurnId::new("1").ok();
-                        write!(
-                            body,
-                            "data: {}\n\n",
-                            serde_json::to_string(&frame).expect("frame")
-                        )
-                        .expect("write frame");
-                    }
+                    let body = replay::body(answer, count, &request);
                     let response = response(200, &body);
                     let _ = stream.write_all(&response).await;
                     return;

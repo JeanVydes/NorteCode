@@ -481,10 +481,8 @@ async fn child_registry_restores_persisted_delegation_state() {
         .children
         .queue_message(&parent, &child, "pending".to_owned())
         .expect("queue pending message");
-    service
-        .persist_pending_child_messages(&parent, &child)
-        .await
-        .expect("persist pending message");
+    service.sync_child_queue(&parent, &child);
+    service.persist(&child).await.expect("persist test fixture");
 
     service.restore_child_registry();
 
@@ -629,13 +627,7 @@ async fn wait_agent_stops_when_the_childs_own_handle_is_cancelled() {
 #[tokio::test]
 async fn a_child_phase_change_is_announced_with_the_phase() {
     let (service, parent, child) = service_with_child_session().await;
-    let mut events = {
-        let events = service.delegation_events();
-        events
-            .as_ref()
-            .expect("a delegation receiver is installed")
-            .resubscribe()
-    };
+    let mut events = service.delegation_rx_take().expect("single host receiver");
 
     service
         .set_phase(&child, norte_code_wire::Phase::Running)
@@ -643,12 +635,18 @@ async fn a_child_phase_change_is_announced_with_the_phase() {
     // Both readers hear it: the child's own stream (it may be open in the
     // interface) and the parent's (its rail lists its children).
     let mut heard = Vec::new();
-    for _ in 0..2 {
+    while heard.len() < 2 {
         let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
             .await
             .expect("the change is announced")
             .expect("an event");
-        heard.push(event);
+        if matches!(
+            &event.kind,
+            norte_code_wire::ServerEventKind::SessionPhaseChanged(_)
+                | norte_code_wire::ServerEventKind::ChildSessionUpdated(_)
+        ) {
+            heard.push(event);
+        }
     }
     let own = heard
         .iter()

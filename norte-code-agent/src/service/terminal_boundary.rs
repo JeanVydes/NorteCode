@@ -21,6 +21,7 @@ impl Service {
         &self,
         key: &SessionKey,
         turn: u64,
+        requested: Option<norte_code_core::session_stats::PublicTurnId>,
     ) -> Result<(), ServiceError> {
         let _writer = self.sessions.writer(key).await?;
         let mut stored = self.terminal_snapshot(key)?;
@@ -33,10 +34,19 @@ impl Service {
                 "previous turn still requires recovery".into(),
             ));
         }
+        let name = super::turn_names::select_public_id(
+            &stats.turn_boundaries,
+            &stats.rewound_history,
+            turn,
+            requested,
+        )?;
+        stats.pending_public_id = Some(name.clone());
         stats.pending_terminal_turn = Some(turn);
         self.directory.save_session(&stored).await?;
-        self.sessions
-            .require_mut(key, |r| r.durable.pending_terminal_turn = Some(turn))
+        self.sessions.require_mut(key, |r| {
+            r.durable.pending_terminal_turn = Some(turn);
+            r.durable.pending_public_id = Some(name);
+        })
     }
 
     /// Called under exclusive admission or at startup. Do not run the model or
@@ -100,6 +110,7 @@ impl Service {
             ));
         }
         let boundary = TurnBoundary {
+            public_id: stats.pending_public_id.take(),
             turn,
             session: stored.norte,
             head: graph.head,
@@ -115,6 +126,7 @@ impl Service {
         let changed = self.sessions.require_mut(key, |r| {
             insert_boundary(&mut r.durable.turn_boundaries, boundary);
             r.durable.pending_terminal_turn = None;
+            r.durable.pending_public_id = None;
             r.live.last_turn = r.live.last_turn.max(turn);
             r.live.activity_at_ms = Some(now);
             r.live.last_interaction_at_ms = Some(now);

@@ -431,14 +431,11 @@ struct CallSite {
     turn: u64,
 }
 
-/// The sink a running tool reports its output through.
-///
-/// It writes on the engine's own channel, so a chunk reaches the host in the
-/// order the tool produced it and beside the call's other events. A full or
-/// gone channel drops the chunk rather than stalling the tool: the final
-/// `ToolCallFinished` still carries the whole result.
+/// A tool can report progress while the turn owns the channel, but a detached
+/// tool cannot keep that turn alive. If the channel is full, the final tool
+/// result remains authoritative.
 struct CallProgress {
-    sender: mpsc::Sender<EngineEvent>,
+    sender: mpsc::WeakSender<EngineEvent>,
     session: SessionId,
     turn: u64,
     call_id: CallId,
@@ -456,7 +453,9 @@ impl ProgressSink for CallProgress {
             bytes: progress.bytes,
             last: progress.last,
         };
-        if self.sender.try_send(event).is_err() {
+        if let Some(sender) = self.sender.upgrade()
+            && sender.try_send(event).is_err()
+        {
             tracing::debug!(call = %self.call_id, "tool output dropped: channel full or closed");
         }
     }
@@ -498,7 +497,7 @@ async fn execute_call(
     // channel the call's own events travel on. The engine treats them as
     // ordinary events, so a host that ignores them loses only the live view.
     let progress = Arc::new(CallProgress {
-        sender: sender.clone(),
+        sender: sender.downgrade(),
         session: site.session,
         turn: site.turn,
         call_id: call.call_id,

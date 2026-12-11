@@ -113,7 +113,7 @@ pub(crate) use settings_page::SettingsPage;
 pub(crate) use telemetry_page::TelemetryPage;
 pub(crate) use toast_host::ToastHost;
 pub(crate) use todo_overlay::TodoOverlay;
-pub(crate) use transcript::{Item, MessageAction, Tone, ToolState, Transcript, parse_turn};
+pub(crate) use transcript::{Item, MessageAction, Tone, ToolState, Transcript};
 
 use crate::ui_model::{Tab, UiModel};
 

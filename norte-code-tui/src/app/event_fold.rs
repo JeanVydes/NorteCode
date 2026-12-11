@@ -32,12 +32,12 @@ use runtime::fold_runtime_event;
 use stream::{fold_tool_event, fold_turn_event};
 
 pub(in crate::app) fn fold(
-    event: &norte_code_wire::ServerEvent,
+    event: &norte_code_client::DecodedEvent,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
-    if attachment_state::outdated(&event.kind, model.session()) {
+    if attachment_state::outdated(&event.kind, event.turn_id.as_ref(), model.session()) {
         return;
     }
     if fold_error_event(&event.kind, tree, model) {
@@ -56,7 +56,7 @@ pub(in crate::app) fn fold(
         | ServerEventKind::TurnPhase { .. }
         | ServerEventKind::TurnFinished { .. }
         | ServerEventKind::TurnStopped { .. }) => {
-            fold_turn_event(kind, tree, model, commands);
+            fold_turn_event(kind, event.turn_id.as_ref(), tree, model, commands);
         }
         kind @ (ServerEventKind::ToolStarted { .. }
         | ServerEventKind::ToolOutput { .. }
@@ -78,6 +78,14 @@ pub(in crate::app) fn fold(
         | ServerEventKind::CompactionStarted { .. }
         | ServerEventKind::CompactionFinished { .. }) => {
             fold_runtime_event(kind, tree, model);
+        }
+        ServerEventKind::HistoryPage(page) => {
+            if page.earlier_history_unavailable
+                && page.items.is_empty()
+                && let Some(stream) = tree.find_mut::<ui::Transcript>("stream")
+            {
+                history::show_frontier(stream);
+            }
         }
         ServerEventKind::HistoryRewound(_) => history::rewound(tree, model, commands.as_ref()),
         ServerEventKind::SessionTodos(todos) => {
@@ -120,7 +128,6 @@ pub(in crate::app) fn fold(
         | ServerEventKind::JobProgressDelta { .. }
         | ServerEventKind::JobsStopped { .. }
         | ServerEventKind::DelegatorStateChanged { .. }
-        | ServerEventKind::HistoryPage { .. }
         | ServerEventKind::OutputPartStarted { .. }
         | ServerEventKind::OutputPartFinished { .. }
         | ServerEventKind::SecretSaved { .. }
@@ -132,14 +139,10 @@ pub(in crate::app) fn fold(
 fn update_phase(changed: &norte_code_wire::SessionPhaseChanged, model: &mut UiModel) {
     // A phase frame names its turn: one for a turn that is no longer the
     // active one is late, and painting it would describe a turn that ended.
-    let active = model
-        .session()
-        .active_turn
-        .as_ref()
-        .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)));
+    let active = model.session().active_runtime_turn;
     let is_current_phase = match changed.turn {
         Some(turn) => active == Some(turn),
-        None => active.is_none(),
+        None => model.session().active_turn.is_none(),
     };
     if is_current_phase {
         model.session_mut().session_phase = Some(changed.phase);
@@ -164,7 +167,7 @@ fn fold_session_renamed(
     }
 }
 
-fn fold_plugin_message_event(kind: &ServerEventKind, tree: &mut terminalui::Tree) {
+fn fold_plugin_message_event(kind: &norte_code_client::ReceivedKind, tree: &mut terminalui::Tree) {
     match kind {
         ServerEventKind::PluginMessageInjected(injected) => notice(
             tree,

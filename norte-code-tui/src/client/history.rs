@@ -64,8 +64,7 @@ pub(super) async fn send_prompt(
         )
         .await
     {
-        Ok(id) => {
-            let turn = crate::ui::parse_turn(Some(id.as_str()));
+        Ok(turn) => {
             let _ = events
                 .send(ClientEvent::PromptReceipt { ticket, turn }.for_session(target))
                 .await;

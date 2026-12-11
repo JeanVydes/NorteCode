@@ -29,6 +29,8 @@ struct Position {
     node: NodeId,
     /// Inclusive index of the next older projected part.
     part: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    frontier: bool,
 }
 
 struct ByteCount(usize);
@@ -109,7 +111,7 @@ impl Service {
         let ceiling = resume
             .as_ref()
             .map_or(latest_turn, |at| at.snapshot.turn_ceiling);
-        let mut index = self.transcript_index_until(key, ceiling).await?;
+        let (mut index, gap) = self.transcript_index_until(key, ceiling).await?;
         if self.require_record(key)?.0 != graph {
             return Ok(Outcome::StaleCursor);
         }
@@ -117,6 +119,13 @@ impl Service {
             let Some(last) = index.iter().rposition(|n| n.id == at.snapshot.head) else {
                 return Ok(Outcome::StaleCursor);
             };
+            if at.frontier {
+                return Ok(if gap && at.node == at.snapshot.head && at.part == 0 {
+                    Outcome::EarlierHistoryUnavailable
+                } else {
+                    Outcome::StaleCursor
+                });
+            }
             index.truncate(last.saturating_add(1));
             let Some(start) = index.iter().rposition(|n| n.id == at.node) else {
                 return Ok(Outcome::StaleCursor);
@@ -125,6 +134,9 @@ impl Service {
             (at.snapshot, Some(at.part))
         } else {
             let Some(last) = index.last() else {
+                if gap {
+                    return Ok(Outcome::EarlierHistoryUnavailable);
+                }
                 return Ok(Outcome::Page {
                     items: vec![],
                     next: None,
@@ -141,7 +153,7 @@ impl Service {
                 None,
             )
         };
-        self.project_window(index, snapshot, first_part, limit)
+        self.project_window(index, snapshot, first_part, limit, gap)
             .await
     }
 
@@ -151,6 +163,7 @@ impl Service {
         snapshot: Snapshot,
         mut first_part: Option<usize>,
         limit: usize,
+        gap: bool,
     ) -> Result<Outcome, ServiceError> {
         // Reserve cursor maximum plus fixed JSON wrapper/syntax. The limit applies
         // to the complete page payload, not to transport headers or stored nodes.
@@ -173,7 +186,9 @@ impl Service {
                 parts.truncate(at.saturating_add(1));
             }
             for (part, value) in parts.into_iter().enumerate().rev() {
-                let Some(item) = project_item(row.id, part, value) else {
+                let Some(item) = project_item(row.id, part, value, |n| {
+                    self.public_turn_id(&snapshot.key, n)
+                }) else {
                     continue;
                 };
                 let mut size = ByteCount(1); // comma between serialized items
@@ -188,6 +203,7 @@ impl Service {
                         snapshot,
                         node: row.id,
                         part,
+                        frontier: false,
                     }) else {
                         return Ok(Outcome::ItemTooLarge);
                     };
@@ -202,6 +218,22 @@ impl Service {
             }
         }
         items.reverse();
-        Ok(Outcome::Page { items, next: None })
+        let next = if gap {
+            if items.is_empty() {
+                return Ok(Outcome::EarlierHistoryUnavailable);
+            }
+            Some(
+                Cursor::encode(&Position {
+                    node: snapshot.head,
+                    part: 0,
+                    snapshot,
+                    frontier: true,
+                })
+                .ok_or_else(|| ServiceError::History("cannot encode compaction frontier".into()))?,
+            )
+        } else {
+            None
+        };
+        Ok(Outcome::Page { items, next })
     }
 }

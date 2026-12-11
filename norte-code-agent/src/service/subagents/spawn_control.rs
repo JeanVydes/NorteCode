@@ -1,16 +1,20 @@
 //! What the spawn job can ask of its host, without access to other sessions
 //! or unrestricted control over the parent or child.
-use super::{SubagentOutcome, updates::emit_child_update};
-use crate::service::Service;
+use super::{Permit, SubagentOutcome, updates::emit_child_update};
+use crate::service::{Service, SessionRecord, steering::Steered};
 use norte::SessionId;
+use norte_code_wire::SessionKey;
 use std::sync::Arc;
+#[async_trait::async_trait]
 pub(in crate::service) trait SpawnControl: Send + Sync {
-    fn authorize(&self, parent: SessionId, profile: Option<&str>) -> Result<(), String>;
-    fn completed(self: Arc<Self>, parent: SessionId, outcome: &SubagentOutcome);
+    fn reserve(&self, parent: SessionId, profile: Option<&str>) -> Result<Permit, String>;
+    async fn settled(self: Arc<Self>, outcome: &SubagentOutcome, permit: Permit);
+    fn report(self: Arc<Self>, parent: &SessionKey, message: Steered);
 }
 
+#[async_trait::async_trait]
 impl SpawnControl for Service {
-    fn authorize(&self, parent: SessionId, profile: Option<&str>) -> Result<(), String> {
+    fn reserve(&self, parent: SessionId, profile: Option<&str>) -> Result<Permit, String> {
         let key = self
             .sessions
             .key_for(parent)
@@ -31,11 +35,19 @@ impl SpawnControl for Service {
             ));
         }
         self.subagent_settings(&key, profile)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        self.subagent_gate
+            .acquire(&key, config.delegation.max_concurrent)
+            .map_err(|denied| denied.to_string())
     }
-    fn completed(self: Arc<Self>, parent: SessionId, outcome: &SubagentOutcome) {
-        self.schedule_auto_turn(parent);
-        emit_child_update(self, parent, outcome);
+    async fn settled(self: Arc<Self>, outcome: &SubagentOutcome, permit: Permit) {
+        emit_child_update(self, outcome, permit).await;
+    }
+    fn report(self: Arc<Self>, parent: &SessionKey, message: Steered) {
+        if let Some(engine) = self.sessions.read(parent, SessionRecord::id) {
+            let id = message.id.clone();
+            self.steering.push(engine, message);
+            self.schedule_auto_turn(engine, id);
+        }
     }
 }

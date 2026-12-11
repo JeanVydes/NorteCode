@@ -17,7 +17,6 @@ use super::super::{
 use crate::service::subagent_views::{
     ChildResult, ChildStatus, InspectView, JobView, ReplayEventView, clip_chars,
 };
-use crate::service::turn::history::{compaction_ancestors, replay_events};
 
 #[async_trait]
 impl ChildCommand<InspectArgs> for Service {
@@ -176,23 +175,11 @@ fn take_window<T>(items: Vec<T>, args: &InspectArgs, default_limit: usize) -> (V
 }
 
 async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArgs) -> ToolOutput {
-    let (nid, spec, _) = match service.require_record(child) {
-        Ok(found) => found,
-        Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
-    };
-    let Some(spec) = spec else {
-        return ToolOutput::error(format!(
-            "inspect_agent: {}",
-            service.missing_model_error_for_session(child)
-        ));
-    };
-    let engine = match service.engine(&spec, Some(child)) {
-        Ok(engine) => engine,
+    let (events, earlier_history_unavailable) = match service.retained_replay(0, child).await {
+        Ok(events) => events,
         Err(error) => return ToolOutput::error(format!("inspect_agent: {error}")),
     };
-    let ancestors = compaction_ancestors(service.directory.as_ref(), nid).await;
     let from = args.from_seq.unwrap_or(0);
-    let events = replay_events(0, child, &engine, nid, &ancestors).await;
     let events: Vec<ReplayEventView> = events
         .into_iter()
         .filter_map(|event| match event.kind {
@@ -213,6 +200,7 @@ async fn inspect_events(service: &Service, child: &SessionKey, args: &InspectArg
     ToolOutput::text(answer(&InspectView::Events {
         child_session_id: child.as_str(),
         events,
+        earlier_history_unavailable,
         truncated,
     }))
 }
@@ -222,21 +210,7 @@ async fn inspect_transcript(
     child: &SessionKey,
     args: &InspectArgs,
 ) -> ToolOutput {
-    let (nid, spec, _) = match service.require_record(child) {
-        Ok(found) => found,
-        Err(error) => return ToolOutput::error(format!("CHILD_NOT_FOUND: {error}")),
-    };
-    let Some(spec) = spec else {
-        return ToolOutput::error(format!(
-            "inspect_agent: {}",
-            service.missing_model_error_for_session(child)
-        ));
-    };
-    let engine = match service.engine(&spec, Some(child)) {
-        Ok(engine) => engine,
-        Err(error) => return ToolOutput::error(format!("inspect_agent: {error}")),
-    };
-    let history = match engine.history(nid).await {
+    let history = match service.session_history_with_turns(child).await {
         Ok(history) => history,
         Err(error) => return ToolOutput::error(format!("inspect_agent: {error}")),
     };
@@ -244,11 +218,14 @@ async fn inspect_transcript(
     let from = usize::try_from(args.from_seq.unwrap_or(0)).unwrap_or(usize::MAX);
     let items: Vec<String> = history
         .iter()
-        .skip(from)
-        .map(|message| {
-            let text = norte::Message::text(message);
-            format!("{:?}: {}", message.role, clip_chars(&text, 400))
+        .filter(|(_, role, _, _, _, _)| {
+            !matches!(
+                role,
+                norte_code_wire::MessageRole::System | norte_code_wire::MessageRole::Developer
+            )
         })
+        .skip(from)
+        .map(|(_, role, _, text, _, _)| format!("{role:?}: {}", clip_chars(text, 400)))
         .collect();
     let (items, truncated) = take_window(items, args, limit);
     ToolOutput::text(answer(&InspectView::Transcript {

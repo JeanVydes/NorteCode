@@ -13,6 +13,7 @@ use norte_code_wire::{ServerEventKind, SessionKey};
 use crate::service;
 mod configure;
 pub(super) mod review;
+mod submit;
 use configure::configure;
 
 /// What the run prints.
@@ -330,8 +331,7 @@ async fn converse(
     let budget = timeout_s.map(std::time::Duration::from_secs);
     let mut last_event = std::time::Instant::now();
     let key = SessionKey::new(session.to_owned());
-    let mut turn: Option<String> = None;
-    let mut sent = false;
+    let mut turn: Option<norte_code_client::PromptSubmission> = None;
     loop {
         // The clock restarts on every event: a turn that keeps reporting is
         // alive, and only a silent one runs out. This is how a turn that never
@@ -341,10 +341,8 @@ async fn converse(
             e = &mut reviewer => return Err(Failure::new(FailureKind::Rejected,e)),
             () = &mut interrupt => {
                 printer.flush();
-                if let Some(turn) = turn.as_deref()
-                    && let Ok(id) = norte_code_client::TurnId::new(turn.to_owned())
-                {
-                    let _ = api.cancel_turn(session, &id).await;
+                if let Some(id) = turn.as_ref() {
+                    let _ = api.cancel_turn(session, id.submitted_id()).await;
                 }
                 return Err(Failure::new(FailureKind::Cancelled, "interrupted by the user"));
             }
@@ -367,7 +365,6 @@ async fn converse(
                 }
             },
         };
-        last_event = std::time::Instant::now();
         let Some(event) = next else {
             printer.flush();
             return Err(Failure::new(
@@ -375,15 +372,29 @@ async fn converse(
                 "the session stream closed before the turn finished",
             ));
         };
-        printer.frame(&event);
         if event.session.as_ref() != Some(&key) {
             continue;
         }
+        if let Some(input) = &mut turn {
+            if !submit::serves(input, &event)? {
+                continue;
+            }
+        } else {
+            if let ServerEventKind::AttachmentState(state) = &event.kind
+                && submit::our_controller(api, state)?
+            {
+                turn = Some(submit::queue(api, session, prompt).await?);
+                last_event = std::time::Instant::now();
+            }
+            continue;
+        }
+        last_event = std::time::Instant::now();
+        printer.frame(&event);
         match &event.kind {
-            ServerEventKind::InputAccepted(accepted) => turn = Some(accepted.turn_id.clone()),
-            ServerEventKind::TurnStarted(started) => turn = Some(started.turn.to_string()),
-            ServerEventKind::TurnActive(info) => turn = Some(info.turn.turn_id.clone()),
-            ServerEventKind::TurnPhase(_) => {}
+            ServerEventKind::InputAccepted(_)
+            | ServerEventKind::TurnStarted(_)
+            | ServerEventKind::TurnActive(_)
+            | ServerEventKind::TurnPhase(_) => {}
             ServerEventKind::TurnFinished(_) => {
                 printer.flush();
                 break;
@@ -418,30 +429,6 @@ async fn converse(
             _ => {}
         }
         printer.item(&event.kind);
-        if !sent {
-            // A headless run ends with this turn, so nothing would read a
-            // detached job's result: the instruction keeps the model from
-            // starting one.
-            let text = format!(
-                "{prompt}\n\nThis run is headless: nobody will read a detached job's result, and no subagent can be managed after it. Do not call any subagent tool (spawn_agent, message_agent, wait_agent, inspect_agent, list_agents, stop_agent, delete_agent, ask_delegator) and do not set `detach: true` on any tool call. Do the work yourself and wait for it."
-            );
-            api.send_prompt(session, Some(&text), None, None, "queue")
-                .await
-                .map_err(|error| {
-                    Failure::new(
-                        FailureKind::Rejected,
-                        format!("the message was rejected: {error}"),
-                    )
-                })?;
-            sent = true;
-        }
-    }
-    if turn.is_none() {
-        // The stream said nothing about a turn, so there is no answer to print.
-        return Err(Failure::new(
-            FailureKind::NoTurn,
-            "the session accepted the message but reported no turn",
-        ));
     }
     printer.finish().await
 }
@@ -507,7 +494,7 @@ impl<'a> Printer<'a> {
     }
 
     /// Handles one frame before it is classified.
-    fn frame(&mut self, event: &norte_code_wire::ServerEvent) {
+    fn frame(&mut self, event: &norte_code_client::DecodedEvent) {
         if self.mode == Mode::Raw {
             println!("{}", serde_json::to_string(event).unwrap_or_default());
         }
@@ -521,7 +508,7 @@ impl<'a> Printer<'a> {
     }
 
     /// Folds one event into what is printed.
-    fn item(&mut self, kind: &ServerEventKind) {
+    fn item(&mut self, kind: &norte_code_client::ReceivedKind) {
         match kind {
             ServerEventKind::Delta(delta) => match &delta.delta {
                 norte_code_wire::Delta::Text { text, .. } => {

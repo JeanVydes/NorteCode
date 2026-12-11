@@ -3,6 +3,13 @@ use super::RestClient;
 use crate::{ClientError, RemoteClient};
 
 impl RestClient {
+    /// Whether a snapshot names this command client and its paired stream.
+    /// A snapshot from a different attachment must not authorize a submission.
+    #[must_use]
+    pub fn owns_attachment(&self, received: Option<&str>) -> bool {
+        received == Some(self.client_id.as_str())
+    }
+
     /// Start a stream client for an already selected session and agent. It uses
     /// the same controller identity and credentials as this command client.
     ///

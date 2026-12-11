@@ -18,7 +18,7 @@ fn a_turn_active_event_restores_the_running_turn() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut None);
+    fold(&event.into(), &mut tree, &mut model, &mut None);
 
     let active = model
         .session()
@@ -65,7 +65,7 @@ fn a_plugin_message_event_is_drawn_in_the_transcript() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     let transcript = tree.find::<ui::Transcript>("stream").expect("stream");
     let snapshot = serde_json::to_string(transcript).expect("transcript snapshot");
@@ -87,7 +87,7 @@ fn a_plugin_message_rejection_is_drawn_as_a_warning() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     let transcript = tree.find::<ui::Transcript>("stream").expect("stream");
     let snapshot = serde_json::to_string(transcript).expect("transcript snapshot");
@@ -126,8 +126,9 @@ fn a_session_phase_frame_for_the_active_turn_is_kept() {
     let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
     let mut model = UiModel::detached();
     model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
-        id: "turn_7".to_owned(),
+        id: "opaque-seven".to_owned(),
     });
+    model.session_mut().active_runtime_turn = Some(7);
     let phase = |turn: Option<u64>| ServerEvent {
         request_id: 0,
         session: Some(SessionKey::new("session_1")),
@@ -137,14 +138,14 @@ fn a_session_phase_frame_for_the_active_turn_is_kept() {
         }),
     };
 
-    fold(&phase(Some(7)), &mut tree, &mut model, &mut None);
+    fold(&phase(Some(7)).into(), &mut tree, &mut model, &mut None);
     assert_eq!(
         model.session().session_phase,
         Some(norte_code_wire::Phase::AwaitingTool)
     );
     // A frame for a turn that is no longer active is late, not news.
     model.session_mut().session_phase = None;
-    fold(&phase(Some(3)), &mut tree, &mut model, &mut None);
+    fold(&phase(Some(3)).into(), &mut tree, &mut model, &mut None);
     assert_eq!(model.session().session_phase, None);
 }
 
@@ -153,8 +154,9 @@ fn an_unscoped_idle_phase_does_not_hide_an_active_turn() {
     let mut tree = composer_tree(Arc::new(FakeClipboard::default()));
     let mut model = UiModel::detached();
     model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
-        id: "turn_7".to_owned(),
+        id: "opaque-seven".to_owned(),
     });
+    model.session_mut().active_runtime_turn = Some(7);
     model.session_mut().turn = TurnState::Connecting;
     let event = ServerEvent {
         request_id: 0,
@@ -165,8 +167,88 @@ fn an_unscoped_idle_phase_does_not_hide_an_active_turn() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut None);
+    fold(&event.into(), &mut tree, &mut model, &mut None);
 
     assert_eq!(model.session().session_phase, None);
     assert_eq!(model.session().turn, TurnState::Connecting);
+}
+
+#[test]
+fn opaque_turns_survive_the_raep_decoder_to_the_transcript_without_an_ordinal() {
+    use raep_types::{Envelope, FrameType, StandardFrameType, TurnId};
+    fn received(
+        kind: StandardFrameType,
+        id: &TurnId,
+        payload: serde_json::Value,
+    ) -> norte_code_client::DecodedEvent {
+        let mut frame = Envelope::new(FrameType::Standard(kind), payload, 1);
+        frame.session_id = "session_1".into();
+        frame.turn_id = Some(id.clone());
+        norte_code_client::decode_frame(&frame)
+            .expect("valid frame")
+            .expect("client event")
+    }
+    let mut model = UiModel::detached();
+    let mut tree = ui::build_tree(&model);
+    let mut commands = None;
+    let a = TurnId::new("distinct-parent-a").expect("opaque ID");
+    let b = TurnId::new("17").expect("numeric-looking opaque ID");
+    let phase = |id: &TurnId, state: &str| {
+        received(
+            StandardFrameType::TurnStateChanged,
+            id,
+            serde_json::json!({"state":state}),
+        )
+    };
+    let delta = |id: &TurnId, text: &str| {
+        received(
+            StandardFrameType::TokenDelta,
+            id,
+            serde_json::json!({"channel":"text","delta":text,"index":0}),
+        )
+    };
+    fold(&phase(&a, "STARTED"), &mut tree, &mut model, &mut commands);
+    fold(&delta(&a, "first"), &mut tree, &mut model, &mut commands);
+    fold(&phase(&b, "QUEUED"), &mut tree, &mut model, &mut commands);
+    assert_eq!(
+        model.session().active_turn.as_ref().map(|t| t.id.as_str()),
+        Some(a.as_str())
+    );
+    fold(
+        &phase(&a, "COMPLETED"),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    fold(&phase(&b, "STARTED"), &mut tree, &mut model, &mut commands);
+    fold(&delta(&a, "stale"), &mut tree, &mut model, &mut commands);
+    fold(
+        &phase(&a, "COMPLETED"),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
+    fold(&delta(&b, "second"), &mut tree, &mut model, &mut commands);
+    assert_eq!(
+        model.session().active_turn.as_ref().map(|t| t.id.as_str()),
+        Some(b.as_str())
+    );
+    assert_eq!(model.session().active_runtime_turn, None);
+    let rows: Vec<_> = tree
+        .find::<ui::Transcript>("stream")
+        .expect("transcript")
+        .items()
+        .iter()
+        .filter_map(|item| {
+            if let ui::Item::Assistant { text, turn } = item {
+                Some((text.as_str(), turn.as_ref().map(TurnId::as_str)))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("first", Some(a.as_str())), ("second", Some(b.as_str()))]
+    );
 }

@@ -2,6 +2,47 @@ use super::super::*;
 use super::*;
 
 #[test]
+fn sealed_history_frontier_is_visible_without_stopping_the_active_turn() {
+    let key = SessionKey::new("sealed-history-test");
+    let mut model = UiModel::detached();
+    model.tab = Tab::Chat;
+    model.focus_session(&key);
+    model.session_mut().active_turn = Some(ActiveTurn { id: "live".into() });
+    model.session_mut().turn = TurnState::Streaming;
+    let mut tree = ui::build_tree(&model);
+    fold(
+        &ServerEvent {
+            request_id: 1,
+            session: Some(key),
+            kind: ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
+                earlier_history_unavailable: true,
+                has_more: false,
+                next: None,
+                items: vec![],
+            }),
+        }
+        .into(),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert_eq!(
+        model
+            .session()
+            .active_turn
+            .as_ref()
+            .expect("turn still active")
+            .id,
+        "live"
+    );
+    assert_eq!(model.session().turn, TurnState::Streaming);
+    assert!(
+        painted_text(&mut tree, &model).contains("Earlier history"),
+        "reader should see the frontier"
+    );
+}
+
+#[test]
 
 fn a_session_renamed_event_updates_the_list_and_attached_title() {
     let key = SessionKey::new("session_1");
@@ -22,7 +63,8 @@ fn a_session_renamed_event_updates_the_list_and_attached_title() {
             kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
             }),
-        },
+        }
+        .into(),
         &mut tree,
         &mut model,
         &mut commands,
@@ -50,7 +92,8 @@ fn a_session_renamed_event_reaches_the_rail() {
             kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
             }),
-        },
+        }
+        .into(),
         &mut tree,
         &mut model,
         &mut commands,
@@ -332,6 +375,7 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
         .expect("attached event");
     sender
         .try_send(ClientEvent::History(norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
             next: None,
             items: vec![norte_code_wire::HistoryItem {
                 id: "item-1".to_owned(),
@@ -394,7 +438,7 @@ fn a_started_job_appears_in_the_rail_model() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     assert_eq!(model.session().jobs.len(), 1);
     assert_eq!(model.session().jobs[0].id, "job_1");
@@ -438,7 +482,7 @@ fn a_model_changed_event_refreshes_the_rail_window() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     assert_eq!(
         model.session().model.as_ref().map(|m| m.id.as_str()),
@@ -466,7 +510,7 @@ fn a_session_todos_event_updates_the_rail_model() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     assert_eq!(model.session().todos.len(), 1);
     assert_eq!(model.session().todos[0].content, "write tests");
@@ -614,7 +658,7 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
     let (sender, receiver) = mpsc::channel(8);
     let delta = |text: &str| {
         ServerEventKind::Delta(DeltaEvent {
-            turn: 3,
+            turn: Some(3),
             delta: norte_code_wire::Delta::Text {
                 index: 0,
                 text: text.to_owned(),
@@ -625,14 +669,16 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
         (&first, delta("First tab response")),
         (
             &second,
-            ServerEventKind::TurnStarted(TurnStarted { turn: 3 }),
+            ServerEventKind::TurnStarted(TurnStarted { turn: Some(3) }),
         ),
         (&second, delta("Second tab response")),
         (
             &second,
             ServerEventKind::TurnFinished(TurnFinished {
+                policy_stop: None,
+                error: None,
                 cancelled: false,
-                turn: 3,
+                turn: Some(3),
                 phase: norte_code_wire::Phase::Idle,
                 committed: true,
                 output_schema_valid: None,
@@ -647,7 +693,13 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
             }),
         ),
     ] {
-        let event = ServerEvent::new(0, Some(key.clone()), kind);
+        let mut event: norte_code_client::DecodedEvent = ServerEvent {
+            request_id: 0,
+            session: Some(key.clone()),
+            kind,
+        }
+        .into();
+        event.turn_id = raep_types::TurnId::new("turn_3").ok();
         sender
             .try_send(ClientEvent::Server(Box::new(event)).for_session(key))
             .expect("queued");

@@ -94,7 +94,7 @@ fn fold_parked_event(
         return false;
     };
     if let ClientEvent::Server(incoming) = &event
-        && super::attachment_state::outdated(&incoming.kind, state)
+        && super::attachment_state::outdated(&incoming.kind, incoming.turn_id.as_ref(), state)
     {
         return false;
     }
@@ -122,14 +122,11 @@ fn fold_parked_event(
         ClientEvent::Server(event) => {
             let state = model.registry.state_mut(target);
             match &event.kind {
-                norte_code_wire::ServerEventKind::TurnFinished(finished) => {
-                    state.detached_job_turns.remove(&finished.turn)
-                }
-                norte_code_wire::ServerEventKind::TurnStopped(_) => state
-                    .active_turn
+                norte_code_wire::ServerEventKind::TurnFinished(_)
+                | norte_code_wire::ServerEventKind::TurnStopped(_) => event
+                    .turn_id
                     .as_ref()
-                    .and_then(|turn| crate::ui::parse_turn(Some(&turn.id)))
-                    .is_some_and(|turn| state.detached_job_turns.remove(&turn)),
+                    .is_some_and(|id| state.detached_job_turns.remove(id)),
                 _ => false,
             }
         }

@@ -172,6 +172,60 @@ pub(super) async fn start_writer(
 /// Numbers, writes and publishes one frame.
 async fn write_frame(
     session_id: &str,
+    frame: Envelope<Value>,
+    state: &AsyncMutex<ProtocolJournal>,
+    replay: &Arc<dyn norte_code_core::replay::ReplayJournal>,
+    events: &broadcast::Sender<Envelope<Value>>,
+) -> Result<Envelope<Value>, String> {
+    if state.lock().await.publication_gaps.contains(session_id) {
+        let barrier = recovery_control(session_id);
+        append_frame(session_id, barrier, state, replay, events).await?;
+        state.lock().await.publication_gaps.remove(session_id);
+    }
+    let result = append_frame(session_id, frame, state, replay, events).await;
+    if result.is_err() {
+        signal_gap(session_id, state, events).await;
+    }
+    result
+}
+
+/// A live recovery control has no seq, makes no claim that the lost frame was persisted,
+/// and never advances a resume cursor. One per gap is enough even if the journal remains down.
+pub(super) async fn signal_gap(
+    session: &str,
+    state: &AsyncMutex<ProtocolJournal>,
+    events: &broadcast::Sender<Envelope<Value>>,
+) {
+    if state
+        .lock()
+        .await
+        .publication_gaps
+        .insert(session.to_owned())
+    {
+        let _ = events.send(recovery_control(session));
+    }
+}
+
+fn recovery_control(session: &str) -> Envelope<Value> {
+    let payload = raep_types::ErrorPayload {
+        code: norte_code_wire::ErrorCode::ReplayUnavailable.to_string(),
+        message:
+            "A turn event could not be published. Refresh this session's history and active turn."
+                .into(),
+        retryable: Some(false),
+        details: None,
+    };
+    let mut frame = Envelope::new(
+        super::standard(raep_types::StandardFrameType::Error),
+        crate::payloads::payload(payload),
+        super::now_millis(),
+    );
+    frame.session_id = session.into();
+    frame
+}
+
+async fn append_frame(
+    session_id: &str,
     mut frame: Envelope<Value>,
     state: &AsyncMutex<ProtocolJournal>,
     replay: &Arc<dyn norte_code_core::replay::ReplayJournal>,

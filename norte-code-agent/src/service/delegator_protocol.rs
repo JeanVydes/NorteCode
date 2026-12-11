@@ -71,22 +71,31 @@ impl Service {
         Ok((suspended, queued))
     }
 
-    /// Stores the messages the child registry is holding for `child`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ServiceError::UnknownSession`] when the child is not known,
-    /// or a persistence error.
-    pub(super) async fn persist_pending_child_messages(
+    /// Called under the session writer: save a private FIFO proposal before
+    /// publishing it. No other writer can persist the rejected proposal.
+    pub(super) async fn save_proposed_child_queue(
         &self,
-        parent: &SessionKey,
         child: &SessionKey,
+        pending: &[String],
     ) -> Result<(), ServiceError> {
+        let workdir = self.workspace_root.display().to_string();
+        let mut row = self
+            .sessions
+            .read(child, |r| Self::stored_session(r, child, workdir))
+            .ok_or_else(|| ServiceError::UnknownSession(child.to_string()))?;
+        row.stats
+            .get_or_insert_with(Default::default)
+            .pending_delegator_messages = pending.to_vec();
+        self.directory.save_session(&row).await?;
+        Ok(())
+    }
+
+    /// The registry's FIFO is the live source. Call under the session writer
+    /// after publishing or consuming; ordinary persists then see the same FIFO.
+    pub(super) fn sync_child_queue(&self, parent: &SessionKey, child: &SessionKey) {
         let pending = self.children.pending_messages(parent, child);
-        self.sessions.require_mut(child, |record| {
-            record.live.pending_delegator_messages = pending;
-        })?;
-        self.persist(child).await
+        self.sessions
+            .edit(child, |r| r.live.pending_delegator_messages = pending);
     }
 
     /// Holds a message for `key` while its delegator is suspended (RFC

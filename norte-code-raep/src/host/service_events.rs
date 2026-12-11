@@ -1,28 +1,20 @@
 //! Mapping agent events into RAEP frames.
 
-#[allow(unused_imports)]
-#[allow(clippy::wildcard_imports)]
-use super::*;
-
-use super::NorteCodeRaepHost;
+use super::{
+    Arc, Envelope, HostError, NorteCodeRaepHost, SessionKey, StandardFrameType, Value, payload,
+    standard, to_norte_modality,
+};
 use norte_code_wire::{Delta, ServerEventKind};
 use raep_types::TurnId;
 
+mod registration;
+
 impl NorteCodeRaepHost {
-    /// Spawns the drain from the service's delegation events into this
-    /// host's frame broadcast (RFC 8.2.10).
-    ///
-    /// The service emits `ChildSessionStarted/Updated` and
-    /// `DelegatorStateChanged` on its own broadcast when a child is spawned
-    /// or its delegator is suspended; the host turns each one into the
-    /// standard frame on the parent's stream, with the same `seq` ordering
-    /// as every other frame of that session. Without this drain the events
-    /// would sit in the service's channel with no reader.
+    /// Installs the host's unique consumer of autonomous lifecycle and status events.
+    /// Auxiliary-status overflow requires snapshot recovery; a turn's stream uses backpressure.
     ///
     /// # Errors
-    ///
-    /// Returns an error when the delegation receiver has already been taken:
-    /// the host takes it exactly once, at startup.
+    /// Returns an error if another consumer already owns this ingress.
     pub fn spawn_delegation_drain(
         self: &Arc<Self>,
     ) -> Result<tokio::task::JoinHandle<()>, HostError> {
@@ -32,58 +24,67 @@ impl NorteCodeRaepHost {
         let host = Arc::clone(self);
         Ok(tokio::spawn(async move {
             let mut receiver = receiver;
+            let mut publications = std::collections::HashMap::<String, Publication>::new();
             loop {
                 match receiver.recv().await {
                     Ok(event) => {
-                        let session_id = event
-                            .session
-                            .as_ref()
-                            .map_or_else(String::new, |key| key.as_str().to_owned());
-                        if session_id.is_empty() {
+                        let Some(session_id) = event.session.as_ref().map(ToString::to_string)
+                        else {
                             continue;
+                        };
+                        let mut publication = publications.remove(&session_id).unwrap_or_default();
+                        let terminal = matches!(
+                            event.kind,
+                            ServerEventKind::TurnFinished(_) | ServerEventKind::TurnStopped(_)
+                        );
+                        let result = host
+                            .publish_turn_event(&session_id, event, &mut publication, &[])
+                            .await;
+                        if result.is_err() && terminal {
+                            publication.current = None;
                         }
-                        let turn_ended = host.track_detached_turn_event(&session_id, &event).await;
-                        if let Err(error) = host.emit_event(&session_id, event).await {
-                            tracing::warn!(%error, session = %session_id, "delegation event could not be emitted");
+                        if publication.current.is_some() {
+                            publications.insert(session_id.clone(), publication);
                         }
-                        if turn_ended
-                            && let Some(next) = host.reserve_next_queued_turn(&session_id).await
-                            && let Err(error) = host.start_queued_turn(&session_id, next).await
-                        {
-                            tracing::warn!(%error, session = %session_id, "queued turn could not start after detached turn");
+                        if let Err(error) = result {
+                            tracing::error!(%error, session = %session_id, "delegation publication failed; session needs recovery");
+                            host.mark_publication_gap(&session_id).await;
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
-                        tracing::warn!(lost, "delegation event stream lagged; frames were dropped");
+                    Err(norte_code_agent::service::DelegationError::Closed) => break,
+                    Err(norte_code_agent::service::DelegationError::Lagged {
+                        count,
+                        mut sessions,
+                        lifecycle_lost,
+                    }) => {
+                        if sessions.is_empty() {
+                            sessions.extend(
+                                host.runtime
+                                    .service
+                                    .sessions()
+                                    .into_iter()
+                                    .map(|info| info.session),
+                            );
+                        }
+                        for key in sessions {
+                            forget_lost_turn(&mut publications, key.as_str(), lifecycle_lost);
+                            let event = norte_code_wire::ServerEvent::error(
+                                0,
+                                Some(key.clone()),
+                                norte_code_wire::ErrorCode::ReplayUnavailable,
+                                format!(
+                                    "{count} notifications were lost before publication; refresh the session snapshot and history."
+                                ),
+                            );
+                            if let Err(error) = host.emit_event(key.as_str(), event).await {
+                                tracing::error!(%error, session = %key, "could not publish status recovery barrier");
+                                host.mark_publication_gap(key.as_str()).await;
+                            }
+                        }
                     }
                 }
             }
         }))
-    }
-
-    /// Projects turns originating outside a protocol request onto the session stream.
-    pub(super) async fn track_detached_turn_event(
-        &self,
-        session_id: &str,
-        event: &norte_code_wire::ServerEvent,
-    ) -> bool {
-        match &event.kind {
-            ServerEventKind::TurnStarted(started) => {
-                if let Ok(turn_id) = TurnId::new(started.turn.to_string()) {
-                    let mut state = self.state.lock().await;
-                    state.turns.set_alias(
-                        session_id,
-                        started.turn,
-                        turn_id.clone(),
-                        self.config.idempotency_capacity,
-                    );
-                }
-                false
-            }
-            ServerEventKind::TurnFinished(_) | ServerEventKind::TurnStopped(_) => true,
-            _ => false,
-        }
     }
 
     pub(crate) async fn collect_service_events(
@@ -99,102 +100,128 @@ impl NorteCodeRaepHost {
         &self,
         session_id: &str,
         mut stream: norte_code_agent::EventStream,
-        mut client_turn: Option<TurnId>,
+        client_turn: Option<TurnId>,
         requested_output: &[raep_types::Modality],
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         use futures_util::StreamExt;
         let mut output = Vec::new();
-        let mut stream_turn = None;
+        let mut publication = Publication {
+            requested: client_turn,
+            current: None,
+        };
+        let mut first_error = None;
         while let Some(event) = stream.next().await {
-            let event_session = event
-                .session
+            match self
+                .publish_turn_event(session_id, event, &mut publication, requested_output)
+                .await
+            {
+                Ok(frames) => output.extend(frames),
+                Err(error) => {
+                    self.mark_publication_gap(session_id).await;
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(ref current) = publication.current
+            && self.state.lock().await.turns.awaiting(session_id, current)
+        {
+            self.mark_publication_gap(session_id).await;
+            first_error.get_or_insert_with(|| {
+                HostError::InvalidFrame(
+                    "turn stream ended without a published terminal; refresh session history"
+                        .into(),
+                )
+            });
+        }
+        first_error.map_or(Ok(output), Err)
+    }
+
+    async fn mark_publication_gap(&self, session: &str) {
+        super::emission::signal_gap(session, &self.state, &self.events).await;
+    }
+
+    /// Applies request-independent publication semantics to exactly one service event.
+    async fn publish_turn_event(
+        &self,
+        session_id: &str,
+        event: norte_code_wire::ServerEvent,
+        publication: &mut Publication,
+        requested_output: &[raep_types::Modality],
+    ) -> Result<Vec<Envelope<Value>>, HostError> {
+        let mut output = Vec::new();
+        let event_session = event
+            .session
+            .as_ref()
+            .map_or_else(|| session_id.to_owned(), |key| key.as_str().to_owned());
+        if let ServerEventKind::TurnStarted(started) = &event.kind {
+            self.register_publication(&event_session, started.turn, publication)
+                .await?;
+        }
+        if let ServerEventKind::Delta(delta) = &event.kind
+            && matches!(delta.delta, Delta::Media { .. })
+        {
+            return Ok(output);
+        }
+        if let ServerEventKind::MediaPartCompleted(completed) = &event.kind {
+            let (turn, index, media) = (completed.turn, completed.index, &completed.media);
+            if publication
+                .current
                 .as_ref()
-                .map_or_else(|| session_id.to_owned(), |key| key.as_str().to_owned());
-            if let ServerEventKind::TurnStarted(started) = &event.kind {
-                let turn = started.turn;
-                let mut state = self.state.lock().await;
-                let client_turn_id = match client_turn.take() {
-                    Some(id) => id,
-                    None => TurnId::new(turn.to_string())
-                        .map_err(|error| HostError::InvalidFrame(error.to_string()))?,
-                };
-                state.turns.set_alias(
-                    &event_session,
-                    turn,
-                    client_turn_id.clone(),
-                    self.config.idempotency_capacity,
-                );
-                let cancel = state.turns.started(&event_session, &client_turn_id);
-                stream_turn = Some((turn, client_turn_id));
-                drop(state);
-                if cancel {
-                    self.runtime
-                        .service
-                        .cancel_active_turn(&SessionKey::new(&event_session), turn);
-                }
-            }
-            if let ServerEventKind::Delta(delta) = &event.kind
-                && matches!(delta.delta, Delta::Media { .. })
+                .is_some_and(|current| current.number == turn)
+                && requested_output.iter().any(|modality| {
+                    to_norte_modality(modality) == norte::Modality::from(media.kind)
+                })
             {
-                continue;
-            }
-            if let ServerEventKind::MediaPartCompleted(completed) = &event.kind {
-                let (turn, index, media) = (completed.turn, completed.index, &completed.media);
-                if stream_turn
-                    .as_ref()
-                    .is_some_and(|(current, _)| *current == turn)
-                    && requested_output.iter().any(|modality| {
-                        to_norte_modality(modality) == norte::Modality::from(media.kind)
-                    })
-                {
-                    output.extend(
-                        self.emit_media_output(&event_session, turn, index, media)
-                            .await?,
-                    );
-                }
-                continue;
-            }
-            let current = |number: u64| {
-                stream_turn
-                    .as_ref()
-                    .filter(|(turn, _)| *turn == number)
-                    .map(|(_, id)| id.clone())
-            };
-            if let ServerEventKind::ToolStarted(started) = &event.kind
-                && let Some(id) = current(started.turn)
-            {
-                output.push(
-                    self.tool_phase(&event_session, id, raep_types::TurnState::ExecutingTool)
+                output.extend(
+                    self.emit_media_output(&event_session, turn, index, media)
                         .await?,
                 );
             }
-            let tool_finished = match &event.kind {
-                ServerEventKind::ToolFinished(finished) => current(finished.turn),
-                _ => None,
-            };
-            let (finished_turn, stopped_turn_id) = match &event.kind {
-                ServerEventKind::TurnFinished(finished) => (Some(finished.turn), None),
-                ServerEventKind::TurnStopped { .. } => stream_turn
-                    .as_ref()
-                    .map_or((None, None), |(turn, id)| (Some(*turn), Some(id.clone()))),
-                _ => (None, None),
-            };
+            return Ok(output);
+        }
+        let number = match &event.kind {
+            ServerEventKind::TurnStopped(stopped) => stopped
+                .turn
+                .or_else(|| publication.current.as_ref().map(|current| current.number)),
+            _ => super::turn_id_for_event(&event.kind),
+        };
+        let tool_finished = matches!(&event.kind, ServerEventKind::ToolFinished(_));
+        let terminal = matches!(
+            &event.kind,
+            ServerEventKind::TurnFinished(_) | ServerEventKind::TurnStopped(_)
+        );
+        if matches!(&event.kind, ServerEventKind::ToolStarted(_))
+            && let Some(turn) = number
+        {
             output.push(
-                self.emit_event_with_turn_id(session_id, event, stopped_turn_id.clone())
+                self.tool_phase(&event_session, turn, raep_types::TurnState::ExecutingTool)
                     .await?,
             );
-            if let Some(id) = tool_finished {
-                output.push(
-                    self.tool_phase(&event_session, id, raep_types::TurnState::CallingProvider)
-                        .await?,
-                );
+        }
+        let mut event = event;
+        if let ServerEventKind::TurnStopped(stopped) = &mut event.kind {
+            stopped.turn = number;
+        }
+        output.push(self.emit_event(session_id, event).await?);
+        if tool_finished && let Some(turn) = number {
+            output.push(
+                self.tool_phase(&event_session, turn, raep_types::TurnState::CallingProvider)
+                    .await?,
+            );
+        }
+        if terminal && let Some(turn) = number {
+            if publication
+                .current
+                .as_ref()
+                .is_some_and(|current| current.number == turn)
+            {
+                publication.current = None;
             }
-            if finished_turn.is_some() || stopped_turn_id.is_some() {
-                stream_turn = None;
-                if let Some(next) = self.reserve_next_queued_turn(&event_session).await {
-                    output.extend(self.start_queued_turn(&event_session, next).await?);
-                }
-            }
+            self.state
+                .lock()
+                .await
+                .turns
+                .published(&event_session, turn);
         }
         Ok(output)
     }
@@ -202,20 +229,44 @@ impl NorteCodeRaepHost {
     async fn tool_phase(
         &self,
         session: &str,
-        id: TurnId,
+        turn: u64,
         state: raep_types::TurnState,
     ) -> Result<Envelope<Value>, HostError> {
-        self.emit_with_turn_id(
+        self.emit_with_turn(
             session,
-            StandardFrameType::TurnStateChanged,
+            standard(StandardFrameType::TurnStateChanged),
             payload(raep_types::TurnStateChanged {
                 state,
                 stop_reason: None,
                 usage: None,
                 error: None,
             }),
-            id,
+            Some(turn),
+            None,
+            None,
         )
         .await
     }
 }
+
+/// Correlates a client reservation (when present) to its runtime stream.
+#[derive(Default)]
+struct Publication {
+    requested: Option<TurnId>,
+    current: Option<Arc<super::turn_book::LiveTurn>>,
+}
+
+/// A missing status update does not transfer the active publication receipt.
+fn forget_lost_turn(
+    publications: &mut std::collections::HashMap<String, Publication>,
+    session: &str,
+    lifecycle_lost: bool,
+) {
+    if lifecycle_lost {
+        publications.remove(session);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/host/publication_gap.rs"]
+mod publication_gap;

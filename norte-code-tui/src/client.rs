@@ -61,7 +61,7 @@ pub(crate) enum ClientEvent {
     /// The session stream is connected.
     Reconnected,
     /// A server event arrived.
-    Server(Box<norte_code_wire::ServerEvent>),
+    Server(Box<norte_code_client::DecodedEvent>),
     /// A model selection was persisted for one session.
     ModelSelection {
         /// Session whose model changed.
@@ -133,7 +133,7 @@ pub(crate) enum ClientEvent {
     /// RPC-confirmed identity for this exact local submission; never inferred from SSE order.
     PromptReceipt {
         ticket: u64,
-        turn: Option<u64>,
+        turn: Option<raep_types::TurnId>,
     },
     /// An older page, to put above what is shown.
     OlderHistory {
@@ -346,14 +346,14 @@ pub(crate) enum UiCommand {
         /// The session to fork.
         session: norte_code_wire::SessionKey,
         /// The turn to fork from, when known.
-        turn: Option<u64>,
+        turn: Option<raep_types::TurnId>,
     },
     /// Rewind the session to a turn.
     Rewind {
         /// The session to rewind.
         session: norte_code_wire::SessionKey,
         /// The turn to rewind to, when known.
-        turn: Option<u64>,
+        turn: Option<raep_types::TurnId>,
     },
     /// Store a provider key on the host.
     SaveSecret {
@@ -1031,11 +1031,17 @@ async fn fork_session(
     client: &RemoteClient,
     api: &RestClient,
     session: &norte_code_wire::SessionKey,
-    turn: Option<u64>,
+    turn: Option<raep_types::TurnId>,
     events: &Sender<ClientEvent>,
 ) {
-    let id = turn.map(turn_id);
-    match api.fork(session.as_str(), id.as_deref(), None).await {
+    match api
+        .fork(
+            session.as_str(),
+            turn.as_ref().map(raep_types::TurnId::as_str),
+            None,
+        )
+        .await
+    {
         Ok(forked) => {
             // The fork is a real session in the host's list; find its summary
             // so the app can attach to it instead of leaving us on the original.
@@ -1072,7 +1078,7 @@ async fn fork_session(
 async fn rewind_session(
     api: &RestClient,
     session: &norte_code_wire::SessionKey,
-    turn: Option<u64>,
+    turn: Option<raep_types::TurnId>,
     events: &Sender<ClientEvent>,
 ) {
     let Some(turn) = turn else {
@@ -1086,7 +1092,7 @@ async fn rewind_session(
             .await;
         return;
     };
-    match api.rewind(session.as_str(), &turn_id(turn), true).await {
+    match api.rewind(session.as_str(), turn.as_str(), true).await {
         Ok(rewound) => {
             let _ = events
                 .send(
@@ -1655,11 +1661,8 @@ async fn apply_command(
     None
 }
 
-#[derive(Default)]
-struct StreamRecovery {
-    turn_running: bool,
-    history_needed: bool,
-}
+mod recovery;
+use recovery::StreamRecovery;
 
 async fn drive_stream(
     stream: &mut EventStream,
@@ -1701,20 +1704,7 @@ async fn drive_stream(
                     .await;
             }
         }
-        match &event.kind {
-            norte_code_wire::ServerEventKind::TurnStarted { .. }
-            | norte_code_wire::ServerEventKind::InputAccepted { .. }
-            | norte_code_wire::ServerEventKind::TurnPhase { .. }
-            | norte_code_wire::ServerEventKind::Delta { .. } => recovery.turn_running = true,
-            norte_code_wire::ServerEventKind::TurnFinished { .. }
-            | norte_code_wire::ServerEventKind::TurnStopped { .. } => recovery.turn_running = false,
-            norte_code_wire::ServerEventKind::Error(error)
-                if error.code == norte_code_wire::ErrorCode::ReplayUnavailable =>
-            {
-                recovery.history_needed = true;
-            }
-            _ => {}
-        }
+        let reload_history = recovery.observe(&event);
         if events
             .send(ClientEvent::Server(Box::new(event)).for_session(target))
             .await
@@ -1722,9 +1712,8 @@ async fn drive_stream(
         {
             return false;
         }
-        if recovery.history_needed && !recovery.turn_running {
+        if reload_history {
             fetch_history(api, target.as_str(), events).await;
-            recovery.history_needed = false;
         }
     }
 }
@@ -1732,7 +1721,3 @@ async fn drive_stream(
 #[cfg(test)]
 #[path = "../tests/unit/client.rs"]
 mod tests;
-
-fn turn_id(turn: u64) -> String {
-    format!("turn_{turn}")
-}

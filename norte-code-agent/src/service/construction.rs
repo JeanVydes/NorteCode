@@ -13,7 +13,7 @@ use norte_code_core::catalog::Catalog;
 use norte_code_core::directory::DirectoryBackend;
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_store_memory::InMemoryStore;
-use norte_code_wire::{CompactionWhen, ServerEvent, SessionKey};
+use norte_code_wire::{CompactionWhen, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::provider::{ModelFactory, ModelSpec};
@@ -209,11 +209,8 @@ impl Service {
         let effects = Arc::new(EffectJournal::new(directory.clone()));
         let activity = Arc::new(ToolActivity::default());
         let plans = Arc::new(PlanRepository::new(directory.clone()));
-        let (delegation_sender, delegation_receiver) =
-            tokio::sync::broadcast::channel::<ServerEvent>(256);
-        let subagent_gate = Arc::new(super::subagents::Gate::new(
-            config.delegation.max_concurrent,
-        ));
+        let (delegation_sender, delegation_receiver) = super::delegation::channel::channel();
+        let subagent_gate = Arc::default();
         let configuration = Arc::new(super::configuration::ConfigAuthority::new(
             super::configuration::RuntimeConfiguration::initial(
                 config,
@@ -255,8 +252,8 @@ impl Service {
             // Connected in `with_directory`, which can await; `new` cannot.
             mcp_servers: RwLock::new(BTreeMap::new()),
             mcp_refresh: AsyncMutex::new(()),
-            delegation_events: Arc::new(delegation_sender),
-            delegation_rx: Arc::new(Mutex::new(Some(delegation_receiver))),
+            delegation_events: delegation_sender,
+            delegation_rx: Mutex::new(Some(delegation_receiver)),
             delegation_ports: super::delegation::ports::Ports::default(),
             turns: super::turn_coordinator::TurnCoordinator::default(),
             auto_turns: super::auto_turns::AutoTurns::default(),

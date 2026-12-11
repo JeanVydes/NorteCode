@@ -170,16 +170,16 @@ fn replay_dir() -> std::path::PathBuf {
 
 #[tokio::test]
 async fn a_file_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
         norte_code_store_jsonl::JsonlReplayJournal::open(replay_dir(), 64 * 1024),
-    ))
+    )))
     .await;
 }
 
 #[tokio::test]
 async fn a_memory_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(MemoryReplayJournal::new(
-        64 * 1024,
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
+        MemoryReplayJournal::new(64 * 1024),
     )))
     .await;
 }
@@ -187,7 +187,10 @@ async fn a_memory_journal_replays_between_attached_and_state() {
 #[tokio::test]
 async fn a_sqlite_journal_replays_between_attached_and_state() {
     let store = SqliteStore::in_memory().await.expect("store");
-    attach_delivers_replay_between_attached_and_state(Arc::new(store.replay(64 * 1024))).await;
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
+        store.replay(64 * 1024),
+    )))
+    .await;
 }
 
 #[tokio::test]

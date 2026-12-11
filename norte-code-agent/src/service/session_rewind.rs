@@ -26,11 +26,9 @@ impl Service {
         if restore_workspace {
             return Err(ServiceError::History("SNAPSHOT_NOT_FOUND".to_owned()));
         }
-        let to_turn = to_turn_id
-            .strip_prefix("turn_")
-            .unwrap_or(to_turn_id)
-            .parse::<u64>()
-            .map_err(|_| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
+        let to_turn = self
+            .history_turn_number(key, to_turn_id)
+            .ok_or_else(|| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
         let (_, _, phase) = self.require_record(key)?;
         if phase != ProtocolPhase::Idle {
             if !cancel_pending || !self.cancel_turn(key) {
@@ -109,14 +107,24 @@ impl Service {
         }
         let rewound_ids: Vec<String> = rewound
             .iter()
-            .map(|boundary| format!("turn_{}", boundary.turn))
+            .map(|boundary| {
+                boundary
+                    .public_id
+                    .as_ref()
+                    .map_or_else(|| format!("turn_{}", boundary.turn), ToString::to_string)
+            })
             .collect();
         let history = self.session_history_with_turns(key).await?;
         let archived: Vec<_> = history
             .into_iter()
             .filter_map(|(turn, role, kind, text, timestamp, call_id)| {
-                turn.filter(|turn| rewound_ids.contains(&format!("turn_{turn}")))
-                    .map(|turn| (turn, role, kind, text, timestamp, call_id))
+                let n = turn?;
+                let boundary = rewound.iter().find(|b| b.turn == n)?;
+                let mut row = norte_code_core::session_stats::RewoundItem::from((
+                    n, role, kind, text, timestamp, call_id,
+                ));
+                row.public_id.clone_from(&boundary.public_id);
+                Some(row)
             })
             .collect();
         // Tool calls in the removed turns are reported, not refused.
@@ -179,6 +187,7 @@ impl Service {
                             .iter()
                             .find_map(|(old, new)| (*old == old_head).then_some(*new))?;
                         Some(TurnBoundary {
+                            public_id: boundary.public_id.clone(),
                             turn: boundary.turn,
                             session: session_id,
                             head: Some(head),
@@ -214,12 +223,17 @@ impl Service {
                 .durable
                 .rewound_history
                 .iter()
-                .filter(|(turn, _, kind, _, _, _)| {
-                    *kind == norte_code_wire::ReplayedKind::ToolCall
-                        && turn_ids.contains(&format!("turn_{turn}"))
+                .filter(|row| {
+                    row.kind == norte_code_wire::ReplayedKind::ToolCall
+                        && turn_ids.contains(
+                            &row.public_id
+                                .as_ref()
+                                .map_or_else(|| format!("turn_{}", row.turn), ToString::to_string),
+                        )
                 })
-                .map(|(_, _, _, text, _, _)| {
-                    let (name, arguments) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+                .map(|row| {
+                    let (name, arguments) =
+                        row.text.split_once(' ').unwrap_or((row.text.as_str(), ""));
                     norte_code_wire::SideEffect {
                         tool_call_id: String::new(),
                         tool_name: name.trim().to_owned(),

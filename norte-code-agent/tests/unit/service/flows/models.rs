@@ -569,50 +569,6 @@ async fn a_plugin_tool_effect_reaches_the_next_model_request() {
 }
 #[tokio::test]
 
-async fn too_many_subagents_is_an_error_the_model_reads() {
-    // The cap is a semaphore, not a queue: past it, the call is an error
-    // the model reads rather than a run queued behind an unbounded fan-out.
-    use super::super::super::subagents::SubagentTool;
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let model = Arc::new(ScriptedModel::new(reference).turn_text("slow"));
-    let service = Arc::new(
-        Service::new(
-            subagent_config(),
-            catalog(),
-            Some(spec("scripted")),
-            Arc::new(ScriptedFactory {
-                model: Arc::clone(&model) as Arc<dyn Model>,
-            }),
-            Arc::new(InMemoryStore::new()),
-            Arc::new(InMemoryBlobStore::new()),
-            "system",
-        )
-        .expect("service"),
-    );
-    service.install_subagent_runner();
-    let runner = service.delegation_ports.runner.clone();
-    let tool = SubagentTool::new(
-        runner,
-        Arc::clone(&service.jobs),
-        Arc::clone(&service.steering),
-        Arc::clone(&service.detaches),
-        Arc::default(),
-        1,
-    );
-    // Take the one slot.
-    assert!(tool.gate_for_test().acquire().is_ok());
-    // The next one is an error, not a queue.
-    let error = tool.gate_for_test().acquire().expect_err("capped");
-    assert!(
-        error.contains("too many subagents"),
-        "the error names the cap: {error}"
-    );
-}
-#[tokio::test]
-
 /// With no provider from either source, the error says what to do and does
 /// not blame a file the plugin could have replaced.
 async fn a_plugin_offered_model_resolves_without_the_files() {

@@ -105,7 +105,13 @@ async fn terminal_checkpoint_failure_is_correlated_and_repaired_on_real_stores()
         let key = service.create_session(None).await.expect("create");
         let stream = service
             .start_turn(
-                7,
+                (
+                    7_u64,
+                    Some(
+                        norte_code_core::session_stats::PublicTurnId::new("alias-after-restart")
+                            .expect("public id"),
+                    ),
+                ),
                 Some(key.clone()),
                 Some("once".into()),
                 vec![],
@@ -177,6 +183,29 @@ async fn terminal_checkpoint_failure_is_correlated_and_repaired_on_real_stores()
         assert_eq!(stats.turn_boundaries[0].turn, 1);
         assert_eq!(stats.turn_boundaries[0].head, head);
         assert_eq!(stats.last_turn, 1);
+        let name = "alias-after-restart";
+        assert_eq!(reopened.history_turn_number(&key, name), Some(1));
+        assert_eq!(reopened.history_turn_number(&key, "turn_1"), None);
+        assert_eq!(
+            reopened
+                .public_turn_id(&key, 1)
+                .as_ref()
+                .map(norte_code_core::session_stats::PublicTurnId::as_str),
+            Some(name)
+        );
+        let (fork, at) = reopened
+            .fork_session(&key, None, Some(name), true, false)
+            .await
+            .expect("fork exact recovered turn");
+        assert_eq!(at.as_deref(), Some(name));
+        assert_eq!(reopened.history_turn_number(&fork, name), Some(1));
+        assert_eq!(
+            reopened
+                .rewind_session(&fork, name, true, false, false)
+                .await
+                .expect("rewind by real alias"),
+            [name]
+        );
         assert!(
             !reopened
                 .recover_pending_terminal(&key)
@@ -194,9 +223,12 @@ async fn terminal_checkpoint_watchdog_cannot_release_the_actual_runner() {
     let service = service();
     let key = service.create_session(None).await.expect("session");
     let owner = service.turns.admit(&key).await.expect("exclusive runner");
-    service.begin_terminal_turn(&key, 1).await.expect("journal");
+    service
+        .begin_terminal_turn(&key, 1, None)
+        .await
+        .expect("journal");
     owner.start(1);
-    let mut events = service.delegation_events.subscribe();
+    let mut events = service.delegation_rx_take().expect("watchdog receiver");
     assert!(service.cancel_active_turn(&key, 1));
     let stopped = tokio::time::timeout(Duration::from_secs(8), events.recv())
         .await
@@ -391,4 +423,54 @@ async fn failed_permission_write_preserves_the_prior_rule_in_memory_and_storage(
                 .contains(&"read".to_owned())
         );
     }
+}
+
+#[tokio::test]
+async fn historical_unnamed_rows_accept_legacy_cursors_but_modern_numeric_names_are_exact() {
+    let service = service();
+    let key = service.create_session(None).await.expect("session");
+    let stream = service
+        .start_turn(
+            (
+                1_u64,
+                Some(
+                    norte_code_core::session_stats::PublicTurnId::new("1")
+                        .expect("numeric public id"),
+                ),
+            ),
+            Some(key.clone()),
+            Some("first".into()),
+            vec![],
+            None,
+            false,
+        )
+        .await
+        .expect("admit");
+    let _: Vec<_> = stream.collect().await;
+    assert_eq!(service.history_turn_number(&key, "1"), Some(1));
+    assert_eq!(service.history_turn_number(&key, "turn_1"), None);
+    let (modern, _) = service
+        .fork_session(&key, None, Some("1"), true, false)
+        .await
+        .expect("exact numeric public id is valid");
+    assert_eq!(service.history_turn_number(&modern, "1"), Some(1));
+    service
+        .sessions
+        .require_mut(&key, |r| {
+            r.durable.turn_boundaries[0].public_id = None;
+        })
+        .expect("legacy-shaped boundary");
+    service
+        .persist(&key)
+        .await
+        .expect("persist legacy-shaped boundary");
+    for spelling in ["1", "turn_1"] {
+        assert_eq!(service.history_turn_number(&key, spelling), Some(1));
+        let (_, at) = service
+            .fork_session(&key, None, Some(spelling), true, false)
+            .await
+            .expect("older v1 fork cursor");
+        assert_eq!(at.as_deref(), Some("turn_1"));
+    }
+    assert_eq!(service.history_turn_number(&key, "01"), None);
 }

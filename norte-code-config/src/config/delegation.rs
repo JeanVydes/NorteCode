@@ -28,7 +28,7 @@ pub struct DelegationConfig {
     #[schemars(range(min = 1, max = 1000))]
     pub max_held_messages: usize,
     /// Idle time after a child's last completed interaction before archiving it.
-    #[schemars(range(min = 60, max = 31536000))]
+    #[schemars(range(min = 60, max = 31_536_000))]
     pub child_idle_ttl_s: u64,
 }
 

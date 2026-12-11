@@ -46,11 +46,11 @@ pub struct RetryConfig {
     #[schemars(range(max = 10))]
     pub max_attempts: u32,
     /// The longest wait the host will accept, in milliseconds.
-    #[schemars(range(max = 600000))]
+    #[schemars(range(max = 600_000))]
     pub max_delay_ms: u64,
     /// The first fallback wait when the provider gives no `retry_after`, in
     /// milliseconds. It doubles on each attempt, up to `max_delay_ms`.
-    #[schemars(range(max = 600000))]
+    #[schemars(range(max = 600_000))]
     pub backoff_ms: u64,
 }
 

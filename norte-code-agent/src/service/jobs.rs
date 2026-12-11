@@ -1,6 +1,7 @@
 //! Detached jobs retain bounded output and a cancellation signal. A job settles
 //! only when its executor reports completion, not when a caller stops waiting.
 
+mod report;
 mod workers;
 
 use std::collections::BTreeMap;
@@ -32,11 +33,7 @@ pub(super) enum JobStartError {
     Exhausted,
 }
 
-/// Where a job stands, as the wire names it.
-///
-/// It is the protocol's own enum and not a copy: the service writes it into
-/// every `JobInfo` it hands out, and a second type here would be a second
-/// spelling of the same three words: which is what the string was.
+/// Job states are shared with the wire.
 pub(super) use norte_code_wire::JobState;
 
 /// What a job looks like from outside.
@@ -75,6 +72,7 @@ struct Job {
     cancel: Arc<Cancellation>,
     started: std::time::Instant,
     finished: Option<std::time::Instant>,
+    receiving_turn: Option<u64>,
     terminal: bool,
     terminal_tx: tokio::sync::watch::Sender<bool>,
 }
@@ -178,6 +176,7 @@ impl JobRegistry {
                 started: std::time::Instant::now(),
                 finished: None,
                 terminal: false,
+                receiving_turn: None,
                 terminal_tx,
             },
         );

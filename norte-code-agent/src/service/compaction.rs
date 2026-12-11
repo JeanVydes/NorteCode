@@ -222,10 +222,7 @@ impl Service {
         };
         let pinned_turns: Vec<u64> = pinned
             .iter()
-            .filter_map(|id| {
-                id.strip_prefix("turn_")
-                    .and_then(|number| number.parse().ok())
-            })
+            .filter_map(|id| self.history_turn_number(key, id))
             .collect();
         let pinned_indices: std::collections::HashSet<usize> = if pinned_turns.is_empty() {
             std::collections::HashSet::new()
@@ -302,7 +299,8 @@ impl Service {
             &summary,
             (!todos.starts_with("(the task list is empty)")).then_some(todos.as_str()),
         );
-        engine.append_history(fresh.id, seed).await?;
+        let anchor = self.compaction_anchor(key, &state, fresh.id)?;
+        engine.append_seed(fresh.id, seed, Some(anchor)).await?;
         let seeded_history = engine.history(fresh.id).await?;
         let seeded = seeded_history.len();
         let context_used = estimate_context(&seeded_history);
@@ -314,7 +312,7 @@ impl Service {
                 "the summary request was cancelled; the original session is unchanged".to_owned(),
             ));
         }
-        self.commit_compaction(key, old, fresh.id, seeded, context_used)
+        self.commit_compaction(key, &state, fresh.id, seeded, context_used)
             .await?;
         {
             self.sessions.read(key, |record| {

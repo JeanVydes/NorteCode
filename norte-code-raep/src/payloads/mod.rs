@@ -41,7 +41,21 @@ pub(crate) fn serialized<T: Serialize>(value: T) -> Value {
     })
 }
 
-fn completed_turn(cancelled: bool) -> TurnStateChanged {
+fn completed_turn(done: &norte_code_wire::TurnFinished) -> TurnStateChanged {
+    let cancelled = done.cancelled || done.policy_stop.is_some();
+    if let Some(code) = done.error.filter(|_| !cancelled) {
+        return TurnStateChanged {
+            state: TurnState::Failed,
+            stop_reason: Some(StopReason::Error),
+            usage: None,
+            error: Some(ErrorPayload {
+                code: code.to_string(),
+                message: format!("Turn failed: {code}."),
+                retryable: None,
+                details: None,
+            }),
+        };
+    }
     TurnStateChanged {
         state: if cancelled {
             TurnState::Cancelled
@@ -76,6 +90,23 @@ impl TurnStop {
         } else {
             Self::Failed
         }
+    }
+}
+
+/// The wire turn state a client attached mid-turn is told about.
+fn active_turn_state(
+    phase: norte_code_wire::ActiveTurnPhase,
+) -> norte_code_wire::CanonicalTurnState {
+    use norte_code_wire::ActiveTurnPhase;
+    match phase {
+        ActiveTurnPhase::Accepted => norte_code_wire::CanonicalTurnState::Queued,
+        ActiveTurnPhase::CallingProvider => norte_code_wire::CanonicalTurnState::CallingProvider,
+        ActiveTurnPhase::Reasoning => norte_code_wire::CanonicalTurnState::Reasoning,
+        ActiveTurnPhase::Responding => norte_code_wire::CanonicalTurnState::Responding,
+        ActiveTurnPhase::PreparingTool => norte_code_wire::CanonicalTurnState::PreparingTool,
+        ActiveTurnPhase::ExecutingTool => norte_code_wire::CanonicalTurnState::ExecutingTool,
+        ActiveTurnPhase::Compacting => norte_code_wire::CanonicalTurnState::Compacting,
+        ActiveTurnPhase::Retrying => norte_code_wire::CanonicalTurnState::Retrying,
     }
 }
 

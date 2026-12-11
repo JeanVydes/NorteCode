@@ -206,6 +206,9 @@ impl NorteCodeRaepHost {
         runtime
             .service
             .configure_job_limits(config.max_concurrent_jobs, config.job_output_retention_s);
+        runtime
+            .service
+            .configure_subagent_limit(config.max_concurrent_subagents_global);
         let max_connections = config.max_connections;
         let (events, _) = broadcast::channel(config.replay_capacity.max(16));
         Ok(Self {

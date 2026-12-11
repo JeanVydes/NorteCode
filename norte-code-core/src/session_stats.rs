@@ -97,6 +97,9 @@ pub struct StoredStats {
     /// Logical turn admitted but not yet associated with a durable terminal graph head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_terminal_turn: Option<u64>,
+    /// The identity reserved with this pending turn and transferred to its boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_public_id: Option<PublicTurnId>,
     /// History items retained after their turns leave the active model context.
     #[serde(default)]
     pub rewound_history: Vec<RewoundItem>,
@@ -178,9 +181,15 @@ pub struct StoredStats {
     pub archived: bool,
 }
 
+/// The opaque, session-scoped identity used by a client to address a turn.
+pub use raep_types::TurnId as PublicTurnId;
+
 /// The immutable conversation head reached when one turn finished.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct TurnBoundary {
+    /// The exact identifier exposed to clients. Absent in older stored boundaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_id: Option<PublicTurnId>,
     /// Local turn number.
     pub turn: u64,
     /// Graph owning the head.
@@ -206,6 +215,9 @@ pub enum ChildTerminalState {
 /// One message retained after its turn left the active context.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RewoundItem {
+    /// Exact public identity carried by the removed turn's retained boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_id: Option<PublicTurnId>,
     /// The turn it belonged to.
     pub turn: u64,
     /// Who spoke.
@@ -233,6 +245,7 @@ impl From<(u64, MessageRole, ReplayedKind, String, i64, Option<String>)> for Rew
         ),
     ) -> Self {
         Self {
+            public_id: None,
             turn,
             role,
             kind,

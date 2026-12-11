@@ -9,7 +9,7 @@ use super::{notice, toast};
 
 /// Handle the failure-ish arms of the stream; `true` when one applied.
 pub(in crate::app) fn fold_error_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) -> bool {

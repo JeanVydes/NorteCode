@@ -5,13 +5,22 @@ use norte_code_wire::events::{ToolFinishedEvent, ToolStartedEvent};
 use serde_json::json;
 use terminalui::Tree;
 
-use super::{fold_tool_event, fold_turn_event};
+use super::fold_tool_event;
+fn fold_turn_event(
+    kind: &norte_code_client::ReceivedKind,
+    tree: &mut Tree,
+    model: &mut UiModel,
+    commands: &mut Option<tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
+) {
+    let id = raep_types::TurnId::new("opaque-turn").expect("fixture ID");
+    super::fold_turn_event(kind, Some(&id), tree, model, commands);
+}
 use crate::ui;
 use crate::ui_model::UiModel;
 
-fn started(tool: &str, arguments: serde_json::Value) -> ServerEventKind {
+fn started(tool: &str, arguments: serde_json::Value) -> norte_code_client::ReceivedKind {
     ServerEventKind::ToolStarted(ToolStartedEvent {
-        turn: 1,
+        turn: Some(1),
         call_id: "call-1".to_owned(),
         tool: tool.to_owned(),
         arguments: Some(arguments),
@@ -20,7 +29,7 @@ fn started(tool: &str, arguments: serde_json::Value) -> ServerEventKind {
     })
 }
 
-fn folded(kind: &ServerEventKind) -> (UiModel, Tree) {
+fn folded(kind: &norte_code_client::ReceivedKind) -> (UiModel, Tree) {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = ui::build_tree(&model);
@@ -117,7 +126,7 @@ fn a_finished_shell_call_keeps_its_console() {
     let mut commands = None;
     fold_tool_event(
         &ServerEventKind::ToolFinished(ToolFinishedEvent {
-            turn: 1,
+            turn: Some(1),
             call_id: "call-1".to_owned(),
             tool: "shell".to_owned(),
             is_error: false,
@@ -198,7 +207,6 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
     use norte_code_wire::events::TurnStopped;
     use terminalui::Tree;
 
-    use crate::app::event_fold::stream::fold_turn_event;
     use crate::ui::ToolState;
 
     let mut model = UiModel::detached();
@@ -249,7 +257,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
     let mut commands = None;
 
     fold_turn_event(
-        &ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(1) }),
         &mut tree,
         &mut model,
         &mut commands,
@@ -259,7 +267,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
 
     fold_turn_event(
         &ServerEventKind::TurnPhase(TurnPhase {
-            turn: 1,
+            turn: Some(1),
             phase: TurnPhaseName::Started,
         }),
         &mut tree,
@@ -270,7 +278,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
 
     fold_turn_event(
         &ServerEventKind::TurnPhase(TurnPhase {
-            turn: 1,
+            turn: Some(1),
             phase: TurnPhaseName::CallingProvider,
         }),
         &mut tree,
@@ -333,7 +341,7 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
         &mut None,
     );
     fold_turn_event(
-        &ServerEventKind::TurnStarted(TurnStarted { turn: 4 }),
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(4) }),
         &mut tree,
         &mut model,
         &mut None,
@@ -358,7 +366,7 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
     );
     assert_eq!(
         model.session().active_turn.as_ref().map(|t| t.id.as_str()),
-        Some("turn_4")
+        Some("opaque-turn")
     );
     fold_turn_event(
         &ServerEventKind::TurnStopped(TurnStopped {
@@ -370,7 +378,7 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
         &mut None,
     );
     fold_turn_event(
-        &ServerEventKind::TurnStarted(TurnStarted { turn: 4 }),
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(4) }),
         &mut tree,
         &mut model,
         &mut None,
@@ -382,7 +390,7 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
 fn metadata_only_call_does_not_invent_target_diff_or_delegated_agent() {
     for tool in ["spawn_agent", "edit", "shell"] {
         let kind = ServerEventKind::ToolStarted(ToolStartedEvent {
-            turn: 1,
+            turn: Some(1),
             call_id: "call-1".into(),
             tool: tool.into(),
             arguments: None,

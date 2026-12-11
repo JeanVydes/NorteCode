@@ -1108,9 +1108,7 @@ fn registry_with_job() -> (Arc<JobRegistry>, SessionId, CallId, String) {
     (registry, session, call, id)
 }
 
-async fn recv_job_events_until_finished(
-    receiver: &mut tokio::sync::broadcast::Receiver<ServerEvent>,
-) -> Vec<ServerEventKind> {
+async fn recv_job_events_until_finished(receiver: &mut DelegationReceiver) -> Vec<ServerEventKind> {
     tokio::time::timeout(Duration::from_secs(2), async {
         let mut events = Vec::new();
         loop {

@@ -118,14 +118,14 @@ pub(crate) enum Item {
         /// The raw text.
         text: String,
         /// The turn this message belongs to, when known.
-        turn: Option<u64>,
+        turn: Option<raep_types::TurnId>,
     },
     /// The assistant answered; inline code draws as accented spans.
     Assistant {
         /// The raw text.
         text: String,
         /// The turn this message belongs to, when known.
-        turn: Option<u64>,
+        turn: Option<raep_types::TurnId>,
     },
     /// A tool call with a trailing status glyph.
     Tool {
@@ -182,34 +182,6 @@ pub(crate) enum Item {
         /// Whether the block is expanded in place.
         expanded: bool,
     },
-}
-
-pub(crate) fn parse_turn(turn_id: Option<&str>) -> Option<u64> {
-    turn_id.and_then(|id| id.strip_prefix("turn_").unwrap_or(id).parse().ok())
-}
-
-fn provenance_label(provenance: Option<&serde_json::Value>) -> Option<String> {
-    let origin = provenance?.get("origin")?.as_str()?;
-    match origin {
-        "user" => None,
-        "job" => Some(format!("from job {}", provenance?.get("job_id")?.as_str()?)),
-        "child_question" => Some(format!(
-            "question {} from subagent {}",
-            provenance?.get("question_id")?.as_str()?,
-            provenance?.get("child_session_id")?.as_str()?
-        )),
-        "child" => Some(format!(
-            "from subagent {}",
-            provenance?.get("child_session_id")?.as_str()?
-        )),
-        "delegator" => Some("from the delegator".to_owned()),
-        "plugin" => Some(format!(
-            "from plugin {}",
-            provenance?.get("plugin_id")?.as_str()?
-        )),
-        "tool" => Some(format!("from tool {}", provenance?.get("tool")?.as_str()?)),
-        other => Some(format!("from {other}")),
-    }
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -400,9 +372,9 @@ struct ToolPreferences {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MessageAction {
     /// Fork the session at this message's turn.
-    Fork { turn: Option<u64> },
+    Fork { turn: Option<raep_types::TurnId> },
     /// Rewind the session to this message's turn.
-    Rewind { turn: Option<u64> },
+    Rewind { turn: Option<raep_types::TurnId> },
 }
 
 /// A transient message the view asks the host to display.
@@ -588,7 +560,6 @@ impl Transcript {
             .items
             .len()
             .saturating_sub(self.retention.transcript_keep_items);
-        // Align eviction to a numbered turn whenever the host supplied one.
         // The next backwards RPC excludes the boundary turn in its entirety.
         let position = self
             .items
@@ -596,11 +567,11 @@ impl Transcript {
             .enumerate()
             .skip(skip)
             .find_map(|(i, item)| match item {
-                Item::User { turn: Some(n), .. } => Some((i, *n)),
+                Item::User { turn: Some(n), .. } => Some((i, n.clone())),
                 _ => None,
             });
         let skip = position.map_or(skip, |(i, turn)| {
-            self.older.reset(Some(format!("turn_{turn}")), true, false);
+            self.older.reset(Some(turn.to_string()), true, false);
             i
         });
         self.items.drain(..skip);
@@ -659,7 +630,7 @@ impl Transcript {
     ) {
         match item.kind {
             norte_code_wire::HistoryItemKind::User => {
-                let text = match provenance_label(item.provenance.as_ref()) {
+                let text = match history::provenance_label(item.provenance.as_ref()) {
                     Some(label) if item.content.is_empty() => label,
                     Some(label) => format!("{}\n{label}", item.content),
                     None => item.content,
@@ -667,12 +638,18 @@ impl Transcript {
                 self.push(Item::User {
                     request: None,
                     text,
-                    turn: parse_turn(item.turn_id.as_deref()),
+                    turn: item
+                        .turn_id
+                        .as_deref()
+                        .and_then(|id| raep_types::TurnId::new(id).ok()),
                 });
             }
             norte_code_wire::HistoryItemKind::Assistant => self.push(Item::Assistant {
                 text: item.content,
-                turn: parse_turn(item.turn_id.as_deref()),
+                turn: item
+                    .turn_id
+                    .as_deref()
+                    .and_then(|id| raep_types::TurnId::new(id).ok()),
             }),
             norte_code_wire::HistoryItemKind::Reasoning => self.push(Item::Reasoning {
                 text: item.content,
@@ -1094,19 +1071,24 @@ impl Transcript {
     pub(crate) fn push_assistant_text(
         &mut self,
         text: &str,
-        turn: Option<&crate::ui_model::ActiveTurn>,
+        active: Option<&crate::ui_model::ActiveTurn>,
     ) {
         self.close_activity();
         if self.streaming.is_none() {
             self.streaming = Some(Duration::ZERO);
         }
+        let active_id = active.map(|t| t.id.as_str());
         let assistant = self
             .items
             .iter_mut()
             .enumerate()
             .rev()
             .find_map(|(index, item)| match item {
-                Item::Assistant { text, .. } => Some(Some((index, text))),
+                Item::Assistant { text, turn }
+                    if turn.as_ref().map(raep_types::TurnId::as_str) == active_id =>
+                {
+                    Some(Some((index, text)))
+                }
                 Item::Reasoning { .. } => None,
                 Item::Activity { entries, .. }
                     if entries
@@ -1125,7 +1107,7 @@ impl Transcript {
         }
         self.push(Item::Assistant {
             text: text.to_string(),
-            turn: turn.and_then(|turn| crate::ui::parse_turn(Some(&turn.id))),
+            turn: active_id.and_then(|id| raep_types::TurnId::new(id).ok()),
         });
     }
 
@@ -2072,7 +2054,7 @@ impl Transcript {
         };
         let (turn, source) = match self.items.get(menu.item) {
             Some(Item::User { turn, text, .. } | Item::Assistant { turn, text, .. }) => {
-                (*turn, text.clone())
+                (turn.clone(), text.clone())
             }
             _ => return,
         };

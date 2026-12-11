@@ -54,16 +54,10 @@ pub(super) struct DurableSession {
     pub(super) turn_boundaries: Vec<TurnBoundary>,
     /// Write-ahead intent, cleared only when the terminal boundary is saved.
     pub(super) pending_terminal_turn: Option<u64>,
+    pub(super) pending_public_id: Option<norte_code_core::session_stats::PublicTurnId>,
     /// History items retained after their turns leave the active context:
     /// turn, role, kind, text, timestamp and the call they belong to.
-    pub(super) rewound_history: Vec<(
-        u64,
-        norte_code_wire::MessageRole,
-        norte_code_wire::ReplayedKind,
-        String,
-        i64,
-        Option<String>,
-    )>,
+    pub(super) rewound_history: Vec<norte_code_core::session_stats::RewoundItem>,
     /// Who it came from, for an imported session.
     pub(super) imported_from: Option<norte_code_wire::ImportedFrom>,
     /// An imported root waits for its first controller.

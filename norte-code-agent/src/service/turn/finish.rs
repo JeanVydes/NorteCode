@@ -4,13 +4,49 @@ use crate::service::{Service, mapping::emit, turn_coordinator::Publication};
 use norte_code_wire::{ErrorCode, ServerEvent, ServerEventKind, SessionKey, TurnFinished};
 use tokio::sync::mpsc;
 
+/// Only a checkpointed execution may turn a decision into a public terminal.
+pub(super) struct Completion {
+    pub(super) committed: bool,
+    pub(super) policy_stop: Option<String>,
+    error: Option<ErrorCode>,
+}
+
+impl From<Result<bool, ErrorCode>> for Completion {
+    fn from(result: Result<bool, ErrorCode>) -> Self {
+        Self {
+            committed: result.unwrap_or(false),
+            policy_stop: None,
+            error: result.err(),
+        }
+    }
+}
+
+impl Completion {
+    pub(super) fn after_inference(committed: bool, policy_stop: Option<String>) -> Self {
+        Self {
+            committed,
+            policy_stop,
+            error: None,
+        }
+    }
+}
+
+/// Keep an input or provider failure's public category on the terminal fallback.
+pub(super) fn runner_error_code(error: &crate::service::ServiceError) -> ErrorCode {
+    match error {
+        crate::service::ServiceError::Norte(error) => crate::service::mapping::error_code(error),
+        _ => ErrorCode::Internal,
+    }
+}
+
 impl Service {
     pub(super) async fn finish_turn(
         &self,
         ctx: &mut TurnContext<'_>,
         phase: norte_code_wire::Phase,
-        committed: bool,
+        result: impl Into<Completion>,
     ) -> bool {
+        let result = result.into();
         let Some(publication) = self.turns.publish(ctx.key, ctx.stats.turn) else {
             return false;
         };
@@ -27,7 +63,9 @@ impl Service {
                 cancelled: false,
                 turn: ctx.stats.turn,
                 phase,
-                committed,
+                committed: result.committed,
+                error: result.error,
+                policy_stop: result.policy_stop,
                 output_schema_valid: ctx.output_schema_valid,
             },
         )
@@ -62,6 +100,10 @@ impl Service {
         mut terminal: TurnFinished,
     ) -> (Option<ServerEvent>, ServerEvent) {
         terminal.cancelled = publication.cancelled;
+        if terminal.cancelled {
+            terminal.error = None;
+            terminal.policy_stop = None;
+        }
         match self
             .save_terminal_boundary(key, terminal.turn, terminal.phase)
             .await

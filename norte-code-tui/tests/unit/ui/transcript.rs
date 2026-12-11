@@ -150,7 +150,7 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     transcript.area = Rect::new(0, 0, 40, 10);
     transcript.push(Item::User {
         request: None,
-        turn: Some(3),
+        turn: raep_types::TurnId::new("turn_3").ok(),
         text: "hello".to_string(),
     });
     transcript.heights = vec![2];
@@ -165,14 +165,18 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     transcript.activate_menu(0);
     assert_eq!(
         transcript.take_message_actions(),
-        vec![super::MessageAction::Fork { turn: Some(3) }]
+        vec![super::MessageAction::Fork {
+            turn: raep_types::TurnId::new("turn_3").ok()
+        }]
     );
 
     transcript.open_menu(30, 0);
     transcript.activate_menu(2);
     assert_eq!(
         transcript.take_message_actions(),
-        vec![super::MessageAction::Rewind { turn: Some(3) }]
+        vec![super::MessageAction::Rewind {
+            turn: raep_types::TurnId::new("turn_3").ok()
+        }]
     );
 }
 
@@ -1111,12 +1115,12 @@ fn hit_testing_follows_the_rendered_scroll_offset() {
     let mut transcript = Transcript::new();
     for index in 0..20 {
         transcript.push(Item::Assistant {
-            turn: Some(index),
+            turn: raep_types::TurnId::new(format!("turn_{index}")).ok(),
             text: format!("filler {index}"),
         });
     }
     transcript.push(Item::Assistant {
-        turn: Some(99),
+        turn: raep_types::TurnId::new("turn_99").ok(),
         text: "[docs](https://example.com/path)".to_owned(),
     });
 
@@ -1170,11 +1174,11 @@ fn user_and_model_text_use_the_active_theme_foreground() {
     let mut transcript = Transcript::new();
     transcript.push(Item::User {
         request: None,
-        turn: Some(1),
+        turn: raep_types::TurnId::new("turn_1").ok(),
         text: "userword".to_owned(),
     });
     transcript.push(Item::Assistant {
-        turn: Some(1),
+        turn: raep_types::TurnId::new("turn_1").ok(),
         text: "modelword".to_owned(),
     });
 
@@ -1447,6 +1451,7 @@ fn an_older_page_is_prepended_and_keeps_the_reading_position() {
     assert!(transcript.prepend_history(
         &query,
         norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
             next: None,
             items: vec![history_item("1", HistoryItemKind::User, "older")],
             has_more: false
@@ -1530,6 +1535,7 @@ fn a_page_that_arrives_lets_the_top_ask_again() {
     assert!(transcript.prepend_history(
         &query,
         norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
             next: None,
             items: vec![older],
             has_more: true
@@ -1928,6 +1934,7 @@ fn time_spent_off_screen_still_counts_for_a_parked_session() {
 
 fn replace_fixture(transcript: &mut Transcript, items: Vec<norte_code_wire::HistoryItem>) {
     transcript.replace_history(norte_code_wire::HistoryPage {
+        earlier_history_unavailable: false,
         next: None,
         items,
         has_more: true,

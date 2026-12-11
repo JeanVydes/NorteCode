@@ -37,8 +37,38 @@ async fn a_finished_job_can_start_a_turn_without_a_new_message() {
         ),
     );
 
-    service.auto_turn_on_job_end(session).await;
-
+    let mut live = service.delegation_rx_take().expect("host observer");
+    service.auto_turn_on_job_end(session, None).await;
+    let answer = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut started = None;
+        let mut answer = String::new();
+        loop {
+            let event = live.recv().await.expect("continuation event");
+            if event.session.as_ref() != Some(&key) {
+                continue;
+            }
+            match event.kind {
+                ServerEventKind::TurnStarted(start) => {
+                    assert!(started.replace(start.turn).is_none());
+                }
+                ServerEventKind::Delta(norte_code_wire::DeltaEvent {
+                    turn,
+                    delta: norte_code_wire::Delta::Text { text, .. },
+                }) => {
+                    assert_eq!(Some(turn), started);
+                    answer.push_str(&text);
+                }
+                ServerEventKind::TurnFinished(end) => {
+                    assert_eq!(Some(end.turn), started);
+                    break answer;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("detached continuation reaches the host's stream without a client request");
+    assert_eq!(answer, "second");
     assert_eq!(model.requests().len(), 2);
 }
 #[tokio::test]
@@ -159,7 +189,7 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         ServerEventKind::JobFinished(JobFinishedEvent {
             triggered_new_turn: false,
             new_turn_id: None,
-            injected_into_turn_id: Some(7),
+            injected_into_turn_id: None, // the synthetic active turn did not consume this report
             ..
         })
     ));
@@ -365,7 +395,7 @@ async fn auto_turn_does_nothing_when_disabled() {
         .expect("turn has a session");
     let session = service.require_record(&key).expect("session record").0;
 
-    service.auto_turn_on_job_end(session).await;
+    service.auto_turn_on_job_end(session, None).await;
 
     assert_eq!(model.requests().len(), 1);
 }
@@ -400,7 +430,7 @@ async fn an_existing_auto_turn_blocks_a_duplicate() {
         .reserve(key.clone(), "a-test-job")
         .expect("the session is idle, so the turn is reserved");
 
-    service.auto_turn_on_job_end(session).await;
+    service.auto_turn_on_job_end(session, None).await;
 
     assert_eq!(model.requests().len(), 1);
 }
@@ -1429,10 +1459,8 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
     let tool = super::super::super::subagents::SubagentTool::new(
         Arc::new(DelayedSubagentRunner),
         Arc::clone(&service.jobs),
-        Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
         Arc::clone(&service.delegation_ports.spawn),
-        3,
     );
     let context = ToolContext::new().with_session(parent).with_call(call_id);
     let _result = tool

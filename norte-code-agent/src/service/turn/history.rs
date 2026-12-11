@@ -8,9 +8,9 @@ use norte_code_core::directory::SessionDirectory;
 use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind, SessionKey};
 
 use crate::provider::ModelSpec;
-use crate::runtime::Harness;
 
 use super::parts::{replay_text, role_name};
+mod archived;
 mod window;
 use crate::service::{Service, ServiceError};
 /// The session's accumulated usage, as the event a resuming client reads.
@@ -195,65 +195,18 @@ impl Service {
         &self,
         key: &SessionKey,
     ) -> Result<bool, ServiceError> {
-        let (session_id, _, _) = self.require_record(key)?;
-        let mut sessions = compaction_ancestors(self.directory.as_ref(), session_id).await;
-        sessions.push(session_id);
-        for session_id in sessions {
-            let session = self.store.load(session_id).await?;
-            let Some(head) = session.head else {
-                continue;
-            };
-            for node_id in self.store.ancestors(head).await? {
-                let node = self.store.node(node_id).await?;
-                if node
-                    .message
-                    .parts
-                    .iter()
-                    .any(|part| !matches!(part, Part::Text(_)))
-                {
-                    return Ok(false);
-                }
+        for row in self.transcript_index(key).await? {
+            let node = self.store.node(row.id).await?;
+            if node
+                .message
+                .parts
+                .iter()
+                .any(|p| !matches!(p, Part::Text(_)))
+            {
+                return Ok(false);
             }
         }
         Ok(true)
-    }
-
-    /// Reads the text history removed from the active model context by rewind.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the session is unknown.
-    #[allow(clippy::type_complexity)]
-    pub fn session_rewound_history_with_turns(
-        &self,
-        key: &SessionKey,
-    ) -> Result<
-        Vec<(
-            Option<u64>,
-            MessageRole,
-            ReplayedKind,
-            String,
-            i64,
-            Option<String>,
-        )>,
-        ServiceError,
-    > {
-        self.require_record(key)?;
-        Ok(self
-            .sessions
-            .read(key, |record| {
-                record
-                    .durable
-                    .rewound_history
-                    .iter()
-                    .cloned()
-                    .map(|(turn, role, kind, text, timestamp, call_id)| {
-                        let text = super::parts::archived_text(kind, text);
-                        (Some(turn), role, kind, text, timestamp, call_id)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
     }
 }
 
@@ -310,59 +263,66 @@ pub(crate) fn restored_todos(history: &[Message]) -> Vec<norte_code_wire::TodoIn
     latest
 }
 
-/// The recent messages of a session, as replay events for a client that is
-/// starting blank.
-///
-/// A compaction seeds a fresh Norte session with the summary and the last few
-/// messages, so the live history alone is short: a session that has compacted
-/// would replay a handful of messages where the user expects the transcript.
-/// The history is therefore reassembled from the chain of sessions this one was
-/// compacted from, newest first, until [`REPLAY_MESSAGES`] are collected.
-///
-/// A compaction boundary is never crossed, which is what the user asked for: a
-/// session compacted at message 50 replays from there, not from before the
-/// summary that replaced the earlier turns.
-pub(crate) async fn replay_events(
-    request_id: u64,
-    key: &SessionKey,
-    engine: &Harness,
-    nid: SessionId,
-    ancestors: &[SessionId],
-) -> Vec<ServerEvent> {
-    let Ok(mut history) = engine.history(nid).await else {
-        return Vec::new();
-    };
-    // Walk back through the compaction chain, prepending each earlier session's
-    // tail until there is enough to fill the window.
-    for ancestor in ancestors {
-        if history.len() >= REPLAY_MESSAGES {
-            break;
+impl Service {
+    /// Public recent messages from canonical node ranges, never the model's seeded input.
+    pub(in crate::service) async fn retained_replay(
+        &self,
+        request_id: u64,
+        key: &SessionKey,
+    ) -> Result<(Vec<ServerEvent>, bool), ServiceError> {
+        let (rows, gap) = self.transcript_index_until(key, u64::MAX).await?;
+        let start = rows.len().saturating_sub(REPLAY_MESSAGES);
+        let mut events = Vec::new();
+        let mut index = 0_u64;
+        for row in rows.into_iter().skip(start) {
+            for (_, role, kind, text, _, _, call_id) in self.history_node(row.id, row.turn).await? {
+                if matches!(role, MessageRole::System | MessageRole::Developer) {
+                    continue;
+                }
+                index = index.saturating_add(1);
+                events.push(ServerEvent::new(
+                    request_id,
+                    Some(key.clone()),
+                    ServerEventKind::MessageReplayed(norte_code_wire::MessageReplayed {
+                        index,
+                        role,
+                        kind,
+                        text,
+                        call_id,
+                    }),
+                ));
+            }
         }
-        if let Ok(earlier) = engine.history(*ancestor).await {
-            let mut combined = earlier;
-            combined.extend(history);
-            history = combined;
-        }
+        Ok((events, gap))
     }
-    let start = history.len().saturating_sub(REPLAY_MESSAGES);
-    let mut out: Vec<ServerEvent> = Vec::new();
-    let mut index = 0_u64;
-    for message in history.get(start..).unwrap_or_default() {
-        let parts = replay_text(message);
-        for (kind, text, call_id) in parts {
-            index = index.saturating_add(1);
-            out.push(ServerEvent::new(
+
+    pub(in crate::service) async fn recent_replay_events(
+        &self,
+        request_id: u64,
+        key: &SessionKey,
+    ) -> Vec<ServerEvent> {
+        match self.retained_replay(request_id, key).await {
+            Ok((mut events, gap)) => {
+                if gap {
+                    events.push(ServerEvent::new(
+                        request_id,
+                        Some(key.clone()),
+                        ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
+                            earlier_history_unavailable: true,
+                            items: Vec::new(),
+                            has_more: false,
+                            next: None,
+                        }),
+                    ));
+                }
+                events
+            }
+            Err(error) => vec![ServerEvent::error(
                 request_id,
                 Some(key.clone()),
-                ServerEventKind::MessageReplayed(norte_code_wire::MessageReplayed {
-                    index,
-                    role: role_name(message.role),
-                    kind,
-                    text,
-                    call_id,
-                }),
-            ));
+                norte_code_wire::ErrorCode::Internal,
+                error.to_string(),
+            )],
         }
     }
-    out
 }

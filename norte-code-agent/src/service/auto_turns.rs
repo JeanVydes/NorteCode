@@ -10,13 +10,13 @@ use norte_code_wire::{JobInfo, JobTurnPolicy, Phase, ServerEvent, SessionKey};
 use super::Service;
 use super::delegation::job_policy_allows_turn;
 
-impl Service {
-    /// The turn running in a session, by the engine's session id.
-    pub(crate) fn active_turn_id(&self, session: norte::SessionId) -> Option<u64> {
-        let key = self.sessions.key_for(session)?;
-        self.turns.active(&key)
-    }
+#[derive(Eq, PartialEq)]
+pub(super) enum Dispatch {
+    Settled,
+    ReservedElsewhere,
+}
 
+impl Service {
     /// Whether a job's reservation produced a turn.
     pub fn session_job_triggered_new_turn(&self, session: &SessionKey, job: &str) -> Option<bool> {
         self.session_job(session, job)?;
@@ -37,20 +37,7 @@ impl Service {
         session: norte::SessionId,
         job: &JobInfo,
     ) -> Option<SessionKey> {
-        let policy = self
-            .job_turn_policies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&session)
-            .copied()
-            .unwrap_or_else(|| {
-                if self.config().tools.auto_turn_on_job_end {
-                    JobTurnPolicy::Always
-                } else {
-                    JobTurnPolicy::Never
-                }
-            });
-        if !job_policy_allows_turn(policy, job) {
+        if !self.job_wants_turn(session, job) {
             return None;
         }
         let key = self.sessions.key_for(session)?;
@@ -64,18 +51,43 @@ impl Service {
         self.auto_turns.reserve(key, &job.id)
     }
 
+    fn job_wants_turn(&self, session: norte::SessionId, job: &JobInfo) -> bool {
+        let policy = self
+            .job_turn_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&session)
+            .copied()
+            .unwrap_or_else(|| {
+                if self.config().tools.auto_turn_on_job_end {
+                    JobTurnPolicy::Always
+                } else {
+                    JobTurnPolicy::Never
+                }
+            });
+        job_policy_allows_turn(policy, job)
+    }
+
     /// Runs the turn a job reserved and reports it on the delegation stream.
     pub(super) async fn run_reserved_job_turn(
         self: &std::sync::Arc<Self>,
         key: SessionKey,
-        _session_id: norte::SessionId,
+        report: String,
         job: JobInfo,
         emit_event: bool,
     ) {
+        let _publication = self.track_autonomous_publication(&key);
         let request_id = self.next_auto_request_id();
         let mut reported = false;
         match self
-            .start_turn(request_id, Some(key.clone()), None, Vec::new(), None, false)
+            .start_turn(
+                super::turn_names::TurnOrigin::for_report(request_id, Some(report)),
+                Some(key.clone()),
+                None,
+                Vec::new(),
+                None,
+                false,
+            )
             .await
         {
             Ok(mut stream) => {
@@ -85,20 +97,21 @@ impl Service {
                     {
                         self.auto_turns.started(&job.id, started.turn);
                         if emit_event {
-                            self.emit_delegation(super::auto_turns::job_end_event(
+                            self.publish_autonomous(super::auto_turns::job_end_event(
                                 Some(key.clone()),
                                 job.clone(),
                                 true,
                                 Some(started.turn),
                                 None,
-                            ));
+                            ))
+                            .await;
                         }
                         reported = true;
                     }
                     // A turn started here has no request behind it, so nobody
                     // else reads its stream: forwarding it is what lets the
                     // client see the injected message, the answer and the end.
-                    self.emit_delegation(event);
+                    self.publish_autonomous(event).await;
                 }
             }
             Err(error) => {
@@ -106,13 +119,14 @@ impl Service {
             }
         }
         if !reported && emit_event {
-            self.emit_delegation(super::auto_turns::job_end_event(
+            self.publish_autonomous(super::auto_turns::job_end_event(
                 Some(key.clone()),
                 job.clone(),
                 false,
                 None,
                 None,
-            ));
+            ))
+            .await;
         }
         self.auto_turns.release(&job.id);
     }
@@ -132,20 +146,29 @@ impl Service {
             if let Err(error) = service.queue_job_result(session, &steered).await {
                 tracing::warn!(session = %session, %error, "could not persist job result in session history");
             }
+            let report = steered.id.clone();
             steering.push(session, steered);
             if let Some(key) = reserved_turn {
                 service
-                    .run_reserved_job_turn(key, session, job, emit_event)
+                    .run_reserved_job_turn(key, report, job, emit_event)
                     .await;
-            } else if emit_event {
-                let injected_into_turn_id = service.active_turn_id(session);
-                service.emit_delegation(super::auto_turns::job_end_event(
-                    None,
-                    job,
-                    false,
-                    None,
-                    injected_into_turn_id,
-                ));
+            } else {
+                if service.job_wants_turn(session, &job) {
+                    service.schedule_pending_report(session, report);
+                }
+                if !emit_event {
+                    return;
+                }
+                let injected_into_turn_id = service.jobs.receiving_turn(session, &job.id);
+                service
+                    .publish_autonomous(super::auto_turns::job_end_event(
+                        service.sessions.key_for(session),
+                        job,
+                        false,
+                        None,
+                        injected_into_turn_id,
+                    ))
+                    .await;
             }
         });
     }
@@ -154,36 +177,56 @@ impl Service {
     pub(super) async fn auto_turn_on_job_end(
         self: &std::sync::Arc<Self>,
         session: norte::SessionId,
-    ) {
-        if !self.config().tools.auto_turn_on_job_end {
-            return;
+        report: Option<&str>,
+    ) -> Dispatch {
+        if report.is_none() && !self.config().tools.auto_turn_on_job_end {
+            return Dispatch::Settled;
         }
         let Some(key) = self.sessions.key_for(session) else {
-            return;
+            return Dispatch::Settled;
         };
         if self
             .sessions
             .read(&key, |record| record.phase() != Phase::Idle)
             .unwrap_or(true)
         {
-            return;
+            // A new client can win admission between the wakeup and this check.
+            // Wait for its real receipt rather than abandoning an unconsumed report.
+            return if report.is_some() && self.turn_busy(&key) {
+                Dispatch::ReservedElsewhere
+            } else {
+                Dispatch::Settled
+            };
         }
         let Some(reserved) = self.auto_turns.reserve(key.clone(), &format!("auto:{key}")) else {
-            // An auto-turn for this session is already in progress.
-            return;
+            // The later reporter waits for the winner to release and checks whether its input was consumed.
+            return Dispatch::ReservedElsewhere;
         };
         debug_assert_eq!(reserved, key);
+        let _publication = self.track_autonomous_publication(&key);
         let request_id = self.next_auto_request_id();
         match self
-            .start_turn(request_id, Some(key.clone()), None, Vec::new(), None, false)
+            .start_turn(
+                super::turn_names::TurnOrigin::for_report(request_id, report.map(str::to_owned)),
+                Some(key.clone()),
+                None,
+                Vec::new(),
+                None,
+                false,
+            )
             .await
         {
-            Ok(mut stream) => while stream.next().await.is_some() {},
+            Ok(mut stream) => {
+                while let Some(event) = stream.next().await {
+                    self.publish_autonomous(event).await;
+                }
+            }
             Err(error) => {
                 tracing::warn!(session = %key, %error, "auto-turn could not start");
             }
         }
         self.auto_turns.release(&format!("auto:{key}"));
+        Dispatch::Settled
     }
 }
 

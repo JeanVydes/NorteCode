@@ -109,12 +109,12 @@ async fn preexisting_unicode_bytes_are_counted_and_eviction_is_atomic() {
     assert_eq!(result.frames, vec![next]);
     assert!(result.meta.truncated);
     assert_eq!(journal.total().await.expect("physical bytes"), (1, bytes));
-    assert!(
+    assert_eq!(
         journal
             .after(name, u64::MAX)
             .await
             .expect("past end")
-            .frames
-            .is_empty()
+            .frames,
+        Vec::<ReplayFrame>::new()
     );
 }

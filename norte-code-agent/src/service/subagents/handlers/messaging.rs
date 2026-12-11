@@ -5,15 +5,15 @@ use std::sync::Arc;
 use super::super::command::ChildCommand;
 use crate::service::Service;
 use async_trait::async_trait;
-use norte::id::SessionId;
 use norte::{ToolContext, ToolOutput};
 use norte_code_wire::{ChildState, SessionKey};
 
 use super::super::{
-    MessageArgs, MessageDelivery, QueueMessageError, answer, child_key, child_not_found,
-    parent_key, phase_of, updates::schedule_child_turn,
+    MessageArgs, MessageDelivery, answer, child_key, child_not_found, parent_key, phase_of,
 };
 use crate::service::subagent_views::{AcceptedMessage, HeldMessage};
+
+mod queue;
 
 const MAX_CHILD_MESSAGE_BYTES: usize = 262_144;
 const MAX_CHILD_MESSAGE_PARTS: usize = 128;
@@ -22,7 +22,6 @@ impl Service {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn deliver(
         self: Arc<Self>,
-        parent: SessionId,
         parent_key: SessionKey,
         child: SessionKey,
         text: String,
@@ -103,60 +102,17 @@ impl Service {
                 held: false,
             }));
         }
-        let start_worker = match self.children.queue_message(
-            &parent_key,
-            &child,
-            format!("Message from delegator:\n{message}"),
-        ) {
-            Ok(start_worker) => start_worker,
-            Err(QueueMessageError::NotFound | QueueMessageError::Terminal) => {
-                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
-                return ToolOutput::error(format!("CHILD_NOT_ACTIVE: child `{child}` is terminal"));
-            }
-            Err(QueueMessageError::MessageLimit) => {
-                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
-                return ToolOutput::error(
-                    "CHILD_MESSAGE_QUEUE_FULL: at most 64 messages can wait for one child",
-                );
-            }
-            Err(QueueMessageError::ByteLimit) => {
-                restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
-                return ToolOutput::error(
-                    "CHILD_MESSAGE_QUEUE_FULL: the child message queue has reached its 1 MiB limit",
-                );
-            }
-        };
         if let Err(error) = self
-            .persist_pending_child_messages(&parent_key, &child)
+            .queue_child_delivery(
+                &parent_key,
+                &child,
+                format!("Message from delegator:\n{message}"),
+                delivery == MessageDelivery::Interrupt,
+            )
             .await
         {
-            self.children
-                .rollback_queued_message(&parent_key, &child, is_running);
-            if let Err(rollback_error) = self
-                .persist_pending_child_messages(&parent_key, &child)
-                .await
-            {
-                tracing::error!(
-                    %rollback_error,
-                    child = %child,
-                    "could not persist the rolled-back child message queue"
-                );
-            }
             restore_pending_question(&self, &child, answered_question_id.as_deref()).await;
-            return ToolOutput::error(format!(
-                "message_agent: could not persist queued message: {error}"
-            ));
-        }
-        if is_running && delivery == MessageDelivery::Interrupt {
-            if let Some(cancel) = &registered.cancel {
-                cancel.cancel();
-            }
-            self.cancel_turn(&child);
-        }
-        if start_worker
-            && let Some(message) = self.children.take_queued_message(&parent_key, &child)
-        {
-            schedule_child_turn(Arc::clone(&self), parent, child, message);
+            return ToolOutput::error(error);
         }
         ToolOutput::text(answer(&AcceptedMessage {
             accepted: true,
@@ -217,14 +173,7 @@ impl ChildCommand<MessageArgs> for Service {
         }
         let delivery = args.delivery.unwrap_or_default();
         Ok(self
-            .deliver(
-                parent,
-                parent_key,
-                child,
-                text,
-                delivery,
-                args.reply_to_question_id,
-            )
+            .deliver(parent_key, child, text, delivery, args.reply_to_question_id)
             .await)
     }
 }

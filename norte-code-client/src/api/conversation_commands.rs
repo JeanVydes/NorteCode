@@ -5,7 +5,7 @@ use super::field;
 use raep_types::{FrameType, StandardFrameType, TurnId};
 
 use super::shared::accepted;
-use super::{ApiError, Endpoint, RestClient};
+use super::{ApiError, Endpoint, PromptSubmission, RestClient};
 
 /// Manual compaction waits for the summary model call to finish before the
 /// host can answer. The normal REST timeout is too short for that operation.
@@ -16,7 +16,10 @@ impl RestClient {
     ///
     /// Text-only prompts take the plain form; anything with attachments goes
     /// as content parts, with the text as the first part so the order the
-    /// person wrote survives.
+    /// person wrote survives. The return value names this input only when the
+    /// host reports a matching admitted turn. An accepted steering command
+    /// or an acknowledgment without a turn receipt returns `None`; it is
+    /// not evidence of a new turn or delivery to inference.
     ///
     /// # Errors
     ///
@@ -28,7 +31,25 @@ impl RestClient {
         content: Option<Vec<norte_code_wire::UserInputPart>>,
         replaces_turn_id: Option<&str>,
         queue_mode: &str,
-    ) -> Result<TurnId, ApiError> {
+    ) -> Result<Option<TurnId>, ApiError> {
+        self.submit_prompt(session, text, content, replaces_turn_id, queue_mode)
+            .await
+            .map(|submission| submission.admitted_id().cloned())
+    }
+
+    /// Posts once and retains the exact identity to reconcile with the live stream.
+    /// A successful HTTP acknowledgment alone is not proof of turn admission.
+    ///
+    /// # Errors
+    /// Returns a transport, validation, or command rejection error.
+    pub async fn submit_prompt(
+        &self,
+        session: &str,
+        text: Option<&str>,
+        content: Option<Vec<norte_code_wire::UserInputPart>>,
+        replaces_turn_id: Option<&str>,
+        queue_mode: &str,
+    ) -> Result<PromptSubmission, ApiError> {
         let turn_id = TurnId::generate();
         let (prompt, content) = match (text, content) {
             (Some(text), Some(mut parts)) => {
@@ -53,19 +74,23 @@ impl RestClient {
         )?;
         frame.turn_id = Some(turn_id.clone());
         let response = self.post_command(session, &frame).await?;
-        accepted(response.clone(), "The message was rejected.")?;
-        let accepted_turn = response.events.iter().find_map(|event| {
-            match crate::decode_frame(event).ok().flatten() {
-                Some(decoded) => match decoded.event.kind {
-                    norte_code_wire::ServerEventKind::InputAccepted(accepted) => {
-                        TurnId::new(accepted.turn_id).ok()
-                    }
-                    _ => None,
-                },
-                None => None,
+        let mut receipt = PromptSubmission::pending(session, turn_id.clone());
+        for answer in &response.events {
+            if answer.session_id != session
+                || answer.turn_id.as_ref() != Some(&turn_id)
+                || answer.kind != FrameType::Standard(StandardFrameType::UserInputAccepted)
+            {
+                continue;
             }
-        });
-        Ok(accepted_turn.unwrap_or(turn_id))
+            if let Some(event) = crate::decode_frame(answer)
+                .map_err(|error| ApiError::InvalidResponse(error.to_string()))?
+                && receipt.observe_acceptance(&event)
+            {
+                break;
+            }
+        }
+        accepted(response, "The message was rejected.")?;
+        Ok(receipt)
     }
 
     /// Rewinds a session to a turn and reports which turns were dropped.

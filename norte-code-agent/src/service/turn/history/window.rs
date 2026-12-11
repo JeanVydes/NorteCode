@@ -1,5 +1,5 @@
 //! Index cheap graph identities first; read message bodies only in the requested window.
-use super::{compaction_ancestors, replay_text, role_name};
+use super::{replay_text, role_name};
 use crate::service::{Service, ServiceError, plugin_message_provenance};
 use norte::NodeId;
 use norte_code_wire::{
@@ -8,6 +8,7 @@ use norte_code_wire::{
 use std::collections::HashMap;
 
 mod items;
+mod segments;
 
 type ReplayRow = (
     Option<u64>,
@@ -30,15 +31,18 @@ impl Service {
         &self,
         key: &SessionKey,
     ) -> Result<Vec<IndexedNode>, ServiceError> {
-        self.transcript_index_until(key, u64::MAX).await
+        let (rows, gap) = self.transcript_index_until(key, u64::MAX).await?;
+        if gap {
+            return Err(Self::legacy_history_gap());
+        }
+        Ok(rows)
     }
 
-    async fn transcript_index_until(
+    pub(super) async fn transcript_index_until(
         &self,
         key: &SessionKey,
         turn_ceiling: u64,
-    ) -> Result<Vec<IndexedNode>, ServiceError> {
-        let (current, _, _) = self.require_record(key)?;
+    ) -> Result<(Vec<IndexedNode>, bool), ServiceError> {
         let boundaries = self
             .sessions
             .read(key, |record| record.durable.turn_boundaries.clone())
@@ -51,20 +55,14 @@ impl Service {
                 ends.entry((bound.session, head)).or_insert(bound.turn);
             }
         }
-        let mut sessions = compaction_ancestors(self.directory.as_ref(), current).await;
-        sessions.reverse();
-        sessions.push(current);
+        let (segments, gap) = self.sealed_segments(key).await?;
         let mut indexed = Vec::new();
         let mut group = None;
-        for session in sessions {
-            let Some(head) = self.store.load(session).await?.head else {
-                continue;
-            };
-            let ids = self.store.ancestors(head).await?;
-            let mut turn = None;
+        for segment in segments {
+            let mut turn = segment.open_turn.filter(|t| *t <= turn_ceiling);
             let start = indexed.len();
-            for id in ids.into_iter().rev() {
-                turn = ends.get(&(session, id)).copied().or(turn);
+            for id in segment.ids.into_iter().rev() {
+                turn = ends.get(&(segment.graph, id)).copied().or(turn);
                 indexed.push(IndexedNode {
                     id,
                     turn,
@@ -79,7 +77,7 @@ impl Service {
                 }
             }
         }
-        Ok(indexed)
+        Ok((indexed, gap))
     }
 
     pub(super) async fn history_node(
@@ -121,6 +119,24 @@ impl Service {
         before: Option<u64>,
         limit: usize,
     ) -> Result<(Vec<(Option<u64>, HistoryItemPayload)>, bool), ServiceError> {
+        let (rows, known, frontier) = self
+            .read_transcript_window(key, before, limit, true)
+            .await?;
+        if frontier {
+            return Err(Self::legacy_history_gap());
+        }
+        Ok((rows, known))
+    }
+
+    /// Standard page candidates plus a flag when this page reaches an unprovable older range.
+    /// # Errors
+    /// Storage and invalid lineage fail rather than returning an apparently complete page.
+    pub async fn transcript_page_candidates(
+        &self,
+        key: &SessionKey,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<(Vec<(Option<u64>, HistoryItemPayload)>, bool, bool), ServiceError> {
         self.read_transcript_window(key, before, limit, true).await
     }
 
@@ -133,7 +149,7 @@ impl Service {
         key: &SessionKey,
         limit: usize,
     ) -> Result<Vec<HistoryItemPayload>, ServiceError> {
-        let (rows, _) = self.read_transcript_window(key, None, limit, false).await?;
+        let (rows, _, _) = self.read_transcript_window(key, None, limit, false).await?;
         Ok(rows.into_iter().map(|(_, item)| item).collect())
     }
 
@@ -143,12 +159,13 @@ impl Service {
         before: Option<u64>,
         limit: usize,
         whole_turns: bool,
-    ) -> Result<(Vec<(Option<u64>, HistoryItemPayload)>, bool), ServiceError> {
-        let mut index = self.transcript_index(key).await?;
+    ) -> Result<(Vec<(Option<u64>, HistoryItemPayload)>, bool, bool), ServiceError> {
+        let (mut index, gap) = self.transcript_index_until(key, u64::MAX).await?;
         index.sort_by_key(|row| row.group);
         let known = before.is_none() || index.iter().any(|row| row.turn == before);
         let mut newest = Vec::new();
         let mut boundary = None;
+        let mut has_witness = false;
         for row in index
             .into_iter()
             .rev()
@@ -160,7 +177,8 @@ impl Service {
                 .into_iter()
                 .enumerate()
                 .filter_map(|(part, value)| {
-                    project_item(row.id, part, value).map(|item| (row.group, item))
+                    project_item(row.id, part, value, |n| self.public_turn_id(key, n))
+                        .map(|item| (row.group, item))
                 })
                 .rev();
             if !whole_turns {
@@ -172,6 +190,7 @@ impl Service {
             }
             if boundary.is_some_and(|cut| cut != row.group) {
                 if let Some(older) = items.next() {
+                    has_witness = true;
                     newest.push(older);
                     break;
                 }
@@ -183,18 +202,23 @@ impl Service {
             }
         }
         newest.reverse();
-        Ok((newest, known))
+        Ok((newest, known, gap && !has_witness))
     }
 }
 
-fn project_item(node: NodeId, part: usize, value: ReplayRow) -> Option<HistoryItemPayload> {
+fn project_item(
+    node: NodeId,
+    part: usize,
+    value: ReplayRow,
+    name: impl FnOnce(u64) -> Option<norte_code_core::session_stats::PublicTurnId>,
+) -> Option<HistoryItemPayload> {
     let (turn, role, kind, text, timestamp, origin, call_id) = value;
     if matches!(role, MessageRole::System | MessageRole::Developer) {
         return None;
     }
     Some(HistoryItemPayload {
         id: Some(format!("{node}:{part}")),
-        turn_id: turn.map(|n| format!("turn_{n}")),
+        turn_id: turn.and_then(name).map(|id| id.to_string()),
         role: Some(role),
         kind: Some(kind.history_item(role)),
         content: HistoryContentPayload::Text(text),

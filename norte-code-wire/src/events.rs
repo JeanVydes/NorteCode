@@ -57,9 +57,9 @@ pub struct SessionForkedEvent {
 /// A turn started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TurnStarted {
+pub struct TurnStarted<Ordinal = u64> {
     /// The turn number.
-    pub turn: u64,
+    pub turn: Ordinal,
 }
 
 /// A turn was already running when the client attached.
@@ -97,9 +97,9 @@ pub struct AttachmentStateEvent {
 /// boundaries: `TurnFinished`/`TurnStopped` still end the turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TurnPhase {
+pub struct TurnPhase<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// What it is doing now.
     pub phase: TurnPhaseName,
 }
@@ -118,9 +118,9 @@ pub struct InputAccepted {
 /// A stream delta.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeltaEvent {
+pub struct DeltaEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The delta.
     pub delta: Delta,
 }
@@ -140,9 +140,9 @@ pub struct MediaPartCompleted {
 /// A tool call started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolStartedEvent {
+pub struct ToolStartedEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call.
     pub call_id: String,
     /// The tool.
@@ -170,9 +170,9 @@ pub struct ToolStartedEvent {
 /// view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolOutputEvent {
+pub struct ToolOutputEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call the output belongs to.
     pub call_id: String,
     /// The tool.
@@ -213,9 +213,9 @@ pub struct PluginMessageRejected {
 /// A tool call finished.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolFinishedEvent {
+pub struct ToolFinishedEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call.
     pub call_id: String,
     /// The tool.
@@ -596,17 +596,15 @@ pub struct JobProgressDelta {
 /// A background job reached a terminal state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JobFinishedEvent {
+pub struct JobFinishedEvent<Reference = u64> {
     /// Its final summary.
     pub job: JobInfo,
     /// Whether this result started a new turn.
     pub triggered_new_turn: bool,
     /// The turn started for this result, when one was started.
-    #[serde(default)]
-    pub new_turn_id: Option<u64>,
+    pub new_turn_id: Option<Reference>,
     /// The active turn that received this result, when one was injected.
-    #[serde(default)]
-    pub injected_into_turn_id: Option<u64>,
+    pub injected_into_turn_id: Option<Reference>,
 }
 
 /// The engine applied a steering message to the request already in flight.
@@ -727,25 +725,8 @@ pub struct SkillsUpdated {
     pub skills: usize,
 }
 
-/// The turn ended.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TurnFinished {
-    /// The owner accepted cancellation before the terminal result was published.
-    /// This is independent of whether any assistant message was committed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cancelled: bool,
-    /// The turn.
-    pub turn: u64,
-    /// The session phase it ended in.
-    pub phase: Phase,
-    /// Whether the turn committed an assistant message.
-    pub committed: bool,
-    /// Whether the final text validated against the turn's
-    /// `response_format`, when one was requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema_valid: Option<bool>,
-}
+mod turn_finished;
+pub use turn_finished::TurnFinished;
 
 /// A transient request failed and the host will retry it.
 ///

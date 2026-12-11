@@ -5,19 +5,19 @@ use super::*;
 /// A service event: a numbered answer to a [`ClientRequest`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ServerEvent {
+pub struct ServerEvent<Ordinal = u64, Reference = u64> {
     /// The request this event answers.
     pub request_id: u64,
     /// The session it is about, when it is about one.
     pub session: Option<SessionKey>,
     /// What happened.
-    pub kind: ServerEventKind,
+    pub kind: ServerEventKind<Ordinal, Reference>,
 }
 
 /// The event itself.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
-pub enum ServerEventKind {
+pub enum ServerEventKind<Ordinal = u64, Reference = u64> {
     /// A session now exists.
     SessionCreated(SessionCreated),
     /// The known sessions.
@@ -29,7 +29,7 @@ pub enum ServerEventKind {
     /// A session was copied.
     SessionForked(SessionForkedEvent),
     /// A turn started.
-    TurnStarted(TurnStarted),
+    TurnStarted(TurnStarted<Ordinal>),
     /// A turn was already running when the client attached.
     ///
     /// Sent right after the replay of an attach, so a client that reconnects
@@ -42,30 +42,30 @@ pub enum ServerEventKind {
     /// The host reports the phases between a turn's start and its terminal
     /// state so a client can say what the turn is doing. They are not turn
     /// boundaries: `TurnFinished`/`TurnStopped` still end the turn.
-    TurnPhase(TurnPhase),
+    TurnPhase(TurnPhase<Ordinal>),
     /// The session's own phase changed.
     SessionPhaseChanged(SessionPhaseChanged),
     /// The host accepted a user input and named the turn it will run as.
     InputAccepted(InputAccepted),
     /// A stream delta.
-    Delta(DeltaEvent),
+    Delta(DeltaEvent<Ordinal>),
     /// A complete generated media part, ready for durable host storage.
     MediaPartCompleted(MediaPartCompleted),
     /// A tool call started.
-    ToolStarted(ToolStartedEvent),
+    ToolStarted(ToolStartedEvent<Ordinal>),
     /// A chunk of a running tool's output, as it arrives.
     ///
     /// A tool that streams — the shell executor does — reports what it reads
     /// while it reads it. The chunks are a view, not the result: the result is
     /// `ToolFinished`, and a client that ignores these only loses the live
     /// view.
-    ToolOutput(ToolOutputEvent),
+    ToolOutput(ToolOutputEvent<Ordinal>),
     /// A plugin asked the host to add a user-role message.
     PluginMessageInjected(PluginMessageInjected),
     /// The host refused a plugin's request for a user-role message.
     PluginMessageRejected(PluginMessageRejected),
     /// A tool call finished.
-    ToolFinished(ToolFinishedEvent),
+    ToolFinished(ToolFinishedEvent<Ordinal>),
     /// A model request was reconstructed: its usage and reported cost.
     RequestReconstructed(RequestReconstructed),
     /// A commit landed.
@@ -134,7 +134,7 @@ pub enum ServerEventKind {
     /// A detached job wrote a chunk of output.
     JobProgressDelta(JobProgressDelta),
     /// A background job reached a terminal state.
-    JobFinished(JobFinishedEvent),
+    JobFinished(JobFinishedEvent<Reference>),
     /// The engine applied a steering message to the request already in flight.
     SteerApplied(SteerApplied),
     /// The session's model changed.
@@ -162,7 +162,7 @@ pub enum ServerEventKind {
     /// The skills roots were re-scanned.
     SkillsUpdated(SkillsUpdated),
     /// The turn ended.
-    TurnFinished(TurnFinished),
+    TurnFinished(TurnFinished<Ordinal>),
     /// A transient request failed and the host will retry it.
     ///
     /// The retry resumes the same session, so the user's message is not sent

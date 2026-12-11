@@ -34,6 +34,9 @@ pub(super) enum InspectView<'a> {
         child_session_id: &'a str,
         /// The replay events after the requested sequence.
         events: Vec<ReplayEventView>,
+        /// An earlier compaction predates reliable pagination.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        earlier_history_unavailable: bool,
         /// Whether newer events remain after this page.
         truncated: bool,
     },

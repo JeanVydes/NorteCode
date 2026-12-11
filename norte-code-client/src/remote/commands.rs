@@ -5,7 +5,7 @@ use tokio_stream::iter;
 
 use super::RemoteClient;
 use crate::agent::EventStream;
-use crate::decode::{server_event_from_frame, session_from_request, timestamp_millis};
+use crate::decode::{decode_frame, session_from_request, timestamp_millis};
 use crate::error::ClientError;
 
 /// The `SESSION_CONFIGURE` payload: an override fragment, applied at once.
@@ -34,7 +34,7 @@ impl RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Box::pin(iter(events)))
     }
@@ -96,7 +96,7 @@ impl RemoteClient {
         let events = response_body
             .events
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         self.remember_sessions(&events);
         Ok(Box::pin(iter(events)))

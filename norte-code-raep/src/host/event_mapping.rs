@@ -7,6 +7,8 @@ use serde_json::Value;
 pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
     match kind {
         ServerEventKind::TurnStarted(started) => Some(started.turn),
+        ServerEventKind::TurnPhase(phase) => Some(phase.turn),
+        ServerEventKind::SessionPhaseChanged(phase) => phase.turn,
         ServerEventKind::Delta(delta) => Some(delta.turn),
         ServerEventKind::MediaPartCompleted(completed) => Some(completed.turn),
         ServerEventKind::ToolStarted(started) => Some(started.turn),
@@ -47,6 +49,11 @@ pub(crate) fn frame_type_for_event(kind: &ServerEventKind) -> FrameType {
         | ServerEventKind::TurnStopped { .. } => standard(StandardFrameType::TurnStateChanged),
         ServerEventKind::JobList { .. } => standard(StandardFrameType::JobListResult),
         ServerEventKind::MessageReplayed { .. } => standard(StandardFrameType::HistoryPage),
+        ServerEventKind::HistoryPage(page)
+            if page.earlier_history_unavailable && page.items.is_empty() =>
+        {
+            standard(StandardFrameType::HistoryPage)
+        }
         ServerEventKind::Error { .. } => standard(StandardFrameType::Error),
         ServerEventKind::SteerApplied { .. } => standard(StandardFrameType::UserInputAccepted),
         ServerEventKind::ChildSessionStarted { .. } => {

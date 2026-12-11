@@ -8,7 +8,7 @@ mod session_cache;
 mod stream;
 pub use stream::review::ApprovalReview;
 mod turns;
-use norte_code_wire::{ClientRequest, ServerEvent, SessionTitleSource};
+use norte_code_wire::{ClientRequest, SessionTitleSource};
 use raep_types::{ClientInfo, Envelope, FrameType, SessionAttach, StandardFrameType, TurnId};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
@@ -446,7 +446,7 @@ impl RemoteClient {
     /// fields onto its service. Operations without an `agent_override`
     /// equivalent (resume, compact, jobs, questions) do not go through
     /// here: they use the extension command or their standard frame.
-    pub(crate) fn remember_sessions(&self, events: &[ServerEvent]) {
+    pub(crate) fn remember_sessions(&self, events: &[crate::DecodedEvent]) {
         let mut cache = self
             .session_info
             .lock()

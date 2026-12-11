@@ -10,7 +10,10 @@ fn event_payload<T: Serialize>(event: CanonicalEvent, payload: T) -> Value {
 }
 
 #[allow(clippy::too_many_lines)]
-pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
+pub(crate) fn canonical_event_payload(
+    kind: &ServerEventKind,
+    public_id: impl Fn(u64) -> Option<String>,
+) -> Value {
     match kind {
         ServerEventKind::SessionCreated(created) => event_payload(
             CanonicalEvent::SessionCreated,
@@ -134,8 +137,8 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             },
         ),
         ServerEventKind::JobFinished(finished) => {
-            let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
-            let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());
+            let new_turn_id = finished.new_turn_id.and_then(&public_id);
+            let injected_into_turn_id = finished.injected_into_turn_id.and_then(public_id);
             event_payload(
                 CanonicalEvent::JobFinished,
                 norte_code_wire::CanonicalJobFinished {
@@ -150,7 +153,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::TurnActive(active) => event_payload(
             CanonicalEvent::TurnStateChanged,
             norte_code_wire::CanonicalTurnStateChanged {
-                turn: active.turn.turn_id.parse().ok(),
+                turn: None, // An attach carries a public id, not a runtime ordering key.
                 state: norte_code_wire::CanonicalTurnStateDetail {
                     state: active_turn_state(active.turn.phase),
                     phase: None,
@@ -230,7 +233,10 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             norte_code_wire::CanonicalTurnStateChanged {
                 turn: Some(finished.turn),
                 state: norte_code_wire::CanonicalTurnStateDetail {
-                    state: if finished.cancelled {
+                    state: if finished.cancelled
+                        || finished.error.is_some()
+                        || finished.policy_stop.is_some()
+                    {
                         norte_code_wire::CanonicalTurnState::Stopped
                     } else {
                         norte_code_wire::CanonicalTurnState::Finished
@@ -239,7 +245,9 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                     committed: Some(finished.committed),
                     reason: finished
                         .cancelled
-                        .then(|| norte_code_wire::TURN_CANCELLED_REASON.to_owned()),
+                        .then(|| norte_code_wire::TURN_CANCELLED_REASON.to_owned())
+                        .or_else(|| finished.policy_stop.clone())
+                        .or_else(|| finished.error.map(|error| format!("Turn failed: {error}."))),
                 },
             },
         ),
@@ -644,22 +652,5 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 error: finished.error.clone(),
             },
         ),
-    }
-}
-
-/// The wire turn state a client attached mid-turn is told about.
-fn active_turn_state(
-    phase: norte_code_wire::ActiveTurnPhase,
-) -> norte_code_wire::CanonicalTurnState {
-    use norte_code_wire::ActiveTurnPhase;
-    match phase {
-        ActiveTurnPhase::Accepted => norte_code_wire::CanonicalTurnState::Queued,
-        ActiveTurnPhase::CallingProvider => norte_code_wire::CanonicalTurnState::CallingProvider,
-        ActiveTurnPhase::Reasoning => norte_code_wire::CanonicalTurnState::Reasoning,
-        ActiveTurnPhase::Responding => norte_code_wire::CanonicalTurnState::Responding,
-        ActiveTurnPhase::PreparingTool => norte_code_wire::CanonicalTurnState::PreparingTool,
-        ActiveTurnPhase::ExecutingTool => norte_code_wire::CanonicalTurnState::ExecutingTool,
-        ActiveTurnPhase::Compacting => norte_code_wire::CanonicalTurnState::Compacting,
-        ActiveTurnPhase::Retrying => norte_code_wire::CanonicalTurnState::Retrying,
     }
 }

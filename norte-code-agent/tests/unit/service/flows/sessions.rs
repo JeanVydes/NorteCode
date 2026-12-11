@@ -805,12 +805,19 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
         1
     );
 
+    assert!(
+        service
+            .fork_session(&source_key, None, Some("1"), true, false)
+            .await
+            .is_err(),
+        "an ordinal is not a second name for a new turn"
+    );
     let excluded = drain(
         &service,
         ClientRequestKind::ForkSession {
             session: source_key,
             title: None,
-            from_turn_id: Some("1".to_owned()),
+            from_turn_id: Some("turn_1".to_owned()),
             inclusive: Some(false),
             carry_usage: Some(false),
             agent_id: None,
@@ -1806,6 +1813,7 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
         refused.iter().any(|event| matches!(
             &event.kind,
             ServerEventKind::TurnFinished(TurnFinished {
+                error: Some(ErrorCode::Capability),
                 committed: false,
                 ..
             })
@@ -2835,14 +2843,17 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
         service
             .sessions
             .edit(&key, |record| {
-                record.durable.rewound_history.push((
-                    1,
-                    norte_code_wire::MessageRole::Tool,
-                    norte_code_wire::ReplayedKind::ToolCall,
-                    "shell {\"command\":\"echo hi\"}".to_owned(),
-                    0,
-                    None,
-                ));
+                record.durable.rewound_history.push(
+                    (
+                        1,
+                        norte_code_wire::MessageRole::Tool,
+                        norte_code_wire::ReplayedKind::ToolCall,
+                        "shell {\"command\":\"echo hi\"}".to_owned(),
+                        0,
+                        None,
+                    )
+                        .into(),
+                );
             })
             .expect("record");
     }

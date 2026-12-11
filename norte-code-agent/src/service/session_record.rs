@@ -73,7 +73,8 @@ pub(super) fn record_from(
             compaction_baseline: stats.compaction_baseline,
             turn_boundaries: stats.turn_boundaries,
             pending_terminal_turn: stats.pending_terminal_turn,
-            rewound_history: stats.rewound_history.into_iter().map(Into::into).collect(),
+            pending_public_id: stats.pending_public_id,
+            rewound_history: stats.rewound_history,
             imported_from: stats.imported_from,
             imported_suspended: stats.imported_suspended,
             archived: stats.archived,
@@ -142,6 +143,7 @@ pub(super) fn imported_history_nodes(
         if current_source_turn.as_deref() != Some(source_turn.as_str()) {
             if let Some(head) = current_turn_head.take() {
                 boundaries.push(TurnBoundary {
+                    public_id: None,
                     turn: current_turn,
                     session: session_id,
                     head: Some(head),
@@ -176,6 +178,7 @@ pub(super) fn imported_history_nodes(
     }
     if let Some(head) = current_turn_head {
         boundaries.push(TurnBoundary {
+            public_id: None,
             turn: current_turn,
             session: session_id,
             head: Some(head),

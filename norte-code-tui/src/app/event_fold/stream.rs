@@ -16,7 +16,8 @@ use delta::fold_delta;
 
 #[allow(clippy::too_many_lines)]
 pub(in crate::app) fn fold_turn_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
+    id: Option<&raep_types::TurnId>,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
@@ -32,41 +33,30 @@ pub(in crate::app) fn fold_turn_event(
         }
         return;
     }
-    let active = model
-        .session()
-        .active_turn
-        .as_ref()
-        .and_then(|t| ui::parse_turn(Some(&t.id)));
-    if attachment_state::outdated(kind, model.session()) {
+    if attachment_state::outdated(kind, id, model.session()) {
         return;
     }
-    match kind {
-        ServerEventKind::TurnFinished(finished) => {
-            model.session_mut().last_finished_turn = Some(finished.turn);
-            model
-                .session_mut()
-                .detached_job_turns
-                .remove(&finished.turn);
+    attachment_state::settle(kind, id, model);
+    let start = match kind {
+        ServerEventKind::TurnStarted(started) => Some(started.turn),
+        ServerEventKind::TurnPhase(phase)
+            if phase.phase == norte_code_wire::TurnPhaseName::Started =>
+        {
+            Some(phase.turn)
         }
-        ServerEventKind::TurnStopped(stopped) => {
-            if let Some(turn) = stopped.turn.or(active) {
-                model.session_mut().last_finished_turn = Some(turn);
-            }
-            if let Some(turn) = model
-                .session()
-                .active_turn
-                .as_ref()
-                .and_then(|active| crate::ui::parse_turn(Some(&active.id)))
-            {
-                model.session_mut().detached_job_turns.remove(&turn);
-            }
+        ServerEventKind::TurnPhase(phase)
+            if phase.phase == norte_code_wire::TurnPhaseName::Queued =>
+        {
+            return;
         }
-        _ => {}
-    }
-    if let ServerEventKind::TurnStarted(started) = kind {
-        model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
-            id: format!("turn_{}", started.turn),
-        });
+        _ => None,
+    };
+    if let Some(ordinal) = start {
+        let state = model.session_mut();
+        state.active_runtime_turn = ordinal;
+        if let Some(id) = id {
+            state.active_turn = Some(crate::ui_model::ActiveTurn { id: id.to_string() });
+        }
         model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
@@ -83,12 +73,14 @@ pub(in crate::app) fn fold_turn_event(
             );
             return;
         }
-        if ui::parse_turn(Some(&accepted.turn_id))
-            .is_some_and(|turn| active.is_some_and(|current| turn < current))
+        if model
+            .session()
+            .active_turn
+            .as_ref()
+            .is_some_and(|current| current.id != accepted.turn_id)
         {
-            return;
+            model.session_mut().active_runtime_turn = None;
         }
-
         model.session_mut().session_phase = None;
         model.session_mut().turn = TurnState::Connecting;
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn {
@@ -153,7 +145,7 @@ pub(in crate::app) fn fold_turn_event(
 }
 
 pub(in crate::app) fn fold_tool_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
@@ -320,6 +312,7 @@ fn finish_turn(
     model.session_mut().session_phase = None;
     model.session_mut().turn = TurnState::Idle;
     model.session_mut().active_turn = None;
+    model.session_mut().active_runtime_turn = None;
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.stop_thinking();
         stream.interrupt_running_tools();
@@ -351,6 +344,7 @@ fn resume_turn(
         .as_ref()
         .is_some_and(|active| active.id == turn.turn_id);
     if !already {
+        model.session_mut().active_runtime_turn = None;
         model.session_mut().active_turn = Some(crate::ui_model::ActiveTurn { id: turn.turn_id });
     }
     model.session_mut().turn = match turn.phase {

@@ -17,6 +17,7 @@ fn page(turns: &[u64], more: bool) -> HistoryPage {
         })
         .collect();
     HistoryPage {
+        earlier_history_unavailable: false,
         items,
         has_more: more,
         next: more
@@ -195,16 +196,16 @@ fn optimistic_rows_bind_only_their_own_receipts_and_block_unknown_rewind() {
             request: Some(id),
         });
     }
-    assert!(r.submitted(8, Some(42)));
-    assert!(!r.submitted(8, Some(99)));
-    assert!(r.submitted(4, Some(41)));
+    assert!(r.submitted(8, raep_types::TurnId::new("opaque-42").ok()));
+    assert!(!r.submitted(8, raep_types::TurnId::new("opaque-99").ok()));
+    assert!(r.submitted(4, raep_types::TurnId::new("opaque-41").ok()));
     assert!(matches!(
         r.items.as_slice(),
         [
-            Item::User { turn: Some(41), .. },
-            Item::User { turn: Some(42), .. },
+            Item::User { turn: Some(first), .. },
+            Item::User { turn: Some(second), .. },
             Item::User { turn: None, .. }
-        ]
+        ] if first.as_str() == "opaque-41" && second.as_str() == "opaque-42"
     ));
     r.menu = Some(super::super::MessageMenu {
         item: 2,
@@ -214,4 +215,18 @@ fn optimistic_rows_bind_only_their_own_receipts_and_block_unknown_rewind() {
     r.activate_menu(2);
     assert_eq!(r.message_actions, []);
     assert!(r.toasts.iter().any(|t| t.text.contains("confirmed turn")));
+}
+
+#[test]
+fn turn_names_are_not_sort_keys_for_paging() {
+    let mut reader = Transcript::new();
+    let mut current = page(&[1], true);
+    current.items[0].turn_id = Some("turn_1".into());
+    reader.replace_history(current);
+    let query = top(&mut reader);
+    let mut previous = page(&[900, 900, 1], false);
+    previous.items[1].id = "distinct-old-item".into();
+    previous.items[1].content = "second item of old turn".into();
+    assert!(reader.prepend_history(&query, previous));
+    assert_eq!(reader.items.len(), 3);
 }

@@ -14,8 +14,8 @@ pub(super) struct Archive {
 
 impl Transcript {
     /// Bind only the originating optimistic row to an RPC receipt. SSE may
-    /// broadcast somebody else's input; opaque IDs safely keep actions disabled.
-    pub(crate) fn submitted(&mut self, ticket: u64, confirmed: Option<u64>) -> bool {
+    /// broadcast somebody else's input; steering acknowledgments do not create a turn.
+    pub(crate) fn submitted(&mut self, ticket: u64, confirmed: Option<raep_types::TurnId>) -> bool {
         for item in self.items.iter_mut().rev() {
             if let super::Item::User { request, turn, .. } = item
                 && *request == Some(ticket)
@@ -81,22 +81,20 @@ impl Transcript {
         if !expected.expects(query) {
             return false;
         }
-        // Old hosts can return an overlapping boundary turn. Never drop legitimate
-        // siblings within a turn by deduplicating on the turn number alone.
-        if let Some(before) = super::parse_turn(Some(&query.before)) {
-            page.items.retain(|item| {
-                super::parse_turn(item.turn_id.as_deref()).is_none_or(|turn| turn < before)
-            });
+        // A legacy page may repeat the exclusive boundary and newer items.
+        // Pages are chronological; opaque turn names carry no ordering.
+        if let Some(boundary) = page
+            .items
+            .iter()
+            .position(|row| row.turn_id.as_deref() == Some(query.before.as_str()))
+        {
+            page.items.truncate(boundary);
         }
         let cursor = page
             .next
             .clone()
             .or_else(|| page.items.iter().find_map(|item| item.turn_id.clone()));
-        let reversed = super::parse_turn(cursor.as_deref())
-            .zip(super::parse_turn(Some(&query.before)))
-            .is_some_and(|(next, before)| next >= before);
-        if page.has_more && (reversed || cursor.is_none() || cursor.as_ref() == Some(&query.before))
-        {
+        if page.has_more && (cursor.is_none() || cursor.as_ref() == Some(&query.before)) {
             return self.fail_history_query(query, "host returned a non-advancing cursor");
         }
         if page.items.is_empty() {
@@ -166,5 +164,29 @@ impl Transcript {
         self.focused_item = self.focused_item.and_then(|index| index.checked_add(added));
         self.menu = None;
         true
+    }
+}
+
+pub(super) fn provenance_label(provenance: Option<&serde_json::Value>) -> Option<String> {
+    let origin = provenance?.get("origin")?.as_str()?;
+    match origin {
+        "user" => None,
+        "job" => Some(format!("from job {}", provenance?.get("job_id")?.as_str()?)),
+        "child_question" => Some(format!(
+            "question {} from subagent {}",
+            provenance?.get("question_id")?.as_str()?,
+            provenance?.get("child_session_id")?.as_str()?
+        )),
+        "child" => Some(format!(
+            "from subagent {}",
+            provenance?.get("child_session_id")?.as_str()?
+        )),
+        "delegator" => Some("from the delegator".to_owned()),
+        "plugin" => Some(format!(
+            "from plugin {}",
+            provenance?.get("plugin_id")?.as_str()?
+        )),
+        "tool" => Some(format!("from tool {}", provenance?.get("tool")?.as_str()?)),
+        other => Some(format!("from {other}")),
     }
 }

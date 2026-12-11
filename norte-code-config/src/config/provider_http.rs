@@ -28,10 +28,10 @@ pub struct ProviderHttpConfig {
     #[schemars(range(min = 1, max = 60000))]
     pub connect_timeout_ms: u64,
     /// Deadline for the whole request, including the streamed body.
-    #[schemars(range(min = 1, max = 3600000))]
+    #[schemars(range(min = 1, max = 3_600_000))]
     pub request_timeout_ms: u64,
     /// Time a stream may send no bytes before it is treated as stuck.
-    #[schemars(range(min = 1, max = 3600000))]
+    #[schemars(range(min = 1, max = 3_600_000))]
     pub stream_idle_timeout_ms: u64,
 }
 

@@ -26,6 +26,12 @@ impl Service {
             .get_for_session(session_id, job_id)
             .map(|job| job_info(&job))
     }
+    /// The turn which actually applied this owned job's report. A running
+    /// parent does not imply it received anything.
+    pub fn session_job_receiving_turn(&self, session: &SessionKey, job_id: &str) -> Option<u64> {
+        self.jobs
+            .receiving_turn(self.sessions.read(session, SessionRecord::id)?, job_id)
+    }
     /// Returns a session job after applying the configured output-retention window.
     #[must_use]
     pub fn session_job_with_output_retention(
@@ -48,6 +54,11 @@ impl Service {
         }
         self.max_queued_inputs
             .store(max_queued_inputs, Ordering::Relaxed);
+    }
+    /// Sets the optional service-wide ceiling on active delegated executions.
+    /// Changing the ceiling does not revoke an execution already admitted.
+    pub fn configure_subagent_limit(&self, limit: Option<std::num::NonZeroUsize>) {
+        self.subagent_gate.set_global_limit(limit);
     }
     /// Sets the limits applied to detached jobs owned by this service.
     pub fn configure_job_limits(&self, max_concurrent: usize, output_retention_s: u64) {

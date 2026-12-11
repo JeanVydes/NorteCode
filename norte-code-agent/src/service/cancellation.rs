@@ -64,12 +64,12 @@ impl Service {
             if let Some(service) = service.upgrade()
                 && let Some((turn, publication)) = cancelled.claim()
             {
-                service.publish_cancelled(&key, turn, publication);
+                service.publish_cancelled(&key, turn, publication).await;
             }
         });
     }
 
-    fn publish_cancelled(
+    async fn publish_cancelled(
         &self,
         key: &SessionKey,
         turn: u64,
@@ -78,14 +78,15 @@ impl Service {
         // A watchdog can cancel delivery, but it cannot certify that a stalled
         // runner has stopped writing. Keep the journal intent for recovery under
         // the next exclusive admission (or on restart); do not publish a fake head.
-        self.emit_delegation(ServerEvent::new(
+        self.publish_autonomous(ServerEvent::new(
             0,
             Some(key.clone()),
             ServerEventKind::TurnStopped(norte_code_wire::events::TurnStopped {
                 turn: Some(turn),
                 reason: norte_code_wire::TURN_CANCELLED_REASON.into(),
             }),
-        ));
+        ))
+        .await;
         drop(publication);
     }
     pub(crate) fn active_turn(&self, key: &SessionKey) -> Option<u64> {

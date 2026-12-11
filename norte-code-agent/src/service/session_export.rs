@@ -1,12 +1,11 @@
 //! Exporting, importing and forking a session.
 
+mod create;
 mod summary;
 
 use chrono::Utc;
 
 use norte_code_wire::{Phase as ProtocolPhase, SessionKey, SessionTitleSource};
-
-use crate::provider::ModelSpec as ProviderModelSpec;
 
 use super::SessionRecord;
 use super::session_parts::{Accounting, DelegationLinks, DurableSession, EphemeralSession};
@@ -14,96 +13,6 @@ use super::session_record::TurnBoundary;
 use super::{Service, ServiceError};
 
 impl Service {
-    #[allow(clippy::too_many_lines)]
-    pub(super) async fn create_session_with_settings(
-        &self,
-        title: Option<String>,
-        system_prompt: &str,
-        stored_spec: Option<ProviderModelSpec>,
-        tool_selection: super::ToolSelection,
-        agent_profile: Option<String>,
-        agent_binding: Option<norte_code_config::SessionAgentBinding>,
-    ) -> Result<SessionKey, ServiceError> {
-        let binding_content = self.save_agent_binding(agent_binding.as_ref()).await?;
-        // The system prompt is durable even when the profile has not selected a model.
-        let session = if let Some(spec) = &stored_spec {
-            let engine = self.engine(spec, None)?;
-            let session = engine.create().await?;
-            engine
-                .append_history(
-                    session.id,
-                    vec![norte::Message::system(system_prompt.to_owned())],
-                )
-                .await?;
-            session
-        } else {
-            let session = crate::runtime::Session::new();
-            let root = crate::runtime::Node::message(
-                norte::Message::system(system_prompt.to_owned()),
-                None,
-            );
-            let head = root.id;
-            self.store
-                .commit(crate::runtime::Commit {
-                    session_id: session.id,
-                    expected_version: None,
-                    nodes: vec![root],
-                    head: Some(head),
-                    phase: crate::runtime::Phase::Idle,
-                    turn: 0,
-                    metadata: None,
-                })
-                .await?
-        };
-        let key = SessionKey::new(uuid::Uuid::new_v4().to_string());
-        let owner = agent_profile.unwrap_or_else(|| self.config().id.clone());
-        let record = SessionRecord::new(
-            session.id,
-            DurableSession {
-                title,
-                title_source: SessionTitleSource::User,
-                spec: stored_spec,
-                prompt_revisions: Vec::new(),
-                model_selection: norte_code_core::session_stats::ModelSelection::Profile,
-                agent_profile: Some(owner),
-                agent_binding,
-                binding_content,
-                pending_model: None,
-                created_at: Utc::now(),
-                reasoning: None,
-                pending_reasoning: None,
-                pinned_turn_ids: std::collections::HashSet::new(),
-                // Optional child/legacy ceiling, not the active profile registry.
-                tool_selection,
-                denied_tools: Vec::new(),
-                allowed_tools: Vec::new(),
-                compacted_from: None,
-                compaction_baseline: 0,
-                turn_boundaries: Vec::new(),
-                pending_terminal_turn: None,
-                rewound_history: Vec::new(),
-                imported_from: None,
-                imported_suspended: false,
-                archived: false,
-                delegation: DelegationLinks {
-                    parent_client: None,
-                    parent_tool_call_id: None,
-                    child_lifetime: None,
-                    child_terminal: None,
-                    depth: 0,
-                },
-                accounting: Accounting::default(),
-            },
-            EphemeralSession {
-                phase: ProtocolPhase::Idle,
-                ..EphemeralSession::default()
-            },
-        );
-        self.sessions.register(key.clone(), record)?;
-        self.persist(&key).await?;
-        Ok(key)
-    }
-
     /// Copies a session into a new one, under a new key.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn fork_session(
@@ -160,10 +69,8 @@ impl Service {
         let spec = spec.ok_or_else(|| ServiceError::UnknownSession(from.to_string()))?;
         let requested_turn = match from_turn_id {
             Some(id) => Some(
-                id.strip_prefix("turn_")
-                    .unwrap_or(id)
-                    .parse::<u64>()
-                    .map_err(|_| ServiceError::History("TURN_NOT_FOUND".to_owned()))?,
+                self.history_turn_number(from, id)
+                    .ok_or_else(|| ServiceError::History("TURN_NOT_FOUND".to_owned()))?,
             ),
             None => boundaries.iter().map(|boundary| boundary.turn).max(),
         };
@@ -228,6 +135,7 @@ impl Service {
                     .iter()
                     .find_map(|(old, new)| (*old == head).then_some(*new))?;
                 Some(TurnBoundary {
+                    public_id: boundary.public_id.clone(),
                     turn: boundary.turn,
                     session: new_id,
                     head: Some(new_head),
@@ -297,6 +205,7 @@ impl Service {
                 compaction_baseline: 0,
                 turn_boundaries,
                 pending_terminal_turn: None,
+                pending_public_id: None,
                 rewound_history: Vec::new(),
                 imported_from: None,
                 imported_suspended: false,
@@ -336,6 +245,10 @@ impl Service {
             .copy_session(source, imported.id)
             .await
             .map_err(ServiceError::Plan)?;
-        Ok((key, Some(format!("turn_{requested_turn}"))))
+        Ok((
+            key,
+            self.public_turn_id(from, requested_turn)
+                .map(|id| id.to_string()),
+        ))
     }
 }

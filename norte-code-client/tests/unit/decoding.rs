@@ -8,14 +8,15 @@ fn decodes_a_standard_payload() {
         "session-1",
         serde_json::json!({"delta": "canonical", "index": 2, "channel": "text"}),
     );
-    frame.turn_id = raep_types::TurnId::new("7").ok();
+    frame.turn_id = raep_types::TurnId::new("opaque-client-id").ok();
+    norte_code_wire::set_runtime_turn(&mut frame.ext, 7);
     let event = server_event_from_frame(&frame)
         .expect("standard token delta")
         .expect("standard token delta event");
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
-            turn: 7,
+            turn: Some(7),
             delta: norte_code_wire::Delta::Text { index: 2, ref text }
         }) if text == "canonical"
     ));
@@ -173,7 +174,7 @@ fn decodes_a_standard_tool_start() {
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::ToolStarted(ref started)
-            if started.turn == 3 && started.call_id == "call-1" && started.tool == "shell"
+            if started.turn.is_none() && started.call_id == "call-1" && started.tool == "shell"
     ));
 }
 #[test]
@@ -599,7 +600,7 @@ fn a_canonical_turn_state_row_decodes_as_the_host_writes_it() {
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-            turn: 3,
+            turn: Some(3),
             phase: norte_code_wire::TurnPhaseName::Reasoning,
         })
     ));
@@ -633,11 +634,7 @@ fn unhandled_and_malformed_payloads_have_different_replay_contracts() {
 
 #[test]
 fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
-    for (id, expected) in [
-        ("17", Some(17)),
-        ("turn_17", Some(17)),
-        ("client-request-a", None),
-    ] {
+    for (id, expected) in [("17", None), ("turn_17", None), ("client-request-a", None)] {
         let mut stop = frame(
             FrameType::Standard(StandardFrameType::TurnStateChanged),
             "s",
@@ -651,6 +648,16 @@ fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
             matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == expected)
         );
     }
+    let mut policy = frame(
+        FrameType::Standard(StandardFrameType::TurnStateChanged),
+        "s",
+        serde_json::json!({"state":"CANCELLED","stop_reason":"cancelled"}),
+    );
+    norte_code_wire::FrameExtension::set_policy_stop(&mut policy.ext, "review needed");
+    assert!(
+        matches!(server_event_from_frame(&policy).expect("decode").expect("event").kind,
+        norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.reason == "review needed")
+    );
     let stopped = frame(
         FrameType::Extension("norte_code.turn_state_changed".to_owned()),
         "s",

@@ -83,6 +83,9 @@ pub enum HistoryWindowOutcome {
     StaleCursor,
     /// Retained rewind archive rows do not have durable nodes: request legacy history.
     ArchivedHistoryUnsupported,
+    /// All verifiable recent items have been delivered; an older compaction
+    /// had no attested boundary. This is not a complete or empty transcript.
+    EarlierHistoryUnavailable,
     /// One full item cannot be returned: retrieve through legacy history/export.
     ItemTooLarge,
 }

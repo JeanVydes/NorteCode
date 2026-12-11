@@ -40,15 +40,17 @@ impl NorteCodeRaepHost {
             .await
             .ok()
             .flatten()
-            .map(|turn| turn.to_string())
+            .and_then(|turn| service.public_turn_id(&session, turn))
+            .map(|id| id.to_string())
         } else {
             None
         };
-        let active_turn_id = service
-            .session_active_turn_id(&session)
-            .map(|turn| turn.to_string());
+        let receiving_turn = service
+            .session_job_receiving_turn(&session, &job_id)
+            .and_then(|turn| service.public_turn_id(&session, turn))
+            .map(|id| id.to_string());
         let injected_into_turn_id = (!triggered_new_turn)
-            .then_some(active_turn_id.as_deref())
+            .then_some(receiving_turn.as_deref())
             .flatten();
         Ok(vec![
             self.emit(

@@ -77,6 +77,7 @@ fn empty_history_page(request_id: u64, key: SessionKey) -> EventStream {
         request_id,
         Some(key),
         ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
             items: Vec::new(),
             has_more: false,
             next: None,

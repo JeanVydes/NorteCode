@@ -16,6 +16,8 @@ pub mod builtin;
 pub mod canonical_payloads;
 pub mod catalog;
 pub mod document;
+mod frame_extension;
+pub use frame_extension::{FrameExtension, set_runtime_turn};
 pub mod event;
 pub mod events;
 pub mod imported_from;

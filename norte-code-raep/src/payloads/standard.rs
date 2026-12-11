@@ -5,7 +5,10 @@ use serde_json::Value;
 use super::*;
 
 #[allow(clippy::too_many_lines)]
-pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
+pub(crate) fn standard_event_payload(
+    kind: &ServerEventKind,
+    public_id: impl Fn(u64) -> Option<String>,
+) -> Option<Value> {
     match kind {
         // The turn has begun to be processed, but the provider has not
         // produced anything yet: `STARTED` says exactly that, while
@@ -88,8 +91,8 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
             }))
         }
         ServerEventKind::JobFinished(finished) => {
-            let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
-            let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());
+            let new_turn_id = finished.new_turn_id.and_then(&public_id);
+            let injected_into_turn_id = finished.injected_into_turn_id.and_then(public_id);
             Some(crate::host::job_finished_payload(
                 &finished.job,
                 finished.triggered_new_turn,
@@ -101,7 +104,7 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         // `phase`/`committed` are NorteCode's own and travel in the
         // compatibility extension (see `canonical_event_payload`), never
         // smuggled into the canonical payload.
-        ServerEventKind::TurnFinished(done) => Some(payload(completed_turn(done.cancelled))),
+        ServerEventKind::TurnFinished(done) => Some(payload(completed_turn(done))),
         ServerEventKind::TurnStopped(stopped) => {
             Some(payload(match TurnStop::of(&stopped.reason) {
                 TurnStop::Cancelled => TurnStateChanged {
@@ -126,6 +129,11 @@ pub(crate) fn standard_event_payload(kind: &ServerEventKind) -> Option<Value> {
         ServerEventKind::JobList(listed) => Some(payload(norte_code_wire::JobList {
             jobs: listed.jobs.clone(),
         })),
+        ServerEventKind::HistoryPage(page)
+            if page.earlier_history_unavailable && page.items.is_empty() =>
+        {
+            Some(payload(page))
+        }
         ServerEventKind::MessageReplayed(replayed) => {
             let kind = match replayed.kind {
                 norte_code_wire::ReplayedKind::Text => replayed.role.history_label(),

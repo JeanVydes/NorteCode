@@ -91,13 +91,7 @@ impl FrameView {
         };
         let session = (!frame.session_id.is_empty())
             .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
-        let turn = frame.turn_id.as_ref().and_then(|id| {
-            id.as_str()
-                .strip_prefix("turn_")
-                .unwrap_or(id.as_str())
-                .parse::<u64>()
-                .ok()
-        });
+        let turn = norte_code_wire::FrameExtension::of(frame.ext.as_ref()).runtime_turn();
         Self {
             frame_type,
             payload: Some(frame.payload.clone()),
