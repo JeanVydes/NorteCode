@@ -52,6 +52,10 @@ def run(binary, skills=False):
                 skill = rt.workspace / ".norte-code" / "skills" / name
                 skill.mkdir(parents=True)
                 (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: fixture skill\nallowed-tools: {required}\n---\n{body}\n")
+        # The gate retains read, but this profile denies it independently of the plugin.
+        review = cfg["agents"][1]
+        approvals = {**review["approvals"], "deny": ["read"]}
+        cfg["agents"].append(dict(review, id="review-deny", approvals=approvals))
         save(cfg_file, cfg)
         stack.callback(rt.stop)
         rt.start()
@@ -85,7 +89,27 @@ def run(binary, skills=False):
             assert "REVIEW_BODY_735" in skill_turn("review", "BENCH_SKILL OPEN READONLY")
             refused = skill_turn("review", "BENCH_SKILL OPEN EXCLUDED")
             assert "unknown skill" in refused and "EDIT_BODY_925" not in refused, refused
-        assert len(fixture.calls) == (14 if skills else 6), "unexpected model or tool rounds"
+        def assert_read_denied(label):
+            prompt = "BENCH_READ " + label
+            assert turn("review-deny", prompt) == "fixture-not-observed"
+            result = str(next(value for key, value in fixture.results.items() if prompt in key))
+            assert "denied" in result.lower() and "fixture-value-237adc" not in result, result
+
+        assert_read_denied("host-deny-installed")
+        # Compare the same profile definitions with only host composition changed.
+        # This is removal on daemon restart, not in-flight generation retirement.
+        rt.stop()
+        cfg["plugin_composition"]["bundled"] = []
+        save(cfg_file, cfg)
+        rt.start()
+        assert turn("review", "BENCH_REPAIR restored") == "patch-applied"
+        assert target.read_text().startswith("def triangular(")
+        restored = next(names for key, names in fixture.offers.items() if "BENCH_REPAIR restored" in key)
+        assert "write" in restored, restored
+        assert_read_denied("host-deny-removed")
+        if skills:
+            assert "EDIT_BODY_925" in skill_turn("review", "BENCH_SKILL OPEN RESTORED")
+        assert len(fixture.calls) == (22 if skills else 12), "unexpected model or tool rounds"
         return {"status": "pass", "backend": "memory", "provider_calls": len(fixture.calls),
                 "review_offers": sorted(restricted), "binary_sha256": digest(binary)}
 

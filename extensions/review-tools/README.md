@@ -14,7 +14,11 @@ and again when a prepared tool call is claimed for dispatch.
 Local acceptance: `python3 -B benchmarks/extensions/review_tools.py --binary /path/to/norte`.
 The isolated loopback provider deliberately submits a hidden write. The control must
 successfully write a temporary file; the review profile must refuse the identical effect
-and still execute an allowed read. No live API credentials or shell scripts are used.
+and still execute an allowed read. A separate profile explicitly denies that same read,
+even though both the baseline allowlist and the extension retain it. After removing only
+the extension and restarting, a new session of the review profile can write again, but
+the host-denied read still fails. This tests removal across restart, not hot retirement.
+No live API credentials or shell scripts are used.
 
 For skills, grant `restrict_skills` in the same profile to intersect the discovered
 catalogue with the review policy. A skill with any declared tool outside the review
