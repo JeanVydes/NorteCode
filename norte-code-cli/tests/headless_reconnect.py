@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/benchmark-harness'))
@@ -77,6 +79,28 @@ class Relay(BaseHTTPRequestHandler):
     do_POST = forward
 
 
+def await_host_terminal(rt, session, turn, cursor):
+    # The permanent gap ends CLI observation, not host execution. The same admitted
+    # turn may still be queued; do not count provider calls against the CLI's clock.
+    url = f'{rt.base}/raep/v1/sessions/{session}/events?mode=observer&takeover=false'
+    request = urllib.request.Request(url, headers={'accept':'text/event-stream','last-event-id':str(cursor)})
+    deadline = time.monotonic() + 8
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=8) as events:
+        for line in events:
+            if time.monotonic() >= deadline:
+                break
+            if not line.startswith(b'data:'):
+                continue
+            frame = json.loads(line[5:])
+            if (frame.get('session_id'),frame.get('turn_id'),frame.get('type')) != (session,turn,'TURN_STATE_CHANGED'):
+                continue
+            state = frame['payload']['state']
+            if state in ('COMPLETED','FAILED','STOPPED','CANCELLED'):
+                assert state == 'COMPLETED', (turn,state)
+                return frame['seq']
+    raise AssertionError(f'daemon did not finish submitted turn {turn}')
+
+
 def run(binary,mode):
     with tempfile.TemporaryDirectory(prefix='norte-cli-reconnect-') as root, ExitStack() as stack:
         model = Replay()
@@ -100,15 +124,20 @@ def run(binary,mode):
         assert relay.cursor is not None and relay.opens[1][1]==str(relay.cursor), (relay.opens,relay.cursor)
         assert sum(k=='SESSION_ATTACH' for k,_ in relay.posts)==1,relay.posts
         turn, = [t for k,t in relay.posts if k=='USER_INPUT']
-        assert len(model.calls)==1 and turn
+        assert turn, (mode,relay.posts)
+        terminal_seq = None
         if mode=='permanent':
             assert result.returncode != 0 and json.loads(result.stderr)['kind']=='stream', result.stderr
+            terminal_seq = await_host_terminal(rt,session,turn,relay.cursor)
         else:
             assert result.returncode==0 and result.stdout=='bench-ok\n', (result.stdout,result.stderr)
             assert any(n==(1 if mode=='partial' else 2) and k=='USER_INPUT_ACCEPTED' and t==turn for n,k,t,_ in relay.frames)
             assert (2,'TURN_STATE_CHANGED',turn,'COMPLETED') in relay.frames
+        with model.lock:
+            calls = len(model.calls)
+        assert calls == 1, (mode,turn,calls,terminal_seq)
         print(json.dumps({'mode':mode,'cursor':relay.cursor,'turn_id':turn,'input_posts':1,
-                          'stream_gets':2,'controller_attach_posts':1,'provider_calls':1,'passed':True}))
+                          'stream_gets':2,'controller_attach_posts':1,'provider_calls':calls,'independent_terminal_seq':terminal_seq,'passed':True}))
 
 if __name__=='__main__':
     for case in ('eof','gap','permanent','partial'):
