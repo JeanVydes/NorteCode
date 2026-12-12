@@ -133,11 +133,11 @@ impl Service {
             outcome
         } else {
             // A daemon restart can interrupt a worker. Its claim is not proof of success
-            // (or authority to relaunch); report unavailable unless a live job proves status.
+            // or failure and cannot authorize a second execution.
             let (session, job) = self
                 .jobs
                 .active_identity_for_call(claim.call)
-                .ok_or(ExtensionError::Unavailable)?;
+                .ok_or(ExtensionError::Indeterminate)?;
             if cancel {
                 self.jobs.cancel_in_session(session, &job);
             }
