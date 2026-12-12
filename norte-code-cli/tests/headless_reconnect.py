@@ -69,6 +69,8 @@ class Relay(BaseHTTPRequestHandler):
                     state.dropped = frame['seq']
                     return
                 if frame and kind == 'TURN_STATE_CHANGED' and frame['payload'].get('state') == 'COMPLETED':
+                    if attempt == 2:
+                        state.terminal_recorded.set()
                     return
         except (BrokenPipeError,ConnectionResetError):
             pass
@@ -111,6 +113,7 @@ def run(binary,mode):
         relay = ThreadingHTTPServer(('127.0.0.1',0),Relay)
         relay.upstream = urlsplit(rt.base).port
         relay.opens, relay.posts, relay.frames = [], [], []
+        relay.terminal_recorded = threading.Event()
         relay.cursor = relay.dropped = None
         relay.mode = mode
         threading.Thread(target=relay.serve_forever,daemon=True).start()
@@ -132,6 +135,9 @@ def run(binary,mode):
         else:
             assert result.returncode==0 and result.stdout=='bench-ok\n', (result.stdout,result.stderr)
             assert any(n==(1 if mode=='partial' else 2) and k=='USER_INPUT_ACCEPTED' and t==turn for n,k,t,_ in relay.frames)
+            # CLI can exit immediately after the downstream write, before the relay
+            # thread has appended its successful-forward record. Join that observation.
+            assert relay.terminal_recorded.wait(4), (mode,turn,relay.frames)
             assert (2,'TURN_STATE_CHANGED',turn,'COMPLETED') in relay.frames
         with model.lock:
             calls = len(model.calls)
