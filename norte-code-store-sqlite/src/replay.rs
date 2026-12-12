@@ -43,7 +43,7 @@ impl ReplayJournal for SqliteReplayJournal {
             .map_err(index_of)?;
         db.execute_raw(Statement::from_sql_and_values(
             backend,
-            "INSERT INTO replay_frames (session_id, seq, frame) VALUES (?1, ?2, ?3)",
+            include_str!("replay/append.sql"),
             [frame.session.as_str().into(), seq.into(), body.into()],
         ))
         .await
@@ -51,14 +51,14 @@ impl ReplayJournal for SqliteReplayJournal {
         // A single transaction covers the append, byte accounting, and eviction.
         let cap = i64::try_from(self.max_bytes).unwrap_or(i64::MAX);
         loop {
-            let trimmed = db.execute_raw(Statement::from_sql_and_values(
-                backend,
-                "DELETE FROM replay_frames WHERE rowid = CASE
-                    WHEN EXISTS (SELECT 1 FROM replay_usage WHERE session_id = ?1 AND bytes > ?2)
-                    THEN (SELECT rowid FROM replay_frames WHERE session_id = ?1 ORDER BY rowid LIMIT 1)
-                 END",
-                [frame.session.as_str().into(), cap.into()],
-            )).await.map_err(index_of)?;
+            let trimmed = db
+                .execute_raw(Statement::from_sql_and_values(
+                    backend,
+                    include_str!("replay/evict.sql"),
+                    [frame.session.as_str().into(), cap.into()],
+                ))
+                .await
+                .map_err(index_of)?;
             if trimmed.rows_affected() == 0 {
                 return db.commit().await.map_err(index_of);
             }
@@ -77,14 +77,7 @@ impl ReplayJournal for SqliteReplayJournal {
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
-                "WITH page AS (
-                  SELECT seq, rowid, frame FROM replay_frames
-                  WHERE session_id = ?1 AND seq > ?2 ORDER BY seq, rowid LIMIT ?3
-             )
-             SELECT head.first_seq, page.frame FROM (
-                 SELECT (SELECT seq FROM replay_frames WHERE session_id = ?1
-                     AND seq IS NOT NULL ORDER BY rowid LIMIT 1) AS first_seq
-             ) head LEFT JOIN page ON TRUE ORDER BY page.seq, page.rowid",
+                include_str!("replay/window.sql"),
                 [
                     session.into(),
                     cursor.into(),
