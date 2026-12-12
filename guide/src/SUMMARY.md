@@ -20,6 +20,7 @@
 - [Runtime ownership](reference/runtime.md)
 - [Plugin runtime design (phase 0)](reference/plugin-runtime-design.md)
 - [Architecture checkpoint](reference/architecture-checkpoint.md)
+- [Runtime composition acceptance matrix](reference/runtime-acceptance-matrix.md)
 - [Dependency policy exceptions](reference/dependency-policy.md)
 - [Events](reference/events.md)
 - [Glossary](reference/glossary.md)

@@ -379,11 +379,11 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
             next: None,
             items: vec![norte_code_wire::HistoryItem {
                 id: "item-1".to_owned(),
-                kind: norte_code_wire::HistoryItemKind::User,
-                content: "do the task".to_owned(),
+                kind: norte_code_wire::HistoryItemKind::Assistant,
+                content: "# Release notes\n\nSee `PLAN.md` in the workspace.".to_owned(),
                 created_at: 0,
                 turn_id: None,
-                role: norte_code_wire::MessageRole::User,
+                role: norte_code_wire::MessageRole::Assistant,
                 provenance: None,
                 call_id: None,
             }],
@@ -396,7 +396,9 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
     drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
 
     let painted = painted_text(&mut tree, &model);
-    assert!(painted.contains("do the task"), "{painted}");
+    assert!(painted.contains("Release notes"), "{painted}");
+    assert!(painted.contains("PLAN.md"), "{painted}");
+    assert!(!painted.contains("`PLAN.md`"), "{painted}");
     assert!(model.session().is_subagent);
 }
 #[test]

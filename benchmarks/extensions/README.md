@@ -124,3 +124,15 @@ passed both drivers. The prompt witness saw four provider requests; the
 supervised-child witness saw eight parent requests per profile and one child
 request without the grant versus two with it (initial task plus one follow-up).
 Both runs checked durable history after reopening the service.
+
+### Minimal distribution
+
+Run `python3 -B benchmarks/extensions/minimal_distribution.py --binary /path/to/norte`.
+The fixture selects no optional bundled extension and gives its test profile
+exactly one tool, `read`. On local CLI digest
+`b9d690758d3948a7fa9ecaabde6c78ad6e726d007e6f3936360a4198b2ba8e9a`, memory,
+JSONL and SQLite each completed one authorized file read and made exactly two
+loopback requests. The canonical history matched across restart in both
+persistent stores. Memory is not durable. Configuring only an empty bundle,
+without narrowing the profile's tool selection, still advertises legacy tools
+on this binary; that control did not satisfy the minimal acceptance assertion.

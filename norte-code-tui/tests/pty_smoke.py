@@ -86,9 +86,16 @@ def exercise(argv):
             assert idle_samples[-2:] == [0, 0], f"terminal never settled: {idle_samples}"
             os.write(fd, b"\x11")
             end = read_for(1.2)
-            exited, status = os.waitpid(child, os.WNOHANG)
-            assert exited == child and os.waitstatus_to_exitcode(status) == 0, "Ctrl+Q did not exit cleanly"
-            child = None
+            # The PTY can close just before the process becomes waitable.
+            deadline = time.monotonic() + 2
+            while True:
+                exited, status = os.waitpid(child, os.WNOHANG)
+                if exited == child:
+                    child = None
+                    break
+                assert time.monotonic() < deadline, "Ctrl+Q did not exit in time"
+                time.sleep(.02)
+            assert os.waitstatus_to_exitcode(status) == 0, f"Ctrl+Q exit status: {status}"
             assert b"\x1b[?1049l" in end, "alternate screen was not restored"
             print(json.dumps(dict(startup_bytes=len(boot), typing_bytes=len(typed),
                                   resize=["40x12","20x8","96x28"], quiet_interval_ms=800,
