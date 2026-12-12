@@ -16,7 +16,7 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
                 norte::StreamEvent::ToolCallStart {
                     index: 0,
                     call_id: call,
-                    name: "list_agents".to_owned(),
+                    name: "manage_jobs".to_owned(),
                 },
                 norte::StreamEvent::ToolCallDelta {
                     index: 0,
@@ -126,7 +126,7 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
         norte::StreamEvent::ToolCallStart {
             index: 0,
             call_id: call,
-            name: "list_agents".to_owned(),
+            name: "manage_jobs".to_owned(),
         },
         norte::StreamEvent::ToolCallDelta {
             index: 0,

@@ -2437,7 +2437,7 @@ async fn an_open_session_recomputes_tools_from_the_current_profile() {
 async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     // A configuration change must not invalidate the committed conversation.
     let mut before = config();
-    before.tools.disabled = vec!["list_agents".to_owned()];
+    before.tools.disabled = vec!["manage_jobs".to_owned()];
     let service = service_with(before);
     let key = service.start_session(None).await.expect("session");
     assert!(
@@ -2446,7 +2446,7 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
             .expect("registry")
             .specs()
             .iter()
-            .any(|spec| spec.name.as_str() == "list_agents"),
+            .any(|spec| spec.name.as_str() == "manage_jobs"),
         "the session was made without it"
     );
 
@@ -2731,6 +2731,38 @@ async fn a_child_session_never_sees_the_subagent_tool() {
         "deny withholds list_agents: {child_names:?}"
     );
 }
+#[tokio::test]
+async fn removing_delegates_keeps_restored_children_manageable_without_new_spawns() {
+    let (service, parent, child) = service_with_child_session().await;
+    let mut profile = service.config();
+    profile.delegates.clear();
+    service.replace_test_profile(profile);
+    service.restore_child_registry();
+    let unrelated = service.start_session(None).await.expect("unrelated root");
+    let names = |key| {
+        service
+            .tools(Some(key))
+            .expect("registry")
+            .specs()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let parent_tools = names(&parent);
+    assert!(parent_tools.iter().any(|name| name == "message_agent"));
+    assert!(
+        !parent_tools
+            .iter()
+            .any(|name| name == "spawn_agent" || name == "ask_delegator")
+    );
+    assert!(names(&child).iter().any(|name| name == "ask_delegator"));
+    assert!(
+        !names(&unrelated)
+            .iter()
+            .any(|name| name == "message_agent" || name == "ask_delegator")
+    );
+}
+
 #[tokio::test]
 
 async fn a_rewind_that_crosses_a_tool_call_succeeds() {

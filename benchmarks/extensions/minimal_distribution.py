@@ -25,7 +25,10 @@ class MinimalReplay(Replay):
         return super().select_reply(payload, user, last)
 
 
-def run(binary, backend):
+LEGACY_CHILD = {'spawn_agent','list_agents','inspect_agent','message_agent','delete_agent','wait_agent','stop_agent'}
+
+
+def run(binary, backend, surface="read-only"):
     with TemporaryDirectory(prefix='norte-minimal-') as folder, ExitStack() as cleanup:
         provider = MinimalReplay()
         cleanup.callback(provider.server_close)
@@ -36,7 +39,15 @@ def run(binary, backend):
         cfg = json.loads(service.read_text())
         cfg['plugin_composition'] = {'bundled': []}
         # Exact single permission: the surrounding service never inherits host secrets or approvals.
-        cfg['agents'][0].update(approvals={'allow': ['read']}, tools={'enabled': ['read']}, plugins={})
+        profile = cfg['agents'][0]
+        profile.update(approvals={'allow': ['read']}, plugins={}, delegates=[])
+        if surface == 'read-only':
+            profile['tools'] = {'enabled': ['read']}
+        else:
+            assert 'tools' not in profile  # Intentionally exercise default discovery.
+            if surface == 'with-delegate':
+                profile['delegates'] = [profile['id']]
+
         save(service, cfg)
         cleanup.callback(rt.stop)
         rt.start()
@@ -45,7 +56,13 @@ def run(binary, backend):
         assert len(provider.requests) == 2, len(provider.requests)
         for request, _ in provider.requests:
             names = {tool['function']['name'] for tool in request.get('tools', [])}
-            assert names == {'read'}, names
+            assert 'read' in names and 'child_work' not in names and 'ask_delegator' not in names, names
+            if surface == 'read-only':
+                assert names == {'read'}, names
+            elif surface == 'with-delegate':
+                assert LEGACY_CHILD <= names, names
+            else:
+                assert not LEGACY_CHILD.intersection(names), names
             assert GUIDANCE not in json.dumps(request['messages'])
         result = provider.requests[1][1]
         assert result['role'] == 'tool' and result['tool_call_id'] == 'bench-read', result
@@ -56,7 +73,7 @@ def run(binary, backend):
             rt.stop()
             rt.start()
             assert history(rt, sid) == before
-        return {'backend': backend, 'provider_requests': len(provider.requests),
+        return {'backend': backend, 'surface': surface, 'provider_requests': len(provider.requests),
                 'authorized_builtin_read': True, 'optional_policy_tools': False,
                 'canonical_restart': backend != 'memory', 'sha256': digest(binary)}
 
@@ -72,7 +89,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--backend', action='append', choices=('memory', 'jsonl', 'sqlite'))
+    parser.add_argument('--surface', action='append', choices=('read-only', 'no-delegates', 'with-delegate'))
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     for backend in args.backend or ('memory', 'jsonl', 'sqlite'):
-        print(json.dumps(run(binary, backend)), flush=True)
+        for surface in args.surface or ('read-only', 'no-delegates', 'with-delegate'):
+            print(json.dumps(run(binary, backend, surface)), flush=True)

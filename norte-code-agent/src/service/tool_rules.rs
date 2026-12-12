@@ -18,7 +18,7 @@ use crate::ServiceError;
 use self::approvals::{ToolIdentities, ToolIdentity};
 use self::environment::ToolEnvironment;
 
-use self::subagents::SubagentTool;
+mod delegation;
 use background::ShellCalls;
 use confined_runner::ConfinedRunner;
 use effects::journalled;
@@ -176,57 +176,6 @@ impl Service {
         )?;
         Ok(())
     }
-    /// Registers the delegating tools (RFC 8.2.5–8.2.9) over the shared
-    /// child registry: they are what the parent uses to look at, talk to,
-    /// stop and wait for the children `spawn_agent` made.
-    pub(super) fn register_delegator_tools(
-        &self,
-        tools: &mut ToolRegistry,
-        selection: &ToolSelection,
-    ) -> Result<(), ServiceError> {
-        use subagents::{
-            AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
-        };
-
-        self.register_tool(
-            tools,
-            selection,
-            InspectAgent::new(Arc::clone(&self.delegation_ports.commands.inspect))
-                .into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            MessageAgent::new(Arc::clone(&self.delegation_ports.commands.message))
-                .into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            StopAgent::new(Arc::clone(&self.delegation_ports.commands.stop)).into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            DeleteAgent::new(Arc::clone(&self.delegation_ports.commands.delete)).into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            WaitAgent::new(Arc::clone(&self.delegation_ports.commands.wait)).into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            ListAgents::new(Arc::clone(&self.delegation_ports.commands.list)).into_declaration(),
-        )?;
-        self.register_tool(
-            tools,
-            selection,
-            AskDelegator::new(Arc::clone(&self.delegation_ports.commands.ask)).into_declaration(),
-        )?;
-        Ok(())
-    }
     /// The tool registry every engine shares, rebuilt cheaply per turn because
     /// Norte's registry is immutable and not cloneable.
     ///
@@ -348,18 +297,7 @@ impl Service {
                 .into_declaration(),
         )?;
         let scoped = self.scoped_model_tools();
-        let subagent = SubagentTool::new(
-            self.delegation_ports.runner.clone(),
-            Arc::clone(&self.jobs),
-            Arc::clone(&self.detaches),
-            Arc::clone(&self.delegation_ports.spawn),
-        );
-        self.register_tool(
-            &mut tools,
-            selection,
-            subagent.into_delegation_declaration(),
-        )?;
-        self.register_delegator_tools(&mut tools, selection)?;
+        self.register_delegator_tools(&mut tools, selection, session, config, snapshot)?;
 
         if config.skills.enabled {
             let limits = config.skills.limits;

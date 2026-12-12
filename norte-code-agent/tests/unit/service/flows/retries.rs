@@ -181,7 +181,7 @@ async fn a_retry_count_belongs_to_one_request() {
     let call = CallId::new();
     let scripted = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
+            .turn_tool_call(call, "manage_jobs", &serde_json::json!({}))
             .turn_text("done"),
     );
     let model = Arc::new(FailsPerRequest::new(Arc::clone(&scripted), vec![1, 2]));

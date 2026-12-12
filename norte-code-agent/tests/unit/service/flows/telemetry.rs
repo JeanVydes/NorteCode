@@ -79,7 +79,7 @@ async fn a_reconstructed_request_carries_its_tools_and_timing() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
+            .turn_tool_call(call, "manage_jobs", &serde_json::json!({}))
             .turn_text("done"),
     );
     let (service, _store) = persistent_service(model).await;
@@ -109,7 +109,7 @@ async fn a_reconstructed_request_carries_its_tools_and_timing() {
         })
         .collect();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].0, vec!["list_agents".to_owned()]);
+    assert_eq!(requests[0].0, vec!["manage_jobs".to_owned()]);
     assert!(
         requests[1].0.is_empty(),
         "the second request offers no tools"

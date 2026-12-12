@@ -72,7 +72,7 @@ async fn a_reload_between_tool_rounds_changes_the_next_model_request_not_the_pas
     };
     let first = Arc::new(probe("scripted").turn_tool_call(
         CallId::new(),
-        "list_agents",
+        "manage_jobs",
         &serde_json::json!({}),
     ));
     let next = Arc::new(probe("other").turn_text("second route"));
@@ -111,7 +111,7 @@ async fn a_reload_between_tool_rounds_changes_the_next_model_request_not_the_pas
     profile.default_provider = Some("test".into());
     profile.default_model = Some("other".into());
     profile.system_prompt = Some("only for new sessions".into());
-    profile.tools.disabled = vec!["list_agents".into()];
+    profile.tools.disabled = vec!["manage_jobs".into()];
     service
         .activate_config(&base, candidate(profile), catalog())
         .expect("activate");
@@ -133,13 +133,13 @@ async fn a_reload_between_tool_rounds_changes_the_next_model_request_not_the_pas
         old[0]
             .tools
             .iter()
-            .any(|t| t.name.as_str() == "list_agents")
+            .any(|t| t.name.as_str() == "manage_jobs")
     );
     assert!(
         !new[0]
             .tools
             .iter()
-            .any(|t| t.name.as_str() == "list_agents")
+            .any(|t| t.name.as_str() == "manage_jobs")
     );
     assert_eq!(new[0].params.max_output_tokens, Some(200));
     assert_eq!(new[0].messages.first(), old[0].messages.first());
