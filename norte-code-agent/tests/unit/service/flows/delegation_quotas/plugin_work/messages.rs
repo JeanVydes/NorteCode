@@ -105,7 +105,7 @@ pub(super) async fn one_followup(
         host.children
             .pending_messages(parent, child)
             .into_iter()
-            .map(|m| m.into_text())
+            .map(norte_code_core::supervised_work::QueuedMessage::into_text)
             .collect::<Vec<_>>(),
         vec![format!("Message from delegator:\n{PENDING}")]
     );
@@ -124,7 +124,7 @@ pub(super) async fn retry_after_restart(
         host.children
             .pending_messages(parent, child)
             .into_iter()
-            .map(|m| m.into_text())
+            .map(norte_code_core::supervised_work::QueuedMessage::into_text)
             .collect::<Vec<_>>(),
         vec![queued.clone()]
     );
@@ -155,7 +155,7 @@ pub(super) async fn retry_after_restart(
         host.children
             .pending_messages(parent, child)
             .into_iter()
-            .map(|m| m.into_text())
+            .map(norte_code_core::supervised_work::QueuedMessage::into_text)
             .collect::<Vec<_>>(),
         Vec::<String>::new()
     );

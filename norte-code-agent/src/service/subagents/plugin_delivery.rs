@@ -20,18 +20,7 @@ impl Service {
         authorize: impl Fn() -> Result<HeldEffect, ExtensionError> + Send + Sync,
     ) -> Result<(), ExtensionError> {
         drop(authorize()?);
-        // An unsettled, failed or cancelled claim cannot authorize later messages.
-        let (call, child) = self
-            .sessions
-            .read(parent, |r| {
-                let work = r.durable.supervised_work.get(owner, key.as_str())?;
-                let (JobState::Completed, Some(child)) = work.terminal.as_ref()? else {
-                    return None;
-                };
-                Some((work.call.to_string(), child.clone()))
-            })
-            .flatten()
-            .ok_or(ExtensionError::Denied)?;
+        let (call, child) = self.settled_plugin_child(parent, owner, key)?;
         let writer = self
             .sessions
             .writer(&child)
@@ -127,5 +116,24 @@ impl Service {
         })
         .await
         .map_err(|_| ExtensionError::Unavailable)?
+    }
+
+    // An unsettled, failed or cancelled claim cannot authorize later messages.
+    fn settled_plugin_child(
+        &self,
+        parent: &SessionKey,
+        owner: &PluginId,
+        key: &WorkKey,
+    ) -> Result<(String, SessionKey), ExtensionError> {
+        self.sessions
+            .read(parent, |r| {
+                let work = r.durable.supervised_work.get(owner, key.as_str())?;
+                let (JobState::Completed, Some(child)) = work.terminal.as_ref()? else {
+                    return None;
+                };
+                Some((work.call.to_string(), child.clone()))
+            })
+            .flatten()
+            .ok_or(ExtensionError::Denied)
     }
 }

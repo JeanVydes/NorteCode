@@ -500,7 +500,7 @@ async fn child_registry_restores_persisted_delegation_state() {
         restored
             .pending_messages
             .iter()
-            .map(|m| m.text())
+            .map(norte_code_core::supervised_work::QueuedMessage::text)
             .collect::<Vec<_>>(),
         ["pending"]
     );

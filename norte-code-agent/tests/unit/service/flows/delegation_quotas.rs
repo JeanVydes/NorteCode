@@ -194,7 +194,7 @@ async fn reopened_child_delivery(count: usize, check_public_pages: bool) {
         svc.children
             .pending_messages(&parent, &id)
             .iter()
-            .map(|m| m.text())
+            .map(norte_code_core::supervised_work::QueuedMessage::text)
             .collect::<Vec<_>>(),
         backlog,
         "rejection must preserve the accepted backlog without consuming quota"

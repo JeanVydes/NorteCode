@@ -116,7 +116,7 @@ fn queued_messages_run_in_arrival_order_and_only_start_once() {
         registry
             .take_queued_message(&parent, &child)
             .as_ref()
-            .map(|m| m.text()),
+            .map(norte_code_core::supervised_work::QueuedMessage::text),
         Some("first")
     );
     assert_eq!(
