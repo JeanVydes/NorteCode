@@ -19,6 +19,7 @@ pub fn manifest() -> PluginManifest {
         PluginCapability::ReadContext,
         PluginCapability::ActivateContext,
         PluginCapability::PrepareContext,
+        PluginCapability::RequestBudgetedSummary,
     ]);
     manifest
         .capabilities

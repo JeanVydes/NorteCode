@@ -15,7 +15,7 @@ use crate::payloads::payload;
 use norte_code_plugin_host::PluginHostAdapter;
 
 mod agents;
-mod approval_channel;
+pub(crate) mod approval_channel;
 mod artifact_error;
 mod artifacts;
 mod attachment_registry;

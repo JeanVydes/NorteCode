@@ -25,7 +25,7 @@ impl LiveProjection {
     pub(crate) fn active(&self) -> bool {
         self.admit().is_ok()
     }
-    pub(super) fn admit(&self) -> norte::error::Result<EffectPermit> {
+    pub(crate) fn admit(&self) -> norte::error::Result<EffectPermit> {
         (self.0)().ok_or_else(|| {
             norte::Error::InvalidInput("context projection authority retired".into())
         })

@@ -4,10 +4,31 @@ use super::{
     Arc, HeaderMap, HeaderValue, IntoResponse, Json, NorteCodeRaepHost, Path, Response, State,
     StatusCode, principal,
 };
+use super::{RequestBodyLimitLayer, Router, get, post, summary_review};
 use norte_code_wire::approval::{CONTROLLER_HEADER, Decision};
 use uuid::Uuid;
 
-fn controller(host: &NorteCodeRaepHost, headers: &HeaderMap) -> Result<(String, Uuid), Response> {
+pub(super) fn routes() -> Router<Arc<NorteCodeRaepHost>> {
+    Router::new()
+        .route(
+            "/raep/v1/sessions/{session_id}/summary-review",
+            post(summary_review::offer).layer(RequestBodyLimitLayer::new(1024)),
+        )
+        .route(
+            "/raep/v1/sessions/{session_id}/summary-review/confirm",
+            post(summary_review::confirm).layer(RequestBodyLimitLayer::new(256)),
+        )
+        .route("/raep/v1/sessions/{session_id}/approvals", get(pending))
+        .route(
+            "/raep/v1/sessions/{session_id}/approvals/{id}",
+            post(resolve).layer(RequestBodyLimitLayer::new(1024)),
+        )
+}
+
+pub(super) fn controller(
+    host: &NorteCodeRaepHost,
+    headers: &HeaderMap,
+) -> Result<(String, Uuid), Response> {
     let owner = principal(host, headers)?;
     if !host.authentication_enabled() {
         return Err(StatusCode::FORBIDDEN.into_response());

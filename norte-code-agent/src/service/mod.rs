@@ -18,6 +18,7 @@ mod confined_files;
 mod confined_runner;
 mod construction;
 mod context_projection;
+pub use context_projection::{ApprovedSummaryBudget, PreparedSummaryApproval};
 mod ephemeral_agent;
 mod extension_state;
 mod profiles;

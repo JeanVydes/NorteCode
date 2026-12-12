@@ -9,6 +9,11 @@ use std::{
 const TTL: Duration = Duration::from_secs(30);
 const PREPARE_BUDGET: Duration = Duration::from_secs(5);
 
+pub(super) enum CandidateWork {
+    Projection(ProjectionProposal),
+    Summary(Box<super::ApprovedSummaryBudget>),
+}
+
 #[derive(Debug)]
 pub(in crate::service) struct CandidateSlot {
     ticket: CallId,
@@ -40,6 +45,23 @@ impl Service {
         proposal: ProjectionProposal,
         authority: Arc<dyn Fn() -> Option<G> + Send + Sync>,
     ) -> Result<CallId, E> {
+        self.schedule_candidate(
+            key,
+            owner,
+            epoch,
+            CandidateWork::Projection(proposal),
+            authority,
+        )
+    }
+
+    pub(super) fn schedule_candidate<G: Send + Sync + 'static>(
+        self: &Arc<Self>,
+        key: &SessionKey,
+        owner: &PluginId,
+        epoch: Uuid,
+        work: CandidateWork,
+        authority: Arc<dyn Fn() -> Option<G> + Send + Sync>,
+    ) -> Result<CallId, E> {
         let _permit = authority().ok_or(E::Revoked)?;
         let space = self
             .jobs
@@ -53,6 +75,13 @@ impl Service {
         let cancel = Arc::new(Cancellation::new());
         let revision = self.configuration_revision();
         let expires = Instant::now().checked_add(TTL).ok_or(E::Unavailable)?;
+        let (label, budget, expiry) = match &work {
+            CandidateWork::Projection(_) => ("Prepare context checkpoint", PREPARE_BUDGET, expires),
+            CandidateWork::Summary(b) => {
+                ("Prepare summary checkpoint", TTL, expires.min(b.deadline()))
+            }
+        };
+        let expires = expiry;
         let job = self
             .sessions
             .edit(key, |s| {
@@ -61,7 +90,7 @@ impl Service {
                 }
                 let job = self
                     .jobs
-                    .try_start(s.id(), ticket, "Prepare context checkpoint", cancel.clone())
+                    .try_start(s.id(), ticket, label, cancel.clone())
                     .map_err(|_| E::Unavailable)?;
                 s.live.candidate = Some(CandidateSlot {
                     ticket,
@@ -79,10 +108,19 @@ impl Service {
         let (service, key, owner) = (self.clone(), key.clone(), owner.clone());
         tokio::spawn(async move {
             worker.run(&cancel, async {
-                let work = async {
+                let prepare = async {
                     drop(authority().ok_or(E::Revoked)?);
                     let snap = service.context_snapshot(&key, &owner, epoch).await?;
-                    let checked = validate(proposal, &snap, Some(expires))?;
+                    let (proposal,extra) = match work {
+                        CandidateWork::Projection(p)=>(p,None),
+                        CandidateWork::Summary(b)=>{
+                            let authority=b.scoped_authority(authority.clone());
+                            let proposal=b.run_summary(&snap,authority.clone()).await?;
+                            (proposal,Some(super::LiveProjection::new(authority.clone())))
+                        }
+                    };
+                    let mut checked = validate(proposal, &snap, Some(expires))?;
+                    checked.extra=extra;
                     let _admit = authority().ok_or(E::Revoked)?;
                     service.sessions.edit(&key, |s| {
                         let slot = s.live.candidate.as_mut().filter(|v| v.ticket == ticket && !v.cancel.is_cancelled()).ok_or(E::Revoked)?;
@@ -92,7 +130,7 @@ impl Service {
                 };
                 let result = tokio::select! { biased;
                     () = cancel.cancelled() => Err(E::Revoked),
-                    r = tokio::time::timeout(PREPARE_BUDGET, work) => r.unwrap_or(Err(E::Unavailable)),
+                    r = tokio::time::timeout(budget.min(expires.saturating_duration_since(Instant::now())), prepare) => r.unwrap_or(Err(E::Unavailable)),
                 };
                 if cancel.is_cancelled() && result.is_err() { service.jobs.cancel(&job); }
                 service.jobs.finish(&job, Some(i32::from(result.is_err())));

@@ -1,6 +1,10 @@
 //! Session-bound preparation and activation. Only the host receives these
 //! methods: extensions use the narrower invocation port.
+mod budget;
 mod candidate;
+pub(super) use budget::SessionBudget;
+pub use budget::{ApprovedSummaryBudget, PreparedSummaryApproval};
+mod validation;
 mod visible;
 use super::Service;
 use crate::runtime::request_projection::LiveProjection;
@@ -20,6 +24,7 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+use validation::{Validated, validate};
 
 impl Service {
     /// Snapshot of visible request inputs, under a host-held logical session and
@@ -168,6 +173,7 @@ impl Service {
         let Validated {
             proposal: p,
             expires,
+            extra,
         } = checked;
         let admission = self.turns.try_admit(key).map_err(|_| E::Unavailable)?;
         self.recover_pending_terminal(key)
@@ -228,11 +234,16 @@ impl Service {
         if expires.is_some_and(|limit| std::time::Instant::now() >= limit) {
             return Err(E::Revoked);
         }
+        let extra_permit = extra
+            .as_ref()
+            .map(LiveProjection::admit)
+            .transpose()
+            .map_err(|_| E::Revoked)?;
         let permit = authorize()?;
         let service = self.clone();
         let key = key.clone();
         tokio::spawn(async move {
-            let _guards = (writer, admission, permit);
+            let _guards = (writer, admission, permit, extra_permit);
             service
                 .directory
                 .save_session(&stored)
@@ -242,7 +253,14 @@ impl Service {
                 .sessions
                 .edit(&key, |r| {
                     r.durable.active_projection = Some(checkpoint);
-                    r.live.projection_grant = Some(LiveProjection::new(still_current));
+                    r.live.projection_grant = Some(LiveProjection::new(Arc::new(move || {
+                        let g = still_current()?;
+                        let second = match extra.as_ref() {
+                            Some(check) => Some(check.admit().ok()?),
+                            None => None,
+                        };
+                        Some((g, second))
+                    })));
                 })
                 .ok_or(E::Unavailable)?;
             Ok(revision)
@@ -250,35 +268,6 @@ impl Service {
         .await
         .map_err(|_| E::Unavailable)?
     }
-}
-
-/// Runtime-private proof of validation against an immutable exact source. Never public or persisted.
-#[derive(Debug)]
-struct Validated {
-    proposal: ProjectionProposal,
-    expires: Option<std::time::Instant>,
-}
-fn validate(
-    p: ProjectionProposal,
-    snapshot: &ScopedContextSnapshot,
-    expires: Option<std::time::Instant>,
-) -> Result<Validated, E> {
-    if p.expected_active != snapshot.active_revision || p.source != snapshot.source {
-        return Err(E::Conflict {
-            current: snapshot.active_revision,
-        });
-    }
-    if p.edits
-        .as_slice()
-        .iter()
-        .any(|e| !snapshot.editable.values().any(|v| *v == e.target))
-    {
-        return Err(E::Invalid);
-    }
-    Ok(Validated {
-        proposal: p,
-        expires,
-    })
 }
 
 fn source_revision(

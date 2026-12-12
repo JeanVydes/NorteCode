@@ -35,6 +35,7 @@ mod events;
 mod plugin_widgets;
 mod resources;
 mod seen_frames;
+mod summary_review;
 mod websocket;
 
 use artifacts::{
@@ -175,14 +176,7 @@ pub fn router(host: Arc<NorteCodeRaepHost>) -> Router {
             get(list_child_sessions),
         )
         .route("/raep/v1/sessions/{session_id}/events", get(events::events))
-        .route(
-            "/raep/v1/sessions/{session_id}/approvals",
-            get(approvals::pending),
-        )
-        .route(
-            "/raep/v1/sessions/{session_id}/approvals/{id}",
-            post(approvals::resolve).layer(RequestBodyLimitLayer::new(1024)),
-        )
+        .merge(approvals::routes())
         .route(
             "/raep/v1/sessions/{session_id}/outputs/{output_id}",
             get(download_session_output),

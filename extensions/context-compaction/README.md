@@ -75,8 +75,10 @@ continuations. In `eager` mode every model request is independently eligible,
 including after a tool result. Both modes preserve tool correlation and
 canonical history. A manual authorized projection, when applicable, takes
 precedence. An explicit checkpoint is durable; this automatic plan is not.
-The older automatic summary path remains for sessions that did not select and
-authorize this strategy. This is not supervised speculative summarization.
+The native automatic summary remains a fallback only when no automatic
+strategy was selected. An explicitly selected strategy without its grant does
+not fall through. Automatic request projection is separate from supervised
+speculative summarization.
 
 For a loopback wire/transcript comparison:
 ```sh
@@ -84,3 +86,40 @@ python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --
 python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --mode eager
 python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --mode eager --omit-usage
 ```
+
+## Budgeted background summary (opt-in)
+
+This path summarizes **one** eligible, complete plain-text tool result. It is
+separate from automatic projection and from the deterministic `context-prepare`
+command. Installation or a capability grant alone never calls a model.
+
+1. Grant this plugin `read_history`, `read_context`, `prepare_context` and
+   `request_budgeted_summary` in the effective agent profile. `activate_context`
+   is separate and required only to apply the candidate.
+2. Using an authenticated RAEP review controller, submit
+   `POST /raep/v1/sessions/{session_id}/summary-review` with `action` (for
+   example `context-prepare`), the exact public `source_item_id`, and
+   `max_total_tokens` and `max_output_tokens`. Review the host's chosen source,
+   provider/model, endpoint origin and bounds. The offer performs no inference.
+3. Confirm that challenge through the same controller with
+   `POST /raep/v1/sessions/{session_id}/summary-review/confirm`. A successful
+   `202` returns the ticket of a supervised **candidate**, not an activation
+   or a guarantee that generation succeeded. The returned challenge cannot
+   be replayed or moved to a different controller.
+4. Apply the completed ticket with `context-apply <ticket>` under the
+   authorized plugin. The writer revalidates the source, active revision and
+   authorization. A successful application affects subsequent model requests
+   only while the original controller, plugin generation and approved route
+   remain current. Closing or replacing that controller restores the original
+   model input. The canonical tool result and its call ID are never changed.
+
+The reviewed budget allows at most one native remote count and one generation;
+token limits are not a quote or a billing guarantee. The host does not estimate
+tokens, retry either call, or switch models. Wires with no configured native
+counter, ambiguous or stale sources, sessions with pins, incomplete output
+and revoked controllers or plugin generations fail closed. No approval or
+prepared summary can be recovered as a fresh grant after restart.
+
+Native binaries built against ABI 13 cannot use this interface. Rebuild any
+trusted dynamic extensions with ABI 14 and the host's compiler, dependencies
+and features. ABI equality does not make code trusted or sandboxed.

@@ -60,6 +60,8 @@ pub enum PluginCapability {
     SelectCompactionRetention,
     /// Queue a bounded, inert request-projection candidate. Cannot activate it.
     PrepareContext,
+    /// Request a host-reviewed, bounded remote count and summary. Never approves expenditure.
+    RequestBudgetedSummary,
 }
 
 /// Exclusive recipe for an already-admitted synchronous compaction; never a trigger.

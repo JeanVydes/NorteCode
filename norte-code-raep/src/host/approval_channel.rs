@@ -11,10 +11,13 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 mod presentation;
+mod summary;
 use presentation::ActionTickets;
+pub(crate) use summary::SummaryOffer;
 
 pub(super) struct ApprovalChannel {
     actions: ActionTickets,
+    summary: summary::ChallengeSlot<summary::PendingSummary>,
     frame: FrameId,
     principal: String,
     secret: Uuid,
@@ -81,6 +84,7 @@ impl NorteCodeRaepHost {
             .map_err(|e| HostError::Service(ServiceFailure::caused_by(e)))?;
         entry.approvals = Some(ApprovalChannel {
             actions: ActionTickets::default(),
+            summary: summary::ChallengeSlot::default(),
             frame: frame.clone(),
             principal: principal.into(),
             secret,

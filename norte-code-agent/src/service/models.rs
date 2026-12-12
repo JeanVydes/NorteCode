@@ -325,6 +325,7 @@ impl Service {
             Err(ServiceError::Unsupported(_)) => {
                 {
                     self.sessions.require_mut(&session, |record| {
+                        record.live.invalidate_summary_route();
                         record.durable.pending_model =
                             Some(norte_code_core::pending_model::PendingModel {
                                 provider: provider.clone(),
@@ -389,7 +390,6 @@ impl Service {
         }
         Ok(())
     }
-
     pub(super) async fn set_model(
         &self,
         key: &SessionKey,
@@ -409,6 +409,7 @@ impl Service {
         }
         {
             self.sessions.require_mut(key, |record| {
+                record.live.invalidate_summary_route();
                 record.durable.spec = Some(spec);
                 record.durable.model_selection =
                     norte_code_core::session_stats::ModelSelection::Pinned;
@@ -417,7 +418,6 @@ impl Service {
         }
         self.persist(key).await
     }
-
     /// Applies a queued model switch when the session reaches an idle turn
     /// boundary. An approval or question continuation is not a boundary, so it
     /// leaves the request queued for the next real turn.

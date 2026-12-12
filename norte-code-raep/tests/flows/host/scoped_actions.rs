@@ -12,7 +12,10 @@ struct Paused {
     reached: Notify,
     go: Notify,
 }
-struct Fixture(Arc<Paused>);
+struct Fixture(Arc<Paused>, bool);
+
+#[path = "summary_review.rs"]
+mod summary_review;
 
 struct Offer;
 #[async_trait::async_trait]
@@ -41,6 +44,9 @@ impl SessionExtension for Fixture {
     fn manifest(&self) -> PluginManifest {
         let mut manifest = PluginManifest::new(PluginId::new("receipt"));
         manifest.capabilities.insert(PluginCapability::WriteState);
+        if self.1 {
+            manifest.capabilities.extend(summary_review::SUMMARY_CAPS);
+        }
         manifest
     }
     fn actions(&self) -> Vec<ActionContribution> {
@@ -78,8 +84,16 @@ impl SessionAction for Paused {
 }
 
 fn host_with_fixture(pause: Arc<Paused>) -> NorteCodeRaepHost {
+    host_with_scope(pause, false, false, plain_service())
+}
+fn host_with_scope(
+    pause: Arc<Paused>,
+    declare: bool,
+    grant: bool,
+    service: Arc<Service>,
+) -> NorteCodeRaepHost {
     let mut plugins = Plugins::new();
-    plugins.add(Box::new(ExtensionPlugin::new(&Fixture(pause))));
+    plugins.add(Box::new(ExtensionPlugin::new(&Fixture(pause, declare))));
     let adapter = PluginHostAdapter::new();
     adapter
         .try_install_plugins(
@@ -94,8 +108,15 @@ fn host_with_fixture(pause: Arc<Paused>) -> NorteCodeRaepHost {
         .or_default()
         .capabilities
         .insert(PluginCapability::WriteState);
+    if grant {
+        cfg.plugins
+            .entry(PluginId::new("receipt"))
+            .or_default()
+            .capabilities
+            .extend(summary_review::SUMMARY_CAPS);
+    }
     let runtime = AgentRuntime::new(
-        plain_service(),
+        service,
         std::collections::BTreeMap::from([(cfg.id.clone(), cfg)]),
         "norte-code",
     )

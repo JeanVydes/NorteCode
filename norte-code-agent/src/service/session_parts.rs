@@ -106,6 +106,8 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
+    pub(super) summary_route_epoch: uuid::Uuid,
+    pub(super) summary_budget: super::context_projection::SessionBudget,
     pub(super) candidate: Option<super::context_projection::CandidateSlot>,
     pub(super) projection_grant: Option<crate::runtime::request_projection::LiveProjection>,
     /// The phase a client observes.
@@ -126,9 +128,18 @@ pub(super) struct EphemeralSession {
     pub(super) last_interaction_at_ms: Option<i64>,
 }
 
+impl EphemeralSession {
+    pub(super) fn invalidate_summary_route(&mut self) {
+        self.summary_route_epoch = uuid::Uuid::new_v4();
+        self.summary_budget = super::context_projection::SessionBudget::default();
+    }
+}
+
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
+            summary_route_epoch: uuid::Uuid::new_v4(),
+            summary_budget: super::context_projection::SessionBudget::default(),
             candidate: None,
             projection_grant: None,
             phase: Phase::Idle,
