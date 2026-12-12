@@ -15,13 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use norte::anthropic::AnthropicMessages;
-use norte::gemini::GeminiGenerate;
-use norte::http::{
-    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, HttpTransport, Quirks, VendorProfile,
-};
-use norte::openai::{OpenAiChat, OpenAiResponses};
-use norte::{Capabilities, Model, ModelRef, ProviderId, WireFamily};
+use norte::http::{AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Quirks, VendorProfile};
+use norte::{Capabilities, Model, ProviderId, WireFamily};
 
 use norte_code_core::catalog::{Catalog, CatalogError};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
@@ -225,8 +220,17 @@ pub trait ModelFactory: Send + Sync {
         spec: &ModelSpec,
         capabilities: &Capabilities,
     ) -> Result<Arc<dyn Model>, ServiceError>;
+
+    /// A separate, one-shot native counting and generation port on this exact route.
+    /// # Errors
+    /// An unset port refuses; it never infers a counter or selects an alternative model.
+    fn budgeted_summary(&self, _spec: &ModelSpec) -> Result<BudgetedSummaryModel, SummaryRefusal> {
+        Err(SummaryRefusal::NoCounter)
+    }
 }
 
+mod budget;
+pub use budget::{BudgetedSummaryModel, CountedSummary, PreparedSummary, SummaryRefusal};
 mod factory;
 pub use factory::VendorModels;
 
@@ -350,36 +354,6 @@ fn profile(
         profile
     };
     Ok(with_headers(profile, &spec.headers))
-}
-
-/// Builds the adapter that speaks `schema` over `profile`, sending through
-/// `transport`.
-fn build_with_profile(
-    schema: WireSchema,
-    reference: ModelRef,
-    profile: VendorProfile,
-    capabilities: Capabilities,
-    transport: Arc<dyn HttpTransport>,
-) -> Result<Arc<dyn Model>, ServiceError> {
-    use norte::http::WireAdapter as _;
-    Ok(match schema {
-        WireSchema::OpenAI => {
-            Arc::new(OpenAiChat::new(reference, profile, capabilities)?.with_transport(transport))
-        }
-        WireSchema::Anthropic => Arc::new(
-            AnthropicMessages::new(reference, profile, capabilities)?.with_transport(transport),
-        ),
-        WireSchema::Google => Arc::new(
-            GeminiGenerate::new(reference, profile, capabilities)?.with_transport(transport),
-        ),
-        WireSchema::Responses => Arc::new(
-            OpenAiResponses::new(reference, profile, capabilities)?.with_transport(transport),
-        ),
-        WireSchema::Bedrock => Arc::new(
-            norte::bedrock::BedrockConverse::new(reference, profile, capabilities)?
-                .with_transport(transport),
-        ),
-    })
 }
 
 #[cfg(test)]

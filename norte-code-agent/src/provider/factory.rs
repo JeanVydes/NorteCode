@@ -1,8 +1,13 @@
 //! Composes each vendor adapter with its transport.
-use super::{ModelFactory, ModelSpec, ServiceError, build_with_profile, profile};
-use norte::http::{HttpClient, HttpTransport, TransportPolicy};
+use super::budget::{BudgetedSummaryModel, Ports, SummaryRefusal};
+use super::{ModelFactory, ModelSpec, ServiceError, profile};
+use norte::anthropic::AnthropicMessages;
+use norte::gemini::GeminiGenerate;
+use norte::http::{HttpClient, HttpTransport, TransportPolicy, VendorProfile};
+use norte::openai::{OpenAiChat, OpenAiResponses};
 use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId};
 use norte_code_config::ProviderHttpConfig;
+use norte_code_wire::catalog::WireSchema;
 use std::{sync::Arc, time::Duration};
 
 /// Builds every provider the catalogue names without installing observers.
@@ -15,7 +20,10 @@ impl ModelFactory for VendorModels {
         spec: &ModelSpec,
         capabilities: &Capabilities,
     ) -> Result<Arc<dyn Model>, ServiceError> {
-        build_vendor(spec, capabilities, std::convert::identity)
+        build_vendor(spec, capabilities, &spec.http, std::convert::identity).map(|p| p.model)
+    }
+    fn budgeted_summary(&self, spec: &ModelSpec) -> Result<BudgetedSummaryModel, SummaryRefusal> {
+        one_shot(spec, std::convert::identity)
     }
 }
 
@@ -48,15 +56,35 @@ impl ModelFactory for ObservedModels {
         spec: &ModelSpec,
         capabilities: &Capabilities,
     ) -> Result<Arc<dyn Model>, ServiceError> {
-        build_vendor(spec, capabilities, |transport| self.wrap(transport))
+        build_vendor(spec, capabilities, &spec.http, |transport| {
+            self.wrap(transport)
+        })
+        .map(|p| p.model)
     }
+    fn budgeted_summary(&self, spec: &ModelSpec) -> Result<BudgetedSummaryModel, SummaryRefusal> {
+        one_shot(spec, |transport| self.wrap(transport))
+    }
+}
+
+fn one_shot(
+    spec: &ModelSpec,
+    decorate: impl FnOnce(Arc<dyn HttpTransport>) -> Arc<dyn HttpTransport>,
+) -> Result<BudgetedSummaryModel, SummaryRefusal> {
+    let policy = ProviderHttpConfig {
+        connect_max_retries: 0,
+        ..spec.http
+    };
+    build_vendor(spec, &spec.capabilities, &policy, decorate)
+        .map_err(|_| SummaryRefusal::Unavailable)?
+        .try_into()
 }
 
 fn build_vendor(
     spec: &ModelSpec,
     capabilities: &Capabilities,
+    policy: &ProviderHttpConfig,
     decorate: impl FnOnce(Arc<dyn HttpTransport>) -> Arc<dyn HttpTransport>,
-) -> Result<Arc<dyn Model>, ServiceError> {
+) -> Result<Ports, ServiceError> {
     let key = spec.api_key.expose().to_owned();
     if spec.provider.trim().is_empty() || spec.model.trim().is_empty() {
         return Err(ServiceError::NoModelConfigured);
@@ -75,8 +103,42 @@ fn build_vendor(
         reference,
         profile,
         capabilities.clone(),
-        decorate(transport(&spec.http)?),
+        decorate(transport(policy)?),
     )
+}
+
+/// Builds the adapter that speaks `schema` over `profile`, sending through
+/// `transport`.
+fn build_with_profile(
+    schema: WireSchema,
+    reference: ModelRef,
+    profile: VendorProfile,
+    capabilities: Capabilities,
+    transport: Arc<dyn HttpTransport>,
+) -> Result<Ports, ServiceError> {
+    use norte::http::WireAdapter as _;
+    let has_counter = profile
+        .endpoint_for(&reference, norte::http::Endpoint::CountTokens)
+        .is_ok();
+    let ports = match schema {
+        WireSchema::OpenAI => Ports::model_only(
+            OpenAiChat::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Anthropic => Ports::counted(
+            AnthropicMessages::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Google => Ports::counted(
+            GeminiGenerate::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Responses => Ports::counted(
+            OpenAiResponses::new(reference, profile, capabilities)?.with_transport(transport),
+        ),
+        WireSchema::Bedrock => Ports::counted(
+            norte::bedrock::BedrockConverse::new(reference, profile, capabilities)?
+                .with_transport(transport),
+        ),
+    };
+    Ok(ports.with_count_route(has_counter))
 }
 
 /// Creates a native transport from the selected provider's typed HTTP policy.
@@ -99,3 +161,7 @@ mod observation_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/provider_one_shot.rs"]
 mod one_shot_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/provider_budget.rs"]
+mod budget_tests;

@@ -208,7 +208,7 @@ fn every_catalogue_profile_declares_its_real_inference_route() {
             ModelSpec::from_entry(&Config::default(), &catalogue, &model("m", "fixture"), None)
                 .expect("fixture spec");
         let id = ProviderId::new("fixture").expect("id");
-        let reference = ModelRef::new(id.clone(), norte::ModelId::new("m").expect("model"));
+        let reference = norte::ModelRef::new(id.clone(), norte::ModelId::new("m").expect("model"));
         let actual = profile(&spec, id, String::new())
             .expect("profile")
             .endpoint_for(&reference, endpoint)
