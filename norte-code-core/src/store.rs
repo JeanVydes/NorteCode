@@ -56,7 +56,9 @@ impl From<norte::Error> for StoreError {
 
 impl From<StoreError> for norte::Error {
     fn from(error: StoreError) -> Self {
-        Self::Other(error.to_string())
+        // Preserve the typed cause across the SDK error boundary so a local
+        // persistence failure cannot be mistaken for a provider response.
+        Self::Io(std::io::Error::other(error))
     }
 }
 
