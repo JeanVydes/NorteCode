@@ -413,7 +413,7 @@ impl Service {
             ])
             .interceptors(self.turn_interceptors(&profile, spec));
         let mut layers: Vec<Arc<dyn Layer>> = Vec::new();
-        if let Some(gate) = compaction {
+        if let Some(gate) = compaction.filter(|_| self.legacy_automatic_context_available()) {
             layers.push(Arc::new(CompactionLayer { gate }));
         }
         layers.push(Arc::new(TelemetryLayer::new(

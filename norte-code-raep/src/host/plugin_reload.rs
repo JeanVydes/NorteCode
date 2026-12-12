@@ -18,6 +18,11 @@ impl PluginConfigurationHost for RegistryConfig {
     fn has_context_strategy_selection(&self) -> bool {
         self.0.has_context_strategy_selection()
     }
+    fn admit_native_threshold(
+        &self,
+    ) -> Result<Box<dyn Send + Sync>, norte_code_plugin_api::ExtensionError> {
+        Ok(Box::new(self.0.admit_native_threshold()?))
+    }
     fn context_strategy(
         &self,
         grants: &norte_code_config::PluginPolicies,

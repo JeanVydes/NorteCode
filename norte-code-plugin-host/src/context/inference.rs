@@ -57,6 +57,26 @@ impl PluginHostAdapter {
                 .contains_key(AUTOMATIC_CONTEXT)
         })
     }
+    /// Admit one native threshold summary against selection publication. No lock
+    /// survives this call; the permit merely makes a conflicting activation busy.
+    /// # Errors
+    /// Rejects an uninitialized registry or any explicitly selected automatic owner.
+    pub fn admit_native_threshold(
+        &self,
+    ) -> Result<crate::EffectPermit, norte_code_plugin_api::ExtensionError> {
+        use norte_code_plugin_api::{ExtensionError, context_projection::AUTOMATIC_CONTEXT};
+        let registry = self.registry.get().ok_or(ExtensionError::Revoked)?;
+        let active = registry
+            .active
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.policy.strategies.contains_key(AUTOMATIC_CONTEXT) {
+            return Err(ExtensionError::Denied);
+        }
+        // Same lock order as publication: active, then transition.
+        GenerationLease::new(&self.native_threshold).admit()
+    }
+
     /// Return the explicitly selected context strategy and the generation needed
     /// to reserve its callbacks. A sole installed contributor is not an opt-in.
     pub fn context_strategy(

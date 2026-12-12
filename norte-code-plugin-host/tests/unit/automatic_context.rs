@@ -65,3 +65,29 @@ fn only_named_context_owner_with_all_three_independent_grants_can_run() {
         .unwrap();
     assert!(host.context_strategy(|_, _| true).is_none());
 }
+
+#[test]
+fn native_threshold_and_selection_have_one_admission_order() {
+    let host = PluginHostAdapter::new();
+    let mut plugins = Plugins::new();
+    plugins.add(Box::new(Strategy));
+    host.try_install_plugins(Arc::new(plugins), &[], &CompositionPolicy::default())
+        .unwrap();
+    let target = CompositionPolicy {
+        strategies: [(AUTOMATIC_CONTEXT.into(), PluginId::new("selector"))].into(),
+        ..CompositionPolicy::default()
+    };
+    let in_flight = host
+        .admit_native_threshold()
+        .expect("start before publication");
+    assert!(host.reconcile_with(&[], &target, |_| Ok(())).is_err());
+    assert!(!host.has_context_strategy_selection());
+    drop(in_flight);
+    host.reconcile_with(&[], &target, |_| Ok(()))
+        .expect("retry publishes");
+    assert!(host.has_context_strategy_selection());
+    assert!(host.admit_native_threshold().is_err());
+    host.reconcile_with(&[], &CompositionPolicy::default(), |_| Ok(()))
+        .unwrap();
+    assert!(host.admit_native_threshold().is_ok());
+}

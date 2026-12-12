@@ -25,6 +25,19 @@ pub trait PluginConfigurationHost: Send + Sync {
     fn has_context_strategy_selection(&self) -> bool {
         false
     }
+    /// Reserve the bounded native summary dispatch. A host exposing replaceable
+    /// strategies must linearize this reservation with publication.
+    /// # Errors
+    /// An explicit owner must never be replaced by a native request.
+    fn admit_native_threshold(
+        &self,
+    ) -> Result<Box<dyn Send + Sync>, norte_code_plugin_api::ExtensionError> {
+        if self.has_context_strategy_selection() {
+            Err(norte_code_plugin_api::ExtensionError::Denied)
+        } else {
+            Ok(Box::new(()))
+        }
+    }
     /// Selected data-only context strategy, its identity stamp and nontransferable generation reservation.
     fn context_strategy(
         &self,

@@ -192,6 +192,16 @@ impl PluginHostAdapter {
             .transition
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        if next
+            .policy
+            .strategies
+            .contains_key(norte_code_plugin_api::context_projection::AUTOMATIC_CONTEXT)
+            && self.native_threshold.busy()
+        {
+            return Err(
+                "native automatic summary in flight: retry selection after settlement".into(),
+            );
+        }
         if old.permits.values().any(|permit| permit.busy()) {
             return Err(
                 "plugin retirement busy: a previously admitted effect is committing; retry".into(),

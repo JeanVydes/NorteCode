@@ -109,6 +109,7 @@ pub struct PluginHostAdapter {
     registry: OnceLock<Registry>,
     revisions: Arc<watch::Sender<WidgetRevisions>>,
     startup: Mutex<BTreeMap<String, Arc<Permit>>>,
+    native_threshold: Arc<Permit>,
     transition: Arc<RwLock<()>>,
     admin: Arc<tokio::sync::Mutex<()>>,
     sessions: Arc<RwLock<Option<Arc<SessionAccess>>>>,
@@ -118,10 +119,14 @@ impl PluginHostAdapter {
     /// An adapter with no plugins installed yet.
     #[must_use]
     pub fn new() -> Arc<Self> {
+        let transition = Arc::default();
+        let native_threshold = Permit::new(&transition);
+        native_threshold.set(true);
         Arc::new(Self {
+            native_threshold,
             registry: OnceLock::new(),
             startup: Mutex::default(),
-            transition: Arc::default(),
+            transition,
             admin: Arc::default(),
             revisions: Arc::new(watch::Sender::new(WidgetRevisions::default())),
             sessions: Arc::new(RwLock::default()),

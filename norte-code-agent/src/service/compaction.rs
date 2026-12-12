@@ -5,16 +5,16 @@
 
 use std::sync::Arc;
 
-use norte::Message;
 use norte::MessageStatus;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
 use super::compaction_mechanism::{estimate_context, used_context};
-use super::mapping::{emit, reported_cost};
+use super::mapping::emit;
 use super::models::resolve_reasoning;
-use super::{CostRecord, ModelSpec, Service, ServiceError};
+use super::{ModelSpec, Service, ServiceError};
 
+mod accounting;
 mod binding;
 mod commands;
 mod pins;
@@ -93,7 +93,7 @@ impl Service {
         } else {
             events.push(started);
         }
-        let result = self.compact_core(key).await;
+        let result = self.compact_core(key, reason).await;
         match result {
             Ok(compaction) => {
                 events.push(ServerEvent::new(
@@ -177,7 +177,11 @@ impl Service {
     ///
     /// The returned summary is precisely the text seeded in the fresh session.
     #[allow(clippy::too_many_lines)]
-    pub(super) async fn compact_core(&self, key: &SessionKey) -> Result<Compaction, ServiceError> {
+    pub(super) async fn compact_core(
+        &self,
+        key: &SessionKey,
+        reason: CompactionReason,
+    ) -> Result<Compaction, ServiceError> {
         let inputs = self.compaction_inputs(key)?;
         let settings = &inputs.profile;
         let cancellation = self
@@ -234,6 +238,19 @@ impl Service {
             &settings.reasoning.default,
             &spec.capabilities.reasoning,
         )?;
+        // The reservation spans dispatch and publication of the resulting graph.
+        // It holds no lock across model/store I/O. Every early exit drops it.
+        let native = if reason == CompactionReason::Threshold {
+            self.plugin_configuration
+                .get()
+                .map(|host| host.admit_native_threshold())
+                .transpose()
+                .map_err(|_| {
+                    ServiceError::Compaction("native threshold summary superseded".into())
+                })?
+        } else {
+            None
+        };
         let turn = summary_engine
             .turn(scratch.id)
             .reasoning(reasoning)
@@ -282,6 +299,7 @@ impl Service {
         }
         self.commit_compaction(key, &state, fresh.id, seeded, context_used)
             .await?;
+        drop(native);
         {
             self.sessions.read(key, |record| {
                 self.approval_rules.load_session(
@@ -295,75 +313,6 @@ impl Service {
             fresh: fresh.id,
             summary,
         })
-    }
-
-    /// The cost the summary of a compaction reported.
-    pub(super) async fn record_summary_usage(
-        &self,
-        key: &SessionKey,
-        scratch: norte::SessionId,
-        turn: u64,
-        message: &Message,
-    ) -> Result<(), ServiceError> {
-        let Some(origin) = &message.origin else {
-            return Ok(());
-        };
-        for record in self.telemetry_for(key, scratch) {
-            self.record_request(key, &record).await;
-        }
-        let cost = reported_cost(&origin.usage);
-        let index = {
-            self.sessions.require_mut(key, |record| {
-                record.durable.accounting.requests =
-                    record.durable.accounting.requests.saturating_add(1);
-                record.durable.accounting.cost += cost.unwrap_or(0.0);
-                if cost.is_none() {
-                    record.durable.accounting.unpriced =
-                        record.durable.accounting.unpriced.saturating_add(1);
-                }
-                record.durable.accounting.input_tokens = record
-                    .durable
-                    .accounting
-                    .input_tokens
-                    .saturating_add(origin.usage.input_tokens.unwrap_or(0));
-                record.durable.accounting.output_tokens = record
-                    .durable
-                    .accounting
-                    .output_tokens
-                    .saturating_add(origin.usage.output_tokens.unwrap_or(0));
-                // The summary request is a request like any other, so its prompt
-                // cache counts with the session's. It was the one counter this path
-                // did not carry, and the two paths that write the record have to
-                // agree or the session's cache share depends on which ran last.
-                record.durable.accounting.cache_read_tokens = record
-                    .durable
-                    .accounting
-                    .cache_read_tokens
-                    .saturating_add(origin.usage.cache_read_tokens.unwrap_or(0));
-                record.durable.accounting.cache_write_tokens = record
-                    .durable
-                    .accounting
-                    .cache_write_tokens
-                    .saturating_add(origin.usage.cache_write_tokens.unwrap_or(0));
-                record.durable.accounting.requests
-            })?
-        };
-        let ledger = CostRecord {
-            session: key.to_string(),
-            turn,
-            index,
-            model: origin.model.to_string(),
-            input_tokens: origin.usage.input_tokens,
-            output_tokens: origin.usage.output_tokens,
-            reasoning_tokens: origin.usage.reasoning_tokens,
-            cache_read_tokens: origin.usage.cache_read_tokens,
-            cache_write_tokens: origin.usage.cache_write_tokens,
-            cost_usd: cost,
-            recorded_at: chrono::Utc::now(),
-        };
-        self.ledger.record_cost(&ledger).await?;
-        self.persist(key).await?;
-        Ok(())
     }
 }
 
