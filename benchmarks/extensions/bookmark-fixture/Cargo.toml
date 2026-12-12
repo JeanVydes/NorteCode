@@ -24,3 +24,9 @@ schemars = "1.1.0"
 name = "alternate_context"
 path = "examples/alternate_context.rs"
 crate-type = ["cdylib"]
+
+# Simulate a package upgrade with the same public owner. Test packaging only.
+[[example]]
+name = "bookmark_upgrade"
+path = "examples/bookmark_upgrade.rs"
+crate-type = ["cdylib"]

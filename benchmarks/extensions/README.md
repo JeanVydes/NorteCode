@@ -247,3 +247,16 @@ canonical source rows; authorized guidance appears only on the user-data
 side of the request, never in canonical history. This compares two explicitly
 configured compositions in one restored SQLite session, not every default or
 a joint swap of inference, context and orchestration.
+
+### Same-owner state schema migration
+
+`bookmark_upgrade.py` runs the original bookmark and a different ABI-compatible
+fixture binary under the same plugin identity, with daemon restarts between
+installations. On SQLite and JSONL it checks that removing the plugin leaves
+canonical history readable; granting read but not write leaves the old state
+at revision 1. A permitted migration converts the data explicitly via public
+CAS, preserves its source ID and sequence, and does not write again on a
+repeated request. An independent session with an unknown schema keeps its
+original bytes and revision on rejection and after reopen. No model is called
+during any migration. These are plugin-owned migrations on reinstall, not
+automatic host migration, hot replacement, or recovery from a mid-write crash.
