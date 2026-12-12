@@ -11,9 +11,10 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use tokio::sync::Mutex as AsyncMutex;
 
+use super::live_delivery::LiveDelivery;
 use raep_types::Envelope;
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::stores::ProtocolJournal;
@@ -147,7 +148,7 @@ pub(super) async fn start_writer(
     closing: CancellationToken,
     state: Arc<AsyncMutex<ProtocolJournal>>,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
-    events: broadcast::Sender<Envelope<Value>>,
+    events: LiveDelivery,
 ) {
     loop {
         let emission = tokio::select! {
@@ -175,7 +176,7 @@ async fn write_frame(
     frame: Envelope<Value>,
     state: &AsyncMutex<ProtocolJournal>,
     replay: &Arc<dyn norte_code_core::replay::ReplayJournal>,
-    events: &broadcast::Sender<Envelope<Value>>,
+    events: &LiveDelivery,
 ) -> Result<Envelope<Value>, String> {
     if state.lock().await.publication_gaps.contains(session_id) {
         let barrier = recovery_control(session_id);
@@ -194,7 +195,7 @@ async fn write_frame(
 pub(super) async fn signal_gap(
     session: &str,
     state: &AsyncMutex<ProtocolJournal>,
-    events: &broadcast::Sender<Envelope<Value>>,
+    events: &LiveDelivery,
 ) {
     if state
         .lock()
@@ -202,7 +203,7 @@ pub(super) async fn signal_gap(
         .publication_gaps
         .insert(session.to_owned())
     {
-        let _ = events.send(recovery_control(session));
+        events.send(recovery_control(session));
     }
 }
 
@@ -229,7 +230,7 @@ async fn append_frame(
     mut frame: Envelope<Value>,
     state: &AsyncMutex<ProtocolJournal>,
     replay: &Arc<dyn norte_code_core::replay::ReplayJournal>,
-    events: &broadcast::Sender<Envelope<Value>>,
+    events: &LiveDelivery,
 ) -> Result<Envelope<Value>, String> {
     let current = if let Some(current) = state.lock().await.sequences.get(session_id).copied() {
         current
@@ -262,7 +263,7 @@ async fn append_frame(
             }
         }
     }
-    let _ = events.send(frame.clone());
+    events.send(frame.clone());
     Ok(frame)
 }
 

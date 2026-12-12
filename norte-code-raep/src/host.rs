@@ -9,7 +9,7 @@ use raep_types::{Envelope, StandardFrameType};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use tokio::sync::{Mutex, Semaphore, broadcast};
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::payloads::payload;
 use norte_code_plugin_host::PluginHostAdapter;
@@ -51,6 +51,7 @@ pub use host_error::{HostError, ServiceFailure};
 mod input;
 mod input_validation;
 mod jobs;
+pub(crate) mod live_delivery;
 mod modalities;
 mod overrides;
 pub(crate) mod payloads;
@@ -127,7 +128,7 @@ pub struct NorteCodeRaepHost {
     transfers: Arc<Mutex<BundleTransfers>>,
     leases: Arc<attachment_registry::AttachmentRegistry>,
     state: Arc<Mutex<ProtocolJournal>>,
-    events: broadcast::Sender<Envelope<Value>>,
+    events: live_delivery::LiveDelivery,
     replay: Arc<dyn norte_code_core::replay::ReplayJournal>,
     writers: Arc<emission::Writers>,
     artifact_store: Option<Arc<dyn ArtifactStore>>,
@@ -213,7 +214,7 @@ impl NorteCodeRaepHost {
             .service
             .configure_subagent_limit(config.max_concurrent_subagents_global);
         let max_connections = config.max_connections;
-        let (events, _) = broadcast::channel(config.replay_capacity.max(16));
+        let events = live_delivery::LiveDelivery::new(config.replay_capacity.max(16));
         Ok(Self {
             runtime: Arc::new(runtime),
             config: Arc::new(config),
@@ -260,12 +261,6 @@ impl NorteCodeRaepHost {
     pub fn with_upload_index(mut self, upload_index: Arc<dyn UploadIndex>) -> Self {
         self.upload_index = Some(upload_index);
         self
-    }
-
-    /// Returns a receiver for live frames emitted by any attached connection.
-    #[must_use]
-    pub fn subscribe(&self) -> broadcast::Receiver<Envelope<Value>> {
-        self.events.subscribe()
     }
 
     pub(crate) fn close_turn_admission(&self) {

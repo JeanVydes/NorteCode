@@ -1721,3 +1721,5 @@ fn a_filter_splits_on_the_first_equals_that_is_not_a_comparison() {
 
 #[path = "http/approval_channel.rs"]
 mod approval_channel;
+#[path = "http/slow_observer.rs"]
+mod slow_observer;

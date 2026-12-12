@@ -69,21 +69,7 @@ impl NorteCodeRaepHost {
             proof,
             AttachmentLifetime::Standalone,
             &mut TurnAdmission::default(),
-        )
-        .await
-    }
-
-    pub(crate) async fn handle_stream(
-        &self,
-        frame: Envelope<Value>,
-        principal: &str,
-    ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.dispatch(
-            frame,
-            Some(principal),
             None,
-            AttachmentLifetime::Stream,
-            &mut TurnAdmission::default(),
         )
         .await
     }
@@ -96,6 +82,7 @@ impl NorteCodeRaepHost {
         proof: Option<uuid::Uuid>,
         lifetime: AttachmentLifetime,
         admission: &mut TurnAdmission,
+        live: Option<&mut Option<super::live_delivery::ScopedLive>>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         if frame.version != WIRE_VERSION {
             return Err(HostError::UnsupportedVersion);
@@ -210,7 +197,7 @@ impl NorteCodeRaepHost {
         );
         let outcome = match frame.kind {
             FrameType::Standard(StandardFrameType::SessionAttach) => {
-                self.attach(frame, lifetime).await
+                self.attach(frame, lifetime, live).await
             }
             FrameType::Standard(StandardFrameType::UserInput) => {
                 self.user_input(frame, principal, admission).await

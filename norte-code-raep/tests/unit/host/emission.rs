@@ -29,7 +29,8 @@ async fn cancelled_emitters_and_shutdown_waiters_do_not_lose_accepted_frames() {
     let state = Arc::new(tokio::sync::Mutex::new(super::ProtocolJournal::default()));
     let replay: Arc<dyn ReplayJournal> =
         Arc::new(norte_code_store_memory::MemoryReplayJournal::new(32_768));
-    let (events, mut observed) = tokio::sync::broadcast::channel(4);
+    let events = super::LiveDelivery::new(4);
+    let mut observed = events.subscribe();
     // Barrier before sequencing/persistence: enqueue both frames and cancel
     // their callers without waiting on a clock or forcing storage failures.
     let barrier = state.lock().await;
@@ -133,7 +134,8 @@ async fn journal_failure_is_scoped_and_recovered_in_publication_order() {
         AtomicBool::new(true),
     ));
     let state = Arc::new(tokio::sync::Mutex::new(super::ProtocolJournal::default()));
-    let (live, mut rx) = tokio::sync::broadcast::channel(8);
+    let live = super::LiveDelivery::new(8);
+    let mut rx = live.subscribe();
     let create = |s: &'static str| {
         Writer::of(&writers, s, |q, c| {
             super::start_writer(

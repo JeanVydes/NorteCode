@@ -74,7 +74,6 @@ pub(super) async fn events(
     let Some(permit) = host.try_connection() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let receiver = host.subscribe();
     let resume_from_seq = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -148,8 +147,11 @@ pub(super) async fn events(
     let request_id = attach.id.clone();
     let request_session_id = attach.session_id.clone();
     let mut initial = vec![host.hello()];
-    match host.handle_stream(attach, &principal).await {
-        Ok(frames) => initial.extend(frames),
+    let receiver = match host.open_event_stream(attach, &principal).await {
+        Ok((frames, live)) => {
+            initial.extend(frames);
+            live
+        }
         Err(error) => {
             return (
                 error_status(&error),
@@ -161,7 +163,7 @@ pub(super) async fn events(
             )
                 .into_response();
         }
-    }
+    };
     let stream_session_id = initial
         .iter()
         .find(|frame| frame.kind == FrameType::Standard(StandardFrameType::SessionAttached))

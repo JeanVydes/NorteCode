@@ -25,6 +25,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
         lifetime: super::attachments::AttachmentLifetime,
+        live: Option<&mut Option<super::live_delivery::ScopedLive>>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let client_id = super::client_id_from_frame(&frame);
         let attach: SessionAttach = serde_json::from_value(frame.payload)?;
@@ -79,6 +80,10 @@ impl NorteCodeRaepHost {
                     "agent_mismatch: session runs agent `{current_agent}`"
                 )));
             }
+        }
+        // Bind before replay or attachment emission, even when the host allocated the id.
+        if let Some(slot) = live {
+            *slot = Some(self.events.scoped(&session_id));
         }
         let attachment = super::attachments::Attachment {
             id: frame.id.clone(),
