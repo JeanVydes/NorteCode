@@ -80,6 +80,8 @@ jobs:
           python3 -B benchmarks/extensions/summary_recipe.py --binary target/debug/norte
           python3 -B benchmarks/extensions/retention.py --binary target/debug/norte
           python3 -B benchmarks/extensions/prepared_checkpoint.py --binary target/debug/norte
+          cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --example alternate_context --target-dir target
+          python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so
           python3 -B benchmarks/extensions/inference.py --binary target/debug/norte
           python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
           python3 -B benchmarks/extensions/group_status.py --binary target/debug/norte

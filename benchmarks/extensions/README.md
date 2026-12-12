@@ -210,3 +210,30 @@ Linux CLI `cdf833082352f8eddd39188eb66efc2b08feba9e15d9ebafe960a1c19be8b977`:
   `any` reported its terminal condition true; `all` reported false. Caller
   order was preserved, and grouping made no extra child requests. This is
   read-only observation; it does not wait, wake work or imply fairness.
+
+### Switching between independent automatic context strategies
+
+`context_strategy_swap.py` checks exclusive ownership of `context.automatic`.
+The packaged `context-compaction` policy masks older output; an independently
+compiled native policy, `count-observations`, replaces eligible output with a
+line count. Both remain installed throughout. To build the test-only library
+and run with a matching ABI and exact dependency versions on Linux:
+
+```sh
+cargo build --locked --offline --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --example alternate_context
+python3 -B benchmarks/extensions/context_strategy_swap.py --binary /path/to/norte \
+  --fixture /path/to/debug/examples/libalternate_context.so
+```
+
+**Verified receipt.** CLI SHA-256 `a8fc34ab6ee87dfe7e269bdebc8ce5fdd9e36fa375f6a8837d60ba2decd4d2fb`;
+native library `1251942a626de5cf25e2e261f5c9314e13f42e2fb13abfb971dcb5dfe8b8b110`;
+driver `80e33d9569d686ce698d05897feefc96a6151712a234f670c44c86cc6114a710`.
+One SQLite session crossed four configurations. The loopback model saw the
+official mask, then the external count, then the complete original tool
+output with the external owner selected but its transform grant withheld,
+and finally the official mask again. In the denied phase neither the
+still-granted official plugin nor the native summarizer ran as a fallback.
+Each phase used six loopback provider requests (24 total; zero native summary
+calls). All four canonical source rows retained their original bytes and IDs;
+the public history matched across restarts. These are configuration changes
+at daemon restart, **not** a test of hot replacement or in-flight revocation.

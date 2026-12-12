@@ -18,3 +18,9 @@ norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }
 norte-code-wire = { path = "../../../norte-code-wire" }
 serde = { version = "1", features = ["derive"] }
 schemars = "1.1.0"
+
+# A second independent native ABI consumer, never linked into the product.
+[[example]]
+name = "alternate_context"
+path = "examples/alternate_context.rs"
+crate-type = ["cdylib"]
