@@ -5,13 +5,12 @@
 
 use std::io::Write as _;
 
-use futures_util::StreamExt as _;
-
 use norte_code_client::{AgentClient as _, RestClient};
 use norte_code_wire::{ServerEventKind, SessionKey};
 
 use crate::service;
 mod configure;
+mod reconnect;
 pub(super) mod review;
 mod submit;
 use configure::configure;
@@ -329,6 +328,7 @@ async fn converse(
         }
     });
     let budget = timeout_s.map(std::time::Duration::from_secs);
+    let mut may_reopen = !options.review_tools;
     let mut last_event = std::time::Instant::now();
     let key = SessionKey::new(session.to_owned());
     let mut turn: Option<norte_code_client::PromptSubmission> = None;
@@ -348,20 +348,11 @@ async fn converse(
             }
             // The timeout wraps the read itself, so a stream that sends
             // nothing at all still runs out.
-            next = async { match left {
-                Some(left) => match tokio::time::timeout(left, stream.next()).await {
-                    Ok(next) => Ok(next),
-                    Err(_) => Err(()),
-                },
-                None => Ok(stream.next().await),
-            } } => match next {
+            next = reconnect::read(&client, session, &mut stream, turn.as_ref(), &mut may_reopen, left, timeout_s.unwrap_or_default()) => match next {
                 Ok(next) => next,
-                Err(()) => {
+                Err(failure) => {
                     printer.flush();
-                    let seconds = timeout_s.unwrap_or_default();
-                    return Err(Failure::new(FailureKind::Timeout,
-                        format!("the turn was silent for {seconds}s; the session is {session}"),
-                    ));
+                    return Err(failure);
                 }
             },
         };
