@@ -217,7 +217,6 @@ impl Service {
             .map(|(tools, _)| tools)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn registered_tools(
         &self,
         selection: &ToolSelection,
@@ -239,14 +238,6 @@ impl Service {
         ceiling.restrict(&config.tools.enabled, &config.tools.disabled);
         let selection = &ceiling;
         let mut tools = ToolRegistry::new();
-        let read_limits = &config.tools.read_limits;
-        let limits = ReadLimits {
-            max_file_bytes: usize::try_from(read_limits.max_file_bytes).unwrap_or(usize::MAX),
-            max_output_bytes: usize::try_from(read_limits.max_output_bytes).unwrap_or(usize::MAX),
-            max_lines: read_limits.max_lines,
-            max_matches: read_limits.max_matches,
-            max_line_width: read_limits.max_line_width,
-        };
         // The read is the host's own: text pages like Norte's tool, and an
         // image becomes a user message the model can see, or a failed call.
         let capabilities = session
@@ -255,6 +246,18 @@ impl Service {
             .flatten()
             .map(|spec| spec.capabilities)
             .unwrap_or_default();
+        // Validate the session and route before declining all tool discovery.
+        if selection.has_empty_allowlist() {
+            return Ok((tools, ToolIdentities::new()));
+        }
+        let read_limits = &config.tools.read_limits;
+        let limits = ReadLimits {
+            max_file_bytes: usize::try_from(read_limits.max_file_bytes).unwrap_or(usize::MAX),
+            max_output_bytes: usize::try_from(read_limits.max_output_bytes).unwrap_or(usize::MAX),
+            max_lines: read_limits.max_lines,
+            max_matches: read_limits.max_matches,
+            max_line_width: read_limits.max_line_width,
+        };
         // One file system for the three file tools: the same confines decide
         // where a path lands, whether the read is the host's text or image
         // path, a write or an edit.
@@ -296,7 +299,10 @@ impl Service {
                 ))
                 .into_declaration(),
         )?;
-        let scoped = self.scoped_model_tools();
+        let scoped = self
+            .plugin_configuration
+            .get()
+            .map_or_else(Vec::new, |host| host.session_tools());
         self.register_delegator_tools(&mut tools, selection, session, config, snapshot)?;
 
         if config.skills.enabled {
@@ -435,12 +441,6 @@ impl Service {
             (&mut tools, &mut identities),
         )?;
         Ok((tools, identities))
-    }
-
-    fn scoped_model_tools(&self) -> Vec<super::model_tools::ModelToolRegistration> {
-        self.plugin_configuration
-            .get()
-            .map_or_else(Vec::new, |host| host.session_tools())
     }
 
     fn register_session_extensions(

@@ -17,6 +17,12 @@ pub struct ToolSelection {
 }
 
 impl ToolSelection {
+    /// An explicit empty allowlist, distinct from an unrestricted selection.
+    #[must_use]
+    pub fn has_empty_allowlist(&self) -> bool {
+        self.enabled_tools.as_ref().is_some_and(BTreeSet::is_empty)
+    }
+
     /// Whether both lists permit this name.
     #[must_use]
     pub fn allows(&self, name: &str) -> bool {
