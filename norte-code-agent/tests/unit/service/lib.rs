@@ -1287,7 +1287,7 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     let model = Arc::new(ScriptedModel::new(reference).turn_text("ok"));
     let mut child_config = subagent_config();
     child_config.system_prompt = Some("child instructions".to_owned());
-    child_config.tools.disabled = vec!["write".to_owned(), "list_agents".to_owned()];
+    child_config.tools.disabled = vec!["write".to_owned()];
     let service = Arc::new(
         Service::new(
             child_config,
@@ -1305,9 +1305,11 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     service.install_subagent_runner();
 
     let parent = service.create_session(None).await.expect("parent session");
-    let settings = service
+    let mut settings = service
         .subagent_settings(&parent, None)
         .expect("child settings");
+    // The parent lists its children; that does not give the child the same tool.
+    settings.tool_selection.disable("list_agents");
     let child = service
         .create_session_child(
             super::session_record::ChildSessionMetadata {

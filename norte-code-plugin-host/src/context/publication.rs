@@ -91,7 +91,11 @@ impl PluginHostAdapter {
         paths: &[std::path::PathBuf],
         publish: impl FnOnce(&PluginPublication) -> Result<(), String>,
     ) -> Result<PluginReloadReport, String> {
-        self.reconcile_with(paths, &Default::default(), publish)
+        self.reconcile_with(
+            paths,
+            &norte_code_wire::plugin_manifest::CompositionPolicy::default(),
+            publish,
+        )
     }
     fn reconcile_with(
         &self,

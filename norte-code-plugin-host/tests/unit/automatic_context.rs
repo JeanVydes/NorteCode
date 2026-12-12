@@ -18,7 +18,7 @@ impl ContextStrategy for Strategy {
     }
 }
 impl Plugin for Strategy {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "selector"
     }
     fn context_strategy(&self) -> Option<Arc<dyn ContextStrategy>> {
