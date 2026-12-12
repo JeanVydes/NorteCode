@@ -5,11 +5,21 @@ use crate::service::{Service, session_record::ChildSessionMetadata};
 use std::sync::Arc;
 #[async_trait::async_trait]
 impl SubagentRunner for Service {
-    #[allow(clippy::too_many_lines)]
     async fn run(
         self: Arc<Self>,
         request: SubagentRequest,
         cancel: Arc<norte::Cancellation>,
+    ) -> SubagentOutcome {
+        self.run_admitted_child(request, cancel, None).await
+    }
+}
+impl Service {
+    #[allow(clippy::too_many_lines)]
+    pub(in crate::service) async fn run_admitted_child(
+        self: Arc<Self>,
+        request: SubagentRequest,
+        cancel: Arc<norte::Cancellation>,
+        fixed: Option<crate::provider::NativeGrant>,
     ) -> SubagentOutcome {
         let SubagentRequest {
             prompt: task,
@@ -135,6 +145,7 @@ impl SubagentRunner for Service {
         let child_key = match self
             .create_session_child(
                 ChildSessionMetadata {
+                    fixed: fixed.clone(),
                     parent: parent_key.clone(),
                     tool_call_id,
                     title,
@@ -145,7 +156,11 @@ impl SubagentRunner for Service {
                     cancel: Arc::clone(&cancel),
                 },
                 settings.model,
-                settings.tool_selection,
+                if fixed.is_some() {
+                    crate::service::ToolSelection::none()
+                } else {
+                    settings.tool_selection
+                },
             )
             .await
         {

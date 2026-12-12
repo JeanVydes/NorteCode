@@ -104,6 +104,15 @@ impl Service {
             Err(error) => Err(error.into()),
         }
     }
+    /// Before accepting clients, publish operator recipes with their actual current plugin composition.
+    ///
+    /// # Errors
+    /// Refuses invalid definitions or a stale prospective composition; never assumes missing proof.
+    pub fn publish_startup_recipe_config(&self, config: ServiceConfig) -> Result<(), ServiceError> {
+        let base = self.configuration.active();
+        self.activate_config(&base, config, base.file_catalog.clone())
+            .map(|_| ())
+    }
     pub(super) fn activate_config(
         &self,
         base: &Arc<RuntimeConfiguration>,
@@ -126,6 +135,7 @@ impl Service {
         if !Arc::ptr_eq(&catalog, &base.file_catalog) {
             candidate.file_backed = true;
         }
+        candidate.fixed_recipes = Arc::new(service.fixed_recipes);
         candidate.set_tool_policy(Arc::new(service.tool_policy));
         candidate.set_file_catalog(catalog);
         candidate.set_profiles(default.clone(), profiles);

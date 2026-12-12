@@ -2265,6 +2265,7 @@ dependencies = [
  "norte-code-config",
  "norte-code-core",
  "norte-code-plugin-api",
+ "norte-code-plugin-host",
  "norte-code-prompts",
  "norte-code-store-jsonl",
  "norte-code-store-memory",

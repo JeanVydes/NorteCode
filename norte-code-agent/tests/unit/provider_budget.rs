@@ -40,9 +40,7 @@ fn fixture(server: &Server) -> Result<(ModelSpec, ModelRequest), norte::Error> {
     request.params.max_output_tokens = Some(8);
     Ok((spec, request))
 }
-#[tokio::test]
-async fn vendor_summary_opens_once_with_the_exact_counted_prompt_and_holds_admission()
--> Result<(), Box<dyn std::error::Error>> {
+fn successful_generation() -> Answer {
     let mut sse = Answer::status("200 OK").with_header("content-type", "text/event-stream");
     sse.body = [
         r#"{"type":"message_start","message":{"usage":{"input_tokens":4}}}"#,
@@ -52,7 +50,16 @@ async fn vendor_summary_opens_once_with_the_exact_counted_prompt_and_holds_admis
         r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
         r#"{"type":"message_stop"}"#,
     ].map(|data| format!("data: {data}\n\n")).concat().into_bytes();
-    let server = Server::start(vec![Answer::json(r#"{"input_tokens":4}"#), sse]);
+    sse
+}
+
+#[tokio::test]
+async fn vendor_summary_opens_once_with_the_exact_counted_prompt_and_holds_admission()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(vec![
+        Answer::json(r#"{"input_tokens":4}"#),
+        successful_generation(),
+    ]);
     let (spec, r) = fixture(&server)?;
     let count_lease = Arc::new(());
     let generation_lease = Arc::new(());
@@ -174,6 +181,116 @@ async fn vendor_summary_never_retries_count_or_generation() -> Result<(), Box<dy
                 Err(SummaryRefusal::Generation)
             ));
             assert_eq!(server.recorded().len(), 2);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_final_send_observes_revocation_after_preparation_and_is_single_use()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for authorized in [false, true] {
+        let server = Server::start(vec![Answer::json(r#"{"input_tokens":4}"#)]);
+        let (spec, req) = fixture(&server)?;
+        let live = Arc::new(AtomicBool::new(true));
+        let open = live.clone();
+        let port = super::one_shot(&spec, |inner| {
+            Arc::new(super::scoped::Scoped::new(inner, move || {
+                open.load(Ordering::SeqCst).then_some(())
+            }))
+        })?;
+        let counted = port.prepare(req, 4, 8)?;
+        // This barrier is inside the pre-encoding host admission. Retirement therefore
+        // happens strictly after preparation but before the native count reaches HTTP.
+        let check = counted
+            .count(|| {
+                live.store(authorized, Ordering::SeqCst);
+                Some(())
+            })
+            .await;
+        if authorized {
+            let result = check?.generate(|| Some(())).await;
+            assert!(
+                result.is_err(),
+                "one permit may not forward the subsequent generation"
+            );
+        } else {
+            assert!(check.is_err());
+        }
+        let seen = server.recorded();
+        assert_eq!(seen.len(), usize::from(authorized));
+        if let Some(r) = seen.first() {
+            assert_eq!(r.path(), "/messages/count_tokens");
+            let body: serde_json::Value = serde_json::from_slice(&r.body)?;
+            assert!(body.get("tools").is_none());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_final_send_fences_a_real_generation_and_never_retries()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::oneshot;
+    for (authorized, status) in [
+        (false, "200 OK"),
+        (true, "200 OK"),
+        (true, "503 Service Unavailable"),
+        (true, "307 Temporary Redirect"),
+    ] {
+        let response = if status == "200 OK" {
+            successful_generation()
+        } else {
+            Answer::status(status)
+                .with_header("location", "/unexpected")
+                .with_header("retry-after", "0")
+        };
+        let server = Server::start(vec![response]);
+        let (spec, request) = fixture(&server)?;
+        let live = Arc::new(AtomicBool::new(true));
+        let open = live.clone();
+        let policy = ProviderHttpConfig {
+            connect_max_retries: 0,
+            ..spec.http
+        };
+        let port = super::build_vendor(&spec, &spec.capabilities, &policy, |tr| {
+            Arc::new(super::scoped::Scoped::new(tr, move || {
+                open.load(Ordering::SeqCst).then_some(())
+            }))
+        })?
+        .model;
+        let (ready, prepared) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let run = tokio::spawn(async move {
+            let next = port.stream(request.clone());
+            ready.send(()).unwrap();
+            resume.await.unwrap();
+            let result = next.await;
+            if authorized && status == "200 OK" {
+                let mut stream = result.expect("authorized fixture opens");
+                let mut stopped = false;
+                while let Some(event) = stream.try_next().await.expect("valid fixture SSE") {
+                    stopped |=
+                        matches!(event, norte::StreamEvent::Finish(norte::FinishReason::Stop));
+                }
+                assert!(stopped);
+            } else {
+                assert!(result.is_err());
+            }
+            assert!(port.stream(request).await.is_err());
+        });
+        prepared.await?;
+        live.store(authorized, Ordering::SeqCst);
+        release.send(()).unwrap();
+        run.await?;
+        let seen = server.recorded();
+        assert_eq!(seen.len(), usize::from(authorized));
+        if let Some(r) = seen.first() {
+            assert_eq!(r.path(), "/messages");
+            let body: serde_json::Value = serde_json::from_slice(&r.body)?;
+            assert!(body.get("tools").is_none());
         }
     }
     Ok(())

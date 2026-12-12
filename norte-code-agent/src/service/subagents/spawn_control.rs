@@ -15,6 +15,29 @@ pub(in crate::service) trait SpawnControl: Send + Sync {
 #[async_trait::async_trait]
 impl SpawnControl for Service {
     fn reserve(&self, parent: SessionId, profile: Option<&str>) -> Result<Permit, String> {
+        let (key, limit) = self.child_capacity_policy(parent, profile)?;
+        self.subagent_gate
+            .acquire(&key, limit)
+            .map_err(|denied| denied.to_string())
+    }
+    async fn settled(self: Arc<Self>, outcome: &SubagentOutcome, permit: Permit) {
+        emit_child_update(self, outcome, permit).await;
+    }
+    fn report(self: Arc<Self>, parent: &SessionKey, message: Steered) {
+        if let Some(engine) = self.sessions.read(parent, SessionRecord::id) {
+            let id = message.id.clone();
+            self.steering.push(engine, message);
+            self.schedule_auto_turn(engine, id);
+        }
+    }
+}
+
+impl Service {
+    pub(in crate::service) fn child_capacity_policy(
+        &self,
+        parent: SessionId,
+        profile: Option<&str>,
+    ) -> Result<(SessionKey, usize), String> {
         let key = self
             .sessions
             .key_for(parent)
@@ -36,18 +59,6 @@ impl SpawnControl for Service {
         }
         self.subagent_settings(&key, profile)
             .map_err(|e| e.to_string())?;
-        self.subagent_gate
-            .acquire(&key, config.delegation.max_concurrent)
-            .map_err(|denied| denied.to_string())
-    }
-    async fn settled(self: Arc<Self>, outcome: &SubagentOutcome, permit: Permit) {
-        emit_child_update(self, outcome, permit).await;
-    }
-    fn report(self: Arc<Self>, parent: &SessionKey, message: Steered) {
-        if let Some(engine) = self.sessions.read(parent, SessionRecord::id) {
-            let id = message.id.clone();
-            self.steering.push(engine, message);
-            self.schedule_auto_turn(engine, id);
-        }
+        Ok((key, config.delegation.max_concurrent))
     }
 }

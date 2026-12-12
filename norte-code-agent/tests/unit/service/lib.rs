@@ -1313,6 +1313,7 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     let child = service
         .create_session_child(
             super::session_record::ChildSessionMetadata {
+                fixed: None,
                 parent: parent.clone(),
                 tool_call_id: "call-1".to_owned(),
                 title: None,

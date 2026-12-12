@@ -21,6 +21,8 @@ pub(super) struct ApprovalChannel {
     frame: FrameId,
     principal: String,
     secret: Uuid,
+    // The channel incarnation is the only sender. Its replacement or removal closes all listeners.
+    lifetime: tokio::sync::watch::Sender<()>,
     // Owning the subscription makes Ask available only while this controller is connected.
     _watch: broadcast::Receiver<()>,
 }
@@ -34,6 +36,21 @@ impl AttachmentRegistry {
         op: impl FnOnce() -> T,
     ) -> Option<T> {
         self.with_channel(session, principal, secret, |_| op())
+    }
+
+    /// Wait only for loss of this exact authenticated channel, not a temporarily pending attach.
+    /// The receiver neither retains authority nor authorizes a subsequent operation.
+    pub(super) fn controller_withdrawn(
+        &self,
+        session: &str,
+        principal: &str,
+        secret: Uuid,
+    ) -> Option<impl Future<Output = ()> + Send + use<>> {
+        let mut signal =
+            self.with_channel(session, principal, secret, |ch| ch.lifetime.subscribe())?;
+        Some(async move {
+            let _ = signal.changed().await;
+        })
     }
 
     fn with_channel<T>(
@@ -88,6 +105,7 @@ impl NorteCodeRaepHost {
             frame: frame.clone(),
             principal: principal.into(),
             secret,
+            lifetime: tokio::sync::watch::channel(()).0,
             _watch: watch,
         });
         Ok(secret)

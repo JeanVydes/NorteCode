@@ -38,14 +38,21 @@ pub(in crate::service) enum AdmissionDenied {
 
 /// All registries share the host ledger, not one parent's budget.
 #[derive(Debug, Default)]
-pub(in crate::service) struct Gate(Mutex<Occupancy>);
+pub(in crate::service) struct Gate(Mutex<Occupancy>, tokio::sync::watch::Sender<()>);
 
 impl Gate {
+    pub(in crate::service) fn changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.1.subscribe()
+    }
+    pub(in crate::service) fn notify_change(&self) {
+        self.1.send_replace(());
+    }
     pub(in crate::service) fn set_global_limit(&self, limit: Option<NonZeroUsize>) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .global_limit = limit;
+        self.1.send_replace(());
     }
 
     pub(in crate::service) fn acquire(
@@ -105,6 +112,8 @@ impl Drop for Permit {
                 book.by_parent.remove(&self.parent);
             }
             book.total = book.total.saturating_sub(1);
+            drop(book);
+            self.gate.1.send_replace(());
         }
     }
 }

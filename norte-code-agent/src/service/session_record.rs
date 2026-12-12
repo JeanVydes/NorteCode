@@ -16,6 +16,7 @@ pub(super) use norte_code_core::session_stats::{ChildTerminalState, TurnBoundary
 
 /// Parent-side metadata recorded when a child session is created.
 pub(super) struct ChildSessionMetadata {
+    pub(super) fixed: Option<crate::provider::NativeGrant>,
     pub(super) parent: SessionKey,
     pub(super) tool_call_id: String,
     pub(super) title: Option<String>,
@@ -113,6 +114,7 @@ pub(super) fn record_from(
             },
         },
         EphemeralSession {
+            fixed_text: stats.execution_ceiling.is_some(),
             phase,
             last_turn: stats.last_turn,
             activity_at_ms: stats.activity_at_ms,

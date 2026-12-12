@@ -15,9 +15,35 @@ impl Service {
         agent_profile: Option<String>,
         agent_binding: Option<norte_code_config::SessionAgentBinding>,
     ) -> Result<SessionKey, ServiceError> {
+        self.create_session_with_grant(
+            title,
+            system_prompt,
+            stored_spec,
+            tool_selection,
+            (agent_profile, agent_binding),
+            None,
+        )
+        .await
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(in crate::service) async fn create_session_with_grant(
+        &self,
+        title: Option<String>,
+        system_prompt: &str,
+        stored_spec: Option<ProviderModelSpec>,
+        tool_selection: crate::service::ToolSelection,
+        profile: (
+            Option<String>,
+            Option<norte_code_config::SessionAgentBinding>,
+        ),
+        fixed: Option<crate::provider::NativeGrant>,
+    ) -> Result<SessionKey, ServiceError> {
+        let (agent_profile, agent_binding) = profile;
         let binding_content = self.save_agent_binding(agent_binding.as_ref()).await?;
         // The system prompt is durable even when the profile has not selected a model.
-        let session = if let Some(spec) = &stored_spec {
+        let session = if let Some(spec) = &stored_spec
+            && fixed.is_none()
+        {
             let engine = self.engine(spec, None)?;
             let session = engine.create().await?;
             engine
@@ -91,6 +117,8 @@ impl Service {
                 accounting: Accounting::default(),
             },
             EphemeralSession {
+                fixed_text: fixed.is_some(),
+                fixed_grant: fixed,
                 phase: ProtocolPhase::Idle,
                 ..EphemeralSession::default()
             },

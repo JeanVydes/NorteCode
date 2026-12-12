@@ -292,3 +292,7 @@ async fn missing_or_unknown_agent_bindings_never_fall_back_to_base_on_reopen() {
         );
     }
 }
+
+mod scoped_dispatch;
+
+mod fixed_queue;

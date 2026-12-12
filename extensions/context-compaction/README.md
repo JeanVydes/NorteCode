@@ -122,6 +122,7 @@ counter, ambiguous or stale sources, sessions with pins, incomplete output
 and revoked controllers or plugin generations fail closed. No approval or
 prepared summary can be recovered as a fresh grant after restart.
 
-Native binaries built against ABI 13 cannot use this interface. Rebuild any
-trusted dynamic extensions with ABI 14 and the host's compiler, dependencies
-and features. ABI equality does not make code trusted or sandboxed.
+The summary contract first appeared in ABI 14. Current hosts use ABI 15;
+plugins built for earlier ABIs must be rebuilt and the daemon restarted.
+Use the host's compiler, dependencies and features. ABI equality does not
+make code trusted or sandboxed.

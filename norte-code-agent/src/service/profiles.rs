@@ -78,7 +78,9 @@ impl Service {
         revision: u64,
     ) -> bool {
         let state = self.configuration.active();
-        state.revision() == revision
+        !(capability == norte_code_wire::plugin_manifest::PluginCapability::RequestBudgetedSummary
+            && self.sessions.read(session, |r| r.live.fixed_text) == Some(true))
+            && state.revision() == revision
             && self
                 .profile_for_session_in(session, &state)
                 .is_ok_and(|profile| {

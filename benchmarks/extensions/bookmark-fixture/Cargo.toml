@@ -30,3 +30,9 @@ crate-type = ["cdylib"]
 name = "bookmark_upgrade"
 path = "examples/bookmark_upgrade.rs"
 crate-type = ["cdylib"]
+
+# Separate consumer: only the controller-bound fixed recipe operation is requested.
+[[example]]
+name = "fixed_recipe"
+path = "examples/fixed_recipe.rs"
+crate-type = ["cdylib"]

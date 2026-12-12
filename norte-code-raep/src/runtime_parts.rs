@@ -46,3 +46,36 @@ pub struct RuntimeParts<'a> {
     /// How many inputs may wait for a turn.
     pub max_queued_inputs: usize,
 }
+
+pub(super) fn allowed_origins() -> Vec<String> {
+    std::env::var("NORTE_CODE_ALLOWED_ORIGINS").map_or_else(
+        |_| super::HostConfig::default().allowed_origins,
+        |origins| {
+            origins
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned)
+                .collect()
+        },
+    )
+}
+
+pub(super) fn auth_principals() -> std::collections::HashMap<String, String> {
+    std::env::var("NORTE_CODE_AUTH_USERS")
+        .ok()
+        .map(|users| {
+            users
+                .split(',')
+                .filter_map(|entry| {
+                    let (token, principal) = entry.split_once('=')?;
+                    if token.is_empty() || principal.is_empty() {
+                        None
+                    } else {
+                        Some((token.to_owned(), principal.to_owned()))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}

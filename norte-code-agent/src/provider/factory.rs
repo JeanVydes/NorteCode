@@ -1,6 +1,6 @@
 //! Composes each vendor adapter with its transport.
 use super::budget::{BudgetedSummaryModel, Ports, SummaryRefusal};
-use super::{ModelFactory, ModelSpec, ServiceError, profile};
+use super::{ModelSpec, ServiceError, profile};
 use norte::anthropic::AnthropicMessages;
 use norte::gemini::GeminiGenerate;
 use norte::http::{HttpClient, HttpTransport, TransportPolicy, VendorProfile};
@@ -9,6 +9,37 @@ use norte::{Capabilities, Model, ModelId, ModelRef, ProviderId};
 use norte_code_config::ProviderHttpConfig;
 use norte_code_wire::catalog::WireSchema;
 use std::{sync::Arc, time::Duration};
+
+/// Builds a Norte model from a [`ModelSpec`]. Tests implement this to inject a
+/// scripted model.
+pub trait ModelFactory: std::any::Any + Send + Sync {
+    /// No arbitrary factory may supply a model for a fixed text operation.
+    /// # Errors
+    /// By default no factory has a classified, revocable provider port.
+    #[cfg(test)]
+    fn fixed_text_model(&self, _spec: &ModelSpec) -> Result<Arc<dyn Model>, ServiceError> {
+        Err(ServiceError::NoModelConfigured)
+    }
+
+    /// Builds the model with the host's capability declaration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError`] when the provider is unknown or its
+    /// configuration is invalid.
+    fn build(
+        &self,
+        spec: &ModelSpec,
+        capabilities: &Capabilities,
+    ) -> Result<Arc<dyn Model>, ServiceError>;
+
+    /// A separate, one-shot native counting and generation port on this exact route.
+    /// # Errors
+    /// An unset port refuses; it never infers a counter or selects an alternative model.
+    fn budgeted_summary(&self, _spec: &ModelSpec) -> Result<BudgetedSummaryModel, SummaryRefusal> {
+        Err(SummaryRefusal::NoCounter)
+    }
+}
 
 /// Builds every provider the catalogue names without installing observers.
 #[derive(Clone, Copy, Debug, Default)]
@@ -165,3 +196,41 @@ mod one_shot_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/provider_budget.rs"]
 mod budget_tests;
+
+// Not a production recipe path: no Service dispatch is enabled by this experiment.
+mod scoped;
+pub(crate) use scoped::NativeGrant;
+
+#[cfg(test)]
+pub(crate) fn probe_model(
+    spec: &ModelSpec,
+    grant: Arc<dyn Fn() -> Option<()> + Send + Sync>,
+    before: impl FnOnce(Arc<dyn HttpTransport>) -> Arc<dyn HttpTransport>,
+) -> Result<Arc<dyn Model>, ServiceError> {
+    let policy = ProviderHttpConfig {
+        connect_max_retries: 0,
+        ..spec.http
+    };
+    build_vendor(spec, &spec.capabilities, &policy, |inner| {
+        before(Arc::new(scoped::Scoped::new(inner, move || grant())))
+    })
+    .map(|p| p.model)
+}
+
+pub(crate) fn sealed_model(
+    spec: &ModelSpec,
+    grant: NativeGrant,
+) -> Result<Arc<dyn Model>, ServiceError> {
+    if !grant.pinned(spec) {
+        return Err(ServiceError::NoModelConfigured);
+    }
+    let shape = grant.clone();
+    let policy = ProviderHttpConfig {
+        connect_max_retries: 0,
+        ..spec.http
+    };
+    build_vendor(spec, &spec.capabilities, &policy, |t| {
+        Arc::new(scoped::Scoped::new(t, move || grant.admit()))
+    })
+    .map(|p| Arc::new(scoped::CheckedModel(p.model, shape)) as Arc<dyn Model>)
+}

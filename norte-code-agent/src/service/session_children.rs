@@ -1,21 +1,17 @@
 //! Child sessions: the delegation tree and what it remembers.
 
-use std::sync::Arc;
-
 use norte_code_wire::{
     Phase as ProtocolPhase, ServerEvent, ServerEventKind, SessionInfo, SessionKey,
 };
+use std::sync::Arc;
 
 mod lookup;
-
-use super::SessionRecord;
 use super::session_record::{ChildSessionMetadata, ChildTerminalState};
-use super::{Service, ServiceError};
+use super::{Service, ServiceError, SessionRecord};
 use crate::provider::ModelSpec;
 
 impl Service {
-    /// Where a child stands, as the protocol spells it: its recorded end
-    /// first, then what its phase says.
+    /// A recorded terminal state takes precedence over the current phase.
     fn child_state(record: &SessionRecord) -> norte_code_wire::ChildState {
         match record.durable.delegation.child_terminal {
             Some(ChildTerminalState::Failed) => norte_code_wire::ChildState::Failed,
@@ -37,6 +33,7 @@ impl Service {
         let _tree_guard = self.session_tree_lock.lock().await;
         self.require_record(&metadata.parent)?;
         let ChildSessionMetadata {
+            fixed,
             parent,
             tool_call_id,
             title,
@@ -47,16 +44,19 @@ impl Service {
             cancel,
         } = metadata;
         let key = self
-            .create_session_with_settings(
+            .create_session_with_grant(
                 title,
                 &system_prompt,
                 Some(spec.clone()),
                 tool_selection,
-                Some(agent_profile.clone()),
-                self.sessions
-                    .read(&parent, |r| r.durable.agent_binding.clone())
-                    .flatten()
-                    .filter(|binding| binding.anchor() == agent_profile),
+                (
+                    Some(agent_profile.clone()),
+                    self.sessions
+                        .read(&parent, |r| r.durable.agent_binding.clone())
+                        .flatten()
+                        .filter(|binding| binding.anchor() == agent_profile),
+                ),
+                fixed,
             )
             .await?;
         let (allowed_tools, denied_tools) = {

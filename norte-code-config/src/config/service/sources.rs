@@ -56,6 +56,12 @@ impl ServiceConfig {
         host: Value,
         overlay: Value,
     ) -> Result<Value, ConfigError> {
+        if overlay.get("fixed_recipes").is_some() {
+            return Err(invalid(
+                "fixed_recipes",
+                "fixed recipes belong to the operator",
+            ));
+        }
         if overlay.get("plugin_composition").is_some() {
             return Err(invalid(
                 "plugin_composition",

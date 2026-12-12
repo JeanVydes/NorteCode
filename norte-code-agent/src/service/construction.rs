@@ -1,5 +1,6 @@
 //! Building a service and the engines it runs turns with.
 
+mod closed_media;
 mod interceptors;
 
 use std::collections::{BTreeMap, HashMap};
@@ -7,8 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use norte::http::{HttpClient, HttpMedia};
-use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
+use norte::{BlobStore, Layer, LayerStack, Model};
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
 use norte_code_core::directory::DirectoryBackend;
@@ -336,19 +336,11 @@ impl Service {
             Some(key) => self.profile_for_session_in(key, &configuration)?,
             None => configuration.default_profile().clone(),
         };
-        let model: Arc<dyn Model> = match model {
-            Some(model) => model,
-            None => self.factory.build(spec, &spec.capabilities)?,
-        };
-        // The adapter is what turns a `Blob` back into bytes on the way out. A
-        // message may carry media the client stored: a pasted image: and the
-        // wire only takes inline bytes or a URL, so without this the part
-        // reaches the provider as a blob id it has never heard of. The engine
-        // resolves it here, and always the same way, so a cached prefix does not
-        // move (FR-RECON-4).
-        let media: Arc<dyn MediaAdapter> = Arc::new(HttpMedia::new(Arc::new(HttpClient::new()?)));
+        let (fixed, model, media) =
+            self.execution_ports(key, &profile, spec, model, compaction.is_some())?;
         let (tools, identities) =
             self.registered_tools_in(&self.tool_selection_for(key), key, &profile, &configuration)?;
+        closed_media::check_tools(fixed, tools.is_empty())?;
         let mut builder = HarnessBuilder::new()
             .store(Arc::clone(&self.store))
             .blobs(Arc::clone(&self.blobs))

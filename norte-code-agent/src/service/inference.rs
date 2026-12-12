@@ -72,6 +72,7 @@ impl Service {
             .effective_spec_at(key, &state)?
             .ok_or_else(|| self.missing_model_error_for_session(key))?;
         let profile = self.profile_for_session_in(key, &state)?;
+        self.check_fixed_ports(Some(key), &profile, gate.is_some())?;
         let original_cap = spec.capabilities.max_output;
         if let Some(host) = self.plugin_configuration.get()
             && state.routes_validated

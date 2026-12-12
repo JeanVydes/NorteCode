@@ -10,34 +10,8 @@ use std::{
     sync::Arc,
 };
 
-/// Atomic plugin configuration resources.
-#[derive(Debug, Clone, Default)]
-pub struct PluginPublication {
-    /// Functions and their declaring plugin.
-    pub tools: PluginTools,
-    /// Catalogue contributions, excluding the host's file catalogue.
-    pub catalogue: Catalogue,
-    /// Turn-bound tools from the same immutable registry view.
-    pub scoped_tools: Vec<ScopedModelTool>,
-}
-/// Scoped model tool paired with the exact live owner and generation that declared it.
-#[derive(Clone)]
-pub struct ScopedModelTool {
-    /// Manifest defining the contribution's capability ceiling.
-    pub manifest: Arc<PluginManifest>,
-    /// Tool declaration and implementation.
-    pub tool: norte_code_plugin_api::SessionToolContribution,
-    /// Generation checked again at every permitted effect.
-    pub generation: GenerationLease,
-}
-
-impl std::fmt::Debug for ScopedModelTool {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScopedModelTool")
-            .field("tool", &self.tool)
-            .finish_non_exhaustive()
-    }
-}
+mod publication;
+pub use publication::{PluginPublication, ScopedModelTool};
 /// Native changes requiring restart.
 #[derive(Debug, Clone, Default)]
 pub struct PluginReloadReport {
@@ -221,6 +195,10 @@ impl Inventory {
             );
         }
         let catalogue = Catalogue::merge(offers);
+        let fixed_text_exclusions = (resolved.strategies.is_empty()
+            && catalogue.providers.is_empty()
+            && catalogue.models.is_empty())
+        .then(|| policy.fallback_models.keys().cloned().collect());
         Ok(View {
             plugins,
             widgets,
@@ -229,6 +207,7 @@ impl Inventory {
             commands,
             permits,
             publication: PluginPublication {
+                fixed_text_exclusions,
                 tools,
                 catalogue,
                 scoped_tools,

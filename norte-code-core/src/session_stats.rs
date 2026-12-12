@@ -55,9 +55,14 @@ impl From<ModelSelection> for bool {
     }
 }
 
+pub use crate::supervised_work::ExecutionCeiling;
+
 /// The counters and settings a session persists.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredStats {
+    /// This child is never a normal resumable execution. No native permit is serialized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_ceiling: Option<ExecutionCeiling>,
     /// Schema for decoding this snapshot.
     #[serde(default)]
     pub schema_version: StatsVersion,

@@ -8,9 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 type Entries = BTreeMap<PluginId, BTreeMap<String, WorkRecord>>;
 const CAPACITY: usize = 128;
 
+/// A persisted restriction is never an execution credential.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionCeiling {
+    /// A fixed operator session cannot resume once its in-memory permission is gone.
+    FixedText,
+}
+
 /// Protected record. Only the spec fingerprint is retained, not the prompt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkRecord {
+    /// Pending operator recipe. This is a fact, never a pointer to an authority.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_recipe: bool,
     /// Immutable commitment to the profile, task and requested delivery.
     pub fingerprint: Digest,
     /// Random host identity; numeric job labels are not stable across restart.
@@ -39,6 +50,7 @@ impl TryFrom<Entries> for WorkLedger {
                             || k.len() > 64
                             || !calls.insert(r.call)
                             || calls.len() > CAPACITY
+                            || (r.waiting_recipe && r.terminal.is_some())
                             || matches!(r.terminal, Some((JobState::Running, _)))
                             || (r.output.is_some()
                                 && !matches!(r.terminal, Some((JobState::Completed, Some(_)))))
@@ -84,6 +96,17 @@ impl WorkLedger {
         self.0.entry(owner).or_default().insert(key, claim);
         true
     }
+    /// The only legal pre-dispatch transition, protected by the parent writer.
+    pub fn claim_waiting(&mut self, owner: &PluginId, key: &str, call: CallId) -> bool {
+        let Some(row) = self.0.get_mut(owner).and_then(|rows| rows.get_mut(key)) else {
+            return false;
+        };
+        if !row.waiting_recipe || row.call != call || row.terminal.is_some() {
+            return false;
+        }
+        row.waiting_recipe = false;
+        true
+    }
     /// Record the first outcome for this exact call, never a later worker or an active state.
     pub fn finish(
         &mut self,
@@ -100,6 +123,7 @@ impl WorkLedger {
         if row.call != call || row.terminal.is_some() || state == JobState::Running {
             return false;
         }
+        row.waiting_recipe = false;
         row.output = output.filter(|_| state == JobState::Completed && child.is_some());
         row.terminal = Some((state, child));
         true

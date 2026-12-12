@@ -14,6 +14,7 @@ pub type PreparePluginConfig<'a> = Box<
             BTreeMap<String, String>,
             Providers,
             Models,
+            Option<std::collections::BTreeSet<String>>,
         ) -> Result<CommitPluginConfig<'a>, String>
         + 'a,
 >;
@@ -172,7 +173,8 @@ impl Service {
             "runtime configuration candidate rejected".to_owned()
         };
         let activated = &active;
-        host.reconcile(policy,Box::new(move |tools, origins, providers, models| {
+        host.reconcile(policy,Box::new(move |tools, origins, providers, models, excluded| {
+            candidate.fixed_text_composition = base.revision().checked_add(1).zip(excluded);
             candidate.plugin_functions = Arc::new(tools);
             candidate.plugin_tool_sources = Arc::new(origins);
             candidate.set_plugin_catalog(providers,models);

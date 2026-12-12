@@ -13,10 +13,9 @@
 //! heard of and one for the three everyone knows.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use norte::http::{AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Quirks, VendorProfile};
-use norte::{Capabilities, Model, ProviderId, WireFamily};
+use norte::{Capabilities, ProviderId, WireFamily};
 
 use norte_code_core::catalog::{Catalog, CatalogError};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
@@ -170,6 +169,19 @@ impl ModelSpec {
         Self::from_entry(config, provider, model, schema)
     }
 
+    pub(crate) fn same_fixed_route(&self, s: &Self) -> bool {
+        self.provider == s.provider
+            && self.model == s.model
+            && self.endpoint == s.endpoint
+            && self.schema == s.schema
+            && self.auth == s.auth
+            && self.quirks == s.quirks
+            && self.http == s.http
+            && self.capabilities == s.capabilities
+            && self.headers == s.headers
+            && self.api_key.expose() == s.api_key.expose()
+    }
+
     /// The `provider/model` label.
     #[must_use]
     pub fn label(&self) -> String {
@@ -206,33 +218,10 @@ fn select_wire<'a>(
     }
 }
 
-/// Builds a Norte model from a [`ModelSpec`]. Tests implement this to inject a
-/// scripted model.
-pub trait ModelFactory: Send + Sync {
-    /// Builds the model with the host's capability declaration.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ServiceError`] when the provider is unknown or its
-    /// configuration is invalid.
-    fn build(
-        &self,
-        spec: &ModelSpec,
-        capabilities: &Capabilities,
-    ) -> Result<Arc<dyn Model>, ServiceError>;
-
-    /// A separate, one-shot native counting and generation port on this exact route.
-    /// # Errors
-    /// An unset port refuses; it never infers a counter or selects an alternative model.
-    fn budgeted_summary(&self, _spec: &ModelSpec) -> Result<BudgetedSummaryModel, SummaryRefusal> {
-        Err(SummaryRefusal::NoCounter)
-    }
-}
-
 mod budget;
 pub use budget::{BudgetedSummaryModel, CountedSummary, PreparedSummary, SummaryRefusal};
 mod factory;
-pub use factory::VendorModels;
+pub use factory::{ModelFactory, VendorModels};
 
 /// The AWS credentials a lookup resolves.
 ///
@@ -359,3 +348,8 @@ fn profile(
 #[cfg(test)]
 #[path = "../tests/unit/provider.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use factory::probe_model;
+
+pub(crate) use factory::{NativeGrant, sealed_model};

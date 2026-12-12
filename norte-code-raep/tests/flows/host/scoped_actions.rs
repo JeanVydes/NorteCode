@@ -289,3 +289,6 @@ async fn controller_offers_require_an_explicit_choice_and_are_not_replayed() {
     ));
     assert_eq!(host.replay_last_seq(&session).await.unwrap(), tip);
 }
+
+#[path = "controller_withdrawal.rs"]
+mod controller_withdrawal;

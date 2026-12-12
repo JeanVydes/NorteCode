@@ -202,6 +202,7 @@ impl PluginConfigurationHost for RegistryConfig {
                     Models {
                         models: next.catalogue.models.clone(),
                     },
+                    next.fixed_text_exclusions(),
                 )
             })
             .map(|_| ())

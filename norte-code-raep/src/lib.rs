@@ -49,11 +49,7 @@ impl NorteCodeExtension {
 
 mod shutdown;
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    net::SocketAddr,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, VendorModels};
 use norte_code_config::{
@@ -191,20 +187,6 @@ fn load_plugins_for_host(
         policy.bundled.as_ref(),
     )?;
     Ok((host.initial_publication(), host))
-}
-
-fn allowed_origins() -> Vec<String> {
-    std::env::var("NORTE_CODE_ALLOWED_ORIGINS").map_or_else(
-        |_| HostConfig::default().allowed_origins,
-        |origins| {
-            origins
-                .split(',')
-                .map(str::trim)
-                .filter(|origin| !origin.is_empty())
-                .map(str::to_owned)
-                .collect()
-        },
-    )
 }
 
 /// Runs the server with the configured bind address.
@@ -346,6 +328,8 @@ async fn prepare_host_with(
             models: offered.models.clone(),
         },
     };
+    let startup_recipes =
+        (!service_config.fixed_recipes.is_empty()).then(|| service_config.clone());
     let agent_count = service_config.agents.len();
     let runtime = build_runtime(runtime_parts::RuntimeParts {
         default_agent: agent,
@@ -362,26 +346,10 @@ async fn prepare_host_with(
     })
     .await?;
     tracing::info!(agents = agent_count, "agent runtime initialized");
-    let auth_principals = std::env::var("NORTE_CODE_AUTH_USERS")
-        .ok()
-        .map(|users| {
-            users
-                .split(',')
-                .filter_map(|entry| {
-                    let (token, principal) = entry.split_once('=')?;
-                    if token.is_empty() || principal.is_empty() {
-                        None
-                    } else {
-                        Some((token.to_owned(), principal.to_owned()))
-                    }
-                })
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
     let mut host_config = HostConfig::from_limits(agent_id, &raep_limits);
     host_config.auth_token = std::env::var("NORTE_CODE_AUTH_TOKEN").ok();
-    host_config.auth_principals = auth_principals;
-    host_config.allowed_origins = allowed_origins();
+    host_config.auth_principals = runtime_parts::auth_principals();
+    host_config.allowed_origins = runtime_parts::allowed_origins();
     let upload_index = Arc::clone(&storage.uploads);
     let session_owners = upload_index.session_owners().await?;
     let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
@@ -392,6 +360,9 @@ async fn prepare_host_with(
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );
+    if let Some(config) = startup_recipes {
+        service.publish_startup_recipe_config(config)?;
+    }
     host.bind_plugin_steering();
     host.restore_session_owners(session_owners).await;
     Ok((host, service))

@@ -76,7 +76,7 @@ pub use provider_http::{
 pub use raep::RaepLimitsConfig;
 pub use read_limits::ReadLimitsConfig;
 pub use schema::{config_schema, schema_json};
-pub use service::ServiceConfig;
+pub use service::{FixedRecipeConfig, ServiceConfig};
 pub use skill_limits::SkillLimitsConfig;
 pub use tools::{
     ConfinementConfig, DEFAULT_COMMAND_MAX_MODEL_BYTES, DEFAULT_PLUGIN_MESSAGE_MAX_BYTES,

@@ -31,6 +31,37 @@ impl WorkKey {
     }
 }
 
+/// Operator catalogue reference; never a task, route, or authorization.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecipeId(WorkKey);
+impl RecipeId {
+    /// Parse a bounded identifier, without resolving an operator definition.
+    ///
+    /// # Errors
+    /// Returns an error when the identifier does not satisfy the work-key grammar.
+    pub fn new(value: impl Into<String>) -> Result<Self, ExtensionError> {
+        WorkKey::new(value).map(Self)
+    }
+    /// Exact key for lookup in the trusted catalogue.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Durable admission is not evidence of execution or successful completion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FixedReceipt {
+    /// Newly accepted into the supervisor with an original, revocable authorization.
+    Queued,
+    /// Existing waiting row; does not grant a fresh wake or retry.
+    RecordedWaiting,
+    /// Previously claimed with no durable terminal; must not automatically dispatch again.
+    ClaimedUnsettled,
+    /// Previously observed durable terminal.
+    Settled(JobState),
+}
+
 /// What an authorized completion should do; never implicitly hands the child a controller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CompletionDelivery {

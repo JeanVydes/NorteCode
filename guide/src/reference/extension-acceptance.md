@@ -122,3 +122,32 @@ only on acquisition conflicts; it never retries an operation or forces takeover.
   granted; the receipt selects proven coordinates only from this active graph.
   Limits (128 visible items, 16 replacement slots, 16 KiB total replacements)
   intentionally refuse over-limit inputs rather than retrieving a broader scope.
+
+## Fixed operator recipes
+
+A trusted native plugin can submit an operator-defined recipe from its existing
+authenticated private action with `SessionOperations::submit_fixed_recipe`.
+It passes a recipe ID and a work key, not prompt text, a model, an endpoint or
+credentials. The extension must declare `supervise_jobs` and receive it in the
+effective parent profile; it cannot register its own recipe. There is no new
+RAEP endpoint or built-in command. The external CI fixture supplies the action.
+
+The `fixed_recipes` map is empty by default. Define it only in the operator's
+service configuration, not a workspace overlay. Each definition names the
+extension owner, parent and delegated child profiles, a route in the operator's
+file catalog, and fixed `system` and `task` text. The child must use the
+declared route and a closed profile: recipes refuse effective extensions,
+fallbacks or other unclassified sources of execution. There are no tools,
+media downloads, auxiliary summary calls or automatic retries in that child.
+
+An accepted job waits within the existing supervisor. Repeating the same
+recipe and key can read its receipt, never authorize a second send. Changing
+the recipe under the same key is not resubmission. Loss of the original
+controller or plugin generation can withdraw pending work even while capacity
+is occupied; it cannot retract a request already passed to the transport.
+A persisted receipt does not restore authority or replay work when the daemon
+restarts. This is not a priority-aging or fairness guarantee.
+
+The native boundary is ABI 15. Rebuild trusted older plugins for this host
+and restart to load them. The loader refuses an incompatible interface before
+calling its factory; this does not sandbox a native shared library.

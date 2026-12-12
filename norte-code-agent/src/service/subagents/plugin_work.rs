@@ -1,6 +1,9 @@
 //! Supervised work is bound to its parent and declaring extension, never to a caller-selected job.
+mod fixed;
 use super::{ChildLifetime, SpawnControl, SubagentOutcome, SubagentRequest, run::RunningChildJob};
 use crate::service::{Service, StoredSession, model_tools::HeldEffect};
+#[cfg(test)]
+pub(in crate::service) use fixed::{FixedCancellation, FixedRecipe, FixedResult};
 use norte::{CallId, Cancellation, Digest};
 use norte_code_core::supervised_work::WorkRecord;
 use norte_code_plugin_api::{
@@ -24,51 +27,7 @@ pub(super) struct Settlement {
     notify: Option<CompletionAuthority>,
 }
 
-impl Settlement {
-    // The ordinary parent receives metadata. Text is available only via an explicit grant.
-    pub(super) fn notice(&self) -> String {
-        format!("Supervised work `{}` has settled.", self.key.as_str())
-    }
-    // Never report completion from a failed/uncommitted settlement or a retired generation.
-    pub(super) async fn finish(
-        self,
-        cancelled: bool,
-        outcome: &SubagentOutcome,
-    ) -> Option<CompletionAuthority> {
-        let terminal = if cancelled {
-            JobState::Killed
-        } else if outcome.is_error {
-            JobState::Failed
-        } else {
-            JobState::Completed
-        };
-        let writer = self.service.sessions.writer(&self.parent).await.ok()?;
-        let mut row = self.service.supervision_row(&self.parent).ok()?;
-        let stats = row.stats.as_mut()?;
-        if !stats.supervised_work.finish(
-            &self.owner,
-            self.key.as_str(),
-            self.call,
-            terminal,
-            outcome.child.clone(),
-            (!cancelled && !outcome.is_error && outcome.child.is_some())
-                .then(|| norte_code_wire::plugin_state::WorkOutput::capture(&outcome.text)),
-        ) {
-            return None;
-        }
-        if self
-            .service
-            .publish_work_row(&self.parent, row)
-            .await
-            .is_err()
-        {
-            tracing::warn!("supervised completion unavailable; parent notification withheld");
-            return None;
-        }
-        drop(writer);
-        if cancelled { None } else { self.notify }
-    }
-}
+mod settlement;
 
 impl Service {
     fn supervision_row(&self, key: &SessionKey) -> Result<StoredSession, ExtensionError> {
@@ -112,6 +71,9 @@ impl Service {
             .await
             .map_err(|_| ExtensionError::Unavailable)?;
         let _grant = authorize()?;
+        if cancel && let Some(receipt) = self.cancel_waiting_recipe(parent, owner, key).await? {
+            return Ok(Some(receipt));
+        }
         self.inspect_plugin_work(parent, owner, key, cancel)
     }
 
@@ -185,6 +147,7 @@ impl Service {
         }
         let call = CallId::new();
         let claim = WorkRecord {
+            waiting_recipe: false,
             fingerprint,
             call,
             terminal: None,

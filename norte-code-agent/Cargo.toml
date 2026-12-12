@@ -41,6 +41,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }

@@ -80,6 +80,61 @@ impl Operations<'_> {
 
 #[async_trait::async_trait]
 impl SessionOperations for Operations<'_> {
+    async fn submit_fixed_recipe(
+        &self,
+        recipe: &norte_code_plugin_api::supervision::RecipeId,
+        key: &norte_code_plugin_api::supervision::WorkKey,
+    ) -> Result<norte_code_plugin_api::supervision::FixedReceipt, ExtensionError> {
+        self.charge()?;
+        self.check(Some(PluginCapability::SuperviseJobs))?;
+        let controller = self
+            .host
+            .leases
+            .controller_withdrawn(self.session.as_str(), self.principal, self.proof)
+            .ok_or(ExtensionError::Revoked)?;
+        let generation = self.generation.withdrawn();
+        let registry = Arc::downgrade(&self.host.leases);
+        let service = Arc::downgrade(&self.service);
+        let (parent, owner, lease, principal, proof, revision) = (
+            self.session.clone(),
+            self.owner.clone(),
+            self.generation.clone(),
+            self.principal.to_owned(),
+            self.proof,
+            self.revision,
+        );
+        let auth = Arc::new(move || {
+            let registry = registry.upgrade().ok_or(ExtensionError::Revoked)?;
+            registry
+                .authorize(parent.as_str(), &principal, proof, || {
+                    let permit = lease.admit()?;
+                    let service = service.upgrade().ok_or(ExtensionError::Revoked)?;
+                    if !service.permits_extension_operation(
+                        &parent,
+                        &owner,
+                        PluginCapability::SuperviseJobs,
+                        revision,
+                    ) || service.configuration_revision() != revision
+                    {
+                        return Err(ExtensionError::Revoked);
+                    }
+                    Ok(Box::new(permit) as Box<dyn Send>)
+                })
+                .ok_or(ExtensionError::Revoked)?
+        });
+        self.service
+            .submit_configured_recipe(
+                &self.session,
+                self.owner.clone(),
+                recipe,
+                key.clone(),
+                auth,
+                async move {
+                    tokio::select! { () = controller => {}, () = generation => {} }
+                },
+            )
+            .await
+    }
     fn context_projection(
         &self,
     ) -> Result<&dyn norte_code_plugin_api::context_projection::ContextProjectionPort, ExtensionError>

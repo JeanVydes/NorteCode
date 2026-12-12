@@ -11,9 +11,11 @@ use std::sync::{Arc, PoisonError, RwLock};
 #[derive(Clone)]
 pub(crate) struct RuntimeConfiguration {
     revision: u64,
+    pub(super) fixed_text_composition: Option<(u64, std::collections::BTreeSet<String>)>,
     profiles: Arc<ServiceProfiles>,
     pub(super) routes_validated: bool,
     pub(super) file_backed: bool,
+    pub(super) fixed_recipes: Arc<BTreeMap<String, norte_code_config::FixedRecipeConfig>>,
     pub(super) file_catalog: Arc<Catalog>,
     plugins: Arc<(Providers, Models)>,
     pub(super) plugin_functions: Arc<Vec<Arc<dyn norte::AnyFunction>>>,
@@ -34,6 +36,8 @@ impl RuntimeConfiguration {
         let redactions = Arc::new(collect_secrets(&config, &catalog));
         Self {
             revision: 1,
+            fixed_text_composition: None,
+            fixed_recipes: Arc::default(),
             routes_validated: false,
             file_backed: false,
             profiles: Arc::new(config.into()),

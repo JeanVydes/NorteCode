@@ -13,6 +13,11 @@ use super::session_record::TurnBoundary;
 use super::{Service, ServiceError};
 
 impl Service {
+    /// Portable transcript bundles cannot retain the fixed operator execution restriction.
+    #[must_use]
+    pub fn has_fixed_execution_ceiling(&self, key: &SessionKey) -> bool {
+        self.sessions.read(key, |r| r.live.fixed_text) == Some(true)
+    }
     /// Copies a session into a new one, under a new key.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn fork_session(
@@ -23,6 +28,11 @@ impl Service {
         inclusive: bool,
         carry_usage: bool,
     ) -> Result<(SessionKey, Option<String>), ServiceError> {
+        if self.has_fixed_execution_ceiling(from) {
+            return Err(ServiceError::Delegation(
+                "fixed operator sessions cannot be forked".into(),
+            ));
+        }
         let (
             source,
             spec,

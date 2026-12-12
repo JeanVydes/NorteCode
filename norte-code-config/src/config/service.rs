@@ -2,7 +2,9 @@
 
 use norte_code_wire::plugin_manifest::CompositionPolicy;
 use std::path::Path;
+mod recipes;
 mod sources;
+pub use recipes::FixedRecipeConfig;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +30,9 @@ pub struct ServiceConfig {
     pub tool_policy: super::ScopedToolPolicy,
     /// Host-selected plugin order and exclusive strategy choices. A workspace cannot replace this policy.
     pub plugin_composition: CompositionPolicy,
+    /// Fixed recipes from the operator's service document, never the workspace.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fixed_recipes: std::collections::BTreeMap<String, FixedRecipeConfig>,
 }
 
 impl Default for ServiceConfig {
@@ -39,6 +44,7 @@ impl Default for ServiceConfig {
             raep_limits: RaepLimitsConfig::default(),
             tool_policy: super::ScopedToolPolicy::default(),
             plugin_composition: CompositionPolicy::default(),
+            fixed_recipes: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -145,6 +151,12 @@ impl ServiceConfig {
             })
         }
         let service: ServiceConfig = if value.get("agents").is_none() {
+            if value.get("fixed_recipes").is_some() {
+                return Err(invalid(
+                    "fixed_recipes",
+                    "fixed recipes require named service agents",
+                ));
+            }
             let raep_limits = value
                 .get("raep_limits")
                 .map(|raw| decode(raw.clone(), "raep_limits"))
@@ -175,6 +187,7 @@ impl ServiceConfig {
                 raep_limits,
                 tool_policy,
                 plugin_composition,
+                fixed_recipes: std::collections::BTreeMap::new(),
             }
         } else {
             decode(value, "")?
@@ -202,6 +215,7 @@ impl ServiceConfig {
             return Err(invalid("agents", "must contain at least one agent"));
         }
         self.raep_limits.validate()?;
+        self.validate_fixed_recipes()?;
         let mut ids = std::collections::BTreeSet::new();
         for (index, agent) in self.agents.iter().enumerate() {
             agent.validate().map_err(|error| match error {

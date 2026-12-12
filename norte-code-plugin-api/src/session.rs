@@ -70,6 +70,18 @@ pub struct SessionObservation {
 /// A reader cannot select another principal, namespace or session through these operations.
 #[async_trait::async_trait]
 pub trait SessionOperations: Send + Sync {
+    /// Submit one operator-defined recipe without exposing prompt, tools or transport.
+    /// Existing durable receipts do not reauthorize dispatch.
+    ///
+    /// # Errors
+    /// Denied unless the host has bound the original supervising controller.
+    async fn submit_fixed_recipe(
+        &self,
+        _recipe: &crate::supervision::RecipeId,
+        _key: &crate::supervision::WorkKey,
+    ) -> Result<crate::supervision::FixedReceipt, ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
     /// Access supervision for this invocation when granted; never selects another parent.
     ///
     /// # Errors

@@ -29,6 +29,10 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             pending_reasoning: record.durable.pending_reasoning.clone(),
             pending_steers: record.live.pending_steers.clone(),
             extension_state: record.durable.extension_state.clone(),
+            execution_ceiling: record
+                .live
+                .fixed_text
+                .then_some(norte_code_core::session_stats::ExecutionCeiling::FixedText),
             supervised_work: record.durable.supervised_work.clone(),
             child_messages: record.durable.child_messages.clone(),
             active_projection: record.durable.active_projection.clone(),

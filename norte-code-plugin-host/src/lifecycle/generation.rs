@@ -8,6 +8,7 @@ use std::sync::{
 pub(crate) struct Permit {
     epoch: uuid::Uuid,
     active: AtomicBool,
+    retired: tokio::sync::watch::Sender<bool>,
     transition: Arc<RwLock<()>>,
     in_flight: Mutex<usize>,
 }
@@ -19,6 +20,7 @@ impl Permit {
             active: AtomicBool::new(false),
             in_flight: Mutex::new(0),
             epoch: uuid::Uuid::new_v4(),
+            retired: tokio::sync::watch::channel(false).0,
         })
     }
     pub(crate) fn active(&self) -> bool {
@@ -30,6 +32,9 @@ impl Permit {
     }
     pub(crate) fn set(&self, on: bool) {
         self.active.store(on, Ordering::Release);
+        if !on {
+            self.retired.send_replace(true);
+        }
     }
     pub(crate) fn busy(&self) -> bool {
         *self
@@ -58,6 +63,16 @@ impl GenerationLease {
     #[must_use]
     pub fn epoch(&self) -> Option<uuid::Uuid> {
         self.0.upgrade().map(|permit| permit.epoch)
+    }
+    /// Observe retirement or loss of this exact generation without retaining an effect or
+    /// keeping its owner alive. This signal grants nothing and cannot cancel the generation.
+    pub fn withdrawn(&self) -> impl Future<Output = ()> + Send + use<> {
+        let signal = self.0.upgrade().map(|p| p.retired.subscribe());
+        async move {
+            if let Some(mut signal) = signal {
+                let _ = signal.wait_for(|retired| *retired).await;
+            }
+        }
     }
     /// Whether this generation still serves operations.
     #[must_use]

@@ -70,6 +70,11 @@ impl NorteCodeRaepHost {
             .into_iter()
             .find(|session| session.session.as_str() == session_id)
             .ok_or_else(|| HostError::SessionNotFound)?;
+        if service.has_fixed_execution_ceiling(&key) {
+            return Err(HostError::InvalidFrame(
+                "SESSION_EXPORT cannot preserve a fixed operator execution ceiling".into(),
+            ));
+        }
         if service.has_bound_agent_definition(&key) {
             return Err(HostError::InvalidFrame(
                 "SESSION_EXPORT cannot preserve a session-bound agent definition in a portable text bundle".to_owned(),

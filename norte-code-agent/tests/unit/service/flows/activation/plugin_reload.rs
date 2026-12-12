@@ -20,6 +20,7 @@ impl PluginConfigurationHost for Registry {
             std::collections::BTreeMap::new(),
             norte_code_wire::catalog::Providers::default(),
             norte_code_wire::catalog::Models::default(),
+            None,
         )?;
         if self.busy.load(Ordering::SeqCst) {
             return Err("busy".into());

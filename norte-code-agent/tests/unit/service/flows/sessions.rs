@@ -2611,6 +2611,7 @@ async fn deleting_a_session_deletes_all_descendant_sessions() {
     let grandchild = service
         .create_session_child(
             super::session_record::ChildSessionMetadata {
+                fixed: None,
                 parent: child.clone(),
                 tool_call_id: "call-grandchild".to_owned(),
                 title: None,
@@ -2647,6 +2648,7 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
     let child = service
         .create_session_child(
             super::session_record::ChildSessionMetadata {
+                fixed: None,
                 parent: parent.clone(),
                 tool_call_id: "call-child-policy".to_owned(),
                 title: None,

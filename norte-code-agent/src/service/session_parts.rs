@@ -106,6 +106,9 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
+    /// No production producer: experimental per-session execution ceiling, never a grant.
+    pub(super) fixed_text: bool,
+    pub(super) fixed_grant: Option<crate::provider::NativeGrant>,
     pub(super) summary_route_epoch: uuid::Uuid,
     pub(super) summary_budget: super::context_projection::SessionBudget,
     pub(super) candidate: Option<super::context_projection::CandidateSlot>,
@@ -139,6 +142,8 @@ impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
             summary_route_epoch: uuid::Uuid::new_v4(),
+            fixed_text: false,
+            fixed_grant: None,
             summary_budget: super::context_projection::SessionBudget::default(),
             candidate: None,
             projection_grant: None,

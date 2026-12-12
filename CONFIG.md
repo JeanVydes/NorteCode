@@ -270,6 +270,15 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.tools.verbose_tool_output_chars` | integer | `4000` | >= 1, <= 100000 | Longest tool output the verbose client renderer shows. |
 | `agents.<index>.version` | integer | `1` | `1` | Schema revision. Must be [`CONFIG_VERSION`]. |
 | `default_agent` | string | `"norte-code"` |  | Agent selected for new RAEP attachments. |
+| `fixed_recipes` | object of keys to FixedRecipeConfig |  |  | Fixed recipes from the operator's service document, never the workspace. |
+| `fixed_recipes.<key>` | FixedRecipeConfig |  |  |  |
+| `fixed_recipes.<key>.model` | string |  |  | Operator file-catalog model identifier. |
+| `fixed_recipes.<key>.owner` | string |  |  | The name a loaded plugin reports to the host. |
+| `fixed_recipes.<key>.parent` | string |  |  | Profile of the parent invoking the action. |
+| `fixed_recipes.<key>.profile` | string |  |  | Existing authorized child profile. |
+| `fixed_recipes.<key>.provider` | string |  |  | Operator file-catalog provider identifier. |
+| `fixed_recipes.<key>.system` | string |  |  | Fixed system text. Not accepted in action arguments. |
+| `fixed_recipes.<key>.task` | string |  |  | Fixed user text. Not accepted in action arguments. |
 | `plugin_composition` | object |  |  | Operator-selected order and exclusive strategies. This is not an execution grant. |
 | `plugin_composition.bundled` | array or null |  |  | Operator selection of packaged plugins. Absent uses executable defaults; empty selects none. |
 | `plugin_composition.bundled.<index>` | PluginId |  |  |  |

@@ -17,6 +17,15 @@ pub struct ToolSelection {
 }
 
 impl ToolSelection {
+    /// No registered tool is eligible, independent of future inventory.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            enabled_tools: Some(BTreeSet::new()),
+            ..Self::default()
+        }
+    }
+
     /// An explicit empty allowlist, distinct from an unrestricted selection.
     #[must_use]
     pub fn has_empty_allowlist(&self) -> bool {

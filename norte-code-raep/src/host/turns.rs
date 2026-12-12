@@ -198,7 +198,7 @@ impl NorteCodeRaepHost {
                 self.attach(frame, lifetime, binding).await
             }
             FrameType::Standard(StandardFrameType::UserInput) => {
-                self.user_input(frame, principal, admission).await
+                Box::pin(self.user_input(frame, principal, admission)).await
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
             FrameType::Standard(StandardFrameType::SessionDetach) => {

@@ -58,6 +58,13 @@ impl Service {
         if !origin.needed(self, &key) {
             return Ok(Box::pin(futures_util::stream::empty()));
         }
+        if self.sessions.read(&key, |r| r.live.fixed_text) == Some(true) {
+            self.check_fixed_ports(
+                Some(&key),
+                &self.profile_for_session(&key)?,
+                replay || !attachments.is_empty(),
+            )?;
+        }
         self.recover_pending_terminal(&key).await?;
         let (mut nid, _, _) = self.require_record(&key)?;
         let mut spec = self
