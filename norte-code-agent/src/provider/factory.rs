@@ -95,3 +95,7 @@ fn transport(policy: &ProviderHttpConfig) -> Result<Arc<dyn HttpTransport>, Serv
 #[cfg(all(test, feature = "otel"))]
 #[path = "../../tests/unit/provider_observation.rs"]
 mod observation_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/provider_one_shot.rs"]
+mod one_shot_tests;
