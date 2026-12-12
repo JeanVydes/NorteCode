@@ -1,4 +1,5 @@
 //! The model may name a permitted profile and local work key, never a session or raw job.
+use super::ready::Candidate;
 use norte_code_plugin_api::{
     ExtensionError, SessionOperations, SessionToolContribution, SessionToolText, TypedSessionTool,
     supervision::{ChildWork, CompletionDelivery, WorkKey, WorkMessage, WorkReceipt},
@@ -15,7 +16,7 @@ enum Request {
         prerequisites: Vec<String>,
         work: Specification,
     },
-    /// Start exactly one candidate in a bounded list; priorities compare only inside this call.
+    /// Start the highest-priority ready candidate; optional prerequisites must already have completed successfully.
     SubmitNext { candidates: Vec<Candidate> },
     /// List this session's own work keys in lexical order, continuing after an optional key.
     List { after: Option<String> },
@@ -39,14 +40,14 @@ enum Request {
 }
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Specification {
+pub(super) struct Specification {
     key: String,
     profile: String,
     task: String,
     notify_parent: bool,
 }
 impl Specification {
-    fn into_work(self) -> Result<ChildWork, ExtensionError> {
+    pub(super) fn into_work(self) -> Result<ChildWork, ExtensionError> {
         let delivery = if self.notify_parent {
             CompletionDelivery::NotifyParent
         } else {
@@ -54,27 +55,6 @@ impl Specification {
         };
         ChildWork::new(WorkKey::new(self.key)?, self.profile, self.task, delivery)
     }
-}
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Candidate {
-    priority: u8,
-    work: Specification,
-}
-fn select(mut candidates: Vec<Candidate>) -> Result<Specification, ExtensionError> {
-    if candidates.len() > 32 {
-        return Err(ExtensionError::TooLarge);
-    }
-    let mut keys = std::collections::BTreeSet::new();
-    if candidates
-        .iter()
-        .any(|candidate| !keys.insert(candidate.work.key.as_str()))
-    {
-        return Err(ExtensionError::Invalid);
-    }
-    let index = super::order::choose(candidates.iter().map(|c| (c.priority, 0, 0)))
-        .ok_or(ExtensionError::Invalid)?;
-    Ok(candidates.swap_remove(index).work)
 }
 struct ChildTool;
 fn summary(receipt: &WorkReceipt) -> String {
@@ -109,7 +89,10 @@ impl TypedSessionTool<Request> for ChildTool {
                 }
             }
             Request::SubmitNext { candidates } => {
-                summary(&jobs.submit(select(candidates)?.into_work()?).await?)
+                match super::ready::select(jobs, candidates).await? {
+                    Some(work) => summary(&jobs.submit(work).await?),
+                    None => "No candidate is ready. No work submitted.".to_owned(),
+                }
             }
             Request::List { after } => {
                 let cursor = after.map(WorkKey::new).transpose()?;

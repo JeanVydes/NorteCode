@@ -27,8 +27,10 @@ impl Condition {
     }
 }
 
-fn validate(keys: Vec<String>) -> Result<Vec<WorkKey>, ExtensionError> {
-    if keys.len() > 16 {
+pub(super) const MAX_MEMBERS: usize = 16;
+
+pub(super) fn validate(keys: Vec<String>) -> Result<Vec<WorkKey>, ExtensionError> {
+    if keys.len() > MAX_MEMBERS {
         return Err(ExtensionError::TooLarge);
     }
     if keys.is_empty() || keys.iter().collect::<BTreeSet<_>>().len() != keys.len() {

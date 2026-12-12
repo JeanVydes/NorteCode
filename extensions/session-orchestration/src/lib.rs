@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod group;
 mod model;
 mod order;
+mod ready;
 
 /// Orchestration uses only the scoped operations granted to the invoking turn.
 pub struct SessionOrchestration;

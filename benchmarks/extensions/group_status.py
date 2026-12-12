@@ -18,16 +18,28 @@ class GroupReplay(MessageReplay):
             result = super().select_reply(payload, user, last)
             if payload['model'] == 'child-model' and '_SUCCESSOR' in user:
                 self.successor_started.set()
+            if payload['model'] == 'child-model' and '_READY_LOW' in user:
+                self.ready_started.set()
             return result
         self.steps += 1
-        if self.steps in (4, 5, 7, 9, 10):
+        if self.steps in (4, 5, 7, 9, 10, 12, 14, 16):
             assert last['role'] == 'tool', last
             self.results.append(last['content'])
         if self.steps == 5:
             return {'content': 'group-observed'}, 'stop'
         if self.steps in (7, 10):
             return {'content': 'dependency-observed'}, 'stop'
-        if self.steps in (3, 4):
+        if self.steps in (12, 14, 16):
+            return {'content': 'selection-observed'}, 'stop'
+        if self.steps in (11, 13, 15):
+            def candidate(key, priority, prerequisites):
+                return dict(priority=priority, prerequisites=prerequisites,
+                            work=dict(key=key, profile='qa-child', task=TASK + '_' + key.upper(), notify_parent=False))
+            candidates = [candidate('blocked_high', 255, ['unclaimed']),
+                          candidate('ready_low', 1, [KEY]),
+                          candidate('ready_tie', 1, [KEY])]
+            args = dict(operation='submit_next', candidates=candidates[:1] if self.steps == 11 else candidates)
+        elif self.steps in (3, 4):
             keys = ['unclaimed', KEY] if self.steps == 3 else [KEY, 'unclaimed']
             args = dict(operation='group_status', keys=keys, condition='any' if self.steps == 3 else 'all')
         else:
@@ -44,6 +56,7 @@ def run(binary):
     with TemporaryDirectory(prefix='norte-group-') as tmp, ExitStack() as cleanup:
         replay = GroupReplay()
         replay.successor_started = threading.Event()
+        replay.ready_started = threading.Event()
         cleanup.callback(replay.server_close)
         cleanup.callback(replay.shutdown)
         rt = SignedRuntime(str(binary), Path(tmp), 'sqlite', replay, 'unused.txt', 'fixture')
@@ -87,7 +100,23 @@ def run(binary):
         assert replay.successor_started.wait(10), 'eligible successor never reached provider'
         assert len(rt.api(f'sessions/{parent}/children')['children']) == 2
         assert len(replay.child_received) == 2
-        return dict(sha256=digest(binary), parent_requests=replay.steps, child_requests=2,
+        assert turn('BENCH_ALL_BLOCKED') == 'selection-observed'
+        assert replay.results[-1] == 'No candidate is ready. No work submitted.', replay.results
+        assert len(rt.api(f'sessions/{parent}/children')['children']) == 2
+        assert turn('BENCH_SELECT_READY') == 'selection-observed'
+        assert replay.results[-1].startswith('work=ready_low state='), replay.results
+        assert replay.ready_started.wait(10)
+        assert len(rt.api(f'sessions/{parent}/children')['children']) == 3
+        # Restart with the declared job grant withdrawn: no fallback to ordinary child tools.
+        rt.stop()
+        cfg['agents'][0]['plugins'][OWNER]['capabilities'] = ['run_session_tool']
+        save(service, cfg)
+        rt.start()
+        assert turn('BENCH_GRANT_WITHDRAWN') == 'selection-observed'
+        assert 'operation not granted' in replay.results[-1], replay.results
+        assert len(rt.api(f'sessions/{parent}/children')['children']) == 3
+        assert len(replay.child_received) == 3
+        return dict(sha256=digest(binary), parent_requests=replay.steps, child_requests=3,
                     observations=replay.results)
 
 
