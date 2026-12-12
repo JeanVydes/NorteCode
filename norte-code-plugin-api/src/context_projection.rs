@@ -51,3 +51,33 @@ pub trait ContextProjectionPort: Send + Sync {
     /// protected slots and budgets. Persist before exposure; failure changes nothing.
     async fn activate(&self, proposal: ProjectionProposal) -> Result<u64, ExtensionError>;
 }
+
+/// Named strategy point shared by third-party and bundled context policies.
+pub const AUTOMATIC_CONTEXT: &str = "context.automatic";
+
+/// Provider-reported usage of the most recent inference and operator limits.
+/// Unknown input/output usage is never substituted with a byte-based token estimate.
+#[derive(Clone, Copy, Debug)]
+pub struct ContextPressure {
+    /// Last reported input and output tokens together when both are known.
+    pub reported_tokens: Option<u64>,
+    /// Host-selected model window, if known.
+    pub max_context: Option<u64>,
+    /// Configured fraction of the model window at which policy may reduce context.
+    pub threshold: f64,
+    /// Lower bound on recent content to retain from the operator's settings.
+    pub keep_recent: usize,
+}
+
+/// A request-bound strategy contributes only scoped coordinates; it cannot persist,
+/// write canonical history, invoke a model, or bypass grants and final validation.
+pub trait ContextStrategy: Send + Sync {
+    /// Cheap metadata-only preflight. Skipping must not expose transcript contents.
+    fn needed(&self, pressure: ContextPressure) -> bool;
+    /// Select accepted visible slots, or leave the outgoing context alone.
+    fn project(
+        &self,
+        pressure: ContextPressure,
+        snapshot: &ScopedContextSnapshot,
+    ) -> Option<ProjectionEdits>;
+}

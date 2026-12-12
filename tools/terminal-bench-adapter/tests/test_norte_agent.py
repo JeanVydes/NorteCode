@@ -1,7 +1,7 @@
 """Tests for the Norte Harbor adapter."""
 
 import asyncio
-import asyncio
+import tempfile
 import json
 import unittest
 from pathlib import Path
@@ -93,17 +93,27 @@ class NorteAgentTest(unittest.TestCase):
         self.assertEqual(NorteAgent.name(), "norte")
 
     def _agent(self, **kwargs) -> NorteAgent:
-        return NorteAgent(logs_dir=Path("/tmp/logs"), model_name="subq-savant-latest", **kwargs)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        providers, models = documents()
+        root = Path(tmp.name)
+        for name, doc in [("providers.json", providers), ("models.json", models)]:
+            (root/name).write_text(json.dumps(doc))
+        patcher = mock.patch.dict("os.environ", {"FIXTURE_KEY": "dummy", "OTHER_KEY": "not-forwarded"}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return NorteAgent(provider="fixture", providers_file=str(root/"providers.json"),
+                          models_file=str(root/"models.json"), credential_env="FIXTURE_KEY", logs_dir=Path("/tmp/logs"), model_name="fixture-model", **kwargs)
 
     def test_run_command_names_provider_and_model(self):
         agent = self._agent()
         command = agent._build_run_command(
-            "fix it", NorteOptions(provider="subq")
+            "fix it", NorteOptions(provider="fixture")
         )
 
         self.assertIn("norte -p 'fix it' --transcript --timeout 1800", command)
-        self.assertIn("--provider subq", command)
-        self.assertIn("--model subq-savant-latest", command)
+        self.assertIn("--provider fixture", command)
+        self.assertIn("--model fixture-model", command)
 
     def test_run_command_has_no_provider_or_model_when_none_is_given(self):
         agent = NorteAgent(logs_dir=Path("/tmp/logs"))
@@ -118,8 +128,8 @@ class NorteAgentTest(unittest.TestCase):
 
         self.assertIn("'hi; rm -rf /'", command)
 
-    def test_run_forwards_only_the_explicit_extra_env(self):
-        agent = self._agent(extra_env={"SUBQ_API_KEY": "k"})
+    def test_prompt_gets_no_credentials(self):
+        agent = self._agent()
         environment = mock.AsyncMock()
         environment.exec.return_value = mock.Mock(
             return_code=0, stdout="", stderr=""
@@ -128,7 +138,7 @@ class NorteAgentTest(unittest.TestCase):
         asyncio.run(agent.run("hi", environment, mock.Mock()))
 
         _, kwargs = environment.exec.call_args
-        self.assertEqual(kwargs["env"], {"SUBQ_API_KEY": "k"})
+        self.assertFalse(kwargs.get("env"))
 
 
     def test_install_builds_norte_when_no_binary_is_given(self):
@@ -155,20 +165,35 @@ class NorteAgentTest(unittest.TestCase):
         self.assertFalse(any("cargo install" in c for c in commands))
 
 
-    def test_secrets_document_names_the_provider_and_its_variable(self):
-        agent = self._agent(extra_env={"SUBQ_API_KEY": "k"})
+    def test_configuration_only_exports_key_to_daemon(self):
+        agent = self._agent()
+        environment = mock.AsyncMock()
+        environment.exec.return_value = mock.Mock(return_code=0, stdout="", stderr="")
+        with mock.patch.object(agent, "_upload_config_text", new_callable=mock.AsyncMock) as upload:
+            asyncio.run(agent.configure(environment))
+        self.assertEqual({call.kwargs["filename"] for call in upload.await_args_list},
+                         {"providers.json", "models.json", "service.json"})
+        calls = [call.kwargs for call in environment.exec.call_args_list]
+        self.assertEqual([c["env"] for c in calls if c.get("env")], [{"FIXTURE_KEY": "dummy"}])
+        self.assertIn("service up", calls[-1]["command"])
 
-        entries = json.loads(agent._secrets_document())
+    def test_reject_harbor_ambient_env_before_install(self):
+        agent = self._agent(extra_env={"OTHER_KEY": "not-forwarded"})
+        environment = mock.AsyncMock()
+        with self.assertRaises(ValueError):
+            asyncio.run(agent.install(environment))
+        environment.exec.assert_not_awaited()
 
-        self.assertEqual(entries, {"subq": "k", "SUBQ_API_KEY": "k"})
 
-    def test_secrets_document_is_empty_without_a_key(self):
-        self.assertEqual(self._agent()._secrets_document(), "")
+def documents():
+    return ({"providers": {"fixture": {"wires": [{"api": "http://127.0.0.1:1/v1", "schema": "openai"}],
+                                      "environment_keys": ["FIXTURE_KEY"]}}},
+            {"models": [{"id": "fixture-model", "provider_id": "fixture"}]})
 
 
 class SyntheticConfigTest(unittest.TestCase):
     def test_files_are_json_documents(self):
-        files = SyntheticConfig().files()
+        files = SyntheticConfig(*documents()).files()
 
         self.assertEqual(
             set(files), {"providers.json", "models.json", "service.json"}
@@ -177,7 +202,7 @@ class SyntheticConfigTest(unittest.TestCase):
             json.loads(body)
 
     def test_agent_has_only_the_shell_tool_and_no_model(self):
-        service = json.loads(SyntheticConfig().files()["service.json"])
+        service = json.loads(SyntheticConfig(*documents()).files()["service.json"])
         agent = service["agents"][0]
 
         self.assertEqual(agent["tools"]["enabled"], ["shell"])
@@ -185,13 +210,13 @@ class SyntheticConfigTest(unittest.TestCase):
         self.assertIsNone(agent["default_model"])
         self.assertIsNone(agent["default_provider"])
 
-    def test_catalogue_holds_subq(self):
-        files = SyntheticConfig().files()
+    def test_catalogue_holds_fixture(self):
+        files = SyntheticConfig(*documents()).files()
         providers = json.loads(files["providers.json"])["providers"]
         models = json.loads(files["models.json"])["models"]
 
-        self.assertEqual(providers["subq"]["environment_keys"], ["SUBQ_API_KEY"])
-        self.assertTrue(all(model["provider_id"] == "subq" for model in models))
+        self.assertEqual(providers["fixture"]["environment_keys"], ["FIXTURE_KEY"])
+        self.assertTrue(all(model["provider_id"] == "fixture" for model in models))
 
 
 if __name__ == "__main__":

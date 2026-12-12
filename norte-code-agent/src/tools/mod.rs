@@ -1,6 +1,6 @@
 //! The tools that Norte does not ship.
 //!
-//! `glob` / `list_dir`, `grep`, `todo` and `subagent`. Each tool has its own
+//! `glob` / `list_dir`, `grep` and `subagent`. Each tool has its own
 //! file; what they share — the output
 //! bounds, the escaping every tool result goes through, and the workspace
 //! walk — lives here.
@@ -12,11 +12,9 @@
 #![forbid(unsafe_code)]
 
 mod grep;
-mod todo;
 mod workspace;
 
 pub use grep::{GrepArgs, GrepTool};
-pub use todo::{TodoArgs, TodoItem, TodoState, TodoStatus, TodoTool};
 pub use workspace::{PathKind, Workspace, check_kind, resolve_inside};
 
 use std::path::Path;

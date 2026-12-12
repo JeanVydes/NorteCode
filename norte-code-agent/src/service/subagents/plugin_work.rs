@@ -1,5 +1,4 @@
-//! The trusted supervisor binds a job to its parent and declaring extension. The portable policy
-//! can submit its own work, not select another user's session or operate on an arbitrary job label.
+//! Supervised work is bound to its parent and declaring extension, never to a caller-selected job.
 use super::{ChildLifetime, SpawnControl, SubagentOutcome, SubagentRequest, run::RunningChildJob};
 use crate::service::{Service, StoredSession, model_tools::HeldEffect};
 use norte::{CallId, Cancellation, Digest};
@@ -36,27 +35,21 @@ impl Settlement {
         cancelled: bool,
         outcome: &SubagentOutcome,
     ) -> Option<CompletionAuthority> {
-        let state = if cancelled {
+        let terminal = if cancelled {
             JobState::Killed
         } else if outcome.is_error {
             JobState::Failed
         } else {
             JobState::Completed
         };
-        let Ok(_writer) = self.service.sessions.writer(&self.parent).await else {
-            return None;
-        };
-        let Ok(mut row) = self.service.supervision_row(&self.parent) else {
-            return None;
-        };
-        let Some(stats) = row.stats.as_mut() else {
-            return None;
-        };
+        let writer = self.service.sessions.writer(&self.parent).await.ok()?;
+        let mut row = self.service.supervision_row(&self.parent).ok()?;
+        let stats = row.stats.as_mut()?;
         if !stats.supervised_work.finish(
             &self.owner,
             self.key.as_str(),
             self.call,
-            state,
+            terminal,
             outcome.child.clone(),
             (!cancelled && !outcome.is_error && outcome.child.is_some())
                 .then(|| norte_code_wire::plugin_state::WorkOutput::capture(&outcome.text)),
@@ -72,7 +65,7 @@ impl Settlement {
             tracing::warn!("supervised completion unavailable; parent notification withheld");
             return None;
         }
-        drop(_writer);
+        drop(writer);
         if cancelled { None } else { self.notify }
     }
 }
@@ -136,23 +129,22 @@ impl Service {
             })
             .ok_or(ExtensionError::Unavailable)?;
         let Some(claim) = claim else { return Ok(None) };
-        let (state, child) = match claim.terminal {
-            Some(outcome) => outcome,
-            None => {
-                // A daemon restart can interrupt a worker. Its claim is not proof of success
-                // (or authority to relaunch); report unavailable unless a live job proves status.
-                let (session, job) = self
-                    .jobs
-                    .active_identity_for_call(claim.call)
-                    .ok_or(ExtensionError::Unavailable)?;
-                if cancel {
-                    self.jobs.cancel_in_session(session, &job);
-                }
-                (
-                    JobState::Running,
-                    self.child_for_tool_call(parent, &claim.call.to_string()),
-                )
+        let (state, child) = if let Some(outcome) = claim.terminal {
+            outcome
+        } else {
+            // A daemon restart can interrupt a worker. Its claim is not proof of success
+            // (or authority to relaunch); report unavailable unless a live job proves status.
+            let (session, job) = self
+                .jobs
+                .active_identity_for_call(claim.call)
+                .ok_or(ExtensionError::Unavailable)?;
+            if cancel {
+                self.jobs.cancel_in_session(session, &job);
             }
+            (
+                JobState::Running,
+                self.child_for_tool_call(parent, &claim.call.to_string()),
+            )
         };
         Ok(Some(WorkReceipt {
             key: key.clone(),
@@ -175,14 +167,7 @@ impl Service {
             .await
             .map_err(|_| ExtensionError::Unavailable)?;
         let guard = authorize()?;
-        let notify = match work.delivery() {
-            CompletionDelivery::Collect => None,
-            CompletionDelivery::NotifyParent => {
-                let check = authority.ok_or(ExtensionError::Denied)?;
-                drop(check()?);
-                Some(check)
-            }
-        };
+        let notify = completion_authority(work.delivery(), authority)?;
         let fingerprint = fingerprint(&work);
         let mut row = self.supervision_row(parent)?;
         let ledger = &mut row
@@ -232,18 +217,7 @@ impl Service {
             call,
             notify,
         };
-        let request = SubagentRequest {
-            prompt: work.task().into(),
-            title: None,
-            parent: engine,
-            tool_call_id: call.to_string(),
-            output_schema: None,
-            lifetime: ChildLifetime::Session,
-            agent_id: Some(work.profile().into()),
-            context_mode: None,
-            delete_after: false,
-            child_started: None,
-        };
+        let request = child_request(&work, engine, call);
         let service = self.clone();
         let key = parent.clone();
         // Once the durable transaction is admitted, a disconnect cannot split its commit
@@ -251,22 +225,19 @@ impl Service {
         tokio::spawn(async move {
             let guards = (writer, guard);
             service.publish_work_row(&key, row).await?;
-            let id = match service
+            let Ok(id) = service
                 .jobs
                 .try_start(engine, call, "supervised child", cancel.clone())
-            {
-                Ok(id) => id,
-                Err(_) => {
-                    drop(guards);
-                    let failed = SubagentOutcome {
-                        text: String::new(),
-                        is_error: true,
-                        child: None,
-                        output_schema_valid: None,
-                    };
-                    drop(end.finish(false, &failed).await);
-                    return Err(ExtensionError::Unavailable);
-                }
+            else {
+                drop(guards);
+                let failed = SubagentOutcome {
+                    text: String::new(),
+                    is_error: true,
+                    child: None,
+                    output_schema_valid: None,
+                };
+                drop(end.finish(false, &failed).await);
+                return Err(ExtensionError::Unavailable);
             };
             let job = RunningChildJob::new(service.jobs.clone(), id, permit);
             let control = service.delegation_ports.spawn.clone();
@@ -286,9 +257,38 @@ impl Service {
     }
 }
 
+fn completion_authority(
+    delivery: CompletionDelivery,
+    authority: Option<CompletionAuthority>,
+) -> Result<Option<CompletionAuthority>, ExtensionError> {
+    Ok(match delivery {
+        CompletionDelivery::Collect => None,
+        CompletionDelivery::NotifyParent => {
+            let check = authority.ok_or(ExtensionError::Denied)?;
+            drop(check()?);
+            Some(check)
+        }
+    })
+}
+
+fn child_request(work: &ChildWork, engine: norte::SessionId, call: CallId) -> SubagentRequest {
+    SubagentRequest {
+        prompt: work.task().into(),
+        title: None,
+        parent: engine,
+        tool_call_id: call.to_string(),
+        output_schema: None,
+        lifetime: ChildLifetime::Session,
+        agent_id: Some(work.profile().into()),
+        context_mode: None,
+        delete_after: false,
+        child_started: None,
+    }
+}
+
 fn fingerprint(work: &ChildWork) -> Digest {
     // Prefix-free framing: distinct profile/task splits cannot collide by concatenation.
-    let mut bytes = Vec::with_capacity(work.profile().len() + work.task().len() + 9);
+    let mut bytes = Vec::new();
     bytes.extend_from_slice(work.profile().len().to_string().as_bytes());
     bytes.push(b':');
     bytes.extend_from_slice(work.profile().as_bytes());

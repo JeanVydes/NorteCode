@@ -6,6 +6,7 @@ use std::sync::Arc;
 /// Resident adapter for a downstream extension written only against the public API.
 pub struct ExtensionPlugin {
     manifest: PluginManifest,
+    context_strategy: Option<Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>>,
     gate: Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>>,
     layer: Option<Arc<dyn norte::Layer>>,
     policy: Option<Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>>,
@@ -17,10 +18,11 @@ pub struct ExtensionPlugin {
 }
 impl ExtensionPlugin {
     /// Collect immutable declarations once at load time.
-    pub fn new(extension: impl SessionExtension) -> Self {
+    pub fn new(extension: &impl SessionExtension) -> Self {
         Self {
             manifest: extension.manifest(),
             actions: extension.actions(),
+            context_strategy: extension.context_strategy(),
             gate: extension.tool_gate(),
             layer: extension.inference_layer(),
             policy: extension.inference_policy(),
@@ -43,6 +45,11 @@ impl Plugin for ExtensionPlugin {
         norte_code_plugin_api::ExtensionError,
     > {
         self.tools.clone()
+    }
+    fn context_strategy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>> {
+        self.context_strategy.clone()
     }
     fn inference_layer(&self) -> Option<Arc<dyn norte::Layer>> {
         self.layer.clone()

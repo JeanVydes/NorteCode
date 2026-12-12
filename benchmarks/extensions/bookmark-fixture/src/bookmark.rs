@@ -73,4 +73,51 @@ impl SessionAction for Bookmark {
             _ => Err(ExtensionError::Invalid),
         }
     }
+
+    async fn present(
+        &self,
+        arguments: &[String],
+        ops: &dyn SessionOperations,
+    ) -> Result<norte_code_plugin_api::ActionOutput, ExtensionError> {
+        use norte_code_plugin_api::{ActionOffer, ActionOutput, CommandName};
+        use norte_code_wire::plugin_widgets::{Widget, WidgetView};
+        let message = self.run(arguments, ops).await?;
+        Ok(ActionOutput {
+            view: Some(WidgetView {
+                title: Some("Session bookmark".into()),
+                content: vec![Widget::List {
+                    items: vec![message.clone()],
+                }],
+            }),
+            actions: vec![ActionOffer {
+                label: "Refresh bookmark".into(),
+                command: CommandName::new(super::ID).map_err(|_| ExtensionError::Invalid)?,
+                arguments: vec!["get".into()],
+            }],
+            message,
+        })
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReadBookmark {
+    expected_revision: u64,
+}
+
+#[async_trait::async_trait]
+impl norte_code_plugin_api::TypedSessionTool<ReadBookmark> for Bookmark {
+    async fn run(
+        &self,
+        args: ReadBookmark,
+        ops: &dyn SessionOperations,
+    ) -> Result<norte_code_plugin_api::SessionToolText, ExtensionError> {
+        let snapshot = ops.state().await?;
+        if snapshot.revision != args.expected_revision {
+            return Err(ExtensionError::Conflict {
+                current: snapshot.revision,
+            });
+        }
+        norte_code_plugin_api::SessionToolText::new(describe(snapshot)?)
+    }
 }

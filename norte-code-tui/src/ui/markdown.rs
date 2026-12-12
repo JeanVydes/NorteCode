@@ -1,4 +1,4 @@
-//! The single Markdown renderer for plans and assistant messages.
+//! The Markdown renderer for rich conversation content.
 //!
 //! Parses `CommonMark` plus tables, strikethrough, task lists and footnotes into
 //! styled ratatui lines. Tables shrink to fit the width and fall back to a

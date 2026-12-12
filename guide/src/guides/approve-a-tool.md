@@ -71,7 +71,7 @@ effects or a durable audit ledger. The tool result reports a refusal to the mode
 ## Mandatory boundaries and scope
 
 The user service file can set `tool_policy.host`, for example
-`{"only":["read","grep","todo"],"deny":["todo"]}`. The project file for the
+`{"only":["read","grep","edit"],"deny":["edit"]}`. The project file for the
 **already-bound** workspace can set `tool_policy.workspace`, for example
 `{"ask":["read"]}`. These are intersecting restrictions: an omitted `only`
 adds no restriction; an empty `only` admits nothing. A project cannot supply

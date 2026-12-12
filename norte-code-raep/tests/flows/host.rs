@@ -1338,7 +1338,7 @@ async fn a_steer_while_the_turn_is_parked_joins_it_without_a_new_turn() {
     let call = norte::CallId::new();
     let model = Arc::new(
         norte_testing::ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "read", &serde_json::json!({"path": "Cargo.toml"}))
             .turn_text("done."),
     );
     let model_handle = Arc::clone(&model);
@@ -1407,7 +1407,7 @@ async fn queued_input_wakes_after_a_local_turn_finishes_outside_raep() {
     );
     let model = Arc::new(
         norte_testing::ScriptedModel::new(reference)
-            .turn_tool_call(norte::CallId::new(), "todo", &json!({"todos":[]}))
+            .turn_tool_call(norte::CallId::new(), "read", &json!({"path":"Cargo.toml"}))
             .turn_text("local complete")
             .turn_text("queued complete"),
     );

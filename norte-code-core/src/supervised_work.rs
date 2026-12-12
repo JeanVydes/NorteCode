@@ -61,6 +61,18 @@ impl WorkLedger {
     pub fn get(&self, owner: &PluginId, key: &str) -> Option<&WorkRecord> {
         self.0.get(owner)?.get(key)
     }
+    /// Enumerate only this owner's claims in stable key order, strictly after the cursor.
+    pub fn keys_after<'a>(
+        &'a self,
+        owner: &PluginId,
+        after: Option<&str>,
+    ) -> impl Iterator<Item = &'a str> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.0.get(owner).into_iter().flat_map(move |rows| {
+            rows.range::<str, _>((after.map_or(Unbounded, Excluded), Unbounded))
+                .map(|(key, _)| key.as_str())
+        })
+    }
     /// Insert a new immutable claim; do not evict old keys and accidentally execute them twice.
     #[must_use]
     pub fn insert(&mut self, owner: PluginId, key: String, claim: WorkRecord) -> bool {

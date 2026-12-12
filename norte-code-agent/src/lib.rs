@@ -22,8 +22,8 @@ pub use norte_code_prompts::{
     DEFAULT_SYSTEM as DEFAULT_SYSTEM_PROMPT,
 };
 pub use provider::{ModelFactory, ModelSpec, VendorModels};
+pub use service::ReasoningError;
 pub use service::{
     EventStream, PromptSize, RuleScope, Service, SteerOutcome, ToolStatus, effective_reasoning,
     model_list,
 };
-pub use service::{PlanError, ReasoningError};

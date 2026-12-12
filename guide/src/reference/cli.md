@@ -156,7 +156,7 @@ arguments in dimmed text, and Tab accepts.
 | `/compact [set KEY VALUE]` | Compact now, or change `enabled`, `threshold`, `trigger` or `keep_recent`. |
 | `/agent [approve\|deny\|forget TOOL]` | Open the agent overlay, or edit one approval rule (`--agent=NAME` targets another profile). |
 | `/agent mcp [SERVER [enable\|disable]]` | List, toggle or edit one MCP server. |
-| `/plans`, `/artifacts` | Open the session's plans or artifacts. |
+| `/artifacts` | Open the session's artifacts. |
 | `/plugin ...` | Plugin commands, same as `norte service plugins`. |
 | `/host`, `/clear-data` | Show the host details, or erase operational data. |
 | `/theme`, `/diff`, `/rail` | Change the theme, the diff layout or the rail position. |

@@ -23,6 +23,7 @@ pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
+pub use context::RoutePolicies;
 pub use context::{
     BundledInventory, PluginHostAdapter, PreparedAction, SessionAccess, SessionView, invocation,
 };

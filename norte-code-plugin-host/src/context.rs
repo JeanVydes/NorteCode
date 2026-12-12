@@ -197,7 +197,11 @@ impl PluginHostAdapter {
 
     /// Installs the loaded plugins and the widgets they declare.
     pub fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {
-        if let Err(error) = self.try_install_plugins(plugins, widgets, &Default::default()) {
+        if let Err(error) = self.try_install_plugins(
+            plugins,
+            widgets,
+            &norte_code_wire::plugin_manifest::CompositionPolicy::default(),
+        ) {
             tracing::error!(%error, "plugin manifest rejected; candidate not published");
         }
     }
@@ -265,6 +269,7 @@ impl PluginHostAdapter {
 mod distribution;
 pub use distribution::BundledInventory;
 mod inference;
+pub use inference::RoutePolicies;
 mod initialization;
 mod inventory_info;
 mod scoped;

@@ -18,10 +18,9 @@ fn main() -> Result<(), String> {
     let scenario = flag(&args, "--scenario");
     let runs = match scenario.as_deref() {
         Some("tools") => vec![(
-            "Use the todo tool with 3 items, then read Cargo.toml and report done.",
+            "Read Cargo.toml with the read tool, then report done.",
             Expectations {
                 tools: true,
-                todos: true,
                 text: true,
                 jobs: false,
                 job_turn: false,
@@ -37,7 +36,7 @@ fn main() -> Result<(), String> {
             },
         )],
         Some("export") => vec![(
-            "Use the todo tool with 2 items, then say done",
+            "Read Cargo.toml with the read tool, then say done.",
             Expectations {
                 tools: true,
                 text: true,
@@ -114,9 +113,6 @@ fn run(args: &[String], prompt: &str, expected: &Expectations) -> Result<(), Str
                 ),
             )?;
         }
-        if expected.todos {
-            check(seen.todos > 0, "the todo list never arrived".to_owned())?;
-        }
         if expected.job_turn {
             // The screenshot bug: the job finished, and the page stayed on
             // "Thinking…" because the auto-turn's events were drained by the
@@ -169,7 +165,6 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 struct Expectations {
     text: bool,
     tools: bool,
-    todos: bool,
     jobs: bool,
     /// A finished job must start its own turn and deliver it live.
     job_turn: bool,
@@ -180,7 +175,6 @@ impl Expectations {
         Self {
             text: false,
             tools: false,
-            todos: false,
             jobs: false,
             job_turn: false,
         }
@@ -203,7 +197,6 @@ struct Counts {
     token_deltas: usize,
     tool_started: usize,
     tool_finished: usize,
-    todos: usize,
     jobs_started: usize,
     job_progress: usize,
     usage: usize,
@@ -238,7 +231,6 @@ impl Counts {
                     self.finished = true;
                 }
             }
-            _ if kind.ends_with("session_todos") => increment(&mut self.todos),
             "JOB_STARTED" => increment(&mut self.jobs_started),
             "JOB_PROGRESS_DELTA" => increment(&mut self.job_progress),
             _ if kind.ends_with("request_completed") => increment(&mut self.usage),
@@ -248,14 +240,13 @@ impl Counts {
 
     fn report(&self) {
         println!(
-            "accepted={} ({}) deltas_after_job={} deltas={} tools={}/{} todos={} jobs={}/{} usage={} finished={} states={:?}",
+            "accepted={} ({}) deltas_after_job={} deltas={} tools={}/{} jobs={}/{} usage={} finished={} states={:?}",
             self.accepted != 0,
             self.accepted,
             self.deltas_after_job,
             self.token_deltas,
             self.tool_started,
             self.tool_finished,
-            self.todos,
             self.jobs_started,
             self.job_progress,
             self.usage,

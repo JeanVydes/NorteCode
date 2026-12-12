@@ -46,8 +46,6 @@ mod media_wire;
 pub mod model_tools;
 mod models;
 pub use crate::runtime::reasoning::ReasoningError;
-mod plans;
-pub use plans::PlanError;
 mod history_import;
 pub mod pins;
 mod plugin_message_interceptor;
@@ -94,7 +92,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use crate::runtime::{Store, TurnInterceptor};
-use crate::tools::TodoState;
 use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
 use norte_code_core::directory::{SessionDirectory, StoredSession};
@@ -119,7 +116,6 @@ use jobs::{JobRegistry, job_info};
 use mapping::single;
 use mcp::McpServers;
 use models::resolve_reasoning;
-use plans::PlanRepository;
 use plugin_messages::PluginMessages;
 use tooling::ToolActivity;
 
@@ -160,7 +156,6 @@ pub struct Service {
     project_path: Option<PathBuf>,
     project_chars: usize,
     workspace_root: PathBuf,
-    todo: Arc<TodoState>,
     /// The children the service has spawned, by parent (RFC 8.2).
     children: SharedChildren,
     /// Service-wide limit shared by every tool registry and parent session.
@@ -170,7 +165,6 @@ pub struct Service {
     ledger: Arc<dyn norte_code_core::directory::RequestLedger>,
     effects: Arc<EffectJournal>,
     activity: Arc<ToolActivity>,
-    plans: Arc<PlanRepository>,
     sessions: session_index::SessionRegistry,
     /// The steering messages the running turns have not reached.
     steering: Arc<Steering>,

@@ -297,12 +297,6 @@ pub(crate) fn canonical_event_payload(
                 call_id: replayed.call_id.clone(),
             },
         ),
-        ServerEventKind::SessionTodos(todos) => event_payload(
-            CanonicalEvent::SessionTodos,
-            norte_code_wire::CanonicalSessionTodos {
-                todos: todos.todos.clone(),
-            },
-        ),
         ServerEventKind::CompactionStarted(started) => event_payload(
             CanonicalEvent::ContextUpdate,
             norte_code_wire::CanonicalContextUpdate {
@@ -456,14 +450,6 @@ pub(crate) fn canonical_event_payload(
                     providers: detail.providers.clone(),
                     models: detail.models.clone(),
                 },
-            },
-        ),
-        ServerEventKind::PlanList(listed) => event_payload(
-            CanonicalEvent::AgentCatalog {
-                kind: CatalogKind::Plans,
-            },
-            norte_code_wire::CanonicalAgentCatalog {
-                entries: listed.plans.clone(),
             },
         ),
         ServerEventKind::ModelList(listed) => event_payload(

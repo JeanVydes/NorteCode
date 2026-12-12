@@ -52,9 +52,6 @@ pub(super) fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let prompt_open = tree
         .find::<ui::KeyPrompt>("key_prompt")
         .is_some_and(ui::KeyPrompt::is_open);
-    let plan_open = tree
-        .find::<ui::PlanOverlay>("plan_overlay")
-        .is_some_and(ui::PlanOverlay::is_open);
     let host_open = tree
         .find::<ui::HostOverlay>("host_overlay")
         .is_some_and(ui::HostOverlay::is_open);
@@ -64,19 +61,10 @@ pub(super) fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let artifacts_open = tree
         .find::<ui::ArtifactsOverlay>("artifacts_overlay")
         .is_some_and(ui::ArtifactsOverlay::is_open);
-    let todos_open = tree
-        .find::<ui::TodoOverlay>("todo_overlay")
-        .is_some_and(ui::TodoOverlay::is_open);
     let mcp_open = tree
         .find::<ui::McpOverlay>("mcp_overlay")
         .is_some_and(ui::McpOverlay::is_open);
-    prompt_open
-        || plan_open
-        || host_open
-        || plugin_list_open
-        || artifacts_open
-        || todos_open
-        || mcp_open
+    prompt_open || host_open || plugin_list_open || artifacts_open || mcp_open
 }
 
 fn keep_chat_focus(
@@ -262,11 +250,6 @@ pub(in crate::app) fn handle_key(
         return true;
     }
     if super::handle_clear_key(tree, commands.as_ref(), key) {
-        return false;
-    }
-    if super::plan_overlay_visible(tree) {
-        let _ = tree.handle_event(&terminalui::InputEvent::Key(key));
-        ui::sync_views(tree, model);
         return false;
     }
     if handle_palette_key(tree, key, commands, model) {

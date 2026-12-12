@@ -489,10 +489,6 @@ fn extension_event(name: &str, payload: Value) -> Result<Option<ReceivedKind>, C
     }
     let tag = name.rsplit('.').next().unwrap_or(name);
     let kind = match tag {
-        "session_todos" => {
-            let todos: norte_code_wire::SessionTodosEvent = from_payload(payload)?;
-            Kind::SessionTodos(todos)
-        }
         "session_stats" => {
             let stats: norte_code_wire::SessionStatsEvent = from_payload(payload)?;
             Kind::SessionStats(stats)
@@ -550,6 +546,25 @@ fn extension_event(name: &str, payload: Value) -> Result<Option<ReceivedKind>, C
     Ok(Some(kind))
 }
 
+// Old journals may contain these two presentation-only frames. Discard the
+// frame, not the ordinary tool calls/results that originally supplied its data.
+fn is_retired_panel_frame(frame: &Envelope<Value>) -> bool {
+    let raep_types::FrameType::Extension(name) = &frame.kind else {
+        return false;
+    };
+    match name.as_str() {
+        "norte_code.session_todos" | "norte_code.plan_list" => true,
+        "norte_code" => match frame.payload.get("event").and_then(Value::as_str) {
+            Some("session_todos" | "plan_list") => true,
+            Some("agent_catalog") => {
+                frame.payload.get("kind").and_then(Value::as_str) == Some("plans")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn is_retired_question_frame(frame: &Envelope<Value>) -> bool {
     match &frame.kind {
         raep_types::FrameType::Extension(name) => {
@@ -579,7 +594,7 @@ pub(crate) fn server_event_from_frame(
             raep_types::WIRE_VERSION
         )));
     }
-    if is_retired_question_frame(frame) {
+    if is_retired_question_frame(frame) || is_retired_panel_frame(frame) {
         return Ok(None);
     }
     let session = (!frame.session_id.is_empty())
@@ -668,18 +683,6 @@ pub(crate) fn server_event_from_frame(
                         call_id: decoded.call_id,
                     },
                 )
-            }
-            CanonicalEvent::SessionTodos => {
-                let decoded: CanonicalSessionTodos = canonical.decode()?;
-                norte_code_wire::ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
-                    todos: decoded.todos,
-                })
-            }
-            CanonicalEvent::PlanList => {
-                let decoded: CanonicalPlanList = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
-                    plans: decoded.plans,
-                })
             }
             CanonicalEvent::ToolCallStarted => {
                 let decoded: CanonicalToolCallStarted = canonical.decode()?;
@@ -842,46 +845,32 @@ pub(crate) fn server_event_from_frame(
                     }
                 }
             }
-            CanonicalEvent::AgentCatalog { kind } => {
-                match kind {
-                    CatalogKind::Models => {
-                        let decoded: CanonicalAgentCatalog<Vec<norte_code_wire::ModelInfo>> =
-                            canonical.decode()?;
-                        norte_code_wire::ServerEventKind::ModelList(norte_code_wire::ModelList {
-                            models: decoded.entries,
-                        })
-                    }
-                    CatalogKind::Skills => {
-                        let decoded: CanonicalAgentCatalog<SkillCatalogEntries> =
-                            canonical.decode()?;
-                        norte_code_wire::ServerEventKind::SkillList(norte_code_wire::SkillList {
-                            skills: decoded.entries.skills,
-                            warnings: decoded.entries.warnings,
-                        })
-                    }
-                    CatalogKind::Plans => {
-                        // The host names the session's plans with the same
-                        // `agent_catalog` envelope the other catalogues use;
-                        // decoding them here is what makes the plans page
-                        // show anything at all.
-                        let decoded: CanonicalAgentCatalog<Vec<norte_code_wire::PlanSummary>> =
-                            canonical.decode()?;
-                        norte_code_wire::ServerEventKind::PlanList(norte_code_wire::PlanList {
-                            plans: decoded.entries,
-                        })
-                    }
-                    CatalogKind::Providers => {
-                        let decoded: CanonicalAgentCatalog<norte_code_wire::CatalogDetailPayload> =
-                            canonical.decode()?;
-                        norte_code_wire::ServerEventKind::CatalogDetail(
-                            norte_code_wire::CatalogDetail {
-                                providers: decoded.entries.providers,
-                                models: decoded.entries.models,
-                            },
-                        )
-                    }
+            CanonicalEvent::AgentCatalog { kind } => match kind {
+                CatalogKind::Models => {
+                    let decoded: CanonicalAgentCatalog<Vec<norte_code_wire::ModelInfo>> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::ModelList(norte_code_wire::ModelList {
+                        models: decoded.entries,
+                    })
                 }
-            }
+                CatalogKind::Skills => {
+                    let decoded: CanonicalAgentCatalog<SkillCatalogEntries> = canonical.decode()?;
+                    norte_code_wire::ServerEventKind::SkillList(norte_code_wire::SkillList {
+                        skills: decoded.entries.skills,
+                        warnings: decoded.entries.warnings,
+                    })
+                }
+                CatalogKind::Providers => {
+                    let decoded: CanonicalAgentCatalog<norte_code_wire::CatalogDetailPayload> =
+                        canonical.decode()?;
+                    norte_code_wire::ServerEventKind::CatalogDetail(
+                        norte_code_wire::CatalogDetail {
+                            providers: decoded.entries.providers,
+                            models: decoded.entries.models,
+                        },
+                    )
+                }
+            },
             CanonicalEvent::SessionRenamed => {
                 let decoded: CanonicalSessionRenamed = canonical.decode()?;
                 norte_code_wire::ServerEventKind::SessionRenamed(norte_code_wire::SessionRenamed {
@@ -1194,8 +1183,7 @@ pub(crate) fn server_event_from_frame(
 pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
     use norte_code_wire::ClientRequestKind;
     let session = match &request.kind {
-        ClientRequestKind::ListPlans { session }
-        | ClientRequestKind::ForkSession { session, .. }
+        ClientRequestKind::ForkSession { session, .. }
         | ClientRequestKind::RenameSession { session, .. }
         | ClientRequestKind::DeleteSession { session }
         | ClientRequestKind::CancelTurn { session }

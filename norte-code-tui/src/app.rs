@@ -51,9 +51,6 @@ pub(crate) fn swap_session_workspace(
 }
 
 pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut UiModel) {
-    if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-        overlay.close();
-    }
     let saved = model
         .registry
         .focused()

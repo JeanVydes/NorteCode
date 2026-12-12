@@ -53,7 +53,6 @@ use palette::drain_palette;
 use selectors::{drain_session_tabs, drain_tab_request};
 
 pub(in crate::app) use key::{apply_key_intent, handle_key, open_key_prompt, set_model};
-pub(in crate::app) use modals::drain_plan_requests;
 pub(in crate::app) use navigation::{digit_switches_tab, switch_tab, toggle_list_focus};
 
 /// How input events are folded into the model.
@@ -89,10 +88,6 @@ pub(in crate::app) fn poll_event(
             handle_clear_action(tree, commands.as_ref(), action);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
-        Event::Mouse(mouse) if plan_overlay_visible(tree) => {
-            handle_plan_mouse(tree, model, mouse);
-            Ok(PollOutcome::Event(InputKind::Mouse))
-        }
         Event::Mouse(mouse) => {
             if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
                 composer.hover(mouse.column, mouse.row);
@@ -124,12 +119,10 @@ pub(in crate::app) fn poll_event(
             drain_composer_actions(tree, commands, model);
             drain_control_action(tree, commands.as_ref(), model);
             drain_toasts(tree);
-            drain_plan_requests(tree, model);
             if drain_config_actions(tree, model) {
                 ui::refresh_views(tree, model);
             }
             drain_sessions_actions(tree, commands, model);
-            drain_todo_overlay(tree);
             drain_older_history(tree, commands, model);
             ui::sync_views(tree, model);
             Ok(PollOutcome::Event(InputKind::Mouse))
@@ -157,20 +150,6 @@ pub(in crate::app) fn poll_event(
         }
     }
     outcome
-}
-
-fn plan_overlay_visible(tree: &terminalui::Tree) -> bool {
-    tree.find::<ui::ModalPane>("root")
-        .is_some_and(|root| root.visible() == ui::PLAN_OVERLAY_LAYER)
-}
-
-fn handle_plan_mouse(
-    tree: &mut terminalui::Tree,
-    model: &mut UiModel,
-    mouse: crossterm::event::MouseEvent,
-) {
-    let _ = tree.handle_event(&terminalui::InputEvent::Mouse(mouse));
-    ui::sync_views(tree, model);
 }
 
 pub(in crate::app) use navigation::{cycle_theme, scroll_page};
@@ -206,12 +185,10 @@ pub(in crate::app) fn settle_input(
     drain_composer_actions(tree, commands, model);
     drain_control_action(tree, commands.as_ref(), model);
     drain_toasts(tree);
-    drain_plan_requests(tree, model);
     if drain_config_actions(tree, model) {
         ui::refresh_views(tree, model);
     }
     drain_tab_request(tree, model);
-    drain_todo_overlay(tree);
     drain_session_tabs(tree, model, commands.as_ref());
     ui::sync_views(tree, model);
 }
@@ -242,17 +219,6 @@ fn drain_older_history(
         });
     if !queued {
         stream.fail_history_query(&query, "not connected or command queue full");
-    }
-}
-
-fn drain_todo_overlay(tree: &mut terminalui::Tree) {
-    let todos = tree
-        .find_mut::<ui::Rail>("rail")
-        .and_then(ui::Rail::take_todos_request);
-    if let Some(todos) = todos
-        && let Some(overlay) = tree.find_mut::<ui::TodoOverlay>("todo_overlay")
-    {
-        overlay.open(todos);
     }
 }
 

@@ -207,6 +207,8 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.plugins` | object of keys to PluginPolicyConfig |  |  | Plugin permissions, keyed by the name the plugin reports. |
 | `agents.<index>.plugins.<key>` | PluginPolicyConfig |  |  |  |
 | `agents.<index>.plugins.<key>.allow_user_messages` | boolean | `false` |  | Whether this plugin may request user-role messages. |
+| `agents.<index>.plugins.<key>.capabilities` | array of `read_history` or `read_context` or `activate_context` or `transform_context` or `observe_session` or `read_state` or `write_state` or `run_session_tool` or `restrict_tools` or `restrict_skills` or `supervise_jobs` or `read_work_result` or `apply_inference_layer` or `evaluate_inference` or `select_inference_route` |  |  | Host-mediated operations allowed for this plugin in the current agent profile. Empty by default. A manifest declaration is also required at invocation. |
+| `agents.<index>.plugins.<key>.capabilities.<index>` | PluginCapability |  | `read_history`, `read_context`, `activate_context`, `transform_context`, `observe_session`, `read_state`, `write_state`, `run_session_tool`, `restrict_tools`, `restrict_skills`, `supervise_jobs`, `read_work_result`, `apply_inference_layer`, `evaluate_inference`, `select_inference_route` |  |
 | `agents.<index>.provider_http` | object |  |  | Transport bounds shared by every provider adapter. |
 | `agents.<index>.provider_http.connect_max_retries` | integer | `3` | >= 0, <= 10 | Attempts made while establishing a connection. |
 | `agents.<index>.provider_http.connect_timeout_ms` | integer | `10000` | >= 1, <= 60000 | Deadline for one connection attempt. |
@@ -268,6 +270,15 @@ by this file; use an extension for any other vendor field.
 | `agents.<index>.tools.verbose_tool_output_chars` | integer | `4000` | >= 1, <= 100000 | Longest tool output the verbose client renderer shows. |
 | `agents.<index>.version` | integer | `1` | `1` | Schema revision. Must be [`CONFIG_VERSION`]. |
 | `default_agent` | string | `"norte-code"` |  | Agent selected for new RAEP attachments. |
+| `plugin_composition` | object |  |  | Operator-selected order and exclusive strategies. This is not an execution grant. |
+| `plugin_composition.bundled` | array or null |  |  | Operator selection of packaged plugins. Absent uses executable defaults; empty selects none. |
+| `plugin_composition.bundled.<index>` | PluginId |  |  |  |
+| `plugin_composition.fallback_models` | object of keys to object of keys to array of string |  |  | Explicit alternate models by profile and provider. No entry means no alternate, regardless of the models present in the catalogue or declared by a plugin. |
+| `plugin_composition.fallback_models.<key>` | object of keys to array of string |  |  |  |
+| `plugin_composition.priorities` | object of keys to integer | `{}` |  | Lower numbers run first among all currently ready plugins. Default is zero. |
+| `plugin_composition.priorities.<key>` | integer |  |  |  |
+| `plugin_composition.strategies` | object of keys to PluginId | `{}` |  | Exact implementation selected for each ambiguous strategy point. |
+| `plugin_composition.strategies.<key>` | PluginId |  |  |  |
 | `raep_limits` | object |  |  | Capacity and retention limits owned by the RAEP host. |
 | `raep_limits.command_timeout_ms` | integer | `120000` | >= 1, <= 600000 | Deadline for handling one command. |
 | `raep_limits.export_ttl_s` | integer | `3600` | >= 1 | Seconds a generated bundle can be downloaded. |

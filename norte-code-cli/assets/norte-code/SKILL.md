@@ -205,7 +205,7 @@ plugin's messages appear in a new session.
 
 `/plugin`, `/host`, `/clear-data`, `/theme`, `/diff`, `/rail`, `/tool-verbosity`,
 `/tool-grouping`, `/tool-output-expand`, `/charts-density`, `/charts-contrast`,
-`/charts-dot-size`, `/plans`, `/artifacts`, `/agent`, `/compact`, `/new`,
+`/charts-dot-size`, `/artifacts`, `/agent`, `/compact`, `/new`,
 `/models`, `/open`, `/reasoning`, `/queue`, `/debug`.
 
 These names are reserved: a plugin that registers one is refused.

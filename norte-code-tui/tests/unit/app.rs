@@ -147,15 +147,6 @@ fn turn_finished() -> norte_code_client::DecodedEvent {
     .into()
 }
 
-fn plan(id: &str) -> norte_code_wire::PlanSummary {
-    norte_code_wire::PlanSummary {
-        id: id.to_owned(),
-        title: Some(format!("Plan {id}")),
-        content: "body".to_owned(),
-        ..Default::default()
-    }
-}
-
 fn press_button(tree: &mut Tree, id: &str) {
     let mut area = ratatui::layout::Rect::default();
     tree.visit(|node| {

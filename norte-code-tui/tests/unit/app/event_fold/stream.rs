@@ -33,8 +33,7 @@ fn folded(kind: &norte_code_client::ReceivedKind) -> (UiModel, Tree) {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = ui::build_tree(&model);
-    let mut commands = None;
-    fold_tool_event(kind, &mut tree, &mut model, &mut commands);
+    fold_tool_event(kind, &mut tree, &mut model);
     (model, tree)
 }
 
@@ -123,7 +122,6 @@ fn a_finished_shell_call_keeps_its_console() {
     let (_, mut tree) = folded(&started("shell", json!({"script": "echo hi"})));
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
-    let mut commands = None;
     fold_tool_event(
         &ServerEventKind::ToolFinished(ToolFinishedEvent {
             turn: Some(1),
@@ -138,7 +136,6 @@ fn a_finished_shell_call_keeps_its_console() {
         }),
         &mut tree,
         &mut model,
-        &mut commands,
     );
 
     let transcript = tree.find_mut::<ui::Transcript>("stream").expect("stream");
@@ -167,8 +164,7 @@ fn expanding_a_shell_event_reveals_its_full_script_without_output() {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = Tree::new(node("stream", ui::Transcript::new()));
-    let mut commands = None;
-    fold_tool_event(&event, &mut tree, &mut model, &mut commands);
+    fold_tool_event(&event, &mut tree, &mut model);
 
     let area = Rect::new(0, 0, 36, 12);
     let theme = Theme::default();
@@ -217,7 +213,6 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
         &started("shell", json!({"script": "sleep 5"})),
         &mut tree,
         &mut model,
-        &mut commands,
     );
     let stopped = ServerEventKind::TurnStopped(TurnStopped {
         turn: None,

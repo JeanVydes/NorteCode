@@ -15,6 +15,24 @@ pub(super) struct RegistryConfig(
 );
 
 impl PluginConfigurationHost for RegistryConfig {
+    fn context_strategy(
+        &self,
+        grants: &norte_code_config::PluginPolicies,
+    ) -> Option<norte_code_agent::service::plugin_resources::AutomaticContextRegistration> {
+        let (owner, lease, strategy) = self
+            .0
+            .context_strategy(|id, cap| norte_code_config::allows_capability(grants, id, cap))?;
+        let epoch = lease.epoch()?;
+        Some(
+            norte_code_agent::service::plugin_resources::AutomaticContextRegistration::new(
+                owner,
+                epoch,
+                strategy,
+                move || Some(Box::new(lease.admit().ok()?) as Box<dyn Send + Sync>),
+            ),
+        )
+    }
+
     fn tool_gates(
         &self,
         surface: norte_code_plugin_api::tool_gate::GateSurface,
@@ -42,7 +60,6 @@ impl PluginConfigurationHost for RegistryConfig {
                     self.1.clone(),
                     entry.manifest,
                     entry.tool,
-                    entry.selected_strategy,
                     move || Ok(Box::new(generation.admit()?)),
                 )
             })
@@ -102,7 +119,7 @@ impl PluginConfigurationHost for RegistryConfig {
             })
             .into_iter()
             .map(|(generation, inner)| {
-                Arc::new(policy::GrantedPolicy { inner, generation })
+                Arc::new(policy::GrantedPolicy { generation, inner })
                     as Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>
             })
             .collect()

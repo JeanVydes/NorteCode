@@ -117,6 +117,22 @@ pub fn prepare_allowed(
     retain_recent_turns: NonZeroUsize,
     allowed: impl Fn(&str) -> bool,
 ) -> Result<Candidate<'_>, CannotPrepare> {
+    plan(
+        rows,
+        policy,
+        Some(visible_byte_budget),
+        retain_recent_turns,
+        allowed,
+    )
+}
+
+fn plan(
+    rows: &[HistoryItemPayload],
+    policy: ObservationPolicy,
+    budget: Option<usize>,
+    retain_recent_turns: NonZeroUsize,
+    allowed: impl Fn(&str) -> bool,
+) -> Result<Candidate<'_>, CannotPrepare> {
     let mut identities = HashSet::new();
     let mut calls = HashMap::new();
     let mut before = 0usize;
@@ -161,7 +177,7 @@ pub fn prepare_allowed(
         edits: Vec::new(),
     };
     for (i, row) in rows.iter().enumerate() {
-        if candidate.after <= visible_byte_budget {
+        if budget.is_some_and(|budget| candidate.after <= budget) {
             break;
         }
         let (
@@ -205,7 +221,7 @@ pub fn prepare_allowed(
             });
         }
     }
-    if candidate.after > visible_byte_budget {
+    if budget.is_some_and(|budget| candidate.after > budget) {
         Err(CannotPrepare::ProtectedBytes {
             minimum: candidate.after,
         })

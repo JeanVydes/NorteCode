@@ -61,10 +61,6 @@ impl Service {
             .flatten();
         self.cancel_turn(key);
         self.jobs.cancel_session(id);
-        self.plans
-            .remove_session_folder(key)
-            .await
-            .map_err(ServiceError::Plan)?;
         self.directory.delete_session(key.as_str()).await?;
         self.sessions
             .remove_current(key, id)

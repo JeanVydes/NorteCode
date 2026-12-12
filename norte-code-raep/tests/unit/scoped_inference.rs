@@ -79,7 +79,7 @@ async fn registered_layer_is_single_use_bounded_and_cannot_forge_a_provider_rece
     ] {
         let registry = PluginHostAdapter::new();
         let mut residents = Plugins::new();
-        residents.add(Box::new(ExtensionPlugin::new(mode)));
+        residents.add(Box::new(ExtensionPlugin::new(&mode)));
         registry
             .try_install_plugins(Arc::new(residents), &[], &Default::default())
             .expect("install");

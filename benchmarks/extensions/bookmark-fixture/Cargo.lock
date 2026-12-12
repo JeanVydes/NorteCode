@@ -954,6 +954,7 @@ dependencies = [
  "norte",
  "norte-code-wire",
  "raep-types",
+ "schemars",
  "serde",
  "serde_json",
  "thiserror",
@@ -1237,6 +1238,9 @@ dependencies = [
  "async-trait",
  "norte-code-plugin-api",
  "norte-code-plugin-host",
+ "norte-code-wire",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

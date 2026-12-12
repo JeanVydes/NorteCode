@@ -56,7 +56,7 @@ impl PluginHostAdapter {
             })
             .collect();
         let view = inventory.view(permits, resolved, policy)?;
-        let _epoch = self
+        let epoch = self
             .transition
             .write()
             .unwrap_or_else(PoisonError::into_inner);
@@ -74,13 +74,13 @@ impl PluginHostAdapter {
                 retired: Mutex::default(),
             })
             .map_err(|_| "plugin registry already installed".to_owned())?;
-        drop(_epoch);
+        drop(epoch);
         self.startup
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.revisions.send_modify(|r| {
-            r.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect()
+            r.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
         });
         Ok(())
     }

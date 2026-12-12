@@ -18,9 +18,6 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
     if let Some(host) = tree.find_mut::<ui::HostOverlay>("host_overlay") {
         host.sync(model);
     }
-    if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-        overlay.sync_plans(&model.session().plans);
-    }
     if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
         transcript.set_sessionless(model.session().key.is_none());
         transcript.set_turn(model.session().turn);
@@ -84,12 +81,6 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         let context = model.effective_context();
         if rail.context() != context {
             rail.set_context(context);
-        }
-        if rail.plans() != model.session().plans.as_slice() {
-            rail.set_plans(model.session().plans.clone());
-        }
-        if rail.todos() != model.session().todos.as_slice() {
-            rail.set_todos(model.session().todos.clone());
         }
         if rail.subagents() != model.session().subagents.as_slice() {
             rail.set_subagents(model.session().subagents.clone());

@@ -24,22 +24,18 @@ answer stops there; `TurnStopped` also carries the reason, and
 | `Error` | The client | The request failed; read `code` and `message`, and `retryable`. |
 | `ReasoningDowngraded` | Nobody | The model could not honour the requested reasoning; the turn runs with a weaker one. |
 
-A `plan` proposal is not blocking either: the tool saves it as pending and the
-turn goes on. Reading it with `/plans` and approving it is a person's choice,
-and no tool waits for it.
-
 ## Informational
 
 `SessionCreated`, `SessionList`, `SessionDeleted`, `SessionRenamed`,
 `SessionForked`, `TurnStarted`, `TurnActive`, `InputAccepted`, `Delta`,
 `MediaPartCompleted`, `ToolStarted`, `ToolOutput`, `ToolFinished`,
 `PluginMessageInjected`, `RequestReconstructed`, `Committed`, `MessageReplayed`,
-`SessionTodos`, `CompactionStarted`, `CompactionFinished`, `SessionStats`,
+`CompactionStarted`, `CompactionFinished`, `SessionStats`,
 `CostUpdated`, `CostNotReported`, `Telemetry`, `TelemetryOverview`, `ToolList`,
 `McpList`, `PluginList`, `PluginCommandCompleted`, `PluginProgress`,
 `PluginChanged`, `JobList`, `JobsStopped`, `JobStarted`, `JobProgressDelta`,
 `JobFinished`, `ModelChanged`, `ModelQueued`, `CatalogUpdated`, `SecretSaved`,
-`SecretDeleted`, `CatalogDetail`, `PlanList`, `ModelList`, `SkillList`,
+`SecretDeleted`, `CatalogDetail`, `ModelList`, `SkillList`,
 `SkillsUpdated`, `RetryScheduled`, `RetryStarted`, `SessionExportReady`,
 `ImportResult`, `ChildSessionStarted`, `ChildSessionUpdated`, `HistoryPage`,
 `HistoryRewound`, `OutputPartStarted`, `OutputPartFinished`.

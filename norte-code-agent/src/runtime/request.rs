@@ -158,18 +158,9 @@ impl Harness {
         let continuation = Digesting {
             model: &*self.model,
             digest: &wire_digest,
-            projection: self
-                .projection
-                .as_ref()
-                .filter(|_| projected)
-                .map(|(_, grant)| grant),
+            projection: projected.as_ref(),
         };
-        if projected
-            && !self
-                .projection
-                .as_ref()
-                .is_some_and(|(_, grant)| grant.active())
-        {
+        if projected.as_ref().is_some_and(|grant| !grant.active()) {
             return Err(Error::InvalidInput(
                 "request projection was revoked during preparation".into(),
             ));

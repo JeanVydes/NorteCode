@@ -10,6 +10,7 @@ type Renew = dyn Fn(u64) -> Result<Option<Harness>> + Send + Sync;
 pub(super) struct Activation {
     revision: u64,
     options: TurnOptions,
+    pub(super) context: Option<super::request_projection::AutomaticProjection>,
     renew: Arc<Renew>,
 }
 impl Harness {
@@ -52,11 +53,13 @@ impl Harness {
         mut self,
         revision: u64,
         options: TurnOptions,
+        context: Option<super::request_projection::AutomaticProjection>,
         renew: impl Fn(u64) -> Result<Option<Self>> + Send + Sync + 'static,
     ) -> Self {
         self.activation = Some(Activation {
             revision,
             options,
+            context,
             renew: Arc::new(renew),
         });
         self

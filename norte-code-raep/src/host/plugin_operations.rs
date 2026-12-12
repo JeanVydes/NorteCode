@@ -192,7 +192,7 @@ impl NorteCodeRaepHost {
             crate::payloads::canonical_event_payload(&result, |_| None),
             now_millis(),
         );
-        frame.session_id = session.to_owned();
+        session.clone_into(&mut frame.session_id);
         frame.reference = Some(id.clone());
         Ok(vec![frame])
     }

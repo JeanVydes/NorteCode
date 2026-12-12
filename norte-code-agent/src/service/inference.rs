@@ -50,8 +50,14 @@ impl Service {
         gate: Option<Arc<CompactionGate>>,
         requested: Option<Reasoning>,
     ) -> Result<Harness, ServiceError> {
-        self.routed_engine(key, gate, requested, &Default::default(), None)?
-            .ok_or_else(|| ServiceError::History("initial engine was not prepared".into()))
+        self.routed_engine(
+            key,
+            gate,
+            requested,
+            &std::collections::BTreeSet::new(),
+            None,
+        )?
+        .ok_or_else(|| ServiceError::History("initial engine was not prepared".into()))
     }
     pub(super) fn routed_engine(
         self: &Arc<Self>,
@@ -123,11 +129,18 @@ impl Service {
                 "configuration changed during inference preparation; retry".to_owned(),
             )));
         }
+        let automatic = self.automatic_projection(
+            key,
+            &profile,
+            spec.capabilities.max_context,
+            state.revision(),
+        );
         let host = Arc::downgrade(self);
         let key = key.clone();
         Ok(Some(engine.with_activation(
             state.revision(),
             options,
+            automatic,
             move |revision| {
                 let service = host
                     .upgrade()

@@ -2,8 +2,9 @@
 mod bookmark;
 
 use norte_code_plugin_api::{
-    ActionContribution, CommandArgument, CommandName, CommandSpec, PluginCapability, PluginId,
-    PluginManifest, SessionExtension,
+    ActionContribution, CommandArgument, CommandName, CommandSpec, ContributionKind,
+    ExtensionError, PluginCapability, PluginId, PluginManifest, SessionExtension,
+    SessionToolContribution,
 };
 use std::sync::Arc;
 
@@ -12,12 +13,32 @@ struct Fixture;
 
 impl SessionExtension for Fixture {
     fn manifest(&self) -> PluginManifest {
-        use PluginCapability::{ObserveSession, ReadHistory, ReadState, WriteState};
+        use PluginCapability::{
+            ObserveSession, ReadHistory, ReadState, RunSessionTool, WriteState,
+        };
         let mut manifest = PluginManifest::new(PluginId::new(ID));
+        manifest.capabilities.extend([
+            ReadHistory,
+            ObserveSession,
+            ReadState,
+            WriteState,
+            RunSessionTool,
+        ]);
         manifest
-            .capabilities
-            .extend([ReadHistory, ObserveSession, ReadState, WriteState]);
+            .contributions
+            .insert("tool.bookmark_read".into(), ContributionKind::Strategy);
         manifest
+    }
+
+    fn session_tools(&self) -> Result<Vec<SessionToolContribution>, ExtensionError> {
+        Ok(vec![SessionToolContribution::typed::<
+            bookmark::ReadBookmark,
+            _,
+        >(
+            "bookmark_read",
+            "Read the current session bookmark at an expected revision.",
+            bookmark::Bookmark,
+        )?])
     }
 
     fn actions(&self) -> Vec<ActionContribution> {
@@ -58,4 +79,4 @@ impl SessionExtension for Fixture {
     }
 }
 
-norte_code_plugin_host::export_plugin!(norte_code_plugin_host::ExtensionPlugin::new(Fixture));
+norte_code_plugin_host::export_plugin!(norte_code_plugin_host::ExtensionPlugin::new(&Fixture));

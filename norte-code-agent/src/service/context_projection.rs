@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 impl Service {
     /// Snapshot of visible request inputs, under a host-held logical session and
-    /// owner. Both ReadHistory and ReadContext must be checked around this call.
+    /// owner. Both `ReadHistory` and `ReadContext` must be checked around this call.
     /// No request, system prompts or provider envelopes are returned.
     ///
     /// # Errors
@@ -58,6 +58,100 @@ impl Service {
         }
         let by_node: HashMap<String, NodeId> =
             ids.into_iter().map(|n| (n.to_string(), n)).collect();
+        let pages = self.visible_context_pages(key).await?;
+        let mut items = Vec::new();
+        let mut slots = BTreeMap::new();
+        let mut bytes = 0usize;
+        for item in pages.into_iter().rev().flatten() {
+            let Some((address, position)) = item.id.as_deref().and_then(|id| id.rsplit_once(':'))
+            else {
+                continue;
+            };
+            let Some(node) = by_node.get(address).copied() else {
+                continue;
+            };
+            match item.kind {
+                Some(HistoryItemKind::ToolResult) => {
+                    // A single top-level part has public ordinal zero AND raw
+                    // ordinal zero. Never infer offsets for a mixed message.
+                    if position != "0" {
+                        continue;
+                    }
+                    if !self
+                        .editable_context_result(node, item.call_id.as_deref())
+                        .await?
+                    {
+                        continue;
+                    }
+                    slots.insert(
+                        item.id.clone().ok_or(E::Invalid)?,
+                        ContextPartId { node, part: 0 },
+                    );
+                }
+                Some(
+                    HistoryItemKind::ToolCall | HistoryItemKind::User | HistoryItemKind::Assistant,
+                ) => {}
+                _ => continue,
+            }
+            let HistoryContentPayload::Text(text) = &item.content else {
+                continue;
+            };
+            bytes = bytes.checked_add(text.len()).ok_or(E::TooLarge)?;
+            if bytes > ScopedContextSnapshot::MAX_VISIBLE_BYTES {
+                return Err(E::TooLarge);
+            }
+            items.push(item);
+        }
+        // No stale source is promoted by concurrent config/graph change.
+        if self.configuration_revision() != config
+            || self
+                .sessions
+                .read(key, super::session_index::SessionRecord::id)
+                != Some(graph)
+            || self
+                .store
+                .load(graph)
+                .await
+                .map_err(|_| E::Unavailable)?
+                .head
+                != Some(head)
+        {
+            return Err(E::Unavailable);
+        }
+        let source = serde_json::to_vec(&(key, owner, epoch, config, graph, head))
+            .map_err(|_| E::Invalid)?;
+        Ok(ScopedContextSnapshot {
+            source: ContextRevision(Digest::of(&source)),
+            active_revision,
+            items,
+            editable: slots,
+        })
+    }
+
+    async fn editable_context_result(
+        &self,
+        node: NodeId,
+        call_id: Option<&str>,
+    ) -> Result<bool, E> {
+        let message = self
+            .store
+            .node(node)
+            .await
+            .map_err(|_| E::Unavailable)?
+            .message;
+        if message.role != norte::Role::Tool || message.origin.is_some() {
+            return Ok(false);
+        }
+        let [part] = message.parts.as_slice() else {
+            return Ok(false);
+        };
+        Ok(editable(part).is_some_and(|(call, _)| call_id == Some(call.to_string().as_str())))
+    }
+
+    async fn visible_context_pages(
+        &self,
+        key: &SessionKey,
+    ) -> Result<Vec<Vec<norte_code_wire::HistoryItemPayload>>, E> {
         // The public item reader already enforces lineage, content shape and
         // visibility. Do not read older graphs as if they were request input.
         let mut cursor = None;
@@ -90,82 +184,7 @@ impl Service {
         if cursor.is_some() {
             return Err(E::TooLarge);
         }
-        let mut items = Vec::new();
-        let mut slots = BTreeMap::new();
-        let mut bytes = 0usize;
-        for item in pages.into_iter().rev().flatten() {
-            let Some((address, position)) = item.id.as_deref().and_then(|id| id.rsplit_once(':'))
-            else {
-                continue;
-            };
-            let Some(node) = by_node.get(address).copied() else {
-                continue;
-            };
-            match item.kind {
-                Some(HistoryItemKind::ToolResult) => {
-                    // A single top-level part has public ordinal zero AND raw
-                    // ordinal zero. Never infer offsets for a mixed message.
-                    if position != "0" {
-                        continue;
-                    }
-                    let message = self
-                        .store
-                        .node(node)
-                        .await
-                        .map_err(|_| E::Unavailable)?
-                        .message;
-                    if message.role != norte::Role::Tool || message.origin.is_some() {
-                        continue;
-                    }
-                    let [part] = message.parts.as_slice() else {
-                        continue;
-                    };
-                    let Some((call, _)) = editable(part) else {
-                        continue;
-                    };
-                    if item.call_id.as_deref() != Some(call.to_string().as_str()) {
-                        continue;
-                    }
-                    slots.insert(
-                        item.id.clone().ok_or(E::Invalid)?,
-                        ContextPartId { node, part: 0 },
-                    );
-                }
-                Some(
-                    HistoryItemKind::ToolCall | HistoryItemKind::User | HistoryItemKind::Assistant,
-                ) => {}
-                _ => continue,
-            }
-            let HistoryContentPayload::Text(text) = &item.content else {
-                continue;
-            };
-            bytes = bytes.checked_add(text.len()).ok_or(E::TooLarge)?;
-            if bytes > ScopedContextSnapshot::MAX_VISIBLE_BYTES {
-                return Err(E::TooLarge);
-            }
-            items.push(item);
-        }
-        // No stale source is promoted by concurrent config/graph change.
-        if self.configuration_revision() != config
-            || self.sessions.read(key, |r| r.id()) != Some(graph)
-            || self
-                .store
-                .load(graph)
-                .await
-                .map_err(|_| E::Unavailable)?
-                .head
-                != Some(head)
-        {
-            return Err(E::Unavailable);
-        }
-        let source = serde_json::to_vec(&(key, owner, epoch, config, graph, head))
-            .map_err(|_| E::Invalid)?;
-        Ok(ScopedContextSnapshot {
-            source: ContextRevision(Digest::of(&source)),
-            active_revision,
-            items,
-            editable: slots,
-        })
+        Ok(pages)
     }
 
     /// Promote an inert proposal to the selected request strategy. Source,

@@ -121,8 +121,13 @@ impl Panel {
             ),
         };
         let style = Style::default().bg(theme.secondary).fg(theme.foreground);
-        let height = (area.height - 7).min(24);
-        let rect = Rect::new(area.x, area.bottom() - 7 - height, area.width, height);
+        let height = area.height.saturating_sub(7).min(24);
+        let rect = Rect::new(
+            area.x,
+            area.bottom().saturating_sub(7).saturating_sub(height),
+            area.width,
+            height,
+        );
         buf.set_style(rect, style);
         for y in rect.y..rect.bottom() {
             for x in rect.x..rect.right() {
@@ -134,7 +139,7 @@ impl Panel {
         if let Some(view) = presentation.and_then(|p| p.view.as_ref()) {
             if let Some(title) = &view.title {
                 line(buf, row(y), title, style);
-                y += 1;
+                y = y.saturating_add(1);
             }
             for widget in &view.content {
                 let h = widget_height(widget).min(rect.bottom().saturating_sub(y));
@@ -148,12 +153,12 @@ impl Panel {
                     style,
                     theme,
                 );
-                y += h;
+                y = y.saturating_add(h);
             }
         } else {
             for text in message.lines().take(usize::from(height)) {
                 line(buf, row(y), text, style);
-                y += 1;
+                y = y.saturating_add(1);
             }
         }
         if let Some(p) = presentation {
@@ -161,8 +166,13 @@ impl Panel {
                 if y == rect.bottom() {
                     break;
                 }
-                line(buf, row(y), &format!("{}: {}", i + 1, action.label), style);
-                y += 1;
+                line(
+                    buf,
+                    row(y),
+                    &format!("{}: {}", i.saturating_add(1), action.label),
+                    style,
+                );
+                y = y.saturating_add(1);
             }
         }
         true

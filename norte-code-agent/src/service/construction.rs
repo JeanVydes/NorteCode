@@ -1,11 +1,12 @@
 //! Building a service and the engines it runs turns with.
 
+mod interceptors;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use crate::tools::TodoState;
 use norte::http::{HttpClient, HttpMedia};
 use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_config::Config;
@@ -29,12 +30,10 @@ use super::delegator;
 use super::detach::DetachRegistry;
 use super::effects::EffectJournal;
 use super::jobs::JobRegistry;
-use super::plans::PlanRepository;
-use super::plugin_message_interceptor::PluginMessageInterceptor;
 use super::plugin_messages::PluginMessages;
 use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::skills::discover_skills;
-use super::steering::{Steering, SteeringInterceptor};
+use super::steering::Steering;
 use super::tooling::{EditSource, ToolActivity};
 use super::{Service, ServiceProfiles};
 
@@ -206,7 +205,6 @@ impl Service {
             compose_system_prompt(subagent_base, project.as_ref(), &skill_index);
         let effects = Arc::new(EffectJournal::new(directory.clone()));
         let activity = Arc::new(ToolActivity::default());
-        let plans = Arc::new(PlanRepository::new(directory.clone()));
         let (delegation_sender, delegation_receiver) = super::delegation::channel::channel();
         let subagent_gate = Arc::default();
         let configuration = Arc::new(super::configuration::ConfigAuthority::new(
@@ -233,7 +231,6 @@ impl Service {
             project_path,
             project_chars,
             workspace_root,
-            todo: Arc::new(TodoState::default()),
             children: Arc::new(delegator::ChildRegistry::new()),
             subagent_gate,
             observed_secrets: RwLock::new(Vec::new()),
@@ -241,7 +238,6 @@ impl Service {
             directory,
             effects,
             activity,
-            plans,
             sessions: super::session_index::SessionRegistry::default(),
             steering: Arc::new(Steering::default()),
             jobs: Arc::new(JobRegistry::default()),
@@ -415,23 +411,7 @@ impl Service {
                 Arc::new(TelemetryObserver::new(Arc::clone(&self.telemetry)))
                     as Arc<dyn crate::runtime::Observer>,
             ])
-            .interceptors({
-                // The steering comes first: a message the host holds belongs
-                // in the history before anything the host's own interceptor
-                // decides about the turn.
-                let mut interceptors: Vec<Arc<dyn TurnInterceptor>> = vec![Arc::new(
-                    SteeringInterceptor::new(Arc::clone(&self.steering)),
-                )];
-                let plugin_config = &profile.tools.plugin_messages;
-                interceptors.push(Arc::new(PluginMessageInterceptor::new(
-                    Arc::clone(&self.plugin_messages),
-                    Arc::clone(&self.blobs),
-                    plugin_config,
-                    &spec.capabilities,
-                )));
-                interceptors.extend(self.interceptors.iter().cloned());
-                interceptors
-            });
+            .interceptors(self.turn_interceptors(&profile, spec));
         let mut layers: Vec<Arc<dyn Layer>> = Vec::new();
         if let Some(gate) = compaction {
             layers.push(Arc::new(CompactionLayer { gate }));
@@ -458,10 +438,14 @@ impl Service {
     /// The eager-compaction gate, when enabled and the model declares a context
     /// window. Without a window there is no threshold to compare against.
     pub(super) fn compaction_gate(
+        &self,
         spec: &ModelSpec,
         profile: &Config,
     ) -> Option<Arc<CompactionGate>> {
-        if !profile.compaction.enabled || profile.compaction.trigger != CompactionWhen::Eager {
+        if !profile.compaction.enabled
+            || profile.compaction.trigger != CompactionWhen::Eager
+            || self.selected_context_strategy(profile).is_some()
+        {
             return None;
         }
         let max_context = spec.capabilities.max_context?;

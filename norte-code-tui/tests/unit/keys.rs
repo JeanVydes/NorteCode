@@ -531,48 +531,6 @@ fn control_shift_enter_adds_a_newline_without_sending() {
 }
 #[test]
 
-fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
-    let mut model = model_with_active_turn();
-    for index in 0..4 {
-        model
-            .session_mut()
-            .plans
-            .push(plan(&format!("plan_{index}")));
-    }
-    let mut tree = rendered_tree(&model, 24);
-    tree.find_mut::<ui::PlanOverlay>("plan_overlay")
-        .unwrap()
-        .open(model.session().plans[3].clone());
-    ui::sync_views(&mut tree, &model);
-    assert!(
-        tree.find::<ui::PlanOverlay>("plan_overlay")
-            .expect("plan overlay")
-            .is_open()
-    );
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    assert!(!handle_key(
-        &mut tree,
-        escape(),
-        &mut commands,
-        &mut None,
-        &mut model,
-        None
-    ));
-    let queued = commands_rx.try_recv();
-    assert!(queued.is_err(), "queued command: {queued:?}");
-    assert_eq!(model.session().turn, TurnState::Thinking);
-    assert!(model.session().active_turn.is_some());
-    assert!(
-        !tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .expect("plan overlay")
-            .is_open()
-    );
-}
-#[test]
-
 fn ctrl_d_opens_and_enter_confirms_the_delete_dialog() {
     use std::collections::HashMap;
 

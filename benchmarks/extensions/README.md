@@ -6,7 +6,7 @@ Exercise public operations from outside the application. A plugin fixture must n
 | --- | --- | --- |
 | Bookmark | A separate consumer reads two bounded pages, observes an event, saves a schema-versioned bookmark by CAS, then reads it from the same session. | Wrong revision, another session, disabled grant, or retired action cannot change the winner. Reopening SQLite/JSONL keeps state; restarting memory does not. A callback alone is not proof of persistence. |
 | Compaction | The fixture provider sees the selected request-only projection; an independently attached client still reads the original canonical history. | A cancelled/revoked/stale prepared checkpoint cannot replace one for the newer head. Missing usage is not an estimated token count. |
-| TODOs | Two clients race revisions; one state wins. A generic view reads the winner; removing the contribution withdraws its action without erasing history. | A successful last-writer-wins overwrite or an old handle writing after retirement is a failure. |
+| Independent versioned state | Two clients race revisions; one state wins. A generic view reads the winner; removing the contribution withdraws its action without erasing history. | A successful last-writer-wins overwrite or an old handle writing after retirement is a failure. |
 | Child orchestration | The parent ends while a real child is held. With no UI or SSE attached, releasing the child triggers a **different** parent turn. A fresh terminal recovers both answers, then explicitly takes control from a peer. | A child status badge, an in-process event subscriber, or a display that never lost its controller is not a terminal or takeover witness. This counts as **plugin** coverage only when the tool and job actually originate in the extension; built-in execution is a control. |
 
 ## Controls and measurement
@@ -14,7 +14,7 @@ Exercise public operations from outside the application. A plugin fixture must n
 * [Real TUI + SQLite](../replay-latency/README.md): run the matched `autonomous.py` live and detached commands on an identified binary. Preserve raw stage receipts outside the checkout. This is the host/client/UI baseline, not proof of a plugin.
 * [SDK transport + host ledger + client](../README.md#sdk-transport-model-and-client-stream-timing): retain separate clocks for headers/body, decoded output, visible text, terminal and render. `c2ce1bbb` baseline: 9/9 loopback samples, three cases per store; one sample per cell is correctness evidence, not a performance distribution. Operator can enable the SDK transport sink; stock binaries do not install an exporter.
 * An enabled/disabled comparison needs the **same binary**, workload, storage, seed and caps, an independently observed enabled contribution, and raw attempts/failures for both conditions. Do not subtract two non-nested spans and label the difference plugin overhead. Instrument dispatch directly, or report only matched end-to-end differences and describe confounders.
-* [Live model smoke](../savant-storage/README.md) is separate: historical 14 downstream turns plus three backend restart checks, not a provider-side timing trace. No network credentials or live models are required by these acceptance tests.
+* [Live model smoke](../live-storage/README.md) is separate: historical 14 downstream turns plus three backend restart checks, not a provider-side timing trace. No network credentials or live models are required by these acceptance tests.
 
 A pass in one row does not imply an unimplemented row or another backend passed. Document the binary and fixture hashes, expected/actual coverage and which condition stopped a failed run.
 
@@ -28,23 +28,15 @@ python3 -B benchmarks/extensions/bookmark.py --binary /path/to/verified/norte \
   --fixture /path/to/libpublic_bookmark_fixture.so --backend sqlite
 ```
 
-Repeat with `jsonl` and `memory`. Every invocation creates a new CLI home and private service. Only the initial source turn uses a model fixture; bookmark actions must not make extra model calls. The driver races two writes at revision zero, checks the stored winner from the same session, checks an independent namespace, and reopens the service. A missing plugin or grant must not be interpreted as a successful empty bookmark.
+Repeat with `jsonl` and `memory`. Every invocation creates a new CLI home and private service. The loopback provider requests the typed `bookmark_read` tool and checks that it returns the same revision and item as the CAS winner. Command invocations make no model calls. The driver checks the private view and explicitly activates its one-use refresh action. After removing the fixture and restarting, a new turn must no longer advertise its tool. Use `--terminal` with SQLite or JSONL to inspect the private view in a real tmux terminal. The driver races two writes at revision zero, checks the stored winner from the same session, checks an independent namespace, and reopens the service. A missing plugin or grant must not be interpreted as a successful empty bookmark.
 
 The same fixture also attempts a read under an operator profile with no grants. A genuine HTTP 403 is required: success, missing output or a generic error does not count. To exercise an independent read-only compaction contribution alongside bookmark, pass `--preview /path/to/libcontext_compaction_native.so`. Preview reports counts only; it does **not** apply a projection, change canonical history or add a model call.
 
-Add `--tasks /path/to/libtask_planning_native.so` to check that the independently distributed TODO extension can create and read a board while the bookmark **in the exact same session** is still absent. This tests namespace isolation; no built-in model tool is used. After a restart, the driver calls `norte service plugins --live run --session <id> public-bookmark get` through the real user CLI, which negotiates its own private controller rather than borrowing one from the test.
+After a restart, the driver calls `norte service plugins --live run --session <id> public-bookmark get` through the real user CLI, which negotiates its own private controller rather than borrowing one from the test.
 
 For a paired **resident but not invoked** plugin comparison on the OTel host, use `python3 -B benchmarks/extensions/phase_cost.py --binary /path/to/norte --host /path/to/otel_bench_host --fixture /path/to/libpublic_bookmark_fixture.so --backend sqlite --iterations 2`. The driver verifies that the plugin is loaded and exports the expected action, or that no plugin is installed for the baseline. It alternates test order, reuses the same SDK/ledger/client phase checks and reports every attempt. This does not time child orchestration, invoke an SDK layer or demonstrate the cost of 100 observers.
 
-### Packaged model-facing checklist
-
-Run `python3 -B benchmarks/extensions/task_planning.py --binary /path/to/norte --backend sqlite --terminal`
-with a candidate binary containing the packaged task extension. Repeat without `--terminal` for JSONL and memory.
-The private host configuration selects `task-planning` and the `tool.todo` strategy. A loopback model must
-receive exactly one checklist function and return its tool-call result. The check matches the model's write
-to revision 1 of the extension's private state; identical output from the built-in tool would not pass.
-A second profile on the same host has no grant and must not see a fallback checklist tool. The optional PTY
-uses an explicitly opted-in private controller; closing the UI does not consume the model's tool budget.
+### Historical checklist receipts (retired, not current acceptance)
 
 Local reference: Linux executable SHA-256 `a94bca2e4a27c460399575a3af700b429ee198040e51444ab6fa8d039bf35469`;
 driver SHA-256 `efbe618b34a139e72283c11408ecff00bc3964e2526c45a16334c1c5658cdc8e`.
@@ -79,7 +71,7 @@ Stock Linux CLI binary SHA-256 `4510086981c9a60ee5e934e0943317fe7c9ccc4c9c242e71
 
 | Fixture | Observed result on this binary |
 | --- | --- |
-| `task_planning.py --backend sqlite --terminal` | Scoped model tool and independent CLI read agreed on persisted state; terminal displayed the replacement view. |
+| Historical, retired: `task_planning.py --backend sqlite --terminal` | Scoped model tool and independent CLI read agreed on persisted state; terminal displayed the replacement view. |
 | `context_projection.py --backend sqlite --recall` | Seven provider requests; bounded masking and recall changed only effective context. Original row and ID survived restart; a new grant was required. |
 | `inference.py` | Four cases and six requests. The ungranted profile stayed on the initial model/output cap; the granted profile used the permitted alternate and smaller cap. Empty output was rejected only when the final policy was granted; the durable terminal then was not completed. |
 | `review_tools.py --skills` | Fourteen requests: tool and skill visibility narrowed, attempted writes were refused even with baseline permission, and an authorized read still worked. |
@@ -90,3 +82,24 @@ These are real host/CLI or terminal tests against loopback providers. They do no
 ### Takeover draft checkpoint
 
 On CLI binary `cba8fc4e1c62bd8cc8adbf5bf52584a93da5dd65eb8e08f094d5cb05065a124c` driver `749608c29d0049e512eb5b6a2d553c2087f9becc818c9af9a809a315993c6188`, the bundled orchestration probe ran with `--takeover-readiness draft`. It typed early after the host grant, waited for client control and full composer text before Enter, and recovered all 30 of 30 characters at the provider; a durable reply then rendered. Enter before actual client control is intentionally not replayed. The runtime library suite reported 390 passed, 0 failed, 2 ignored. This is not a full workspace or CI result.
+
+### Removal and automatic-context checkpoint
+
+Stock Linux CLI binary SHA-256 `7ca291c885d8f5fddfbb2cec69466092e4ac1b552adef5dc71ff2ec3cc08cc77`.
+All model traffic in these observations went to local fixture servers.
+
+* Automatic context (SQLite): idle, eager, and no-reported-usage passed with six requests each. Masks before/inside/after the relevant turn were respectively `F/F/T`, `F/T/T` and `F/F/F`; the independent canonical row ID was unchanged.
+* Manual context and scoped recall (SQLite): seven requests; original row and ID survived restart, and reactivation required a new grant.
+* Bundled session orchestration (SQLite): one child continued without an attached client, the parent resumed and rendered both replies, and Alt+C accepted the early draft intact before the controller wrote a new turn.
+* Inference routing/layer/evaluation and tool/skill policy probes passed against known loopback responses; the restrictive review lane issued fourteen calls.
+* Credential-free storage replay passed all fifteen failure, cancellation, and recovery cases with the same binary.
+
+The independently built native fixture SHA-256
+`b8c182c0591b483d6a5b3fe4c3959aa99fbce8dfb71b8d1ecaa6bf28426a3c06`
+passed in memory, JSONL, and SQLite with this CLI. In each case the typed
+model tool read the winning revision, the final reply contained the expected
+public state, an isolated profile was denied, and retiring the library removed
+the tool. The SQLite run also verified the view in a real terminal. No
+request contained retired application tools or their system prompt content.
+
+These receipts cover the named end-to-end entry points, not complete workspace CI.

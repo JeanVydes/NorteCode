@@ -1,4 +1,4 @@
-//! Runtime state: plugins, plans, jobs, subagents, stats, and compaction events.
+//! Runtime state: plugins, jobs, subagents, stats, and compaction events.
 
 use norte_code_wire::ServerEventKind;
 
@@ -26,10 +26,6 @@ pub(in crate::app) fn fold_runtime_event(
     }
     if let ServerEventKind::PluginChanged { .. } = kind {
         model.plugin_job = None;
-        return;
-    }
-    if let ServerEventKind::PlanList(listed) = kind {
-        model.session_mut().plans.clone_from(&listed.plans);
         return;
     }
     if let ServerEventKind::JobList(listed) = kind {

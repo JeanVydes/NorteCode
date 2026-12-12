@@ -206,11 +206,6 @@ pub enum ClientRequestKind {
         /// The model id the provider expects.
         model_id: String,
     },
-    /// List the plans of a session, newest first.
-    ListPlans {
-        /// The session whose plans are listed.
-        session: SessionKey,
-    },
     /// List the installed Agent Skills.
     ListSkills,
     /// Re-scan the skills roots.

@@ -1,33 +1,11 @@
 use super::field;
-use norte_code_wire::{CanonicalEvent, ClientRequestKind, SessionKey};
 use raep_types::{FrameType, StandardFrameType};
 
-use super::shared::{accepted, decode_payload, find_event};
-use super::types::{JobListResponse, PlanListResponse};
+use super::shared::{accepted, decode_payload};
+use super::types::JobListResponse;
 use super::{ApiError, Endpoint, RestClient};
 
 impl RestClient {
-    /// The session's plans.
-    ///
-    /// # Errors
-    ///
-    /// Returns the transport error or an answer the shape does not describe.
-    pub async fn plans(
-        &self,
-        session: &str,
-    ) -> Result<Vec<norte_code_wire::PlanSummary>, ApiError> {
-        let response = self
-            .command(
-                Some(session),
-                ClientRequestKind::ListPlans {
-                    session: SessionKey::new(session),
-                },
-            )
-            .await?;
-        let payload = find_event(&response, CanonicalEvent::plan_list())?;
-        Ok(decode_payload::<PlanListResponse>(&payload)?.entries)
-    }
-
     /// One page of a session's history.
     ///
     /// # Errors

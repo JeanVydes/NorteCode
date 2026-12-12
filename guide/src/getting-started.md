@@ -48,7 +48,7 @@ current directory when no other TUI is open, and attaches when one is. Type
 your first message and press Enter. `norte tui` attaches without restarting
 anything.
 
-The footer shows the todo list, the running session totals and a suggestion
+The footer shows the running session totals and a suggestion
 for the command you are typing. Type `/help` for the chat commands, `/exit` or
 Ctrl-D to leave.
 
@@ -64,7 +64,7 @@ leaves the machine.
 
 ## Where data lives
 
-Sessions, plans and telemetry live in SQLite under the data directory
+Sessions and telemetry live in SQLite under the data directory
 (`~/.local/share/norte-code/sessions.db` on Linux). `server.pid` and
 `server.log` live under `~/.local/state/norte-code`. Deleting the database
 deletes the local history; it is not a cache.

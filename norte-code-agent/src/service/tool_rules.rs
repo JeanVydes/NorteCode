@@ -7,7 +7,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use crate::skills::{SkillResourceTool, SkillScriptConfig, SkillScriptTool, SkillTool};
-use crate::tools::{GrepTool, TodoTool};
+use crate::tools::GrepTool;
 use norte::{ToolArgs, ToolDeclaration, ToolRegistry};
 use norte_tools::{EditTool, ReadLimits, ShellLimits, ShellRequest, ShellTool, WriteTool};
 
@@ -23,7 +23,6 @@ use background::ShellCalls;
 use confined_runner::ConfinedRunner;
 use effects::journalled;
 use manage::ManageJobs;
-use plans::PlanTool;
 use plugin_messages::PluginMessagePolicy;
 use sandbox::SandboxRunner;
 use tooling::{RecordingFunction, recording_tool};
@@ -337,11 +336,6 @@ impl Service {
             selection,
             EditTool::new().with_file_system(files).into_declaration(),
         )?;
-        self.register_tool(
-            &mut tools,
-            selection,
-            PlanTool::new(Arc::clone(&self.plans)).into_declaration(),
-        )?;
         self.register_shell(&mut tools, selection, config)?;
         self.register_tool(
             &mut tools,
@@ -354,12 +348,6 @@ impl Service {
                 .into_declaration(),
         )?;
         let scoped = self.scoped_model_tools();
-        // Embedded runtimes and existing configurations retain their old tool until the
-        // operator selects a replacement. A selected strategy never falls back on denial.
-        let legacy = TodoTool::new(Arc::clone(&self.todo)).into_declaration();
-        if !scoped.iter().any(|entry| entry.selects(TodoTool::NAME)) {
-            self.register_tool(&mut tools, selection, legacy)?;
-        }
         let subagent = SubagentTool::new(
             self.delegation_ports.runner.clone(),
             Arc::clone(&self.jobs),
@@ -509,13 +497,6 @@ impl Service {
             (&mut tools, &mut identities),
         )?;
         Ok((tools, identities))
-    }
-
-    pub(super) fn uses_legacy_task_tool(&self) -> bool {
-        !self
-            .scoped_model_tools()
-            .iter()
-            .any(|entry| entry.selects(TodoTool::NAME))
     }
 
     fn scoped_model_tools(&self) -> Vec<super::model_tools::ModelToolRegistration> {

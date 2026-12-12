@@ -15,3 +15,6 @@ async-trait = "0.1.89"
 norte-code-plugin-api = { path = "../../../norte-code-plugin-api" }
 # Used only by the native ABI adapter, not the bookmark strategy.
 norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }
+norte-code-wire = { path = "../../../norte-code-wire" }
+serde = { version = "1", features = ["derive"] }
+schemars = "1.1.0"

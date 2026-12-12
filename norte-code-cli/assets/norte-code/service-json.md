@@ -77,6 +77,8 @@ the interface preferences from `cli.json`.
 | `agents.<index>.plugins` | object of keys to PluginPolicyConfig |  |  | Plugin permissions, keyed by the name the plugin reports. |
 | `agents.<index>.plugins.<key>` | PluginPolicyConfig |  |  |  |
 | `agents.<index>.plugins.<key>.allow_user_messages` | boolean | `false` |  | Whether this plugin may request user-role messages. |
+| `agents.<index>.plugins.<key>.capabilities` | array of `read_history` or `read_context` or `activate_context` or `transform_context` or `observe_session` or `read_state` or `write_state` or `run_session_tool` or `restrict_tools` or `restrict_skills` or `supervise_jobs` or `read_work_result` or `apply_inference_layer` or `evaluate_inference` or `select_inference_route` |  |  | Host-mediated operations allowed for this plugin in the current agent profile. Empty by default. A manifest declaration is also required at invocation. |
+| `agents.<index>.plugins.<key>.capabilities.<index>` | PluginCapability |  | `read_history`, `read_context`, `activate_context`, `transform_context`, `observe_session`, `read_state`, `write_state`, `run_session_tool`, `restrict_tools`, `restrict_skills`, `supervise_jobs`, `read_work_result`, `apply_inference_layer`, `evaluate_inference`, `select_inference_route` |  |
 | `agents.<index>.provider_http` | object |  |  | Transport bounds shared by every provider adapter. |
 | `agents.<index>.provider_http.connect_max_retries` | integer | `3` | >= 0, <= 10 | Attempts made while establishing a connection. |
 | `agents.<index>.provider_http.connect_timeout_ms` | integer | `10000` | >= 1, <= 60000 | Deadline for one connection attempt. |
@@ -138,6 +140,15 @@ the interface preferences from `cli.json`.
 | `agents.<index>.tools.verbose_tool_output_chars` | integer | `4000` | >= 1, <= 100000 | Longest tool output the verbose client renderer shows. |
 | `agents.<index>.version` | integer | `1` | `1` | Schema revision. Must be [`CONFIG_VERSION`]. |
 | `default_agent` | string | `"norte-code"` |  | Agent selected for new RAEP attachments. |
+| `plugin_composition` | object |  |  | Operator-selected order and exclusive strategies. This is not an execution grant. |
+| `plugin_composition.bundled` | array or null |  |  | Operator selection of packaged plugins. Absent uses executable defaults; empty selects none. |
+| `plugin_composition.bundled.<index>` | PluginId |  |  |  |
+| `plugin_composition.fallback_models` | object of keys to object of keys to array of string |  |  | Explicit alternate models by profile and provider. No entry means no alternate, regardless of the models present in the catalogue or declared by a plugin. |
+| `plugin_composition.fallback_models.<key>` | object of keys to array of string |  |  |  |
+| `plugin_composition.priorities` | object of keys to integer | `{}` |  | Lower numbers run first among all currently ready plugins. Default is zero. |
+| `plugin_composition.priorities.<key>` | integer |  |  |  |
+| `plugin_composition.strategies` | object of keys to PluginId | `{}` |  | Exact implementation selected for each ambiguous strategy point. |
+| `plugin_composition.strategies.<key>` | PluginId |  |  |  |
 | `raep_limits` | object |  |  | Capacity and retention limits owned by the RAEP host. |
 | `raep_limits.command_timeout_ms` | integer | `120000` | >= 1, <= 600000 | Deadline for handling one command. |
 | `raep_limits.export_ttl_s` | integer | `3600` | >= 1 | Seconds a generated bundle can be downloaded. |
@@ -204,15 +215,13 @@ The callable name is what `tools.enabled` and `tools.disabled` match.
 | `edit` | Search-and-replace edits: `path` plus `edits` (each `old`, `new`, optional `occurrence`) or `old_string`/`new_string`; each search matches exactly once unless an occurrence is given. |
 | `shell` | Run a script in the workspace: `script`, `shell` (default `sh`), `cwd`, `env`, `timeout_ms` (0 is unbounded when `allow_indefinite`), `detach`, `max_output_bytes`, `stdin`, `stdin_blob`, `merge_stderr`, `summary_patterns`, `summary_lines`; bounded by `shell_limits` and `command_max_model_bytes`. |
 | `grep` | Search files line by line with a regular expression, honoring `.gitignore` and skipping binaries; returns `path:line: text`. `pattern`, `path`, `glob`, `ignore_case`, `max_matches`, `offset`. |
-| `todo` | Replace the session's visible task checklist: the full list with a status per item. |
-| `plan` | Durable Markdown plans: `propose`, `list`, `get`, `set_status` (pending or canceled), `delete`. |
 | `spawn_agent` | Create a child session and run `task` as its first turn: `task`, optional `title`, `agent_id`, `detach`, `output_schema`. Bounded by `delegation.max_depth`. |
 | `inspect_agent` | Inspect a child: `view` = `status` (default), `transcript`, `events`, `jobs`; `limit`, `head`, `tail`, `from_seq`. |
 | `message_agent` | Send to a child: `content`, `delivery` = `steer` (default), `queue`, `interrupt`, optional `reply_to_question_id`. |
 | `list_agents` | List children and their states plus the profiles this session may spawn: optional `limit` (`1..=100`), `state` (1 to 5 states). |
 | `wait_agent` | Wait for a child: optional `until` (`finished`), `timeout_s` (`0..=600`, default 300). |
 | `stop_agent` | Stop a child: `mode` = `graceful` (default) or `kill`, optional `timeout_s` (`1..=600`, default 30), `reason`. |
-| `delete_agent` | Delete a stopped child with its conversation, plans and artifacts, and its own children. |
+| `delete_agent` | Delete a stopped child with its conversation and artifacts, and its own children. |
 | `ask_delegator` | Ask the parent for information or a decision: `question` (up to 4096 characters), optional `options` (up to 8). |
 | `manage_jobs` | Background jobs of this session: `action` = `list`, `check` with `id`, or `stop` with `id`. |
 | `skill` | With `skills.enabled`: `list` installed skills or `activate` one by exact name. |
@@ -222,7 +231,7 @@ The callable name is what `tools.enabled` and `tools.disabled` match.
 Every built-in name, to copy into `tools.enabled` or `tools.disabled`:
 
 ```
-read write edit shell grep todo plan manage_jobs
+read write edit shell grep manage_jobs
 spawn_agent inspect_agent message_agent list_agents wait_agent stop_agent delete_agent ask_delegator
 skill skill_resource skill_script
 ```

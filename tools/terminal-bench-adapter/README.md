@@ -11,51 +11,21 @@ uv pip install -e tools/terminal-bench-adapter
 
 ## Usage
 
-```sh
-SUBQ_API_KEY=... harbor run -p <task> -a harbor_norte_agent.norte:NorteAgent \
-  -m subq-savant-latest --ak binary=$HOME/.cargo/bin/norte
-```
-
-Credentials are not forwarded from the host. Pass the key harbor should export
-into the container explicitly, either in the environment of the `harbor` call or
-through the agent config's `env` map:
+Provide **explicit** paths to Norte's canonical `providers.json` and `models.json`, an exact provider/model pair and the name of that provider's credential variable. Set that variable in the host environment before starting Harbor. Do not use Harbor agent `env` or `--ae`: Harbor would propagate those values to all task commands, so the adapter rejects them. No provider or model is bundled, and no key file is read or uploaded. Example (replace the fixture IDs and paths with yours):
 
 ```yaml
 agents:
   - agent: harbor_norte_agent.norte:NorteAgent
-    model: subq-savant-latest
-    kwargs: { binary: /home/me/.cargo/bin/norte }
-    env: { SUBQ_API_KEY: "${SUBQ_API_KEY}" }
+    model: example-model
+    kwargs:
+      provider: example
+      providers_file: /path/to/providers.json
+      models_file: /path/to/models.json
+      credential_env: EXAMPLE_API_KEY
+      binary: /path/to/norte
 ```
 
-### Options (`--ak key=value`)
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `binary` | `~/.cargo/bin/norte` | Host path of the Norte binary, uploaded into the container. |
-| `working_dir` | `/app` | Directory where Norte runs. |
-| `timeout_sec` | `1800` | Passed to `--timeout` (max silence between events). |
-| `agent` | – | Passed to `--agent`. |
-| `provider` | – | Passed to `--provider`. |
-| `model` | – | Passed to `--model`; falls back to Harbor's `-m` model. |
-| `thinking` | – | Passed to `--thinking`. |
-| `session_persists` | `false` | Adds `--persists`. |
-
-## Configuration
-
-The container gets a **synthetic** configuration, never the host's
-(`harbor_norte_agent/config.py`):
-
-- `service.json` – one agent, `norte`, with only the `shell` tool, and **no**
-  default model or provider. Model and provider are a separate layer: the run
-  picks them with `--provider`/`--model` from the catalogue, so the same agent
-  is reused for every model the benchmark is run with.
-- `providers.json` – the provider catalogue; for now only `subq`
-  (`SUBQ_API_KEY`, `https://api.subq.ai/v1`, OpenAI schema).
-- `models.json` – the model catalogue; for now `subq-savant-latest`.
-
-Adding a model means adding an entry to `DEFAULT_MODELS` (and a provider to
-`DEFAULT_PROVIDERS` when it is a new endpoint).
+Only the selected route is uploaded. The provider must declare the named variable in `environment_keys`. Only that variable is passed to the service start, not to the prompt client. Other host variables are not copied. The synthetic agent offers only `shell`; never put credentials in a benchmark prompt. For deterministic credential-free CI use `tools/benchmark-harness/run.py`, not this live adapter.
 
 ## Token usage
 

@@ -246,9 +246,6 @@ pub(crate) fn standard_event_payload(
             context_used: stats.context_used,
             context_window: stats.context_window,
         })),
-        ServerEventKind::SessionTodos(todos) => Some(payload(SessionTodosEvent {
-            todos: todos.todos.clone(),
-        })),
         ServerEventKind::ModelChanged(changed) => Some(payload(AgentChanged {
             from_agent: norte_code_wire::AgentRef::default(),
             to_agent: norte_code_wire::AgentRef {

@@ -185,8 +185,8 @@ impl Service {
                 title_source: SessionTitleSource::User,
                 spec: Some(spec),
                 model_selection,
-                extension_state: Default::default(),
-                supervised_work: Default::default(),
+                extension_state: norte_code_core::extension_state::ExtensionState::default(),
+                supervised_work: norte_code_core::supervised_work::WorkLedger::default(),
                 active_projection: None,
                 prompt_revisions,
                 agent_profile,
@@ -244,10 +244,6 @@ impl Service {
         self.sessions.register(key.clone(), record)?;
         drop(source_writer);
         self.persist(&key).await?;
-        self.plans
-            .copy_session(source, imported.id)
-            .await
-            .map_err(ServiceError::Plan)?;
         Ok((
             key,
             self.public_turn_id(from, requested_turn)

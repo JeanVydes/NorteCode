@@ -283,10 +283,6 @@ impl Service {
                 .await
             }
             Kind::Resume { session, replay } => {
-                self.plans
-                    .ensure_session_folder(&session)
-                    .await
-                    .map_err(ServiceError::Plan)?;
                 // A resume exists to show where the conversation was.
                 self.start_turn(request_id, Some(session), None, Vec::new(), None, replay)
                     .await
@@ -358,7 +354,6 @@ impl Service {
             Kind::ListModels => Ok(self.list_models_event(request_id)),
             Kind::ListCatalog => Ok(self.catalog_detail_event(request_id)),
             Kind::ListSkills => Ok(self.skill_list_event(request_id)),
-            Kind::ListPlans { session } => self.list_plans_event(request_id, session).await,
             Kind::RefreshSkills => Ok(self.refresh_skills_event(request_id)),
             Kind::RefreshCatalog => self.reload_catalog(request_id),
             Kind::CatalogUpsertProvider {

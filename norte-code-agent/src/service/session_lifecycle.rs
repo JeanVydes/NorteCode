@@ -26,10 +26,6 @@ impl Service {
                 tracing::warn!(session = %entry.key, "session unavailable: stored agent binding could not be read or verified; original records preserved");
                 continue;
             };
-            self.plans
-                .ensure_session_folder(&key)
-                .await
-                .map_err(ServiceError::Plan)?;
             let config = self.stored_profile(&entry, binding.as_ref());
             let follows_default = entry.stats.as_ref().is_some_and(|s| {
                 s.model_selection == norte_code_core::session_stats::ModelSelection::Profile
@@ -149,43 +145,6 @@ impl Service {
         }
     }
 
-    async fn settle_retired_tool_batch(
-        &self,
-        session: &crate::runtime::Session,
-    ) -> Result<bool, ServiceError> {
-        let Some(head) = session.head else {
-            return Ok(false);
-        };
-        let node = self.store.node(head).await?;
-        let calls = node.message.tool_calls();
-        if !calls.iter().any(|call| {
-            call.name.as_str() == "plan" && super::plans::is_review_action(&call.arguments)
-        }) {
-            return Ok(false);
-        }
-
-        // The interrupted batch may contain tools with side effects.
-        let results = calls.into_iter().map(|call| {
-            norte::domain::part::ToolResultPart::error(
-                call.call_id,
-                "Tool batch interrupted because an interactive review was pending. Continue from the next user message.".to_owned(),
-            )
-        }).collect();
-        let node = crate::runtime::Node::message(norte::Message::tool(results), Some(head));
-        self.store
-            .commit(crate::runtime::Commit {
-                session_id: session.id,
-                expected_version: Some(session.version),
-                head: Some(node.id),
-                nodes: vec![node],
-                phase: crate::runtime::Phase::Idle,
-                turn: session.turn,
-                metadata: None,
-            })
-            .await?;
-        Ok(true)
-    }
-
     /// The phase the session is in, and whether it needs a repair.
     ///
     /// Norte's store is the authority on phase: a parked tool or approval
@@ -202,19 +161,6 @@ impl Service {
                 // caller to rewrite the directory row from the same fact.
                 let _ = self.settle_streaming_to_idle(entry.norte).await;
                 return (ProtocolPhase::Idle, true);
-            }
-            Ok(session) if session.phase == crate::runtime::Phase::AwaitingTool => {
-                match self.settle_retired_tool_batch(&session).await {
-                    Ok(true) => {
-                        tracing::info!(session = %entry.key, "settled the pending batch of an interactive tool");
-                        return (ProtocolPhase::Idle, true);
-                    }
-                    Ok(false) => ProtocolPhase::AwaitingTool,
-                    Err(error) => {
-                        tracing::warn!(session = %entry.key, %error, "could not settle a retired interactive tool call");
-                        ProtocolPhase::AwaitingTool
-                    }
-                }
             }
             Ok(session) => to_phase(session.phase),
             Err(error) => {
@@ -278,10 +224,6 @@ impl Service {
             .sessions
             .read(key, |record| Self::stored_session(record, key, workdir));
         if let Some(stored) = stored {
-            self.plans
-                .ensure_session_folder(&SessionKey::new(stored.key.clone()))
-                .await
-                .map_err(ServiceError::Plan)?;
             self.directory.save_session(&stored).await?;
         }
         Ok(())

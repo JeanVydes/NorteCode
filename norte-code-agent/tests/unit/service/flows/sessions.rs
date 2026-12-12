@@ -183,113 +183,6 @@ async fn a_reload_reaches_an_open_sessions_spec() {
 }
 #[tokio::test]
 
-async fn a_resume_sends_the_task_list_the_session_last_had() {
-    // The list lives in the model's `todo` call, which is committed with the
-    // conversation, so a resumed client can be told what it was. It used to
-    // come back empty: the state behind the widget is in memory, and nothing
-    // read the call back, so a session resuming mid-task drew no tasks and a
-    // compaction before the model wrote them again summarised over the gap.
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let model = Arc::new(ScriptedModel::new(reference).turn_text("done"));
-    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
-    let build = |store: Arc<SqliteStore>| {
-        let model = Arc::clone(&model) as Arc<dyn Model>;
-        async move {
-            Service::with_directory(
-                config(),
-                catalog(),
-                Some(spec("scripted")),
-                Arc::new(ScriptedFactory { model }),
-                store.clone(),
-                store.clone(),
-                store,
-                "system",
-            )
-            .await
-            .expect("service")
-        }
-    };
-    let service = Arc::new(build(store.clone()).await);
-    let created = drain(
-        &service,
-        ClientRequestKind::CreateSession {
-            title: Some("tasks".to_owned()),
-        },
-    )
-    .await;
-    let key = created[0].session.clone().expect("session");
-    let (nid, _, _) = service.require_record(&key).expect("record");
-
-    // Persist the successful result together with the matching model call.
-    let call = CallId::new();
-    let engine = service.engine(&spec("scripted"), None).expect("engine");
-    let node = crate::runtime::Node::message(
-        Message::new(
-            Role::Assistant,
-            vec![norte::Part::ToolCall(norte::ToolCallPart {
-                call_id: call,
-                name: ToolName::new("todo").expect("tool name"),
-                arguments: serde_json::json!({
-                    "todos": [
-                        {"content": "first", "status": "completed"},
-                        {"content": "second", "status": "in_progress"},
-                        {"content": "third", "status": "pending"},
-                    ]
-                }),
-                continuity: None,
-            })],
-        ),
-        None,
-    );
-    let session = engine.session(nid).await.expect("session");
-    let result = crate::runtime::Node::message(
-        Message::tool(vec![norte::ToolResultPart::text(call, "ok")]),
-        Some(node.id),
-    );
-    let head = result.id;
-    store
-        .commit(crate::runtime::Commit {
-            session_id: nid,
-            expected_version: Some(session.version),
-            nodes: vec![node, result],
-            head: Some(head),
-            phase: crate::runtime::Phase::Idle,
-            turn: session.turn,
-            metadata: None,
-        })
-        .await
-        .expect("commit the todo call and result");
-
-    // A fresh service over the same store is a relaunch; the resume is what
-    // asks for the list back.
-    let reopened = Arc::new(build(store).await);
-    let events = drain(
-        &reopened,
-        ClientRequestKind::Resume {
-            session: key.clone(),
-            replay: true,
-        },
-    )
-    .await;
-    let todos = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::SessionTodos(SessionTodosEvent { todos }) => Some(todos.clone()),
-        _ => None,
-    });
-    let todos = todos.expect("a resume sends the list the session last had");
-    assert_eq!(todos.len(), 3, "{todos:?}");
-    assert_eq!(todos[0].content, "first");
-    assert_eq!(
-        todos[1].status,
-        norte_code_wire::TodoStatus::InProgress,
-        "the status comes across, not just the text"
-    );
-    assert_eq!(todos[2].content, "third");
-}
-#[tokio::test]
-
 async fn a_session_can_be_named_by_the_prefix_the_footer_shows() {
     // The footer draws the first eight characters of the id, and `resume` took
     // the argument straight to the session table: the name on screen answered
@@ -2544,7 +2437,7 @@ async fn an_open_session_recomputes_tools_from_the_current_profile() {
 async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     // A configuration change must not invalidate the committed conversation.
     let mut before = config();
-    before.tools.disabled = vec!["todo".to_owned()];
+    before.tools.disabled = vec!["list_agents".to_owned()];
     let service = service_with(before);
     let key = service.start_session(None).await.expect("session");
     assert!(
@@ -2553,7 +2446,7 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
             .expect("registry")
             .specs()
             .iter()
-            .any(|spec| spec.name.as_str() == "todo"),
+            .any(|spec| spec.name.as_str() == "list_agents"),
         "the session was made without it"
     );
 
@@ -2593,7 +2486,7 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     }
     assert_eq!(
         text, "Hello",
-        "the turn ran in a session made without `todo`"
+        "the turn ran in a session made without `list_agents`"
     );
     assert!(committed);
     // The session is still the same one and still in the list.
@@ -2834,8 +2727,8 @@ async fn a_child_session_never_sees_the_subagent_tool() {
         "allow withholds write: {child_names:?}"
     );
     assert!(
-        !child_names.contains(&"todo"),
-        "deny withholds todo: {child_names:?}"
+        !child_names.contains(&"list_agents"),
+        "deny withholds list_agents: {child_names:?}"
     );
 }
 #[tokio::test]

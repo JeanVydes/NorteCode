@@ -42,18 +42,7 @@ impl SessionAction for Activate {
         if candidate.edits.is_empty() {
             return Ok("No activation: the context already fits.".into());
         }
-        let edits = candidate
-            .edits
-            .into_iter()
-            .map(|e| {
-                Ok(ContextEdit {
-                    target: *snap.editable.get(e.part).ok_or(ExtensionError::Invalid)?,
-                    replacement: e.text,
-                })
-            })
-            .collect::<Result<Vec<_>, ExtensionError>>()?
-            .try_into()
-            .map_err(|_| ExtensionError::Invalid)?;
+        let edits = bound_edits(candidate, &snap)?;
         let revision = port
             .activate(ProjectionProposal {
                 source: snap.source,
@@ -64,5 +53,53 @@ impl SessionAction for Activate {
         Ok(format!(
             "Activated request-only context revision {revision}."
         ))
+    }
+}
+
+fn bound_edits(
+    candidate: super::Candidate<'_>,
+    snap: &norte_code_plugin_api::context_projection::ScopedContextSnapshot,
+) -> Result<norte_code_plugin_api::context_projection::ProjectionEdits, ExtensionError> {
+    candidate
+        .edits
+        .into_iter()
+        .map(|e| {
+            Ok(ContextEdit {
+                target: *snap.editable.get(e.part).ok_or(ExtensionError::Invalid)?,
+                replacement: e.text,
+            })
+        })
+        .collect::<Result<Vec<_>, ExtensionError>>()?
+        .try_into()
+        .map_err(|_| ExtensionError::Invalid)
+}
+
+impl norte_code_plugin_api::context_projection::ContextStrategy for Activate {
+    // Configuration supplies a fractional advisory trigger; measured usage is never fabricated.
+    #[allow(clippy::cast_precision_loss)]
+    fn needed(&self, p: norte_code_plugin_api::context_projection::ContextPressure) -> bool {
+        match (p.reported_tokens, p.max_context) {
+            (Some(used), Some(maximum))
+                if maximum > 0 && p.threshold > 0.0 && p.threshold <= 1.0 =>
+            {
+                used as f64 >= maximum as f64 * p.threshold
+            }
+            _ => false,
+        }
+    }
+    fn project(
+        &self,
+        pressure: norte_code_plugin_api::context_projection::ContextPressure,
+        snap: &norte_code_plugin_api::context_projection::ScopedContextSnapshot,
+    ) -> Option<norte_code_plugin_api::context_projection::ProjectionEdits> {
+        let keep = NonZeroUsize::new(pressure.keep_recent)?;
+        let candidate = super::plan(&snap.items, ObservationPolicy::Mask, None, keep, |id| {
+            snap.editable.contains_key(id)
+        })
+        .ok()?;
+        if candidate.edits.is_empty() {
+            return None;
+        }
+        bound_edits(candidate, snap).ok()
     }
 }

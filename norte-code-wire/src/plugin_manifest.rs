@@ -24,6 +24,8 @@ pub enum PluginCapability {
     ReadContext,
     /// Atomically activate a request-only checkpoint after revalidation.
     ActivateContext,
+    /// Generate ephemeral effective-context changes at authorized request boundaries.
+    TransformContext,
     /// Observe bounded, content-free session notifications.
     ObserveSession,
     /// Read state within the plugin's own logical session namespace.

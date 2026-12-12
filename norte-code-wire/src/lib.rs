@@ -44,27 +44,6 @@ pub use resource::*;
 pub use types::*;
 pub use wire::*;
 
-use serde::{Deserialize, Serialize};
-
-/// The lifecycle state of one plan.
-///
-/// It lives here and not with the plan's Markdown parser: it is a value that
-/// travels on the wire, while the parser is the server's file access.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-#[schemars(rename_all = "snake_case")]
-pub enum PlanStatus {
-    /// The user approved this plan.
-    Active,
-    /// The plan is awaiting the user's decision.
-    #[default]
-    Pending,
-    /// The user rejected or canceled this plan.
-    Canceled,
-}
-
 /// Plugin widget transport types.
 pub mod plugin_action;
 pub mod plugin_manifest;

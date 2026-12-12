@@ -451,7 +451,7 @@ async fn a_steer_with_media_the_model_cannot_take_is_refused_before_it_waits() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
             .turn_text("done."),
     );
     let (service, key, gate, stream) =

@@ -177,6 +177,26 @@ impl norte_code_plugin_api::supervision::SupervisedJobs for BoundSessionOperatio
             )
             .await
     }
+    async fn keys(
+        &self,
+        after: Option<&norte_code_plugin_api::supervision::WorkKey>,
+    ) -> Result<Vec<norte_code_plugin_api::supervision::WorkKey>, ExtensionError> {
+        use norte_code_plugin_api::supervision::WorkKey;
+        self.charge()?;
+        let _guard = (self.admit)(Some(PluginCapability::SuperviseJobs))?;
+        self.service
+            .sessions
+            .read(&self.session, |record| {
+                record
+                    .durable
+                    .supervised_work
+                    .keys_after(&self.owner, after.map(WorkKey::as_str))
+                    .take(16)
+                    .map(WorkKey::new)
+                    .collect()
+            })
+            .ok_or(ExtensionError::Unavailable)?
+    }
     async fn status(
         &self,
         key: &norte_code_plugin_api::supervision::WorkKey,

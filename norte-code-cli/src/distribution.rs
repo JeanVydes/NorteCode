@@ -7,47 +7,42 @@ pub(crate) fn register(plugins: &mut Plugins) -> BundledInventory {
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_context_compaction::ContextCompaction,
+        &norte_code_extension_context_compaction::ContextCompaction,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_task_planning::TaskPlanning,
+        &norte_code_extension_session_orchestration::SessionOrchestration,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_session_orchestration::SessionOrchestration,
+        &norte_code_extension_lifecycle_observations::LifecycleObservations,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_lifecycle_observations::LifecycleObservations,
+        &norte_code_extension_inference_policy::InferenceDefaults::default(),
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_inference_policy::InferenceDefaults::default(),
+        &norte_code_extension_review_tools::ReviewTools,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_review_tools::ReviewTools,
+        &norte_code_extension_context_recall::ContextRecall,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_context_recall::ContextRecall,
+        &norte_code_extension_inference_policy::ConserveOutput,
     );
     install(
         plugins,
         &mut inventory,
-        norte_code_extension_inference_policy::ConserveOutput,
-    );
-    install(
-        plugins,
-        &mut inventory,
-        norte_code_extension_inference_policy::RequirePublicText,
+        &norte_code_extension_inference_policy::RequirePublicText,
     );
     inventory
 }
@@ -55,7 +50,7 @@ pub(crate) fn register(plugins: &mut Plugins) -> BundledInventory {
 fn install(
     plugins: &mut Plugins,
     inventory: &mut BundledInventory,
-    extension: impl SessionExtension + 'static,
+    extension: &impl SessionExtension,
 ) {
     inventory.available.insert(extension.manifest().plugin);
     plugins.add(Box::new(ExtensionPlugin::new(extension)));
@@ -73,14 +68,14 @@ mod tests {
         let host = PluginHostAdapter::new();
         let mut plugins = Plugins::new();
         let inventory = register(&mut plugins);
-        let task = PluginId::new("task-planning");
+        assert!(
+            !inventory
+                .available
+                .contains(&PluginId::new("task-planning"))
+        );
+        let owner = PluginId::new("session-orchestration");
         let policy = CompositionPolicy {
-            bundled: Some([task.clone()].into()),
-            strategies: [(
-                norte_code_wire::plugin_manifest::tool_strategy("todo"),
-                task.clone(),
-            )]
-            .into(),
+            bundled: Some([owner.clone()].into()),
             ..Default::default()
         };
         host.try_install_distribution(
@@ -94,13 +89,13 @@ mod tests {
         let list = host.plugin_info();
         let row = list
             .iter()
-            .find(|entry| entry.name == task.as_str())
+            .find(|entry| entry.name == owner.as_str())
             .expect("packaged row");
         assert!(row.enabled && row.loaded);
-        assert_eq!(row.tools, ["todo"]);
+        assert_eq!(row.tools, ["child_work"]);
         let offered = host.scoped_model_tools();
-        let tool = offered.first().expect("task tool");
-        assert!(tool.selected_strategy && tool.generation.active());
+        let tool = offered.first().expect("work tool");
+        assert!(tool.generation.active());
 
         let empty = CompositionPolicy {
             bundled: Some(Default::default()),
@@ -113,7 +108,7 @@ mod tests {
         let disabled = host
             .plugin_info()
             .into_iter()
-            .find(|row| row.name == task.as_str())
+            .find(|row| row.name == owner.as_str())
             .expect("available but inactive");
         assert!(!disabled.enabled && disabled.tools.is_empty());
     }

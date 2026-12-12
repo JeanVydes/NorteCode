@@ -1,28 +1,27 @@
-"""Bounded live synthetic Savant benchmark; workspace-confined read is the only tool."""
+"""Bounded live synthetic storage benchmark; workspace-confined read is the only tool."""
 import argparse, concurrent.futures, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/benchmark-harness'))
 from runtime import Runtime, save
 from run import sample
-MODEL = "subq-savant-1.4"
+sys.path.insert(0,str(ROOT/"tools/terminal-bench-adapter/harbor_norte_agent"))
+from catalogue import select_route
 SEED = 20741
 TOKEN = hashlib.sha256(str(SEED).encode()).hexdigest()[:16]
-def run(binary,out):
+def run(binary,out,provider,model,providers,models,credential):
     out.mkdir(exist_ok=False,parents=True)
     with binary.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
-    save(out/'metadata.json',dict(model=MODEL, seed=SEED, binary_sha256=digest, host=platform.machine(), kernel=platform.release(), cpu_affinity=len(os.sched_getaffinity(0)), git=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(), max_turns=14, max_iterations=2, max_attempts=0))
+    save(out/'metadata.json',dict(provider=provider, model=model, seed=SEED, binary_sha256=digest, host=platform.machine(), kernel=platform.release(), cpu_affinity=len(os.sched_getaffinity(0)), git=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(), max_turns=14, max_iterations=2, max_attempts=0))
     def record(row):
         with (out/'outcomes.jsonl').open('a') as f: f.write(json.dumps(row)+'\n')
     for backend in ('memory','jsonl','sqlite'):
         with tempfile.TemporaryDirectory(prefix='norte-synthetic-') as tmp:
             rt=Runtime(binary,Path(tmp),backend,type('Unused',(),{'server_port':1})(),'fixture.txt',TOKEN)
-            save(rt.config/'providers.json',{'providers':{'subq':{'name':'SubQ','environment_keys':['SUBQ_API_KEY'],'wires':[{'api':'https://api.subq.ai/v1','schema':'openai','auth':'bearer'}]}}})
-            save(rt.config/'models.json',{'models':[{'id':MODEL,'provider_id':'subq','name':'Savant','limit':{'context':32000,'output':512},'modalities':{'input':['text'],'output':['text']},'supported_params':['tools']}]})
-            save(rt.config/'service.json',{'version':1,'default_agent':'norte-code','agents':[{'id':'norte-code','name':'Synthetic benchmark','default_provider':'subq','default_model':MODEL,'system_prompt':'Complete only the synthetic user task. Return short plain text. Use read only for fixture.txt if requested.','max_iterations':2,'retry':{'max_attempts':0},'skills':{'enabled':False},'tools':{'enabled':['read'],'confinement':{'workspace_only':True}},'approvals':{'allow':['read']}}]})
+            save(rt.config/'providers.json',providers)
+            save(rt.config/'models.json',models)
+            save(rt.config/'service.json',{'version':1,'default_agent':'norte-code','agents':[{'id':'norte-code','name':'Synthetic benchmark','default_provider':provider,'default_model':model,'system_prompt':'Complete only the synthetic user task. Return short plain text. Use read only for fixture.txt if requested.','max_iterations':2,'retry':{'max_attempts':0},'skills':{'enabled':False},'tools':{'enabled':['read'],'confinement':{'workspace_only':True}},'approvals':{'allow':['read']}}]})
             for k in ('ALL_PROXY','HTTP_PROXY','HTTPS_PROXY','NO_PROXY'): rt.env.pop(k,None)
-            if os.environ.get('SUBQ_API_KEY'): rt.env['SUBQ_API_KEY']=os.environ['SUBQ_API_KEY']
-            else: (rt.config/'secrets.json').symlink_to(Path.home()/'.config/norte-code/secrets.json')
             def turn(case,prompt,expected,sid=None):
                 t=time.monotonic(); before=sample(rt.proc.pid)
                 cmd=[str(binary),'-p',prompt,'--timeout','40']+(['--session-id',sid] if sid else [])
@@ -34,22 +33,27 @@ def run(binary,out):
                 record(row)
                 if not row['passed']: raise RuntimeError('Stopped on first unsuccessful live turn: '+json.dumps(row))
             try:
-                rt.start()
+                rt.start(service_env=credential)
                 sid=rt.api('sessions',{'agent_id':'norte-code','title':'Synthetic marker'})['session_id']
                 turn('plain','Remember the marker ALPINE-73. Return exactly ALPINE-73.','ALPINE-73',sid)
                 turn('tool_read','Read fixture.txt in this workspace using the read tool. Return only the text in the file.',TOKEN)
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:
                     jobs=[pool.submit(turn,'parallel_'+str(i),'Return exactly '+w+'.',w) for i,w in enumerate(('LIME','PEAR'))]
                     for j in jobs: j.result()
-                rt.stop();rt.start()
+                rt.stop();rt.start(service_env=credential)
                 restored=sid in json.dumps(rt.api('sessions'))
                 record(dict(backend=backend,case='restart_visibility',passed=restored==(backend!='memory'),restored=restored))
                 if backend!='memory' and restored: turn('resume','What was the marker? Return just the marker.', 'ALPINE-73',sid)
             finally: rt.stop()
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path)
+    for opt in ('providers-file','models-file','provider','model','credential-env'):
+        p.add_argument('--'+opt,required=True)
+    a=p.parse_args()
+    try: route=select_route(a.providers_file,a.models_file,a.provider,a.model,a.credential_env,os.environ)
+    except (ValueError,KeyError,OSError) as exc: p.error(str(exc))
     with tempfile.TemporaryDirectory(prefix='norte-pinned-') as tmp:
         binary=Path(tmp)/'norte'
         try: os.link(a.binary.resolve(),binary)
         except OSError: shutil.copy2(a.binary.resolve(),binary)
-        run(binary,a.out)
+        run(binary,a.out,a.provider,a.model,*route)

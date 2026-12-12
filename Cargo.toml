@@ -17,7 +17,6 @@ members = [
     "norte-code-store-sqlite",
     "tools/app-smoke",
     "extensions/context-compaction",
-    "extensions/task-planning",
     "extensions/session-orchestration",
     "extensions/lifecycle-observations",
     "extensions/inference-policy",

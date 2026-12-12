@@ -106,14 +106,14 @@ fn tool_selection_is_read_from_the_file() {
     let path = dir.join("config.json");
     std::fs::write(
         &path,
-        r#"{"version":1,"tools":{"enabled":["read"],"disabled":["shell","todo"]}}"#,
+        r#"{"version":1,"tools":{"enabled":["read"],"disabled":["shell","grep"]}}"#,
     )
     .expect("write");
     let loaded = Config::load(Some(&path), None).expect("load");
     assert_eq!(loaded.config.tools.enabled, ["read"]);
     assert_eq!(
         loaded.config.tools.disabled,
-        vec!["shell".to_owned(), "todo".to_owned()],
+        vec!["shell".to_owned(), "grep".to_owned()],
         "the list is read from the file"
     );
     std::fs::write(&path, r#"{"version":1}"#).expect("write");

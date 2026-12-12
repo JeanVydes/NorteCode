@@ -4,6 +4,19 @@ use crate::{GenerationLease, Plugin};
 use norte_code_plugin_api::{PluginCapability, PluginId, inference_policy::InferencePolicy};
 use std::sync::Arc;
 
+/// Profile-authorized candidate models and the policy owners from the same revision.
+pub type RoutePolicies = (
+    Vec<String>,
+    Vec<(GenerationLease, Arc<dyn InferencePolicy>)>,
+);
+
+/// Explicit registry owner, revocable generation and its public data-only strategy.
+pub type ContextRegistration = (
+    PluginId,
+    GenerationLease,
+    Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>,
+);
+
 impl PluginHostAdapter {
     fn granted_contributions<T: ?Sized>(
         &self,
@@ -30,6 +43,37 @@ impl PluginHostAdapter {
                 get(&**resident.read()).map(|object| (lease, object))
             })
             .collect()
+    }
+    /// Return the explicitly selected context strategy and the generation needed
+    /// to reserve its callbacks. A sole installed contributor is not an opt-in.
+    pub fn context_strategy(
+        &self,
+        allow: impl Fn(&PluginId, PluginCapability) -> bool,
+    ) -> Option<ContextRegistration> {
+        use norte_code_plugin_api::context_projection::AUTOMATIC_CONTEXT;
+        let registry = self.registry.get()?;
+        let active = registry.current();
+        let owner = active.policy.strategies.get(AUTOMATIC_CONTEXT)?;
+        if active.resolved.strategies.get(AUTOMATIC_CONTEXT) != Some(owner) {
+            return None;
+        }
+        let name = owner.as_str();
+        let manifest = registry.inventory.manifests.get(name)?;
+        let caps = [
+            PluginCapability::ReadHistory,
+            PluginCapability::ReadContext,
+            PluginCapability::TransformContext,
+        ];
+        if !caps
+            .into_iter()
+            .all(|cap| manifest.capabilities.contains(&cap) && allow(owner, cap))
+        {
+            return None;
+        }
+        let lease = GenerationLease::new(active.permits.get(name)?);
+        let resident = active.plugins.resident(name)?;
+        let strategy = resident.read().context_strategy()?;
+        Some((owner.clone(), lease, strategy))
     }
     /// Metadata-only restrictions from the active graph in resolved order.
     pub fn tool_gates(
@@ -68,10 +112,7 @@ impl PluginHostAdapter {
         profile: &str,
         provider: &str,
         allow: impl Fn(&PluginId, PluginCapability) -> bool,
-    ) -> (
-        Vec<String>,
-        Vec<(GenerationLease, Arc<dyn InferencePolicy>)>,
-    ) {
+    ) -> RoutePolicies {
         let Some(registry) = self.registry.get() else {
             return (Vec::new(), Vec::new());
         };

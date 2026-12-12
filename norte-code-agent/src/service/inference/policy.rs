@@ -33,7 +33,7 @@ impl Service {
             match policy.recover(input) {
                 RecoveryDecision::Stop => return None,
                 RecoveryDecision::RetryAfter(requested) => {
-                    delay = delay.max(requested.min(input.ceiling))
+                    delay = delay.max(requested.min(input.ceiling));
                 }
             }
         }

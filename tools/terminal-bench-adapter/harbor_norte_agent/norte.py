@@ -1,6 +1,6 @@
 """Harbor installed-agent adapter that runs the Norte CLI headless."""
 
-import json
+import os
 import shlex
 from pathlib import Path
 from typing import ClassVar, override
@@ -13,6 +13,7 @@ from harbor.agents.options import InstalledAgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harbor_norte_agent.catalogue import select_route
 from harbor_norte_agent.config import SyntheticConfig
 from harbor_norte_agent.transcript import parse_transcript
 
@@ -21,7 +22,6 @@ _REMOTE_BINARY_PATH = f"{_REMOTE_BIN_DIR}/norte"
 _REMOTE_CONFIG_DIR = "$HOME/.config/norte-code"
 _STAGING_BINARY = "/tmp/norte-agent-binary"
 _STAGING_CONFIG_DIR = "/tmp/norte-agent-config"
-_STAGING_SECRETS = "/tmp/norte-agent-secrets.json"
 _TRANSCRIPT_FILE = "norte.txt"
 
 
@@ -69,6 +69,9 @@ class NorteOptions(InstalledAgentOptions):
         default=None,
         description="Value for --model; falls back to the model Harbor passes with -m.",
     )
+    providers_file: str | None = None
+    models_file: str | None = None
+    credential_env: str | None = None
     thinking: str | None = Field(default=None, description="Value for --thinking.")
     session_persists: bool = Field(
         default=False,
@@ -81,9 +84,8 @@ class NorteAgent(BaseInstalledAgent):
 
     The container gets a synthetic configuration (see
     :mod:`harbor_norte_agent.config`), never the host's: one agent with the
-    ``shell`` tool, a provider catalogue holding SubQ, and no default model or
-    provider. Credentials arrive only through ``extra_env``, so the caller
-    decides what the run can see.
+    ``shell`` tool, a caller-selected provider catalogue, and no default model or
+    provider. Only the selected provider's named host environment variable is passed to service startup.
     """
 
     capabilities = AgentCapabilities()
@@ -111,6 +113,7 @@ class NorteAgent(BaseInstalledAgent):
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
+        self._route()  # Fail before installation or network access.
         await self.ensure_system_dependencies(
             environment,
             ("bash", "curl", "git", "coreutils", "build_tools", "ca_certificates"),
@@ -148,6 +151,7 @@ class NorteAgent(BaseInstalledAgent):
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
+        providers, models, credential = self._route()
         # upload_file takes a literal container path, so files land in a
         # staging directory and are moved into place by a shell that expands
         # $HOME.
@@ -160,7 +164,7 @@ class NorteAgent(BaseInstalledAgent):
         )
         if (binary := self._options().binary) is not None:
             await self._upload_binary(environment, Path(binary).expanduser())
-        for name, body in SyntheticConfig().files().items():
+        for name, body in SyntheticConfig(providers, models).files().items():
             await self._upload_config_text(
                 environment,
                 content=body,
@@ -174,28 +178,11 @@ class NorteAgent(BaseInstalledAgent):
                 f"rmdir {_STAGING_CONFIG_DIR}"
             ),
         )
-        # The service reads provider keys from its environment or from
-        # secrets.json; the daemon does not reliably inherit an exec-only env,
-        # so the keys the caller passed are written beside the config (0600).
-        secrets = self._secrets_document()
-        if secrets:
-            await self._upload_config_text(
-                environment,
-                content=secrets,
-                remote_path=_STAGING_SECRETS,
-                filename="secrets.json",
-            )
-            await self.exec_as_agent(
-                environment,
-                command=(
-                    f'mv {_STAGING_SECRETS} "{_REMOTE_CONFIG_DIR}/secrets.json" && '
-                    f'chmod 600 "{_REMOTE_CONFIG_DIR}/secrets.json"'
-                ),
-            )
         # The prompt CLI talks to the local service, so it must be running.
         await self.exec_as_agent(
             environment,
             command=f'export PATH="{_REMOTE_BIN_DIR}:$PATH"; norte service up',
+            env=credential,
         )
 
     @override
@@ -210,25 +197,16 @@ class NorteAgent(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=self._build_run_command(instruction, options),
-            env=dict(self._extra_env) or None,
+            env={},
             timeout_sec=None,
         )
 
-    def _secrets_document(self) -> str:
-        """Provider keys from the caller's explicit env, as secrets.json.
-
-        Norte names the key by provider id (``subq``) and falls back to the
-        variable its catalogue entry declares (``SUBQ_API_KEY``), so both
-        spellings of a passed variable are written.
-        """
-        entries: dict[str, str] = {}
-        for provider, entry in SyntheticConfig().providers["providers"].items():
-            for variable in entry.get("environment_keys", []):
-                value = self._extra_env.get(variable)
-                if value:
-                    entries[provider] = value
-                    entries[variable] = value
-        return json.dumps(entries, indent=2, sort_keys=True) if entries else ""
+    def _route(self):
+        if self._extra_env:
+            raise ValueError("do not set Harbor agent env: Harbor exposes it to all commands; set the named credential in the host environment instead")
+        options = self._options()
+        return select_route(options.providers_file, options.models_file, options.provider,
+                            options.model or self.model_name, options.credential_env, os.environ)
 
     async def _upload_binary(self, environment: BaseEnvironment, binary: Path) -> None:
         if not binary.is_file():

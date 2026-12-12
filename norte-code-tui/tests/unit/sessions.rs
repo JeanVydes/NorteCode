@@ -493,31 +493,6 @@ fn a_model_changed_event_refreshes_the_rail_window() {
 }
 #[test]
 
-fn a_session_todos_event_updates_the_rail_model() {
-    use norte_code_wire::{TodoInfo, TodoStatus};
-
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let mut commands = None;
-    let event = norte_code_wire::ServerEvent {
-        request_id: 1,
-        session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::SessionTodos(SessionTodosEvent {
-            todos: vec![TodoInfo {
-                content: "write tests".to_owned(),
-                status: TodoStatus::InProgress,
-            }],
-        }),
-    };
-
-    fold(&event.into(), &mut tree, &mut model, &mut commands);
-
-    assert_eq!(model.session().todos.len(), 1);
-    assert_eq!(model.session().todos[0].content, "write tests");
-    assert_eq!(model.session().todos[0].status, TodoStatus::InProgress);
-}
-#[test]
-
 fn closing_rename_returns_focus_to_the_sessions_page() {
     let mut model = UiModel::detached();
     model.tab = Tab::Sessions;
@@ -592,42 +567,6 @@ fn background_jobs_are_not_shown_in_the_rail() {
         .collect();
     assert!(!painted.contains("JOBS"), "{painted}");
     assert!(!painted.contains("echo hello"), "{painted}");
-}
-#[test]
-
-fn a_finished_plan_tool_refreshes_the_rail_immediately() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let session = SessionKey::new("session_1");
-    model.focus_session(&session);
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    fold(
-        &tool_finished("plan", false),
-        &mut tree,
-        &mut model,
-        &mut commands,
-    );
-
-    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail(key)) if key == session));
-}
-#[test]
-
-fn a_failed_plan_tool_does_not_refresh_the_rail() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    fold(
-        &tool_finished("plan", true),
-        &mut tree,
-        &mut model,
-        &mut commands,
-    );
-
-    assert!(commands_rx.try_recv().is_err());
 }
 #[test]
 

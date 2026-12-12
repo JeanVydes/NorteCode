@@ -20,6 +20,13 @@ pub fn manifest() -> PluginManifest {
         PluginCapability::ActivateContext,
     ]);
     manifest
+        .capabilities
+        .insert(PluginCapability::TransformContext);
+    manifest.contributions.insert(
+        norte_code_plugin_api::context_projection::AUTOMATIC_CONTEXT.into(),
+        norte_code_plugin_api::ContributionKind::Strategy,
+    );
+    manifest
 }
 
 /// Invocation-bound preview for the first public operation gate.
@@ -111,6 +118,13 @@ pub struct ContextCompaction;
 impl norte_code_plugin_api::SessionExtension for ContextCompaction {
     fn manifest(&self) -> PluginManifest {
         manifest()
+    }
+
+    fn context_strategy(
+        &self,
+    ) -> Option<std::sync::Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>>
+    {
+        Some(std::sync::Arc::new(super::activate::Activate))
     }
 
     fn actions(&self) -> Vec<norte_code_plugin_api::ActionContribution> {

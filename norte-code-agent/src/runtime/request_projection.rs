@@ -3,6 +3,9 @@
 use norte::{CallId, Message, NodeId, Part, Role};
 use norte_code_wire::context_projection::{ContextPartId, ProjectionEdits};
 
+mod automatic;
+pub(crate) use automatic::AutomaticProjection;
+
 type EffectPermit = Box<dyn Send + Sync>;
 type Check = dyn Fn() -> Option<EffectPermit> + Send + Sync;
 
@@ -47,18 +50,23 @@ impl super::Harness {
         &self,
         session: &super::Session,
         history: &mut [Message],
-    ) -> norte::error::Result<bool> {
-        let Some((p, grant)) = &self.projection else {
-            return Ok(false);
-        };
+    ) -> norte::error::Result<Option<LiveProjection>> {
         let Some(head) = session.head else {
-            return Ok(false);
+            return Ok(None);
         };
-        if session.id != p.graph || !grant.active() {
-            return Ok(false);
+        if let Some((p, grant)) = &self.projection
+            && session.id == p.graph
+            && grant.active()
+        {
+            let ids = self.store.ancestors(head).await?;
+            if grant.active() && materialize(&ids, history, p.head, &p.edits) {
+                return Ok(Some(grant.clone()));
+            }
         }
-        let ids = self.store.ancestors(head).await?;
-        Ok(grant.active() && materialize(&ids, history, p.head, &p.edits))
+        let Some(auto) = self.activation.as_ref().and_then(|a| a.context.as_ref()) else {
+            return Ok(None);
+        };
+        auto.apply(self, session, head, history).await
     }
 }
 

@@ -45,6 +45,7 @@ impl BundledInventory {
 
 /// Whether a reload preserves the active packaged selection (disk administration), or
 /// resolves the candidate's explicit selection, including None = executable defaults.
+#[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Current,
     Configured(Option<&'a BTreeSet<PluginId>>),

@@ -148,7 +148,6 @@ pub(in crate::app) fn fold_tool_event(
     kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
     if let ServerEventKind::ToolStarted(started) = kind {
         fold_tool_started(
@@ -181,7 +180,6 @@ pub(in crate::app) fn fold_tool_event(
             },
             tree,
             model,
-            commands,
         );
         return;
     }
@@ -190,7 +188,7 @@ pub(in crate::app) fn fold_tool_event(
     }
 }
 
-/// Finish a tool row and refetch the rail as soon as a plan changes.
+/// Terminal state reported for one tool row.
 #[derive(Clone, Copy)]
 struct ToolCompletion<'a> {
     call_id: &'a str,
@@ -206,7 +204,6 @@ fn fold_tool_finished(
     completion: ToolCompletion<'_>,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
 ) {
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.finish_tool(
@@ -224,13 +221,6 @@ fn fold_tool_finished(
         stream.start_thinking();
     }
     model.session_mut().turn = TurnState::Thinking;
-    if completion.tool == "plan"
-        && !completion.is_error
-        && let Some(session) = model.session().key.clone()
-        && let Some(commands) = commands.as_ref()
-    {
-        let _ = commands.try_send(UiCommand::RefreshRail(session));
-    }
 }
 
 fn fold_tool_started(

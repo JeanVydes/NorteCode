@@ -8,4 +8,4 @@ All nine cancellation cases saw a decoded delta, no visible text, and a cancelle
 
 * [Raw samples](samples.jsonl), [build and run fingerprints](metadata.json), [summary](summary.json).
 * [Reproduction and clock definitions](../../README.md#sdk-transport-model-and-client-stream-timing).
-* [Separate live Savant workload](../../savant-storage/README.md).
+* [Separate live Savant workload](../../live-storage/README.md).

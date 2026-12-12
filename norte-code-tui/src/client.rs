@@ -82,8 +82,6 @@ pub(crate) enum ClientEvent {
     McpFailed(ClientError),
     /// The catalogue of models, grouped by provider.
     Models(Vec<norte_code_wire::ModelInfo>),
-    /// The plan list of the attached session.
-    Plans(Vec<norte_code_wire::PlanSummary>),
     /// The job list of the attached session.
     Jobs(Vec<norte_code_wire::JobInfo>),
     /// The child sessions the attached session has spawned.
@@ -271,7 +269,7 @@ pub(crate) enum UiCommand {
     RefreshMcp,
     /// Loads a session inventory.
     FetchArtifacts(SessionKey),
-    /// Refetch the plans, jobs and subagents shown in the rail.
+    /// Refetch the jobs and subagents shown in the rail.
     RefreshRail(SessionKey),
     /// Fetch the page of history before a turn, for a reader who scrolled up.
     ReloadHistory(SessionKey),
@@ -716,18 +714,12 @@ async fn fetch_global_views(api: &Arc<RestClient>, events: &Sender<ClientEvent>)
     }
 }
 
-/// Refetch the session's plans, jobs and children.
+/// Refetch the session's jobs and children.
 async fn refresh_rail(api: &RestClient, session: &SessionKey, events: &Sender<ClientEvent>) {
-    let (plans, jobs, children) = tokio::join!(
-        api.plans(session.as_str()),
+    let (jobs, children) = tokio::join!(
         api.list_jobs(session.as_str()),
         api.child_sessions(session.as_str())
     );
-    if let Ok(plans) = plans {
-        let _ = events
-            .send(ClientEvent::Plans(plans).for_session(session))
-            .await;
-    }
     if let Ok(jobs) = jobs {
         let _ = events
             .send(ClientEvent::Jobs(jobs).for_session(session))

@@ -234,7 +234,6 @@ impl NorteCodeRaepHost {
     }
 
     /// Gives plugins a way to ask this host about the current session.
-    #[must_use]
     pub(crate) fn with_plugin_host(
         mut self,
         plugin_host: Arc<PluginHostAdapter>,

@@ -62,11 +62,10 @@ pub(in crate::app) fn fold(
         | ServerEventKind::ToolOutput { .. }
         | ServerEventKind::ToolFinished { .. }
         | ServerEventKind::Delta { .. }) => {
-            fold_tool_event(kind, tree, model, commands);
+            fold_tool_event(kind, tree, model);
         }
         kind @ (ServerEventKind::PluginProgress { .. }
         | ServerEventKind::PluginChanged { .. }
-        | ServerEventKind::PlanList { .. }
         | ServerEventKind::JobList { .. }
         | ServerEventKind::JobStarted { .. }
         | ServerEventKind::JobFinished { .. }
@@ -88,9 +87,6 @@ pub(in crate::app) fn fold(
             }
         }
         ServerEventKind::HistoryRewound(_) => history::rewound(tree, model, commands.as_ref()),
-        ServerEventKind::SessionTodos(todos) => {
-            model.session_mut().todos.clone_from(&todos.todos);
-        }
         ServerEventKind::SessionRenamed(renamed) => {
             fold_session_renamed(event.session.as_ref(), &renamed.title, model);
         }

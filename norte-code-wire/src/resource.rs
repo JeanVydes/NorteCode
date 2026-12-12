@@ -6,42 +6,7 @@ use serde::{Deserialize, Serialize};
 mod agent;
 pub use agent::*;
 
-pub use crate::{JobState, PlanStatus};
-
-/// One plan as the host lists it.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PlanSummary {
-    /// Stable plan identifier, also the Markdown filename.
-    #[serde(default)]
-    pub id: String,
-    /// The plan text.
-    #[serde(default)]
-    pub content: String,
-    /// Where the plan stands.
-    #[serde(default)]
-    pub status: PlanStatus,
-    /// Its title from the front matter, when it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Revisions after the initial proposal.
-    #[serde(default)]
-    pub revision: u32,
-    /// The model that proposed it, when the front matter names one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-}
-
-impl PlanStatus {
-    /// A short label a person can read in a list.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Pending => "awaiting approval",
-            Self::Canceled => "canceled",
-        }
-    }
-}
+pub use crate::JobState;
 
 /// Where a session stands, as the management API reports it.
 ///

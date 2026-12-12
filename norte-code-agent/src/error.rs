@@ -67,9 +67,6 @@ pub enum ServiceError {
     /// A reasoning setting is malformed or unsupported by the model.
     #[error("reasoning: {0}")]
     Reasoning(#[from] crate::ReasoningError),
-    /// Plan state could not be read or written.
-    #[error("plan: {0}")]
-    Plan(#[from] crate::PlanError),
     /// An approval rule could not be read or written.
     #[error("approval: {0}")]
     Approval(String),

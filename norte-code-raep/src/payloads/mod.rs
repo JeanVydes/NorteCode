@@ -9,9 +9,7 @@ use norte_code_wire::payload::{
     DelegatorStateChanged, TokenChannel, TokenDelta, ToolFinished, ToolOutput, ToolStarted,
     ToolStatus,
 };
-use norte_code_wire::{
-    JobsStoppedEvent, ReasoningDowngradedEvent, SessionStatsEvent, SessionTodosEvent,
-};
+use norte_code_wire::{JobsStoppedEvent, ReasoningDowngradedEvent, SessionStatsEvent};
 use raep_types::{ErrorPayload, HistoryItem, HistoryPage, StopReason, TurnState, TurnStateChanged};
 use serde::Serialize;
 use serde_json::Value;

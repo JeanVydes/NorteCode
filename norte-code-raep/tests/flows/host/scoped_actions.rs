@@ -79,7 +79,7 @@ impl SessionAction for Paused {
 
 fn host_with_fixture(pause: Arc<Paused>) -> NorteCodeRaepHost {
     let mut plugins = Plugins::new();
-    plugins.add(Box::new(ExtensionPlugin::new(Fixture(pause))));
+    plugins.add(Box::new(ExtensionPlugin::new(&Fixture(pause))));
     let adapter = PluginHostAdapter::new();
     adapter
         .try_install_plugins(Arc::new(plugins), &[], &Default::default())

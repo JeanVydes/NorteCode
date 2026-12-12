@@ -1,4 +1,6 @@
-# Savant 1.4: storage smoke benchmark, 2026-12-09
+# Live storage benchmark
+
+## Historical result: Savant 1.4, 2026-12-09
 
 **14/14 actual model turns passed, plus 3/3 restart checks.** This is one short integration check per workload/backend, not a model-quality leaderboard, a storage speed ranking, or a load test. The seed specifies the fixture contents, not model sampling. The Norte CLI and RAEP server ran in private temporary directories; a workspace-confined `read` was the only enabled tool. No repository contents, credentials or user messages were used as prompts. The CLI referenced the existing key source, not a credential pasted into a command.
 
@@ -10,16 +12,18 @@
 
 Times are client wall time, not time to first token. The exact file value was absent from the prompt. Model identity is the pinned **requested** provider/model `subq/subq-savant-1.4`, not an attested internal SubQ model revision. The provider request count, token usage, billing, and live-service RSS were not recorded; 14 is **turns**, not HTTP requests. Do not infer zero cost or attribute latency differences to persistence. This does not test host power loss, multi-machine scaling, or sustained concurrency.
 
-## Reproduction
+## Reproduce with an explicit route
 
-Run from this checkout with the built Norte CLI, a fresh output directory, and Python 3.11+. Launch commands used:
+The generic runner does not choose a provider/model, load personal credentials, or use a key store. Supply canonical catalogue files, a matching pair of IDs and the name of one credential environment variable declared by that provider. Set that variable outside the command (e.g. using your CI secret store); only the daemon receives it. Python 3.11+:
 
 ```sh
-python3 -B benchmarks/savant-storage/run.py --binary ~/Projects/NorteCode/target/debug/norte --out benchmarks/savant-storage/live-01
-python3 -B benchmarks/savant-storage/failures.py --binary ~/Projects/NorteCode/target/debug/norte --out benchmarks/savant-storage/replay-02
+python3 -B benchmarks/live-storage/run.py --binary /path/to/norte --out /tmp/new-live-run \
+  --providers-file /path/to/providers.json --models-file /path/to/models.json \
+  --provider "$PROVIDER_ID" --model "$MODEL_ID" --credential-env "$CREDENTIAL_ENV_NAME"
+python3 -B benchmarks/live-storage/failures.py --binary /path/to/norte --out /tmp/new-replay
 ```
 
-Only the first command contacts SubQ. It targets the official HTTPS endpoint, uses the existing SUBQ_API_KEY or native CLI key store, enables only workspace-confined read, caps the plan at 14 turns and concurrency at two, and stops on an unsuccessful turn. One simultaneous sibling may already be in flight. Each service starts with isolated HOME/XDG paths and synthetic files. The recorded live run used the CLI setting `retry.max_attempts=1` (one additional retry on a transient failure) with two model/tool-loop iterations. Subsequent live runs disable retries entirely to stop immediately on a rate limit, pin the binary before launching clients, and capture service resource snapshots. Those later safeguards do not retroactively supply metrics for the recorded live run. No raw model transcripts or keys are logged. With existing output directories, pass new names.
+Only the first command makes live calls. Choose a fresh output directory. Current limits: 14 turns, concurrency two, two model/tool iterations, no retries. The historical run used one retry; later metrics do not apply retroactively.
 
 Norte CLI `0.1.0`, binary SHA-256 `62a9aef72d1de2f08a55ccde9fc77f75133b53dffc55dac852f01993005e8136`; the working tree was under concurrent development. The binary's hash, not an assumption that HEAD fully describes it, identifies the tested artifact. Machine/seed/checkout metadata and individual outcomes: [live metadata](live-01/metadata.json), [live samples](live-01/outcomes.jsonl).
 

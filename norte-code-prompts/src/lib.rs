@@ -116,9 +116,6 @@ pub const BACKGROUND_JOB_REPORT: &str = include_str!("../prompts/background_job_
 
 /// Description for the built-in `grep` tool.
 pub const TOOL_GREP: &str = include_str!("../prompts/tool_grep.md");
-/// Description for the built-in `todo` tool.
-pub const TOOL_TODO: &str = include_str!("../prompts/tool_todo.md");
-
 /// Description for the built-in `skill` tool.
 pub const TOOL_SKILL: &str = include_str!("../prompts/tool_skill.md");
 /// Description for the built-in `skill_resource` tool.
@@ -128,9 +125,6 @@ pub const TOOL_SKILL_SCRIPT: &str = include_str!("../prompts/tool_skill_script.m
 
 /// Description for the built-in `manage_jobs` tool.
 pub const TOOL_MANAGE_JOBS: &str = include_str!("../prompts/tool_manage_jobs.md");
-/// Description for the built-in `plan` tool.
-pub const TOOL_PLAN: &str = include_str!("../prompts/tool_plan.md");
-
 /// Description for the built-in `spawn_agent` tool.
 pub const TOOL_SPAWN_AGENT: &str = include_str!("../prompts/tool_spawn_agent.md");
 /// Description for the built-in `message_agent` tool.

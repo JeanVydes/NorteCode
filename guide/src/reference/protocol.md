@@ -64,7 +64,7 @@ request, `Committed`, then `TurnFinished`.
 | `ToolStarted`, `ToolFinished`, `ToolOutput` | Tool activity, live output chunks, result, error, duration. |
 | `RequestReconstructed` | Usage, reported cost, timing, cache, truncation, tools. |
 | `Committed { version }` | A commit landed. |
-| `MessageReplayed`, `SessionTodos`, `SessionStats` | Resume prefix: past messages, todo list, accumulated usage. |
+| `MessageReplayed`, `SessionStats` | Resume prefix: past messages and accumulated usage. |
 | `CompactionStarted`, `CompactionFinished` | Compaction progress, summary and new session id. |
 | `CostUpdated`, `CostNotReported` | Ledger totals and unpriced requests. |
 | `ModelChanged`, `ModelQueued` | Model switches (immediate or queued). |

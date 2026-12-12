@@ -12,6 +12,8 @@ enum Request {
     Submit(Specification),
     /// Start exactly one candidate in a bounded list; priorities compare only inside this call.
     SubmitNext { candidates: Vec<Candidate> },
+    /// List this session's own work keys in lexical order, continuing after an optional key.
+    List { after: Option<String> },
     /// Inspect the current status without starting new work.
     Status { key: String },
     /// Collect the bounded answer of a completed child, only with a separate read grant.
@@ -59,7 +61,7 @@ fn select(mut candidates: Vec<Candidate>) -> Result<Specification, ExtensionErro
     Ok(candidates.swap_remove(index).work)
 }
 struct ChildTool;
-fn summary(receipt: WorkReceipt) -> String {
+fn summary(receipt: &WorkReceipt) -> String {
     let child = receipt
         .child
         .as_ref()
@@ -79,13 +81,26 @@ impl TypedSessionTool<Request> for ChildTool {
     ) -> Result<SessionToolText, ExtensionError> {
         let jobs = session.supervised_jobs()?;
         let text = match request {
-            Request::Submit(spec) => summary(jobs.submit(spec.into_work()?).await?),
+            Request::Submit(spec) => summary(&jobs.submit(spec.into_work()?).await?),
             Request::SubmitNext { candidates } => {
-                summary(jobs.submit(select(candidates)?.into_work()?).await?)
+                summary(&jobs.submit(select(candidates)?.into_work()?).await?)
+            }
+            Request::List { after } => {
+                let cursor = after.map(WorkKey::new).transpose()?;
+                let keys = jobs.keys(cursor.as_ref()).await?;
+                if keys.is_empty() {
+                    "No further work keys.".to_owned()
+                } else {
+                    keys.iter()
+                        .map(WorkKey::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
             }
             Request::Status { key } => jobs
                 .status(&WorkKey::new(key)?)
                 .await?
+                .as_ref()
                 .map_or_else(|| "No work registered for this key.".to_owned(), summary),
             Request::Result { key } => match jobs.result(&WorkKey::new(key)?).await? {
                 Some(answer) if answer.truncated() => {
@@ -94,7 +109,7 @@ impl TypedSessionTool<Request> for ChildTool {
                 Some(answer) => answer.text().to_owned(),
                 None => "No retained successful output for this key.".to_owned(),
             },
-            Request::Cancel { key } => summary(jobs.cancel(&WorkKey::new(key)?).await?),
+            Request::Cancel { key } => summary(&jobs.cancel(&WorkKey::new(key)?).await?),
         };
         SessionToolText::new(text)
     }

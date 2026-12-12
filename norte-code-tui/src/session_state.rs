@@ -1,8 +1,7 @@
 //! The state that belongs to exactly one session.
 //!
 //! Everything here describes a single conversation: its connection, its turn,
-//! its plan and todo lists, and the model it
-//! runs. Keeping it in one struct is what lets the interface hold more than
+//! and the model it runs. Keeping it in one struct is what lets the interface hold more than
 //! one of them later without hunting for fields scattered across `UiModel`.
 
 use crate::context::ContextUsage;
@@ -62,10 +61,6 @@ pub(crate) struct SessionScopedState {
     pub(crate) reasoning: Option<norte_code_wire::Reasoning>,
     /// A session-local debug toggle; never written to the preferences file.
     pub(crate) debug_override: Option<DebugOverlayMode>,
-    /// The session's plans.
-    pub(crate) plans: Vec<norte_code_wire::PlanSummary>,
-    /// The session's task list.
-    pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
     /// The session's background jobs.
     pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
     /// The children this session spawned, in spawn order.
@@ -101,8 +96,6 @@ impl Default for SessionScopedState {
             pending_reasoning: None,
             reasoning: None,
             debug_override: None,
-            plans: Vec::new(),
-            todos: Vec::new(),
             jobs: Vec::new(),
             subagents: Vec::new(),
             plugin_rail: None,

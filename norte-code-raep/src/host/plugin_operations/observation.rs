@@ -24,14 +24,14 @@ impl NorteCodeRaepHost {
             .unwrap_or_default();
         let journal = self.state.lock().await;
         let published = journal.sequences.get(key).copied().unwrap_or_default();
-        let lost = journal.publication_gaps.contains(key) || (tip == 0 && published > 0);
+        let has_gap = journal.publication_gaps.contains(key) || (tip == 0 && published > 0);
         drop(journal);
         let status = |kind, sequence, turn_id| SessionObservation {
             kind,
             sequence,
             turn_id,
         };
-        if after.is_some_and(|seq| seq > tip) || lost {
+        if after.is_some_and(|seq| seq > tip) || has_gap {
             return Ok(status(ObservationKind::Gap, tip, None));
         }
         let Some(after) = after else {

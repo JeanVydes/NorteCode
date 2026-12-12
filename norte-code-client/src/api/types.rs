@@ -205,12 +205,6 @@ pub(crate) struct SessionListResponse {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct PlanListResponse {
-    #[serde(default)]
-    pub(crate) entries: Vec<norte_code_wire::PlanSummary>,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct ChildSessionListResponse {
     #[serde(default)]
     pub(crate) children: Vec<norte_code_wire::ChildSessionSummary>,

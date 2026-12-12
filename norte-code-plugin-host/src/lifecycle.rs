@@ -27,8 +27,6 @@ pub struct ScopedModelTool {
     pub manifest: Arc<PluginManifest>,
     /// Tool declaration and implementation.
     pub tool: norte_code_plugin_api::SessionToolContribution,
-    /// The manifest and composition designate this implementation as a strategy.
-    pub selected_strategy: bool,
     /// Generation checked again at every permitted effect.
     pub generation: GenerationLease,
 }
@@ -193,18 +191,19 @@ impl Inventory {
                     ));
                 }
                 let key = norte_code_wire::plugin_manifest::tool_strategy(tool.name.as_str());
-                let selected_strategy = match resolved.strategies.get(&key) {
-                    Some(selected) if selected == owner => policy.strategies.contains_key(&key),
-                    Some(_) => continue,
-                    None => false,
-                };
+                if resolved
+                    .strategies
+                    .get(&key)
+                    .is_some_and(|selected| selected != owner)
+                {
+                    continue;
+                }
                 if !names.insert(tool.name.as_str()) {
                     return Err(format!("ambiguous plugin tool: {}", tool.name));
                 }
                 scoped_tools.push(ScopedModelTool {
                     manifest: manifest.clone(),
                     tool: tool.clone(),
-                    selected_strategy,
                     generation: GenerationLease::new(permit),
                 });
             }

@@ -11,9 +11,9 @@ use crate::types::{
 };
 use crate::wire::SideEffect;
 use crate::{
-    ActiveTurnInfo, CompactionReason, MediaPart, Modality, OutputStream, PlanSummary, PluginId,
+    ActiveTurnInfo, CompactionReason, MediaPart, Modality, OutputStream, PluginId,
     PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
-    TelemetryRecord, TodoInfo, ToolInfo, TurnPhaseName, Usage,
+    TelemetryRecord, ToolInfo, TurnPhaseName, Usage,
 };
 
 /// A session now exists.
@@ -332,14 +332,6 @@ pub struct SessionPhaseChanged {
     pub turn: Option<u64>,
     /// The phase now.
     pub phase: Phase,
-}
-
-/// A `SESSION_TODOS` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SessionTodosEvent {
-    /// The session's task list, in the model's order.
-    #[serde(default)]
-    pub todos: Vec<TodoInfo>,
 }
 
 /// Compaction started.
@@ -692,14 +684,6 @@ pub struct CatalogDetail {
     pub providers: Vec<CatalogProviderInfo>,
     /// One entry per model.
     pub models: Vec<CatalogModelInfo>,
-}
-
-/// The plans of a session.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlanList {
-    /// One entry per plan.
-    pub plans: Vec<PlanSummary>,
 }
 
 /// The models the catalogue knows.

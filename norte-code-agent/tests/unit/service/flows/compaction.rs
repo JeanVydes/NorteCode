@@ -16,13 +16,13 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
                 norte::StreamEvent::ToolCallStart {
                     index: 0,
                     call_id: call,
-                    name: "todo".to_owned(),
+                    name: "list_agents".to_owned(),
                 },
                 norte::StreamEvent::ToolCallDelta {
                     index: 0,
                     call_id: call,
                     name: None,
-                    arguments: serde_json::json!({"todos": []}).to_string(),
+                    arguments: serde_json::json!({}).to_string(),
                 },
                 norte::StreamEvent::Finish(FinishReason::ToolCalls),
             ])
@@ -126,13 +126,13 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
         norte::StreamEvent::ToolCallStart {
             index: 0,
             call_id: call,
-            name: "todo".to_owned(),
+            name: "list_agents".to_owned(),
         },
         norte::StreamEvent::ToolCallDelta {
             index: 0,
             call_id: call,
             name: None,
-            arguments: serde_json::json!({"todos": []}).to_string(),
+            arguments: serde_json::json!({}).to_string(),
         },
         norte::StreamEvent::Finish(FinishReason::ToolCalls),
     ]));
@@ -451,45 +451,4 @@ async fn a_pinned_turn_stays_verbatim_through_compaction() {
         !seed_texts.iter().any(|text| text == "question two"),
         "the unpinned turn was summarized away: {seed_texts:?}"
     );
-}
-
-#[test]
-fn legacy_checklist_restore_requires_a_successful_matching_model_tool_result() {
-    use crate::service::turn::history::restored_todos;
-    let id = CallId::new();
-    let request = |name: &str, todos| {
-        Message::new(
-            Role::Assistant,
-            vec![norte::Part::ToolCall(norte::ToolCallPart {
-                call_id: id,
-                name: ToolName::new(name).expect("valid tool"),
-                arguments: serde_json::json!({"todos":todos}),
-                continuity: None,
-            })],
-        )
-    };
-    let result = |is_error| {
-        let mut r = norte::ToolResultPart::text(id, "result");
-        r.is_error = is_error;
-        Message::tool(vec![r])
-    };
-    let original = serde_json::json!([{"content":"first","status":"pending"}]);
-    let empty = serde_json::json!([]);
-    let mut history = vec![
-        request("todo", original),
-        result(false),
-        request("todo", empty.clone()),
-        result(true),
-    ];
-    assert_eq!(restored_todos(&history).unwrap()[0].content, "first");
-    history.extend([
-        request("read", empty.clone()),
-        result(false),
-        request("todo", empty.clone()),
-    ]);
-    assert_eq!(restored_todos(&history).unwrap()[0].content, "first");
-    history.extend([Message::user("different round"), result(false)]);
-    assert_eq!(restored_todos(&history).unwrap()[0].content, "first");
-    history.extend([request("todo", empty), result(false)]);
-    assert_eq!(restored_todos(&history), Some(Vec::new()));
 }

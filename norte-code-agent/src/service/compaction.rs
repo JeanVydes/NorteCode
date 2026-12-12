@@ -30,7 +30,11 @@ impl Service {
         spec: &ModelSpec,
         nid: norte::SessionId,
     ) -> Result<bool, ServiceError> {
-        let settings = self.profile_for_session(key)?.compaction;
+        let profile = self.profile_for_session(key)?;
+        if self.selected_context_strategy(&profile).is_some() {
+            return Ok(false);
+        }
+        let settings = profile.compaction;
         if !settings.enabled {
             return Ok(false);
         }
@@ -166,7 +170,7 @@ impl Drop for CompactionGuard<'_> {
 
 impl Service {
     /// The algorithm: summarise with the old transcript as the prefix, then
-    /// seed a fresh Norte session with the summary, the todo list and the last
+    /// seed a fresh Norte session with the summary and the last
     /// `keep_recent` messages. The old session is never modified.
     ///
     /// The summary comes back with the new session id: it is what the fresh
@@ -294,14 +298,7 @@ impl Service {
             ));
         }
         let fresh = engine.create().await?;
-        let legacy_tasks = self.uses_legacy_task_tool();
-        let todos = legacy_tasks.then(|| self.todo.text(Some(old)));
-        let seed = plan.seed(
-            &summary,
-            todos
-                .as_deref()
-                .filter(|text| *text != "(the task list is empty)"),
-        );
+        let seed = plan.seed(&summary);
         let anchor = self.compaction_anchor(key, &state, fresh.id)?;
         engine.append_seed(fresh.id, seed, Some(anchor)).await?;
         let seeded_history = engine.history(fresh.id).await?;
@@ -325,9 +322,6 @@ impl Service {
                     &record.durable.allowed_tools,
                 );
             });
-        }
-        if legacy_tasks {
-            self.todo.carry(old, fresh.id);
         }
         Ok(Compaction {
             fresh: fresh.id,

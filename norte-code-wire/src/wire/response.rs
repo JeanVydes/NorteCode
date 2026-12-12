@@ -74,15 +74,6 @@ pub enum ServerEventKind<Ordinal = u64, Reference = u64> {
     /// show where the conversation was. Only the most recent messages are sent,
     /// and never across a compaction boundary.
     MessageReplayed(MessageReplayed),
-    /// The session's task list, as the last `todo` call left it.
-    ///
-    /// The list is the model's, written through the `todo` tool and part of the
-    /// conversation, but a client that just attached has not seen that call —
-    /// the replay shows messages, and the list is a widget above the input. This
-    /// is sent once in a resume's prefix, from the same call the model made, so
-    /// the widget comes back with the session instead of starting empty until
-    /// the model happens to write it again.
-    SessionTodos(SessionTodosEvent),
     /// Compaction started.
     CompactionStarted(CompactionStarted),
     /// Compaction finished, possibly with a new Norte session behind the same
@@ -153,8 +144,6 @@ pub enum ServerEventKind<Ordinal = u64, Reference = u64> {
     /// The editable catalogue: the providers and models written in the files,
     /// with which of them came from a plugin and so cannot be edited here.
     CatalogDetail(CatalogDetail),
-    /// The plans of a session.
-    PlanList(PlanList),
     /// The models the catalogue knows.
     ModelList(ModelList),
     /// The installed Agent Skills.

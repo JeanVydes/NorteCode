@@ -19,7 +19,7 @@ pub(super) fn choose(candidates: impl Iterator<Item = (u8, u32, u64)>) -> Option
         .enumerate()
         .max_by_key(|(i, (priority, waited, admitted))| {
             (
-                u64::from(*priority) + u64::from(*waited),
+                u64::from(*priority).saturating_add(u64::from(*waited)),
                 Reverse(*admitted),
                 Reverse(*i),
             )

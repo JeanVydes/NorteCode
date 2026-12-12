@@ -13,39 +13,6 @@ CONFIG_VERSION = 1
 
 SHELL_TOOL = "shell"
 
-DEFAULT_PROVIDERS: dict[str, dict[str, Any]] = {
-    "subq": {
-        "name": "SubQ",
-        "doc": "https://docs.subq.ai",
-        "environment_keys": ["SUBQ_API_KEY"],
-        "wires": [
-            {
-                "api": "https://api.subq.ai/v1",
-                "schema": "openai",
-                "auth": "bearer",
-            }
-        ],
-    },
-}
-
-DEFAULT_MODELS: list[dict[str, Any]] = [
-    {
-        "id": "subq-savant-latest",
-        "provider_id": "subq",
-        "name": "SubQ Savant Latest",
-        "modalities": {"input": ["text", "image"], "output": ["text"]},
-        "supported_params": ["tools"],
-        "limit": {"context": 4000000, "output": None},
-        "status": "beta",
-        "reasoning": {
-            "mandatory": True,
-            "default_enabled": True,
-            "default_effort": "high",
-            "supported_efforts": ["low", "high", "max"],
-        },
-    },
-]
-
 AGENT_NAME = "norte"
 
 
@@ -91,8 +58,8 @@ def _agent_document() -> dict[str, Any]:
 class SyntheticConfig:
     """The files the adapter uploads, as JSON-ready documents."""
 
-    providers: dict[str, Any] = field(default_factory=lambda: {"providers": DEFAULT_PROVIDERS})
-    models: dict[str, Any] = field(default_factory=lambda: {"models": DEFAULT_MODELS})
+    providers: dict[str, Any]
+    models: dict[str, Any]
     agent: dict[str, Any] = field(default_factory=_agent_document)
 
     def files(self) -> dict[str, str]:

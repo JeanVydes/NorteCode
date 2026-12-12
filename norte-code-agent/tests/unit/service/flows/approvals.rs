@@ -697,9 +697,9 @@ async fn scoped_tool_policy_reports_the_authority_and_does_not_replace_host_ceil
                     only: Some(vec![
                         "read".to_owned(),
                         "grep".to_owned(),
-                        "todo".to_owned(),
+                        "list_agents".to_owned(),
                     ]),
-                    deny: vec!["todo".to_owned()],
+                    deny: vec!["list_agents".to_owned()],
                     ..ToolCeiling::default()
                 },
                 workspace: ToolCeiling {
@@ -720,7 +720,7 @@ async fn scoped_tool_policy_reports_the_authority_and_does_not_replace_host_ceil
     for (name, decision, source) in [
         ("read", ApprovalDecision::Ask, ApprovalSource::Workspace),
         ("grep", ApprovalDecision::Deny, ApprovalSource::Workspace),
-        ("todo", ApprovalDecision::Deny, ApprovalSource::Host),
+        ("list_agents", ApprovalDecision::Deny, ApprovalSource::Host),
         ("write", ApprovalDecision::Deny, ApprovalSource::Host),
     ] {
         let rule = view
@@ -739,7 +739,7 @@ async fn scoped_tool_policy_turn_restriction_expires_with_its_exact_admission() 
     let key = service.start_session(None).await.expect("session");
     let admission = service.turns.try_admit(&key).expect("admitted");
     admission.start(7);
-    let name = norte::ToolName::new("todo").expect("name");
+    let name = norte::ToolName::new("list_agents").expect("name");
     service
         .restrict_active_turn(&key, 7, &name, None, TurnRestriction::Deny)
         .expect("restrict exact turn");
@@ -747,7 +747,7 @@ async fn scoped_tool_policy_turn_restriction_expires_with_its_exact_admission() 
         service
             .tool_rules(Some(&key))
             .into_iter()
-            .find(|entry| entry.name == "todo")
+            .find(|entry| entry.name == "list_agents")
             .expect("registered")
             .evaluation
     };

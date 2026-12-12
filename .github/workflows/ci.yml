@@ -22,6 +22,7 @@ jobs:
       - name: Cargo dependency boundaries
         run: |
           python3 -B tools/test_architecture_checks.py
+          python3 -B benchmarks/live-storage/test_route.py
           python3 -B tools/architecture_check.py
       - name: Source size and duplicate blocks
         env:

@@ -17,9 +17,9 @@ impl PluginConfigurationHost for Registry {
     ) -> Result<(), String> {
         let commit = prepare(
             vec![],
-            Default::default(),
-            Default::default(),
-            Default::default(),
+            std::collections::BTreeMap::new(),
+            norte_code_wire::catalog::Providers::default(),
+            norte_code_wire::catalog::Models::default(),
         )?;
         if self.busy.load(Ordering::SeqCst) {
             return Err("busy".into());

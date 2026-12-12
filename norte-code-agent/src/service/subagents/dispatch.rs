@@ -244,7 +244,7 @@ impl SubagentRunner for Service {
             }
         }
         // A turn child asked to delete itself goes once it has answered: its
-        // session and plans are removed, and the parent keeps only the result
+        // session is removed, and the parent keeps only the result
         // it is holding. A session child is kept and deleted by `delete_agent`.
         if delete_after
             && lifetime == subagents::ChildLifetime::Turn

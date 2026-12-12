@@ -19,14 +19,11 @@ pub(crate) struct CommandDock {
     pub(crate) private: private::Panel,
     #[serde(skip)]
     pub(crate) controller: bool,
-    message: String,
-    progress: bool,
-    visible: bool,
+    #[serde(flatten)]
+    global: DockEntry,
     chat_visible: bool,
     active_session: Option<String>,
     scoped: HashMap<String, DockEntry>,
-    #[serde(skip)]
-    elapsed: Duration,
 }
 
 #[derive(Default, Serialize)]
@@ -40,10 +37,10 @@ struct DockEntry {
 
 impl CommandDock {
     pub(crate) fn show(&mut self, message: impl Into<String>, progress: bool) {
-        self.message = message.into();
-        self.progress = progress;
-        self.visible = true;
-        self.elapsed = Duration::ZERO;
+        self.global.message = message.into();
+        self.global.progress = progress;
+        self.global.visible = true;
+        self.global.elapsed = Duration::ZERO;
     }
     pub(crate) fn show_for_session(
         &mut self,
@@ -91,8 +88,11 @@ impl CommandDock {
         {
             return Some((&entry.message, entry.progress, entry.elapsed));
         }
-        self.visible
-            .then_some((self.message.as_str(), self.progress, self.elapsed))
+        self.global.visible.then_some((
+            self.global.message.as_str(),
+            self.global.progress,
+            self.global.elapsed,
+        ))
     }
 }
 impl View for CommandDock {
@@ -104,10 +104,10 @@ impl View for CommandDock {
     }
     fn tick(&mut self, delta: Duration, _: &mut Context) {
         self.private.retire();
-        if self.visible {
-            self.elapsed = self.elapsed.saturating_add(delta);
-            if !self.progress && self.elapsed >= LIFETIME.saturating_add(SLIDE) {
-                self.visible = false;
+        if self.global.visible {
+            self.global.elapsed = self.global.elapsed.saturating_add(delta);
+            if !self.global.progress && self.global.elapsed >= LIFETIME.saturating_add(SLIDE) {
+                self.global.visible = false;
             }
         }
         for entry in self.scoped.values_mut() {

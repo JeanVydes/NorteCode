@@ -13,7 +13,6 @@ to it over HTTP.
 
 ## Everyday use
 
-- [Plans](plans.md) — proposals the model saves for your approval.
 - [Subagents](subagents.md) — how a session spawns, messages and stops children.
 - [Approve a tool](guides/approve-a-tool.md) — `/allow`, `/deny`, and what
   happens when a call is refused.

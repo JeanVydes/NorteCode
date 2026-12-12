@@ -1,6 +1,5 @@
 use super::*;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use norte::FnExecutor;
 
@@ -62,30 +61,6 @@ async fn grep_skips_hidden_paths_and_honors_gitignore_without_git() {
     assert!(!text.contains("ignored.txt"), "{text}");
     assert!(!text.contains("secret.txt"), "{text}");
     let _ = std::fs::remove_dir_all(root);
-}
-
-#[tokio::test]
-async fn todo_replaces_the_list() {
-    let state = Arc::new(TodoState::default());
-    let tool = TodoTool::new(Arc::clone(&state));
-    let output = tool
-        .call(TodoArgs {
-            todos: vec![
-                TodoItem {
-                    content: "read".to_owned(),
-                    status: TodoStatus::Completed,
-                },
-                TodoItem {
-                    content: "write".to_owned(),
-                    status: TodoStatus::Pending,
-                },
-            ],
-        })
-        .await
-        .expect("todo");
-    let text = format!("{:?}", output.parts);
-    assert!(text.contains("1/2 done"));
-    assert_eq!(state.list(None).len(), 2);
 }
 
 #[test]

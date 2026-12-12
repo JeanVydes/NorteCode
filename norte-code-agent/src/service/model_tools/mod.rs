@@ -19,7 +19,6 @@ pub struct ModelToolRegistration {
     service: Weak<Service>,
     manifest: Arc<PluginManifest>,
     contribution: SessionToolContribution,
-    selected_strategy: bool,
     reserve: Arc<dyn Fn() -> Result<HeldEffect, ExtensionError> + Send + Sync>,
 }
 impl ModelToolRegistration {
@@ -28,22 +27,17 @@ impl ModelToolRegistration {
         service: Weak<Service>,
         manifest: Arc<PluginManifest>,
         contribution: SessionToolContribution,
-        selected_strategy: bool,
         reserve: impl Fn() -> Result<HeldEffect, ExtensionError> + Send + Sync + 'static,
     ) -> Self {
         Self {
             service,
             manifest,
             contribution,
-            selected_strategy,
             reserve: Arc::new(reserve),
         }
     }
     pub(super) fn name(&self) -> &str {
         self.contribution.name.as_str()
-    }
-    pub(super) fn selects(&self, name: &str) -> bool {
-        self.selected_strategy && self.name() == name
     }
     pub(super) fn owner(&self) -> &norte_code_wire::PluginId {
         &self.manifest.plugin

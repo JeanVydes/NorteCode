@@ -1,5 +1,7 @@
 //! Replay canonical history as public session events.
-use super::*;
+use super::{
+    MessageRole, REPLAY_MESSAGES, ServerEvent, ServerEventKind, Service, ServiceError, SessionKey,
+};
 
 impl Service {
     /// Public recent messages from canonical node ranges, never the model's seeded input.

@@ -23,11 +23,11 @@ class Runtime:
         save(self.config / 'service.json', {'version': 1, 'default_agent': 'norte-code', 'agents': [{'id': 'norte-code', 'name': 'Bench', 'default_provider': 'fixture', 'default_model': 'replayed', 'max_iterations': 4, 'retry': {'max_attempts': 1}, 'approvals': {'allow': ['read', 'write']}}]})
         self.proc = None
 
-    def start(self, service_command=None):
+    def start(self, service_command=None, *, service_env=None):
         self.ready.unlink(missing_ok=True)
         self.log = open(self.root / 'service.log', 'ab')
         command = service_command or [self.binary, 'service', 'serve', '--bind', '127.0.0.1:0', '--backend', self.backend, '--data-dir', str(self.root / 'store')]
-        self.proc = subprocess.Popen(command, cwd=self.workspace, env=self.env, stdout=self.log, stderr=self.log, start_new_session=True)
+        self.proc = subprocess.Popen(command, cwd=self.workspace, env={**self.env, **(service_env or {})}, stdout=self.log, stderr=self.log, start_new_session=True)
         limit = time.monotonic() + 25
         while time.monotonic() < limit and self.proc.poll() is None:
             if self.ready.exists() and self.ready.read_text().strip():

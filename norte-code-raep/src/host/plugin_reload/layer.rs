@@ -1,5 +1,6 @@
 //! A fully trusted inference extension sees the full prepared request, but its downstream
 //! continuation is still host-owned, scoped, single-use and bounded by the original policy.
+use futures_util::StreamExt as _;
 use norte::layer::Continuation;
 use norte::{Error, Layer, LayerContext, ModelRequest, ModelStream, Result};
 use norte_code_plugin_host::GenerationLease;
@@ -106,7 +107,6 @@ impl Layer for GrantedLayer {
             .ok_or_else(refused)?;
         let generation = self.generation.clone();
         let current = self.current.clone();
-        use futures_util::StreamExt as _;
         // The generation is not pinned for the lifetime of an idle/abandoned stream;
         // if it retires, abandon its stream before exposing another event to the engine.
         Ok(Box::pin(futures_util::stream::try_unfold(

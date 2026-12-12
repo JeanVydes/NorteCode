@@ -434,64 +434,57 @@ fn surfaces_unsupported_bare_extension_as_protocol_error() {
 }
 #[test]
 
-fn decodes_the_plans_the_host_sends_as_an_agent_catalog() {
-    // The host answers LIST_PLANS with the same `agent_catalog` envelope the
-    // other catalogues use, with `kind: plans`. A decoder that refused it left
-    // the plans page permanently empty.
-    let frame = frame(
-        FrameType::Extension("norte_code.plan_list".to_owned()),
-        "session-1",
-        serde_json::json!({
-            "event": "agent_catalog",
-            "kind": "plans",
-            "entries": [
-                {
-                    "id": "plan-1",
-                    "content": "# The plan",
-                    "status": "pending",
-                    "title": "The plan",
-                    "revision": 0,
-                    "model": null
-                }
-            ]
-        }),
-    );
-
-    let event = server_event_from_frame(&frame)
-        .expect("plans decode")
-        .expect("a plans event");
-
-    match event.kind {
-        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
-            let plans = &listed.plans;
-            assert_eq!(plans.len(), 1);
-            assert_eq!(plans[0].id, "plan-1");
-        }
-        other => panic!("expected a plan list, got {other:?}"),
+fn retired_panel_frames_are_skipped_but_historical_tool_transcripts_survive() {
+    for (tag, payload) in [
+        (
+            "norte_code",
+            serde_json::json!({"event":"session_todos","todos":[]}),
+        ),
+        (
+            "norte_code",
+            serde_json::json!({"event":"agent_catalog","kind":"plans","entries":[]}),
+        ),
+        ("norte_code.session_todos", serde_json::json!({"todos": []})),
+        (
+            "norte_code.plan_list",
+            serde_json::json!({"event":"plan_list","plans":[]}),
+        ),
+        (
+            "norte_code.plan_list",
+            serde_json::json!({"event":"agent_catalog","kind":"plans","entries":[]}),
+        ),
+    ] {
+        let retired = frame(FrameType::Extension(tag.to_owned()), "session-1", payload);
+        assert!(server_event_from_frame(&retired).unwrap().is_none());
     }
-}
-#[test]
 
-fn an_empty_plan_list_still_decodes() {
-    let frame = frame(
-        FrameType::Extension("norte_code.plan_list".to_owned()),
-        "session-1",
-        serde_json::json!({"event": "agent_catalog", "kind": "plans", "entries": []}),
-    );
-
-    let event = server_event_from_frame(&frame)
-        .expect("plans decode")
-        .expect("a plans event");
-
-    match event.kind {
-        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
-            assert!(
-                listed.plans.is_empty(),
-                "expected no plans, got {:?}",
-                listed.plans
+    for name in ["todo", "plan"] {
+        for (kind, role, expected) in [
+            (
+                "tool_call",
+                "assistant",
+                norte_code_wire::ReplayedKind::ToolCall,
+            ),
+            (
+                "tool_result",
+                "tool",
+                norte_code_wire::ReplayedKind::ToolResult,
+            ),
+        ] {
+            let text = format!("{name}: original {kind}");
+            let saved = frame(
+                FrameType::Extension("norte_code.history_message".to_owned()),
+                "session-1",
+                serde_json::json!({"event":"history_message","index":3,"role":role,"kind":kind,"text":text,"call_id":"original-id"}),
             );
+            let event = server_event_from_frame(&saved).unwrap().unwrap();
+            let norte_code_wire::ServerEventKind::MessageReplayed(message) = event.kind else {
+                panic!("expected a generic transcript message")
+            };
+            assert_eq!(message.kind, expected);
+            assert_eq!(message.text, text);
+            assert_eq!(message.call_id.as_deref(), Some("original-id"));
         }
-        other => panic!("expected a plan list, got {other:?}"),
     }
 }
 #[test]

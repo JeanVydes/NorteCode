@@ -14,18 +14,17 @@ operations the selected agent profile permits. No library is loaded, no daemon i
 contacted and no configuration is changed. This is a simulation of the
 declarations you supplied, **not** an attestation of installed native code.
 
-For example, put the following in `task-planning.json`:
+For example, put the following in `public-bookmark.json`:
 
 ```json
 {
-  "api_version": 1, "plugin": "task-planning", "revision": 1,
-  "capabilities": ["read_history", "read_state", "write_state", "run_session_tool"],
-  "contributions": {"tasks.board": "strategy", "tool.todo": "strategy"}
+  "api_version": 1, "plugin": "public-bookmark", "revision": 1,
+  "capabilities": ["read_history", "observe_session", "read_state", "write_state"]
 }
 ```
 
 ```sh
-norte service plugins plan task-planning.json
+norte service plugins plan public-bookmark.json
 ```
 
 A required dependency pins an exact public revision, e.g.
@@ -40,27 +39,22 @@ order. Version 1 accepts up to 256 manifests; each file is at most 64 KiB.
 
 Operator choices belong in the trusted user `service.json`, not the project.
 The stock server packages selectable policies in `extensions/<policy>/`.
-To activate the packaged task board and choose it as the owner of `todo`,
-add the following to the **top level** of the trusted service file:
+To select the packaged context-compaction extension, add this to the **top level**
+of the trusted service file:
 
 ```json
-{
-  "plugin_composition": {
-    "bundled": ["task-planning"],
-    "strategies": {"tool.todo": "task-planning"}
-  }
-}
+{"plugin_composition":{"bundled":["context-compaction"]}}
 ```
 
-Packaged selection grants nothing. Add the matching agent profile grants
-below. An empty `bundled` list selects no packaged plugins; remove strategy
-selectors for extensions you no longer select. Changing the trusted
-configuration does not rewrite old session history.
-
-For example, if two active plugins both declare the `tasks.board` strategy, a
-host can choose one with `{"plugin_composition":{"strategies":{"tasks.board":"task-planning"}}}`.
-A priority changes order, not ownership of a strategy. Select only active
-owners; remove obsolete selectors when changing the candidate.
+Packaged selection grants nothing. For an exclusive strategy, choose an active
+owner under `plugin_composition.strategies`; a priority only changes ordering.
+An empty `bundled` list selects no packaged extensions. Changing selection does
+not rewrite session history.
+If a previously packaged extension has been retired, remove its ID from
+`bundled` and any strategy selector naming it before starting the service.
+Unknown packaged IDs are rejected; the host does not silently widen or guess
+the selection. Existing transcripts stay readable as ordinary tool calls and
+results, and the service does not restore retired application state.
 
 In the appropriate agent profile in that same file, grant the operations the
 operator actually wants. Example profile fragment:
@@ -68,8 +62,8 @@ operator actually wants. Example profile fragment:
 ```json
 {
   "plugins": {
-    "task-planning": {
-      "capabilities": ["read_history", "read_state", "write_state", "run_session_tool"]
+    "public-bookmark": {
+      "capabilities": ["read_history", "observe_session", "read_state", "write_state"]
     }
   }
 }
@@ -91,21 +85,13 @@ controls that session this command fails rather than forcibly taking over.
 No failed online action falls back to an offline operation.
 
 ```sh
-norte service plugins --live run --session "$SESSION" task-show
-norte service plugins --live run --session "$SESSION" task-set 0 \
-  '{"todos":[{"content":"Check the release notes","status":"pending"}]}'
+norte service plugins --live run --session "$SESSION" public-bookmark get
+norte service plugins --live run --session "$SESSION" public-bookmark save 0
 ```
 
-Use the revision returned by `task-show` instead of `0` for an existing board.
-Before this extension has saved state, `task-show` can display the last
-verifiable legacy checklist without changing anything. `task-import`
-explicitly preserves its visible text, including multiline tasks, without
-interpreting private tool arguments or rewriting conversation history. An
-explicitly empty saved list takes precedence over older history. Unknown
-application schemas, unavailable history, and stale revisions are not silently
-treated as empty. On a session with no visible checklist or no extension
-installed, prior public transcript messages remain readable.
-
+These commands require the independently installed bookmark fixture or another
+extension declaring the same action. Use the revision returned by `get` when
+updating existing state.
 
 ## Routing without changing providers
 

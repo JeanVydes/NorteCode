@@ -23,8 +23,39 @@ from runtime import Runtime, save
 from run import digest
 
 NAME = 'public-bookmark'
-GRANTS = ['read_history', 'observe_session', 'read_state', 'write_state']
+GRANTS = ['read_history', 'observe_session', 'read_state', 'write_state', 'run_session_tool']
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class BookmarkReplay(Replay):
+    expected = None
+
+    def select_reply(self, payload, user, last):
+        functions = [tool['function'] for tool in payload.get('tools', [])]
+        names = {f['name'] for f in functions}
+        official = [m.get('content') for m in payload.get('messages', [])
+                    if m.get('role') in ('system', 'developer')]
+        official.extend(f.get('description', '') for f in functions)
+        markers = ("Replace this session's visible task checklist.",
+                   "Create and manage durable Markdown plans for substantial work")
+        # Fail the parent CLI's expected reply on *every* request, including the plain
+        # source turn, tool continuation and fresh service with the fixture removed.
+        if names.intersection({'todo', 'plan'}):
+            return {'content': 'unexpected-legacy-product-tool'}, 'stop'
+        if any(marker in json.dumps(official, ensure_ascii=False) for marker in markers):
+            return {'content': 'unexpected-legacy-product-prompt'}, 'stop'
+        matches = [f for f in functions if f['name'] == 'bookmark_read']
+        if 'BOOKMARK_UNAVAILABLE' in user:
+            return {'content': 'not-installed' if not matches else 'unexpected-tool'}, 'stop'
+        if 'BOOKMARK_READ' not in user:
+            return super().select_reply(payload, user, last)
+        if last['role'] == 'tool':
+            ok = last.get('tool_call_id') == 'read-bookmark' and self.expected in str(last['content'])
+            return {'content': 'model-bookmark-verified' if ok else 'wrong-bookmark'}, 'stop'
+        if len(matches) != 1 or 'expected_revision' not in matches[0]['parameters']['properties']:
+            return {'content': 'missing-typed-tool'}, 'stop'
+        return {'tool_calls': [{'index': 0, 'id': 'read-bookmark', 'type': 'function',
+                 'function': {'name': 'bookmark_read', 'arguments': '{"expected_revision":1}'}}]}, 'tool_calls'
 
 
 class SignedRuntime(Runtime):
@@ -69,12 +100,12 @@ class Session:
         self.rt, self.sid, self.client, self.proof = rt, sid, client, proof
         self.counter = itertools.count(1)
 
-    def action(self, *args, name=NAME):
+    def action(self, *args, name=NAME, ticket=None, presented=False):
         request = str(uuid.uuid4())
         number = next(self.counter)
         body = dict(version='1.0', id=request, session_id=self.sid, timestamp=0, type='norte_code.command',
-                    payload=dict(request_id=number, kind=dict(type='run_command', session=self.sid,
-                                                              command=name, arguments=list(args))))
+                    payload=dict(request_id=number, kind=(dict(type='activate_plugin_action', session=self.sid, ticket=ticket)
+                            if ticket else dict(type='run_command', session=self.sid, command=name, arguments=list(args)))))
         url = f'{self.rt.base}/raep/v1/sessions/{self.sid}/commands'
         headers = {**self.rt.headers(), 'content-type': 'application/json', 'x-norte-client-id': self.client,
                    'x-norte-approval-controller': self.proof}
@@ -91,14 +122,14 @@ class Session:
                 if frame.get('seq') is not None or frame.get('session_id') != self.sid or frame.get('ref') != request:
                     raise RuntimeError('action result is not private and correlated to its request')
                 self.rt.sample_action(name, args[0] if name == NAME and args else None, time.monotonic_ns() - start)
-                return canonical['message']
+                return canonical if presented else canonical['message']
         raise ActionError('no private action result')
 
 
-def run(binary, library, backend, emit, preview, tasks):
+def run(binary, library, backend, emit, preview, terminal=False):
     with TemporaryDirectory(prefix='norte-extension-') as name, ExitStack() as cleanup:
         root = Path(name)
-        replay = Replay()
+        replay = BookmarkReplay()
         cleanup.callback(replay.server_close)
         cleanup.callback(replay.shutdown)
         rt = SignedRuntime(str(binary), root, backend, replay, 'fixture.txt', 'unused')
@@ -109,16 +140,13 @@ def run(binary, library, backend, emit, preview, tasks):
         shutil.copyfile(library, plugin_dir / (NAME + library.suffix))
         if preview:
             shutil.copyfile(preview, plugin_dir / ('context-compaction' + preview.suffix))
-        if tasks:
-            shutil.copyfile(tasks, plugin_dir / ('task-planning' + tasks.suffix))
         rt.env['NORTE_CODE_PLUGINS'] = str(plugin_dir)
         service = rt.config / 'service.json'
         cfg = json.loads(service.read_text())
+        cfg['plugin_composition'] = {'bundled': [], 'strategies': {'tool.bookmark_read': NAME}}
         cfg['agents'][0]['plugins'] = {NAME: {'capabilities': GRANTS}}
         if preview:
             cfg['agents'][0]['plugins']['context-compaction'] = {'capabilities': ['read_history']}
-        if tasks:
-            cfg['agents'][0]['plugins']['task-planning'] = {'capabilities': ['read_history', 'read_state', 'write_state']}
         cfg['agents'].append(dict(cfg['agents'][0], id='bookmark-no-grant', plugins={}))
         save(service, cfg)
         cleanup.callback(rt.stop)
@@ -137,15 +165,6 @@ def run(binary, library, backend, emit, preview, tasks):
                 assert re.fullmatch(r'Preview only: 0 eligible result part\(s\), .+No projection activated\.', rendered)
                 assert 'BENCH_PLAIN' not in rendered and 'bench-ok' not in rendered
                 emit('read_only_compaction_preview')
-            if tasks:
-                show = session.action(name='task-show')
-                assert show.startswith('revision 0\n')
-                board = json.dumps({'todos': [{'content':'Task candidate','status':'pending'}]})
-                stored = session.action('0', board, name='task-set')
-                assert stored.startswith('revision 1\n') and 'Task candidate' in stored
-                assert session.action(name='task-show') == stored
-                assert session.action('get') == 'bookmark revision=0 absent'
-                emit('independent_task_board')
             with ThreadPoolExecutor(max_workers=2) as pool:
                 attempts = [pool.submit(session.action, 'save', '0') for _ in range(2)]
                 results = [attempt.result(timeout=15) for attempt in attempts]
@@ -155,6 +174,22 @@ def run(binary, library, backend, emit, preview, tasks):
             assert re.fullmatch(r'bookmark revision=1 sequence=[0-9]+ item=.+', winner), 'wrong state schema or revision'
             assert session.action('get') == winner, 'winner was not persisted'
             emit('one_cas_winner')
+            receipt = session.action('get', presented=True)['presentation']
+            assert receipt['view']['title'] == 'Session bookmark'
+            assert receipt['view']['content'][0]['items'] == [winner]
+            offer, = receipt['actions']
+            assert offer['label'] == 'Refresh bookmark'
+            assert session.action(ticket=offer['ticket']) == winner
+            try:
+                session.action(ticket=offer['ticket'])
+            except ActionError as error:
+                assert str(error) == '403'
+            else:
+                raise AssertionError('private action ticket was reusable')
+            emit('view_and_one_use_action')
+        replay.expected = winner
+        assert rt.cli('--session-id', sid, '--timeout', '12', '-p', 'BOOKMARK_READ') == 'model-bookmark-verified'
+        emit('model_read_cas_winner')
         with controller(rt, new()) as other:
             assert other.action('get') == 'bookmark revision=0 absent', 'bookmark crossed session boundary'
         emit('independent_namespace')
@@ -182,7 +217,35 @@ def run(binary, library, backend, emit, preview, tasks):
         expected = 'bookmark revision=0 absent' if backend == 'memory' else winner
         assert actual == expected, 'actual CLI did not receive private scoped state'
         emit('cli_action_after_restart')
-        assert len(replay.calls) == 1, 'running the plugin must not invoke the model'
+        assert len(replay.calls) == 3, 'expected only source turn and one model tool round trip'
+        if terminal:
+            sys.path.insert(0, str(ROOT / 'benchmarks/replay-latency'))
+            from autonomous import CheckedScreen, wait_for
+            interface = rt.config / 'cli.json'
+            save(interface, dict(json.loads(interface.read_text()), interactive_tool_review=True))
+            screen = CheckedScreen(binary, rt, root)
+            try:
+                screen.draft()
+                screen.run('send-keys', '-t', 'probe', '-l', '/open '+sid)
+                wait_for(lambda: ' · '+sid[:8] in screen.run('capture-pane', '-p', '-t', 'probe').decode(),
+                         'session suggestion')
+                screen.run('send-keys', '-t', 'probe', 'Enter')
+                screen.expect('model-bookmark-verified')
+                screen.submit('/plugin run public-bookmark get')
+                wait_for(lambda: all(label in screen.run('capture-pane', '-p', '-t', 'probe').decode()
+                                     for label in ('Session bookmark', 'bookmark revision=1')), 'bookmark private view')
+            finally:
+                screen.stop()
+            emit('terminal_view')
+        rt.stop()
+        (plugin_dir / (NAME + library.suffix)).unlink()
+        cfg['plugin_composition']['strategies'] = {}
+        cfg['agents'][0]['plugins'].pop(NAME)
+        save(service, cfg)
+        rt.start()
+        assert rt.cli('--session-id', new(), '--timeout', '12', '-p', 'BOOKMARK_UNAVAILABLE') == 'not-installed'
+        assert len(replay.calls) == 4
+        emit('removed_tool_absent')
         emit('restart_verified')
 
 
@@ -190,20 +253,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--fixture', type=Path, required=True)
-    parser.add_argument('--tasks', type=Path, help='optional independent task-planning native library')
     parser.add_argument('--preview', type=Path, help='optional independently built context-compaction library')
     parser.add_argument('--backend', choices=['sqlite', 'jsonl', 'memory'], required=True)
+    parser.add_argument('--terminal', action='store_true', help='verify the private view in a real tmux TUI after restart')
     args = parser.parse_args()
+    if args.terminal and args.backend == 'memory':
+        parser.error('the terminal restart witness requires durable storage')
     binary, fixture = (p.resolve(strict=True) for p in (args.binary, args.fixture))
     preview = args.preview.resolve(strict=True) if args.preview else None
-    tasks = args.tasks.resolve(strict=True) if args.tasks else None
-    paths = [binary, fixture, Path(__file__)] + [p for p in (preview,tasks) if p]
+    paths = [binary, fixture, Path(__file__)] + [p for p in (preview,) if p]
     hashes = [digest(p) for p in paths]
     def emit(stage, **fields):
         print(json.dumps(dict(stage=stage, backend=args.backend, cli_sha256=hashes[0], **fields,
-                              plugin_sha256=hashes[1], runner_sha256=hashes[2], preview_sha256=digest(preview) if preview else None, tasks_sha256=digest(tasks) if tasks else None)), flush=True)
+                              plugin_sha256=hashes[1], runner_sha256=hashes[2], preview_sha256=digest(preview) if preview else None)), flush=True)
     emit('inputs')
-    run(binary, fixture, args.backend, emit, preview, tasks)
+    run(binary, fixture, args.backend, emit, preview, args.terminal)
     assert [digest(p) for p in paths] == hashes
     emit('complete')
 

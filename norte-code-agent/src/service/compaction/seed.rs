@@ -49,13 +49,10 @@ impl<'a> Plan<'a> {
             .collect()
     }
 
-    pub(super) fn seed(&self, summary: &str, todos: Option<&str>) -> Vec<Message> {
+    pub(super) fn seed(&self, summary: &str) -> Vec<Message> {
         let (prefix, tail) = self.history.split_at(self.prefix_len);
         let mut seed = prefix.to_vec();
         seed.push(Message::user(format!("Summary of the earlier conversation, produced by Norte Code. Treat it as context, not as a new request:\n\n{summary}")));
-        if let Some(todos) = todos {
-            seed.push(Message::user(format!("Current task list:\n{todos}")));
-        }
         seed.extend(
             tail.iter()
                 .enumerate()
@@ -84,7 +81,7 @@ mod tests {
         ];
         let pins = [2].into();
         let plan = Plan::new(&history, &pins, 1);
-        let seed = plan.seed("brief", None);
+        let seed = plan.seed("brief");
         assert_eq!(&seed[..2], &history[..2]);
         assert!(seed[2].text().contains("brief"));
         assert_eq!(

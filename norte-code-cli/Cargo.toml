@@ -27,7 +27,6 @@ norte-code-raep = { path = "../norte-code-raep" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-extension-context-compaction = { path = "../extensions/context-compaction" }
-norte-code-extension-task-planning = { path = "../extensions/task-planning" }
 norte-code-extension-session-orchestration = { path = "../extensions/session-orchestration" }
 norte-code-extension-lifecycle-observations = { path = "../extensions/lifecycle-observations" }
 norte-code-extension-inference-policy = { path = "../extensions/inference-policy" }

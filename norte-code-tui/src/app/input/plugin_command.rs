@@ -1,4 +1,5 @@
 use crate::client::PluginOp;
+use crate::private_actions::Input;
 use norte_code_client::PluginSummary;
 
 pub(super) fn parse_manager(
@@ -85,7 +86,6 @@ pub(super) fn private(input: &str) -> Option<crate::private_actions::Input> {
     let (_, mut tail) = input.trim_start().split_once(char::is_whitespace)?;
     tail = tail.trim_start();
     let args: Vec<_> = tail.split_ascii_whitespace().collect();
-    use crate::private_actions::Input;
     match args.as_slice() {
         ["run", name, "--args-json", ..] => {
             let tail = tail

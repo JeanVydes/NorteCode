@@ -178,31 +178,6 @@ impl Service {
                 // A detached call is an error and not a failure, and only the
                 // result knows which: its structured form says `code: detached`.
                 let detached = recorded.as_ref().is_some_and(is_detached);
-                // The task list is the model's, written through `todo`, and a
-                // client that only hears about it on the next replay shows it
-                // late: after the person switches sessions and comes back.
-                // Sending the list with the call that changed it puts it on
-                // screen at the moment the model writes it.
-                if !*is_error
-                    && self.uses_legacy_task_tool()
-                    && tool.as_str() == crate::tools::TodoTool::NAME
-                {
-                    let todos = self.todo.list(Some(nid));
-                    if !emit(
-                        tx,
-                        ServerEvent::new(
-                            request_id,
-                            Some(key.clone()),
-                            ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
-                                todos,
-                            }),
-                        ),
-                    )
-                    .await
-                    {
-                        return false;
-                    }
-                }
                 Some(ServerEventKind::ToolFinished(
                     norte_code_wire::ToolFinishedEvent {
                         turn: stats.turn,

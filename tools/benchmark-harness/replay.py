@@ -32,6 +32,10 @@ class Replay(ThreadingHTTPServer):
             delta = {'content': self.plain_reply(user)}
         return delta, finish
 
+    def reported_usage(self, _user, _last):
+        """Optional measured-usage fixture; omission is the historical default."""
+        return None
+
     def before_text_write(self, text):
         pass
 
@@ -66,6 +70,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for change, reason in [({'role': 'assistant'}, None), (delta, None), ({}, finish)]:
                 chunk = {'id': 'bench-completion', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'replayed', 'choices': [{'index': 0, 'delta': change, 'finish_reason': reason}]}
+                if reason is not None and (usage := self.server.reported_usage(user,last)) is not None:
+                    chunk['usage'] = usage
                 data = ('data: ' + json.dumps(chunk) + '\n\n').encode()
                 if 'content' in change:
                     self.server.before_text_write(change['content'])

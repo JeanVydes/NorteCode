@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub struct ConserveOutput;
 #[async_trait::async_trait]
 impl Layer for ConserveOutput {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "conserve-output"
     }
     async fn wrap(

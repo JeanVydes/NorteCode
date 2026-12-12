@@ -235,7 +235,6 @@ fn queue_service_command(
         | SlashCommand::McpOverlay
         | SlashCommand::ToggleDebug
         | SlashCommand::Artifacts
-        | SlashCommand::Plans
         | SlashCommand::ListPlugins
         | SlashCommand::Host
         | SlashCommand::ClearData
@@ -326,14 +325,6 @@ fn execute_local_slash_command(
     }
     if matches!(command, SlashCommand::Artifacts) {
         open_artifacts(tree, commands, model);
-        clear_command_draft(tree, input);
-        ui::sync_views(tree, model);
-        return true;
-    }
-    if matches!(command, SlashCommand::Plans) {
-        if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-            overlay.open_list(model.session().plans.clone());
-        }
         clear_command_draft(tree, input);
         ui::sync_views(tree, model);
         return true;

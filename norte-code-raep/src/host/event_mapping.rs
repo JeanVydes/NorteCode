@@ -94,7 +94,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::StopJobs { session, .. }
         | ClientRequestKind::DetachTurn { session }
         | ClientRequestKind::ListJobs { session }
-        | ClientRequestKind::ListPlans { session }
         | ClientRequestKind::Resume { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
@@ -153,7 +152,6 @@ pub(crate) fn is_read_only_request(kind: &ClientRequestKind) -> bool {
             | ClientRequestKind::ListSkills
             | ClientRequestKind::ListMcp
             | ClientRequestKind::ListTools { .. }
-            | ClientRequestKind::ListPlans { .. }
             | ClientRequestKind::ListSessions
     )
 }

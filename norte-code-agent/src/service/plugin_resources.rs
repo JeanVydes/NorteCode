@@ -1,4 +1,6 @@
 //! Plugin tools, their producers and plugin-owned catalogue rows form one contribution.
+mod automatic_context;
+pub use automatic_context::AutomaticContextRegistration;
 mod reload;
 use super::Service;
 use crate::{ModelSpec, ServiceError};

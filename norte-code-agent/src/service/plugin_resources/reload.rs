@@ -20,6 +20,13 @@ pub type PreparePluginConfig<'a> = Box<
 
 /// Composition authority supplied by the executable, never by an installed plugin.
 pub trait PluginConfigurationHost: Send + Sync {
+    /// Selected data-only context strategy, its identity stamp and nontransferable generation reservation.
+    fn context_strategy(
+        &self,
+        _grants: &norte_code_config::PluginPolicies,
+    ) -> Option<crate::service::plugin_resources::AutomaticContextRegistration> {
+        None
+    }
     /// Restrictions over registered tool names and origin, never positive grants.
     fn tool_gates(
         &self,

@@ -113,7 +113,11 @@ pub trait SessionExtension: Send + Sync {
     fn tool_gate(&self) -> Option<Arc<dyn crate::tool_gate::ToolChoiceGate>> {
         None
     }
-    /// A trusted SDK layer; the host requires a separate full-request capability.
+    /// A data-only automatic strategy. The host binds its session and bounds.
+    fn context_strategy(&self) -> Option<Arc<dyn crate::context_projection::ContextStrategy>> {
+        None
+    }
+    /// Inference layers require full-request authority, independent of scoped context strategies.
     fn inference_layer(&self) -> Option<Arc<dyn norte::Layer>> {
         None
     }

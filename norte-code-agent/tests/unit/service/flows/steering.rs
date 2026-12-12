@@ -11,7 +11,7 @@ async fn a_steer_during_a_running_turn_reaches_the_request_in_flight() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
             .turn_text("I will wait for the answer."),
     );
     let gate = Arc::new(PauseBeforeTool::default());
@@ -139,7 +139,7 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
     let model = Arc::new(
         ScriptedModel::new(reference)
             .with_capabilities(media)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
             .turn_text("done."),
     );
     // Text and image in, text out: the steer may carry a picture.
@@ -214,7 +214,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
     let call = CallId::new();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "list_agents", &serde_json::json!({}))
             .turn_text("done."),
     );
     let mut happy = spec("scripted");

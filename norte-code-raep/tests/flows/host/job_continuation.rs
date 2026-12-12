@@ -123,7 +123,7 @@ fn host_and_gate() -> (Arc<NorteCodeRaepHost>, Arc<PauseBeforeTestTool>) {
                 &json!({"script":"sleep 15","timeout_ms":0,"detach":true}),
             )
             .turn_text("first finished")
-            .turn_tool_call(norte::CallId::new(), "todo", &json!({"todos":[]}))
+            .turn_tool_call(norte::CallId::new(), "read", &json!({"path":"Cargo.toml"}))
             .turn_text("successor text"),
     );
     let gate = Arc::new(PauseBeforeTestTool::default());
@@ -177,7 +177,7 @@ async fn park_at_autonomous_tool(
         .expect("end actual detached job");
     tokio::time::timeout(Duration::from_secs(4), gate.arrived.notified())
         .await
-        .expect("autonomous todo entered"); // Its autonomous continuation is now parked before the todo call.
+        .expect("autonomous read entered"); // Its autonomous continuation is now parked before the read call.
     let auto = host
         .service()
         .public_turn_id(&key, 2)

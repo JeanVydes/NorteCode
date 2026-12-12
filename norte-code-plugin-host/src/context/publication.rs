@@ -184,7 +184,7 @@ impl PluginHostAdapter {
             .unwrap_or_else(PoisonError::into_inner);
         // Old tool handles and plugin callbacks must not slip between service
         // publication and revocation. No native callback runs inside this section.
-        let _epoch = self
+        let epoch = self
             .transition
             .write()
             .unwrap_or_else(PoisonError::into_inner);
@@ -208,7 +208,7 @@ impl PluginHostAdapter {
                 .map(|w| (w.key.clone(), state.current))
                 .collect();
         });
-        drop(_epoch);
+        drop(epoch);
         drop(slot);
         for (name, permit) in &next.permits {
             registry
@@ -227,3 +227,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/unit/scoped.rs"]
 mod scoped_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/automatic_context.rs"]
+mod automatic_context_tests;

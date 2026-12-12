@@ -728,7 +728,7 @@ fn scoped_tool_policy_keeps_trusted_host_and_bound_workspace_separate() {
     let loaded = ServiceConfig::load(Some(&user), Some(&project)).expect("compatible restrictions");
     assert_eq!(loaded.tool_policy.host.deny, ["edit"]);
     assert_eq!(loaded.tool_policy.workspace.ask, ["read"]);
-    let misplaced = temp_file(r#"{"tool_policy":{"host":{"only":["todo"]}}}"#);
+    let misplaced = temp_file(r#"{"tool_policy":{"host":{"only":["grep"]}}}"#);
     assert!(ServiceConfig::load(Some(&user), Some(&misplaced)).is_err());
     for path in [user, project, misplaced] {
         fs::remove_file(path).expect("remove fixture");

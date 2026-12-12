@@ -56,7 +56,10 @@ fn proposals_keep_correlation_and_the_original_snapshot_without_claiming_token_c
     let recent = NonZeroUsize::MIN;
     let original =
         prepare(&rows, ObservationPolicy::Mask, usize::MAX, recent).expect("within budget");
-    assert!(original.edits.is_empty());
+    assert_eq!(
+        original.edits,
+        [] as [norte_code_extension_context_compaction::TextEdit<'_>; 0]
+    );
     let mask = prepare(&rows, ObservationPolicy::Mask, 100, recent).expect("can reduce");
     let excerpt = prepare(
         &rows,

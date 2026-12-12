@@ -32,6 +32,78 @@ async fn read_result(
     .await
 }
 
+async fn assert_claim_listing(
+    reopened: &Arc<Service>,
+    parent: &SessionKey,
+    plugin: &PluginId,
+    foreign: &PluginId,
+    key: &WorkKey,
+) {
+    use crate::service::model_tools::BoundSessionOperations;
+    use norte_code_plugin_api::{PluginCapability, supervision::SupervisedJobs};
+    let list_port = |owner: &PluginId| {
+        BoundSessionOperations::new(
+            reopened.clone(),
+            parent.clone(),
+            owner.clone(),
+            Box::new(|cap| {
+                if cap == Some(PluginCapability::SuperviseJobs) {
+                    Ok(Box::new(()))
+                } else {
+                    Err(ExtensionError::Denied)
+                }
+            }),
+            None,
+        )
+    };
+    assert_eq!(
+        list_port(plugin).keys(None).await.unwrap(),
+        vec![key.clone()]
+    );
+    assert_eq!(
+        list_port(plugin).keys(Some(key)).await.unwrap(),
+        Vec::<WorkKey>::new()
+    );
+    assert_eq!(
+        list_port(foreign).keys(None).await.unwrap(),
+        Vec::<WorkKey>::new()
+    );
+}
+
+async fn assert_immutable_result(
+    reopened: &Arc<Service>,
+    parent: &SessionKey,
+    plugin: &PluginId,
+    foreign: &PluginId,
+    key: &WorkKey,
+    child: &SessionKey,
+) {
+    send(
+        reopened,
+        child,
+        "Message from delegator:\na later child answer",
+    )
+    .await;
+    assert_eq!(
+        read_result(reopened, parent, plugin, key, true)
+            .await
+            .unwrap()
+            .unwrap()
+            .text(),
+        "done"
+    );
+    assert!(matches!(
+        read_result(reopened, parent, plugin, key, false).await,
+        Err(ExtensionError::Denied)
+    ));
+    assert!(
+        read_result(reopened, parent, foreign, key, true)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn plugin_work_survives_sqlite_restart_without_second_child_or_cross_namespace_authority() {
     let tmp = std::env::temp_dir().join(format!("norte-supervision-{}", uuid::Uuid::new_v4()));
@@ -104,31 +176,16 @@ async fn plugin_work_survives_sqlite_restart_without_second_child_or_cross_names
         .submit_plugin_work(&parent, &plugin, spec, None, || Ok(Box::new(())))
         .await
         .expect("persisted result");
-    let child = terminal.child.as_ref().expect("linked");
-    send(
+    assert_claim_listing(&reopened, &parent, &plugin, &foreign, &key).await;
+    assert_immutable_result(
         &reopened,
-        child,
-        "Message from delegator:\na later child answer",
+        &parent,
+        &plugin,
+        &foreign,
+        &key,
+        terminal.child.as_ref().expect("linked"),
     )
     .await;
-    assert_eq!(
-        read_result(&reopened, &parent, &plugin, &key, true)
-            .await
-            .unwrap()
-            .unwrap()
-            .text(),
-        "done"
-    );
-    assert!(matches!(
-        read_result(&reopened, &parent, &plugin, &key, false).await,
-        Err(ExtensionError::Denied)
-    ));
-    assert!(
-        read_result(&reopened, &parent, &foreign, &key, true)
-            .await
-            .unwrap()
-            .is_none()
-    );
     assert_eq!(repeated.child, terminal.child);
     assert_eq!(repeated.state, JobState::Completed);
     assert!(

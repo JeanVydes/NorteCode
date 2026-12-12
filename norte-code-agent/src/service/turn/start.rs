@@ -11,7 +11,6 @@ use norte_code_wire::{
 use crate::service::mapping::to_phase;
 use crate::service::{EventStream, Service, ServiceError};
 
-use super::history::restored_todos;
 use super::media::unsupported_attachment;
 
 impl Service {
@@ -118,7 +117,7 @@ impl Service {
             .or(pending_reasoning.clone())
             .or(session_reasoning);
         let session_config = self.profile_for_session(&key)?;
-        let gate = Self::compaction_gate(&spec, &session_config);
+        let gate = self.compaction_gate(&spec, &session_config);
         let engine = self.live_engine(&key, gate.clone(), requested_reasoning.clone())?;
         let state = engine.session(nid).await?;
         let last_turn = self
@@ -153,22 +152,6 @@ impl Service {
                 events.push(stats);
             }
             events.extend(self.recent_replay_events(request_id, &key).await);
-            // The task list is the model's, written through `todo`, and it lives
-            // in the call it made: which is committed with the conversation and
-            // therefore survived the restart. Reading it back puts the widget on
-            // screen and, just as much, gives the next compaction a list to
-            // summarise instead of nothing.
-            if self.uses_legacy_task_tool()
-                && let Ok(history) = engine.history(nid).await
-                && let Some(todos) = restored_todos(&history)
-            {
-                self.todo.restore(nid, todos.clone());
-                events.push(ServerEvent::new(
-                    request_id,
-                    Some(key.clone()),
-                    ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent { todos }),
-                ));
-            }
             events
         } else {
             Vec::new()

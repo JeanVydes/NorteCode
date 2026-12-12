@@ -101,7 +101,7 @@ async fn run(
             assert_eq!(next.frames.len(), 1);
             assert_eq!(next.frames.first().and_then(ReplayFrame::seq), Some(2));
             let last = journal.after_bounded(&session, depth as u64, one).await?;
-            assert!(last.frames.is_empty());
+            assert_eq!(last.frames, [] as [ReplayFrame; 0]);
             assert_eq!(last.meta.to_seq, Some(depth as u64));
             let window = journal.after(&session, 0).await?;
             assert_eq!(window.frames.len(), depth);

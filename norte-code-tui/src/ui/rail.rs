@@ -17,19 +17,12 @@ use terminalui::{Context, InputEvent, Node, Outcome, Theme, View, node};
 
 use crate::context::{ContextGauge, ContextUsage, compaction_threshold, human_count};
 use crate::ui::copy::{
-    ATTACHED, COMPACT_AT, CONNECTING_DOT, CONNECTION, CONTEXT, DETACHED, FAILED, NO_SESSION, NONE,
-    PLANS, SESSION, SUBAGENTS, TODO_COMPLETED, TODO_IN_PROGRESS, TODO_PENDING, TODOS,
+    ATTACHED, COMPACT_AT, CONNECTING_DOT, CONNECTION, CONTEXT, DETACHED, FAILED, NO_SESSION,
+    SESSION, SUBAGENTS,
 };
 use crate::ui_model::SessionAttachmentState;
 
 const RAIL_WIDTH: u16 = 26;
-/// Where virtual rail rows land on screen.
-struct WidgetViewport {
-    /// The rail's inner rectangle.
-    inner: Rect,
-    /// Rows scrolled out of view.
-    scroll: u16,
-}
 
 /// Where the session rail sits relative to the conversation.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -105,27 +98,9 @@ pub(crate) struct Rail {
     pub(crate) queue_mode: String,
     /// The context the session last reported.
     context: ContextUsage,
-    /// Plans of the attached session.
-    plans: Vec<norte_code_wire::PlanSummary>,
-    /// The task list of the attached session.
-    todos: Vec<norte_code_wire::TodoInfo>,
     /// The subagents the attached session spawned.
     subagents: Vec<crate::session_state::SubagentRow>,
     plugin_views: Vec<norte_code_wire::plugin_widgets::WidgetUpdate>,
-    /// Clickable plan rows, recorded during render.
-    plan_rows: Vec<(Rect, String)>,
-    /// A plan the user clicked, waiting for the host to open it.
-    pending_plan: Option<String>,
-    /// Whether the user clicked the TODO section.
-    #[serde(skip)]
-    pending_todos: Option<Vec<norte_code_wire::TodoInfo>>,
-    /// TODO section bounds in the rail's virtual content coordinates.
-    #[serde(skip)]
-    todo_area: Rect,
-    /// Whether the next render should bring the plans section into view.
-    reveal_plans: bool,
-    /// Whether the next render should bring the todo section into view.
-    reveal_todos: bool,
     /// How many virtual rows are scrolled out of view.
     scroll: u16,
     /// The last rendered frame, for mouse hit-testing.
@@ -149,16 +124,8 @@ impl Rail {
             thinking: "auto".to_owned(),
             queue_mode: "steer".to_owned(),
             context: ContextUsage::default(),
-            plans: Vec::new(),
-            todos: Vec::new(),
             subagents: Vec::new(),
             plugin_views: Vec::new(),
-            plan_rows: Vec::new(),
-            pending_plan: None,
-            pending_todos: None,
-            todo_area: Rect::new(0, 0, 0, 0),
-            reveal_plans: false,
-            reveal_todos: false,
             scroll: 0,
             area: Rect::new(0, 0, 0, 0),
             inner: Rect::new(0, 0, 0, 0),
@@ -191,22 +158,6 @@ impl Rail {
         self.context = context;
     }
 
-    /// The plans currently shown by the rail.
-    pub(crate) fn plans(&self) -> &[norte_code_wire::PlanSummary] {
-        &self.plans
-    }
-
-    pub(crate) fn set_plans(&mut self, plans: Vec<norte_code_wire::PlanSummary>) {
-        let revealed = self.plans.is_empty() && !plans.is_empty();
-        self.plans = plans;
-        self.reveal_plans |= revealed;
-    }
-
-    /// The task list currently shown by the rail.
-    pub(crate) fn todos(&self) -> &[norte_code_wire::TodoInfo] {
-        &self.todos
-    }
-
     /// Replace the subagents the rail lists.
     pub(crate) fn set_subagents(&mut self, subagents: Vec<crate::session_state::SubagentRow>) {
         self.subagents = subagents;
@@ -217,12 +168,6 @@ impl Rail {
         &self.subagents
     }
 
-    pub(crate) fn set_todos(&mut self, todos: Vec<norte_code_wire::TodoInfo>) {
-        let revealed = self.todos.is_empty() && !todos.is_empty();
-        self.todos = todos;
-        self.reveal_todos |= revealed;
-    }
-
     pub(crate) fn set_plugin_views(
         &mut self,
         views: &[norte_code_wire::plugin_widgets::WidgetUpdate],
@@ -230,14 +175,6 @@ impl Rail {
         if self.plugin_views != views {
             self.plugin_views = views.to_vec();
         }
-    }
-
-    pub(crate) fn take_plan_request(&mut self) -> Option<String> {
-        self.pending_plan.take()
-    }
-
-    pub(crate) fn take_todos_request(&mut self) -> Option<Vec<norte_code_wire::TodoInfo>> {
-        self.pending_todos.take()
     }
 
     /// Rows the whole rail would need without clipping.
@@ -265,26 +202,10 @@ impl Rail {
         }
         height = height.saturating_add(5);
         height = height.saturating_add(super::plugin_rail_view::height(&self.plugin_views));
-        if !self.todos.is_empty() {
-            height = height.saturating_add(section_rows(self.todos.len()));
-        }
         if !self.subagents.is_empty() {
             height = height.saturating_add(section_rows(self.subagents.len()));
         }
-        height = height.saturating_add(section_rows(self.plans.len()));
         height
-    }
-
-    fn to_screen(rect: Rect, viewport: &WidgetViewport) -> Rect {
-        Rect {
-            x: viewport.inner.x.saturating_add(rect.x),
-            y: viewport
-                .inner
-                .y
-                .saturating_add(1)
-                .saturating_add(rect.y.saturating_sub(viewport.scroll)),
-            ..rect
-        }
     }
 
     fn paint_context(
@@ -294,7 +215,6 @@ impl Rail {
         buf: &mut Buffer,
         cx: &mut Context,
         theme: &Theme,
-        _viewport: &WidgetViewport,
     ) -> u16 {
         let usage = self.context;
         let start = y.saturating_add(1);
@@ -412,109 +332,6 @@ impl Rail {
         }
         row
     }
-
-    fn paint_todos(&mut self, buf: &mut Buffer, inner: Rect, y: u16, theme: &Theme) -> u16 {
-        if self.todos.is_empty() || y.saturating_add(1) >= inner.bottom() {
-            self.todo_area = Rect::new(0, 0, 0, 0);
-            return y;
-        }
-        let dim = Style::default().fg(theme.muted).bg(theme.background);
-        let width = usize::from(inner.width.saturating_sub(3));
-        self.todo_area = Rect::new(
-            inner.x.saturating_add(1),
-            y,
-            inner.width.saturating_sub(2),
-            u16::try_from(self.todos.len())
-                .unwrap_or(u16::MAX)
-                .saturating_add(1),
-        );
-        buf.set_stringn(
-            inner.x.saturating_add(1),
-            y,
-            TODOS,
-            6,
-            dim.add_modifier(Modifier::BOLD),
-        );
-        let mut row = y.saturating_add(1);
-        for todo in &self.todos {
-            if row >= inner.bottom() {
-                break;
-            }
-            let marker = match todo.status {
-                norte_code_wire::TodoStatus::Pending => TODO_PENDING,
-                norte_code_wire::TodoStatus::InProgress => TODO_IN_PROGRESS,
-                norte_code_wire::TodoStatus::Completed => TODO_COMPLETED,
-            };
-            let style = match todo.status {
-                norte_code_wire::TodoStatus::Pending => dim,
-                norte_code_wire::TodoStatus::InProgress => {
-                    Style::default().fg(theme.accent).bg(theme.background)
-                }
-                norte_code_wire::TodoStatus::Completed => {
-                    Style::default().fg(theme.success).bg(theme.background)
-                }
-            };
-            let text = format!(
-                "{marker} {}",
-                clipped(&todo.content, width.saturating_sub(2))
-            );
-            buf.set_stringn(inner.x.saturating_add(1), row, &text, width, style);
-            row = row.saturating_add(1);
-        }
-        row
-    }
-
-    fn paint_plans(
-        &mut self,
-        buf: &mut Buffer,
-        inner: Rect,
-        y: u16,
-        theme: &Theme,
-        viewport: &WidgetViewport,
-        _cx: &mut Context,
-    ) {
-        self.plan_rows.clear();
-        if y.saturating_add(1) >= inner.bottom() {
-            return;
-        }
-        let dim = Style::default().fg(theme.muted).bg(theme.background);
-        buf.set_stringn(
-            inner.x.saturating_add(1),
-            y,
-            PLANS,
-            6,
-            dim.add_modifier(Modifier::BOLD),
-        );
-        if self.plans.is_empty() {
-            buf.set_stringn(inner.x.saturating_add(1), y.saturating_add(1), NONE, 4, dim);
-            return;
-        }
-        for (row, plan) in (y.saturating_add(1)..).zip(self.plans.iter()) {
-            if row >= inner.bottom() {
-                break;
-            }
-            let title = plan.title.clone().unwrap_or_else(|| plan.id.clone());
-            buf.set_stringn(
-                inner.x.saturating_add(1),
-                row,
-                &title,
-                usize::from(inner.width.saturating_sub(3)),
-                Style::default().fg(theme.accent).bg(theme.background),
-            );
-            self.plan_rows.push((
-                Self::to_screen(
-                    Rect {
-                        x: inner.x,
-                        y: row,
-                        width: inner.width,
-                        height: 1,
-                    },
-                    viewport,
-                ),
-                plan.id.clone(),
-            ));
-        }
-    }
 }
 
 impl View for Rail {
@@ -554,11 +371,6 @@ impl View for Rail {
 
         let content_height = self.content_height(inner.width);
         let visible_rows = inner.height.saturating_sub(2);
-        if self.reveal_plans || self.reveal_todos {
-            self.scroll = content_height.saturating_sub(visible_rows);
-            self.reveal_plans = false;
-            self.reveal_todos = false;
-        }
         self.scroll = self.scroll.min(content_height.saturating_sub(visible_rows));
 
         let content = Rect {
@@ -599,15 +411,9 @@ impl View for Rail {
             );
             y = paint_connection(&mut scratch, content, y, &self.attachment, cx, theme);
         }
-        let viewport = WidgetViewport {
-            inner,
-            scroll: self.scroll,
-        };
-        y = self.paint_context(content, y, &mut scratch, cx, theme, &viewport);
+        y = self.paint_context(content, y, &mut scratch, cx, theme);
         y = super::plugin_rail_view::paint(&self.plugin_views, &mut scratch, content, y, theme);
-        y = self.paint_subagents(&mut scratch, content, y, theme);
-        y = self.paint_todos(&mut scratch, content, y, theme);
-        self.paint_plans(&mut scratch, content, y, theme, &viewport, cx);
+        self.paint_subagents(&mut scratch, content, y, theme);
 
         for row in 0..visible_rows {
             let source = row.saturating_add(self.scroll);
@@ -646,29 +452,6 @@ impl View for Rail {
                     .saturating_sub(viewport);
                 self.scroll = self.scroll.saturating_add(3).min(max);
                 Outcome::Consumed
-            }
-            MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
-                let todo_rect = Rect {
-                    x: self.inner.x.saturating_add(self.todo_area.x),
-                    y: self
-                        .inner
-                        .y
-                        .saturating_add(1)
-                        .saturating_add(self.todo_area.y.saturating_sub(self.scroll)),
-                    width: self.todo_area.width,
-                    height: self.todo_area.height,
-                };
-                if !self.todos.is_empty() && todo_rect.contains(point) {
-                    self.pending_todos = Some(self.todos.clone());
-                    return Outcome::Consumed;
-                }
-                for (rect, id) in &self.plan_rows {
-                    if rect.contains(point) {
-                        self.pending_plan = Some(id.clone());
-                        return Outcome::Consumed;
-                    }
-                }
-                Outcome::Ignored
             }
             _ => Outcome::Ignored,
         }

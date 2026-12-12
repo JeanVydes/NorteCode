@@ -178,7 +178,6 @@ fn fold_parked_event(
 fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
     match event {
         ClientEvent::Models(models) => model.models.clone_from(models),
-        ClientEvent::Plans(plans) => model.session_mut().plans.clone_from(plans),
         ClientEvent::Jobs(jobs) => model.session_mut().jobs.clone_from(jobs),
         ClientEvent::Telemetry(report) => {
             // The overview is already grouped per session; the rollup reads
@@ -404,8 +403,6 @@ pub(in crate::app) fn drain_server_events(
                 model.session_mut().reasoning = None;
                 model.session_mut().active_turn = None;
                 model.session_mut().turn = TurnState::Idle;
-                model.session_mut().plans.clear();
-                model.session_mut().todos.clear();
                 model.session_mut().jobs.clear();
                 model.session_mut().subagents.clear();
                 model.session_mut().context = crate::context::ContextUsage::default();
@@ -438,8 +435,6 @@ pub(in crate::app) fn drain_server_events(
                 model.session_mut().reasoning = None;
                 model.session_mut().active_turn = None;
                 model.session_mut().turn = TurnState::Idle;
-                model.session_mut().plans.clear();
-                model.session_mut().todos.clear();
                 model.session_mut().jobs.clear();
                 model.session_mut().subagents.clear();
                 model.telemetry = None;
@@ -496,7 +491,6 @@ pub(in crate::app) fn drain_server_events(
             }
             Ok(
                 event @ (ClientEvent::Models(_)
-                | ClientEvent::Plans(_)
                 | ClientEvent::Jobs(_)
                 | ClientEvent::Children(_)
                 | ClientEvent::Telemetry(_)

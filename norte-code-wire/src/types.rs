@@ -125,28 +125,6 @@ pub struct McpListData {
     pub failures: Vec<McpFailure>,
 }
 
-/// One task in a session's list, as a client renders it.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TodoInfo {
-    /// What the task says, as the model wrote it.
-    pub content: String,
-    /// Where it stands.
-    pub status: TodoStatus,
-}
-
-/// The state of one task.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TodoStatus {
-    /// Not started.
-    Pending,
-    /// Being worked on.
-    InProgress,
-    /// Done.
-    Completed,
-}
-
 /// Which output stream a tool's progress chunk came from.
 ///
 /// The wire's own name for the two streams Norte carries, plus a fallback for

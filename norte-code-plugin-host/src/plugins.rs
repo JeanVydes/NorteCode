@@ -13,20 +13,8 @@ use norte_code_wire::plugin_widgets::{
     PluginSelection, WidgetId, WidgetKey, WidgetRegistration, WidgetView,
 };
 
-/// The version of the plugin interface a plugin was built against.
-///
-/// The host refuses a known interface mismatch before calling the factory.
-/// Equality does **not** establish ABI compatibility: a Rust trait object has
-/// no stable cross-build ABI. Only install trusted plugins built with the same
-/// compiler, target, crate versions, features, and compatible allocator.
-pub const PLUGIN_ABI_VERSION: u32 = 7;
-
-/// The symbol a plugin exports to say which version it was built against.
-///
-/// The name is part of the interface: the host looks it up by this exact
-/// spelling, and a plugin that does not export it is refused rather than
-/// loaded on a guess.
-pub const PLUGIN_ABI_SYMBOL: &[u8] = b"norte_plugin_abi_version\0";
+mod abi;
+pub use abi::{PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION};
 
 /// What a plugin produces, in the places the host draws.
 ///
@@ -67,7 +55,13 @@ pub trait Plugin: Send + Sync {
     fn tool_gate(&self) -> Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>> {
         None
     }
-    /// A trusted SDK layer; the host requires a separate full-request capability.
+    /// A data-only automatic strategy. The host binds its session and bounds.
+    fn context_strategy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>> {
+        None
+    }
+    /// Optional full-request layer, independently authorized.
     fn inference_layer(&self) -> Option<Arc<dyn norte::Layer>> {
         None
     }

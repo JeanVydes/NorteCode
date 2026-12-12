@@ -111,6 +111,11 @@ pub struct WorkReceipt {
 pub trait SupervisedJobs: Send + Sync {
     /// Submit once per key and immutable specification; conflicting uses do not start another worker.
     async fn submit(&self, work: ChildWork) -> Result<WorkReceipt, ExtensionError>;
+    /// List up to 16 claimed keys in lexical order, exclusively after the supplied key.
+    /// A claim is not evidence of liveness. A full page can be continued with its last key.
+    async fn keys(&self, _after: Option<&WorkKey>) -> Result<Vec<WorkKey>, ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
     /// Inspect only work of this namespace, without creating or reactivating it.
     async fn status(&self, key: &WorkKey) -> Result<Option<WorkReceipt>, ExtensionError>;
     /// Read a separately granted immutable success output. `None` does not imply permission to inspect a child.
