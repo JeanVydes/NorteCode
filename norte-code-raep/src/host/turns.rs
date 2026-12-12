@@ -202,7 +202,7 @@ impl NorteCodeRaepHost {
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
             FrameType::Standard(StandardFrameType::SessionDetach) => {
-                Ok(self.detach(&frame, binding))
+                Ok(self.detach(&frame, binding.as_ref()))
             }
             FrameType::Standard(StandardFrameType::SessionClose) => self.close(frame).await,
             FrameType::Standard(StandardFrameType::Ack) => self.ack(frame).await,

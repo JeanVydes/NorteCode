@@ -51,7 +51,7 @@ impl NorteCodeRaepHost {
     pub(crate) fn detach(
         &self,
         frame: &Envelope<Value>,
-        binding: Option<super::live_delivery::StreamBinding<'_>>,
+        binding: Option<&super::live_delivery::StreamBinding<'_>>,
     ) -> Vec<Envelope<Value>> {
         if let Some(super::live_delivery::StreamBinding::Detach(lease)) = binding {
             self.detach_stream(&frame.session_id, lease);

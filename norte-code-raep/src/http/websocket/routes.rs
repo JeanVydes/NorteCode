@@ -111,7 +111,7 @@ impl Routes {
                         }),
                         crate::host::now_millis(),
                     );
-                    f.session_id = session.to_owned();
+                    session.clone_into(&mut f.session_id);
                     Some(f)
                 }
             };

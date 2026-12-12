@@ -70,7 +70,7 @@ async fn websocket_session(
                     close_socket(&mut socket, 4426, "unsupported RAEP wire version").await;
                     break 'connection;
                 }
-                if !process_command(&host, &mut routes, &mut socket, &principal, frame).await {
+                if !Box::pin(process_command(&host, &mut routes, &mut socket, &principal, frame)).await {
                     break 'connection;
                 }
             }
