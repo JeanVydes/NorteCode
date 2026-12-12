@@ -64,7 +64,7 @@ fn private_argument_vector_preserves_whitespace_and_never_guesses_tokens() {
         super::private(r#"/plugin run any --args-json ["two  spaces",""]"#),
         Some(Input::Run(
             "any".into(),
-            vec!["two  spaces".into(), "".into()]
+            vec!["two  spaces".into(), String::new()]
         ))
     );
     assert_eq!(super::private("/plugin run any --args-json [1]"), None);

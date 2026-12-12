@@ -355,6 +355,10 @@ fn removed_task_commands_are_neither_builtins_nor_suggestions() {
             parse(label, None, &[], &[], &[]),
             Err(SlashCommandError::UnknownCommand)
         );
-        assert!(completions(label, None, &[]).is_empty());
+        assert_eq!(
+            completions(label, None, &[]),
+            Vec::<String>::new(),
+            "{label}"
+        );
     }
 }

@@ -74,7 +74,7 @@ fn private_result_is_bound_to_controller_channel_and_never_serialized() {
         tree.render(area, &mut buf, &Theme::default());
         buf.content()
             .iter()
-            .map(|cell| cell.symbol())
+            .map(ratatui::buffer::Cell::symbol)
             .collect::<String>()
     };
     assert!(text(&mut tree).contains("private-canary"));

@@ -19,10 +19,10 @@ async fn measure(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error
     for cap in [4096_u64, 16384, 65536] {
         let folder = root.join(cap.to_string());
         let journal = JsonlReplayJournal::open(&folder, cap);
-        let mut previous = 0;
-        let mut rotations = 0;
+        let mut previous = 0_u64;
+        let mut rotations = 0_u8;
         // Record two rotations and the non-rotating appends leading up to them.
-        for seq in 1..=1024 {
+        for seq in 1_u64..=1024 {
             let mut envelope = Envelope::new(
                 FrameType::Extension("rotation-probe".into()),
                 serde_json::json!({"text": "á".repeat(96)}),
@@ -30,7 +30,9 @@ async fn measure(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error
             );
             envelope.session_id = "probe".into();
             envelope.seq = Some(seq);
-            let frame_bytes = u64::try_from(serde_json::to_vec(&envelope)?.len())? + 1;
+            let frame_bytes = u64::try_from(serde_json::to_vec(&envelope)?.len())?
+                .checked_add(1)
+                .ok_or("frame plus newline exceeds u64")?;
             let frame = ReplayFrame {
                 session: "probe".into(),
                 envelope,
@@ -39,13 +41,20 @@ async fn measure(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error
             journal.append(&frame).await?;
             let elapsed = start.elapsed().as_nanos();
             let bytes = std::fs::metadata(folder.join("probe.jsonl"))?.len();
-            let rotated = bytes < previous + frame_bytes;
+            let projected = previous
+                .checked_add(frame_bytes)
+                .ok_or("projected journal size exceeds u64")?;
+            let rotated = bytes < projected;
             assert!(bytes <= cap);
-            assert_eq!(rotated, previous + frame_bytes > cap);
+            assert_eq!(rotated, projected > cap);
             println!("rotation,{cap},{seq},{previous},{frame_bytes},{bytes},{rotated},{elapsed}");
             if rotated {
-                rotations += 1;
-                let tail = journal.after("probe", seq - 1).await?;
+                rotations = rotations
+                    .checked_add(1)
+                    .ok_or("rotation counter overflowed")?;
+                let tail = journal
+                    .after("probe", seq.checked_sub(1).ok_or("sequence below one")?)
+                    .await?;
                 assert_eq!(tail.frames.last().and_then(ReplayFrame::seq), Some(seq));
                 if rotations == 2 {
                     break;
