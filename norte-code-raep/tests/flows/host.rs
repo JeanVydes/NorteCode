@@ -1069,7 +1069,7 @@ async fn vendor_host(config: HostConfig) -> (NorteCodeRaepHost, String) {
         Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
-    let session_id = attach_session(&host).await;
+    let session_id = Box::pin(attach_session(&host)).await;
     (host, session_id)
 }
 
