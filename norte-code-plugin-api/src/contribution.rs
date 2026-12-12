@@ -113,6 +113,10 @@ pub trait SessionExtension: Send + Sync {
     fn tool_gate(&self) -> Option<Arc<dyn crate::tool_gate::ToolChoiceGate>> {
         None
     }
+    /// Metadata-only extra-row nomination for an admitted compaction.
+    fn retention_policy(&self) -> Option<Arc<dyn crate::retention::RetentionPolicy>> {
+        None
+    }
     /// A data-only automatic strategy. The host binds its session and bounds.
     fn context_strategy(&self) -> Option<Arc<dyn crate::context_projection::ContextStrategy>> {
         None

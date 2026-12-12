@@ -191,3 +191,18 @@ result. The selected request used the declared instruction. A reopened
 profile that no longer grants the strategy made zero scratch calls and retained
 its history. This is instruction selection in the synchronous summarize path,
 not replacement of retention or speculative compaction.
+
+### Protected retention nomination and group observation
+
+Linux CLI `cdf833082352f8eddd39188eb66efc2b08feba9e15d9ebafe960a1c19be8b977`:
+
+* `retention.py` compared selected and legacy compaction. Both made one
+  scratch request, kept the pinned row and preserved the eight original
+  IDs and their order after SQLite reopen. The selected strategy additionally
+  kept the oldest eligible input in model context; legacy omitted it. Denied
+  access, an unknown window, and a provider-bound tool call each made zero
+  scratch requests and left canonical history unchanged.
+* `group_status.py` observed one completed real child and one unknown key.
+  `any` reported its terminal condition true; `all` reported false. Caller
+  order was preserved, and grouping made no extra child requests. This is
+  read-only observation; it does not wait, wake work or imply fairness.

@@ -3,7 +3,7 @@ pub use crate::runtime::request_projection::PromptGuidance;
 mod automatic_context;
 mod summary_recipe;
 pub use automatic_context::AutomaticContextRegistration;
-pub use summary_recipe::SummaryRecipe;
+pub use summary_recipe::{RetentionAdmission, SummaryRecipe};
 mod reload;
 use super::Service;
 use crate::{ModelSpec, ServiceError};

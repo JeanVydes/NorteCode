@@ -37,6 +37,13 @@ pub fn manifest() -> PluginManifest {
         text: "Prepare a verification-first handoff. Lead with the current goal and the latest user instructions. Record decisions, exact evidence, failed checks, and unresolved questions. Preserve concrete file paths, commands, child session and job IDs, and pending question_id values. Separate verified facts from assumptions. Do not invent progress, expose private reasoning, or call tools. Return only the handoff.".into(),
     });
     manifest
+        .capabilities
+        .insert(PluginCapability::SelectCompactionRetention);
+    manifest.contributions.insert(
+        norte_code_plugin_api::retention::STRATEGY.into(),
+        norte_code_plugin_api::ContributionKind::Strategy,
+    );
+    manifest
 }
 
 /// Invocation-bound preview for the first public operation gate.
@@ -130,6 +137,11 @@ impl norte_code_plugin_api::SessionExtension for ContextCompaction {
         manifest()
     }
 
+    fn retention_policy(
+        &self,
+    ) -> Option<std::sync::Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>> {
+        Some(std::sync::Arc::new(FirstInput))
+    }
     fn context_strategy(
         &self,
     ) -> Option<std::sync::Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>>
@@ -156,5 +168,12 @@ impl norte_code_plugin_api::SessionExtension for ContextCompaction {
             command:CommandSpec{name:activate, description:"Apply a bounded request-only projection; the transcript remains unchanged.".into(), arguments:vec![norte_code_plugin_api::CommandArgument { name:"visible-bytes".into(), description:"Maximum visible bytes; not an estimated model token limit.".into(), required:false, choices:Vec::new() }]},
             action:std::sync::Arc::new(super::activate::Activate),
         }]
+    }
+}
+
+struct FirstInput;
+impl norte_code_plugin_api::retention::RetentionPolicy for FirstInput {
+    fn nominate(&self, offered: &[norte_code_plugin_api::retention::Candidate]) -> Option<u8> {
+        offered.first().map(|row| row.ticket)
     }
 }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub struct ExtensionPlugin {
     manifest: PluginManifest,
     context_strategy: Option<Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>>,
+    retention: Option<Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>>,
     gate: Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>>,
     layer: Option<Arc<dyn norte::Layer>>,
     policy: Option<Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>>,
@@ -23,6 +24,7 @@ impl ExtensionPlugin {
             manifest: extension.manifest(),
             actions: extension.actions(),
             context_strategy: extension.context_strategy(),
+            retention: extension.retention_policy(),
             gate: extension.tool_gate(),
             layer: extension.inference_layer(),
             policy: extension.inference_policy(),
@@ -58,6 +60,11 @@ impl Plugin for ExtensionPlugin {
         &self,
     ) -> Option<Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>> {
         self.policy.clone()
+    }
+    fn retention_policy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>> {
+        self.retention.clone()
     }
     fn tool_gate(&self) -> Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>> {
         self.gate.clone()

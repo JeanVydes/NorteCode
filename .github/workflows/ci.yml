@@ -78,8 +78,10 @@ jobs:
           python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte
           python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte --turns
           python3 -B benchmarks/extensions/summary_recipe.py --binary target/debug/norte
+          python3 -B benchmarks/extensions/retention.py --binary target/debug/norte
           python3 -B benchmarks/extensions/inference.py --binary target/debug/norte
           python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
+          python3 -B benchmarks/extensions/group_status.py --binary target/debug/norte
           for boundary in queued dispatch settled; do
             python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte --crash "$boundary"
           done

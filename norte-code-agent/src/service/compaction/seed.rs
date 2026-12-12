@@ -13,6 +13,7 @@ pub(super) struct Plan<'a> {
     prefix_len: usize,
     has_conversation: bool,
     suffix: usize,
+    extra: Option<usize>,
 }
 
 impl<'a> Plan<'a> {
@@ -33,7 +34,18 @@ impl<'a> Plan<'a> {
             prefix_len,
             has_conversation,
             suffix,
+            extra: None,
         }
+    }
+
+    pub(super) fn nominate(
+        &mut self,
+        policy: &dyn norte_code_plugin_api::retention::RetentionPolicy,
+        baseline: usize,
+    ) -> Result<(), crate::ServiceError> {
+        self.extra =
+            super::retention::nominate(policy, self.history, self.pins, self.suffix, baseline)?;
+        Ok(())
     }
 
     pub(super) fn has_conversation(&self) -> bool {
@@ -58,7 +70,10 @@ impl<'a> Plan<'a> {
                 .enumerate()
                 .filter(|(offset, m)| {
                     let index = self.prefix_len.saturating_add(*offset);
-                    is_policy(m) || index >= self.suffix || self.pins.contains(&index)
+                    is_policy(m)
+                        || index >= self.suffix
+                        || self.pins.contains(&index)
+                        || self.extra == Some(index)
                 })
                 .map(|(_, m)| m.clone()),
         );

@@ -165,3 +165,19 @@ fails that compaction; it does not fall back. Without a strategy selection,
 the existing summary instruction applies. The recipe supplies a bounded
 literal instruction only. Model selection, retained and pinned items, history,
 usage, cancellation, and canonical publication stay under host control.
+
+## Nominate an additional retained input
+
+`context.retention` is a separate strategy, independent of `context.summary`.
+Select `"context.retention": "context-compaction"` under
+`plugin_composition.strategies` and grant `select_compaction_retention` for
+that plugin in the intended agent profile. The bundled policy nominates the
+oldest eligible plain user input outside the mandatory retained set.
+
+The policy receives bounded local tickets and encoded sizes, not transcript
+text. It can nominate at most one exact row. It cannot delete, rewrite or
+reorder anything already retained. The host checks candidate identity, pins,
+provider continuity, model window and the full materialized seed before
+publishing. The additional byte ceiling is deliberately conservative and is
+not an estimate of provider tokens. A selected strategy without its grant or
+with an unknown window fails closed; it does not use the legacy fallback.

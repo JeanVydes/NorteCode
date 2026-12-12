@@ -10,13 +10,15 @@ use norte::MessageStatus;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_wire::{CompactionReason, ServerEvent, ServerEventKind, SessionKey};
 
-use super::compaction_mechanism::{estimate_context, pinned_turn_indices, used_context};
+use super::compaction_mechanism::{estimate_context, used_context};
 use super::mapping::{emit, reported_cost};
 use super::models::resolve_reasoning;
 use super::{CostRecord, ModelSpec, Service, ServiceError};
 
 mod binding;
 mod commands;
+mod pins;
+mod retention;
 mod seed;
 
 impl Service {
@@ -176,7 +178,8 @@ impl Service {
     /// The returned summary is precisely the text seeded in the fresh session.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn compact_core(&self, key: &SessionKey) -> Result<Compaction, ServiceError> {
-        let (settings, recipe) = self.compaction_inputs(key)?;
+        let inputs = self.compaction_inputs(key)?;
+        let settings = &inputs.profile;
         let cancellation = self
             .turns
             .cancellation(key)
@@ -198,55 +201,18 @@ impl Service {
             .with_prompt_override(self.bound_prompt(key))
             .project_prompt(&mut history)
             .await?;
-        // The turns the user pinned stay verbatim through compaction: they
-        // are moved out of the conversation the summarizer sees and seeded
-        // into the fresh session untouched, after the summary. When the
-        // graph and the history disagree on the conversation, nothing is
-        // pinned rather than guessing at which message is which.
-        let (boundaries, pinned) = {
-            self.sessions.inspect(|sessions| {
-                sessions.get(key).map_or_else(
-                    || (Vec::new(), Vec::new()),
-                    |record| {
-                        (
-                            record.durable.turn_boundaries.clone(),
-                            record
-                                .durable
-                                .pinned_turn_ids
-                                .iter()
-                                .cloned()
-                                .collect::<Vec<_>>(),
-                        )
-                    },
-                )
-            })
-        };
-        let pinned_turns: Vec<u64> = pinned
-            .iter()
-            .filter_map(|id| self.history_turn_number(key, id))
-            .collect();
-        let pinned_indices: std::collections::HashSet<usize> = if pinned_turns.is_empty() {
-            std::collections::HashSet::new()
-        } else {
-            let head = self
-                .store
-                .load(old)
-                .await
-                .ok()
-                .and_then(|stored| stored.head);
-            let chain = match head {
-                Some(head) => self.store.ancestors(head).await.ok(),
-                None => None,
-            };
-            chain
-                .as_deref()
-                .filter(|chain| chain.len() == history.len())
-                .map(|chain| pinned_turn_indices(chain, &boundaries, &pinned_turns, old))
-                .unwrap_or_default()
-                .into_iter()
-                .collect()
-        };
-        let plan = seed::Plan::new(&history, &pinned_indices, settings.compaction.keep_recent);
+        let pinned_indices = self
+            .compaction_pins(key, old, history.len(), inputs.retention.is_some())
+            .await?;
+        let mut plan = seed::Plan::new(&history, &pinned_indices, settings.compaction.keep_recent);
+        if let Some(retention) = &inputs.retention {
+            let baseline = self
+                .sessions
+                .read(key, |r| r.durable.compaction_baseline)
+                .ok_or(ServiceError::TurnGateClosed)?;
+            plan.nominate(&*retention.policy, baseline)?;
+            retention::check_seed(&plan.seed(""), spec.capabilities.max_context)?;
+        }
         if !plan.has_conversation() {
             return Err(ServiceError::Compaction(
                 "there is no conversation to compact yet".to_owned(),
@@ -258,7 +224,7 @@ impl Service {
         let scratch = summary_engine.create().await?;
         let mut request_messages = plan.for_summary();
         request_messages.push(super::plugin_resources::SummaryRecipe::request(
-            recipe.as_ref(),
+            inputs.summary.as_ref(),
         ));
         summary_engine
             .append_history(scratch.id, request_messages)
@@ -296,8 +262,11 @@ impl Service {
                 "the model returned an empty summary".to_owned(),
             ));
         }
-        let fresh = engine.create().await?;
         let seed = plan.seed(&summary);
+        if inputs.retention.is_some() {
+            retention::check_seed(&seed, spec.capabilities.max_context)?;
+        }
+        let fresh = engine.create().await?;
         let anchor = self.compaction_anchor(key, &state, fresh.id)?;
         engine.append_seed(fresh.id, seed, Some(anchor)).await?;
         let seeded_history = engine.history(fresh.id).await?;

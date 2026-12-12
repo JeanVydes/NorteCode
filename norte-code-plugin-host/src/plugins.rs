@@ -2,6 +2,7 @@
 
 mod catalogue;
 mod commands;
+mod tool_list;
 pub use catalogue::Catalogue;
 use std::fmt;
 use std::sync::Arc;
@@ -53,6 +54,12 @@ pub trait Plugin: Send + Sync {
 
     /// Optional metadata-only gate which can restrict, never authorize, a registered tool.
     fn tool_gate(&self) -> Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>> {
+        None
+    }
+    /// Metadata-only nomination; distinct from reading or editing prepared requests.
+    fn retention_policy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>> {
         None
     }
     /// A data-only automatic strategy. The host binds its session and bounds.
@@ -339,37 +346,6 @@ impl Plugins {
             .find(|plugin| plugin.name() == key.plugin)?
             .read()
             .widget(&key.widget, invocation)
-    }
-
-    pub(crate) fn session_tools_named(
-        &self,
-    ) -> Result<Vec<(String, norte_code_plugin_api::SessionToolContribution)>, String> {
-        let mut tools = Vec::new();
-        for plugin in &self.loaded {
-            let name = plugin.name();
-            let declared = plugin
-                .read()
-                .session_tools()
-                .map_err(|err| format!("invalid model tool from {name}: {err}"))?;
-            tools.extend(declared.into_iter().map(|tool| (name.to_owned(), tool)));
-        }
-        Ok(tools)
-    }
-
-    /// Every tool paired with the name of the plugin that declared it.
-    #[must_use]
-    pub fn tools_named(&self) -> Vec<(String, Arc<dyn AnyFunction>)> {
-        self.loaded
-            .iter()
-            .flat_map(|plugin| {
-                let name = plugin.name().to_owned();
-                plugin
-                    .read()
-                    .tools()
-                    .into_iter()
-                    .map(move |tool| (name.clone(), tool))
-            })
-            .collect()
     }
 
     /// Builds the command registry from every loaded plugin.

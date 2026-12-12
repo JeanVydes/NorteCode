@@ -48,6 +48,20 @@ impl PluginConfigurationHost for RegistryConfig {
             }))
     }
 
+    fn admit_retention(
+        &self,
+        grants: &norte_code_config::PluginPolicies,
+    ) -> Result<
+        Option<norte_code_agent::service::plugin_resources::RetentionAdmission>,
+        norte_code_plugin_api::ExtensionError,
+    > {
+        Ok(self
+            .0
+            .admit_retention(|id, cap| norte_code_config::allows_capability(grants, id, cap))?
+            .map(|(policy, permit)| {
+                norte_code_agent::service::plugin_resources::RetentionAdmission::new(policy, permit)
+            }))
+    }
     fn prompt_guidance(
         &self,
         grants: &norte_code_config::PluginPolicies,

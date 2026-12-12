@@ -37,6 +37,15 @@ pub trait PluginConfigurationHost: Send + Sync {
     ) -> Result<Option<super::SummaryRecipe>, norte_code_plugin_api::ExtensionError> {
         Ok(None)
     }
+    /// Metadata-only selection of extra retained context. Absence means legacy.
+    /// # Errors
+    /// A denied named strategy aborts the compaction without altering the original.
+    fn admit_retention(
+        &self,
+        _grants: &norte_code_config::PluginPolicies,
+    ) -> Result<Option<super::RetentionAdmission>, norte_code_plugin_api::ExtensionError> {
+        Ok(None)
+    }
     /// Ordered declarative guidance from the effective session profile, not a model layer grant.
     fn prompt_guidance(
         &self,

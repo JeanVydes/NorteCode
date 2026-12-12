@@ -9,6 +9,7 @@ pub mod context_projection;
 mod contribution;
 mod host_effects;
 pub mod inference_policy;
+pub mod retention;
 mod session;
 mod session_tool;
 pub mod supervision;

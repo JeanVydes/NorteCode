@@ -26,11 +26,33 @@ impl SummaryRecipe {
         )
     }
 }
+/// Retention nomination and its live registry reservation. Neither crosses the plugin boundary.
+pub struct RetentionAdmission {
+    pub(in crate::service) policy: Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>,
+    _permit: Box<dyn Send + Sync>,
+}
+impl RetentionAdmission {
+    /// Construct from the trusted registry adapter after reservation.
+    pub fn new(
+        policy: Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>,
+        permit: impl Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            policy,
+            _permit: Box::new(permit),
+        }
+    }
+}
+pub(in crate::service) struct CompactionInputs {
+    pub profile: Config,
+    pub summary: Option<SummaryRecipe>,
+    pub retention: Option<RetentionAdmission>,
+}
 impl Service {
     pub(in crate::service) fn compaction_inputs(
         &self,
         key: &SessionKey,
-    ) -> Result<(Config, Option<SummaryRecipe>), ServiceError> {
+    ) -> Result<CompactionInputs, ServiceError> {
         let state = self.configuration.active();
         let profile = self.profile_for_session_in(key, &state)?;
         let recipe = self
@@ -40,11 +62,22 @@ impl Service {
             .transpose()
             .map_err(|e| ServiceError::Compaction(format!("summary strategy unavailable: {e}")))?
             .flatten();
+        let retention = self
+            .plugin_configuration
+            .get()
+            .map(|host| host.admit_retention(&profile.plugins))
+            .transpose()
+            .map_err(|e| ServiceError::Compaction(format!("retention strategy unavailable: {e}")))?
+            .flatten();
         if !Arc::ptr_eq(&state, &self.configuration.active()) {
             return Err(ServiceError::Compaction(
                 "profile changed during summary admission".into(),
             ));
         }
-        Ok((profile, recipe))
+        Ok(CompactionInputs {
+            profile,
+            summary: recipe,
+            retention,
+        })
     }
 }
