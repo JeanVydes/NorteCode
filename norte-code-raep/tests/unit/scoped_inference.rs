@@ -16,7 +16,7 @@ enum Offer {
 }
 #[async_trait::async_trait]
 impl Layer for Offer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fixture"
     }
     async fn wrap(
@@ -81,7 +81,11 @@ async fn registered_layer_is_single_use_bounded_and_cannot_forge_a_provider_rece
         let mut residents = Plugins::new();
         residents.add(Box::new(ExtensionPlugin::new(&mode)));
         registry
-            .try_install_plugins(Arc::new(residents), &[], &Default::default())
+            .try_install_plugins(
+                Arc::new(residents),
+                &[],
+                &norte_code_wire::plugin_manifest::CompositionPolicy::default(),
+            )
             .expect("install");
         assert!(registry.inference_layers(|_, _| false).is_empty());
         let (generation, inner) = registry

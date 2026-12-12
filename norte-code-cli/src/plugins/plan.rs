@@ -42,7 +42,7 @@ pub(super) fn run(files: &[PathBuf], agent: Option<&str>) -> Result<(), String> 
             .collect();
         println!(
             "  {}. {id}: profile allows {}; not granted {}",
-            i + 1,
+            i.saturating_add(1),
             serde_json::to_string(&allowed).map_err(|e| e.to_string())?,
             serde_json::to_string(&denied).map_err(|e| e.to_string())?
         );

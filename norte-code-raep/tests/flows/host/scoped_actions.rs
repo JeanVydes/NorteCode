@@ -82,7 +82,11 @@ fn host_with_fixture(pause: Arc<Paused>) -> NorteCodeRaepHost {
     plugins.add(Box::new(ExtensionPlugin::new(&Fixture(pause))));
     let adapter = PluginHostAdapter::new();
     adapter
-        .try_install_plugins(Arc::new(plugins), &[], &Default::default())
+        .try_install_plugins(
+            Arc::new(plugins),
+            &[],
+            &norte_code_wire::plugin_manifest::CompositionPolicy::default(),
+        )
         .expect("install");
     let mut cfg = named_profile("norte-code");
     cfg.plugins
@@ -167,9 +171,10 @@ async fn scoped_action_rechecks_controller_after_callback_and_keeps_result_priva
         host.detach_stream(&session, &id);
         paused.go.notify_one();
     };
-    let (denied, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        tokio::join!(attempt, withdraw)
-    })
+    let (denied, ()) = Box::pin(tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        async { tokio::join!(attempt, withdraw) },
+    ))
     .await
     .expect("action must reach the fixture before withdrawal");
     assert!(matches!(denied, Err(HostError::Forbidden)));

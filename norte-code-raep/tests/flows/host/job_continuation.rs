@@ -10,7 +10,7 @@ fn command(session: &str, kind: StandardFrameType, body: Value) -> Envelope<Valu
 
 #[tokio::test]
 async fn autonomous_job_turn_keeps_its_real_id_across_reattach_steer_queue_and_cancel() {
-    tokio::time::timeout(Duration::from_secs(20), scenario())
+    Box::pin(tokio::time::timeout(Duration::from_secs(20), scenario()))
         .await
         .expect("local job and queued successor settle");
 }
