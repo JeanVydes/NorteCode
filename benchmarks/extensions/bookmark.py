@@ -126,6 +126,22 @@ class Session:
         raise ActionError('no private action result')
 
 
+def registered_commands(rt):
+    body = dict(id=str(uuid.uuid4()), version='1.0', type='norte_code.command', timestamp=0,
+                session_id='', payload=dict(request_id=1, kind=dict(type='list_plugins')))
+    frames = rt.api('commands', body)['events']
+    plugins, = [f['payload']['plugins'] for f in frames if f.get('payload', {}).get('event') == 'plugin_list']
+    return {cmd['name'] for plugin in plugins if plugin['loaded'] and plugin['enabled']
+            for cmd in plugin.get('commands', [])}
+
+
+def original_items(rt, session):
+    result = rt.command(session.sid, 'HISTORY_GET', {'limit': 64, 'include_rewound': False}, session.client)
+    page, = [f['payload'] for f in result['events'] if f['type'] == 'HISTORY_PAGE']
+    assert not page.get('has_more'), 'fixture history exceeded a single bounded page'
+    return page['items']
+
+
 def run(binary, library, backend, emit, preview, terminal=False):
     with TemporaryDirectory(prefix='norte-extension-') as name, ExitStack() as cleanup:
         root = Path(name)
@@ -218,6 +234,14 @@ def run(binary, library, backend, emit, preview, terminal=False):
         assert actual == expected, 'actual CLI did not receive private scoped state'
         emit('cli_action_after_restart')
         assert len(replay.calls) == 3, 'expected only source turn and one model tool round trip'
+        # Restart boundaries, not a claim about hot revocation or in-flight callbacks.
+        from context_projection import sequential_controller
+        from bookmark import ActionError as ScopedActionError
+        assert NAME in registered_commands(rt)
+        if backend != 'memory':
+            with sequential_controller(rt, sid) as live:
+                retained = original_items(rt, live)
+                assert 'model-bookmark-verified' in json.dumps(retained)
         if terminal:
             sys.path.insert(0, str(ROOT / 'benchmarks/replay-latency'))
             from autonomous import CheckedScreen, wait_for
@@ -238,14 +262,58 @@ def run(binary, library, backend, emit, preview, terminal=False):
                 screen.stop()
             emit('terminal_view')
         rt.stop()
-        (plugin_dir / (NAME + library.suffix)).unlink()
+        installed_path = plugin_dir / (NAME + library.suffix)
+        installed_path.unlink()
         cfg['plugin_composition']['strategies'] = {}
         cfg['agents'][0]['plugins'].pop(NAME)
         save(service, cfg)
         rt.start()
-        assert rt.cli('--session-id', new(), '--timeout', '12', '-p', 'BOOKMARK_UNAVAILABLE') == 'not-installed'
+        assert NAME not in registered_commands(rt)
+        removed_sid = new() if backend == 'memory' else sid
+        with sequential_controller(rt, removed_sid) as removed:
+            if backend != 'memory':
+                assert original_items(rt, removed) == retained
+            def rejection(command, *args):
+                try:
+                    removed.action(*args, name=command)
+                except ScopedActionError as error:
+                    return str(error)
+                raise AssertionError('absent command unexpectedly executed')
+            absent_status = rejection('unregistered-control', 'get')
+            # With an empty native registry the current host maps UnknownCommand to HTTP 503.
+            # Do not conflate it with the 403 permission test for a resident plugin above.
+            assert absent_status == ('403' if preview else '503')
+            assert rejection(NAME, 'get') == rejection(NAME, 'save', '1') == absent_status
+        assert rt.cli('--session-id', removed_sid, '--timeout', '12', '-p', 'BOOKMARK_UNAVAILABLE') == 'not-installed'
         assert len(replay.calls) == 4
-        emit('removed_tool_absent')
+        if backend != 'memory':
+            with sequential_controller(rt, removed_sid) as removed:
+                after_absent_turn = original_items(rt, removed)
+                assert len(after_absent_turn) > len(retained)
+        emit('removed_command_and_tool_absent', absent_command_http=int(absent_status))
+        rt.stop()
+        shutil.copyfile(library, installed_path)
+        assert digest(installed_path) == digest(library)
+        cfg['plugin_composition']['strategies'] = {'tool.bookmark_read': NAME}
+        cfg['agents'][0]['plugins'][NAME] = {'capabilities': GRANTS}
+        save(service, cfg)
+        rt.start()
+        assert NAME in registered_commands(rt)
+        if backend == 'memory':
+            assert sid not in {row['session_id'] for row in rt.api('sessions')['sessions']}
+            with sequential_controller(rt, new()) as fresh:
+                assert fresh.action('get') == 'bookmark revision=0 absent'
+            emit('reinstall_memory_is_fresh')
+        else:
+            with sequential_controller(rt, sid) as recovered:
+                assert original_items(rt, recovered) == after_absent_turn
+                assert recovered.action('get') == winner
+                assert recovered.action('save','0') == 'bookmark conflict revision=1'
+                assert recovered.action('get') == winner
+                assert original_items(rt, recovered) == after_absent_turn
+            assert rt.cli('--session-id', sid, '--timeout', '12', '-p', 'BOOKMARK_READ') == 'model-bookmark-verified'
+            assert len(replay.calls) == 6
+            emit('reinstall_same_session_state_and_history')
         emit('restart_verified')
 
 
