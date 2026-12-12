@@ -4,7 +4,9 @@ use norte::{CallId, Message, NodeId, Part, Role};
 use norte_code_wire::context_projection::{ContextPartId, ProjectionEdits};
 
 mod automatic;
+mod prompt;
 pub(crate) use automatic::AutomaticProjection;
+pub use prompt::PromptGuidance;
 
 type EffectPermit = Box<dyn Send + Sync>;
 type Check = dyn Fn() -> Option<EffectPermit> + Send + Sync;

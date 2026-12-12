@@ -22,6 +22,7 @@ members = [
     "extensions/inference-policy",
     "extensions/review-tools",
     "extensions/context-recall",
+    "extensions/prompt-guidance",
 ]
 
 [workspace.package]

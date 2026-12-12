@@ -56,6 +56,7 @@ impl Service {
                 spec: stored_spec,
                 extension_state: norte_code_core::extension_state::ExtensionState::default(),
                 supervised_work: norte_code_core::supervised_work::WorkLedger::default(),
+                child_messages: norte_code_core::supervised_work::MessageReceipts::default(),
                 active_projection: None,
                 prompt_revisions: Vec::new(),
                 model_selection: norte_code_core::session_stats::ModelSelection::Profile,

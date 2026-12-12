@@ -32,6 +32,7 @@ pub(super) struct DurableSession {
     pub(super) active_projection: Option<norte_code_core::context_projection::ActiveProjection>,
     pub(super) extension_state: norte_code_core::extension_state::ExtensionState,
     pub(super) supervised_work: norte_code_core::supervised_work::WorkLedger,
+    pub(super) child_messages: norte_code_core::supervised_work::MessageReceipts,
     pub(super) prompt_revisions: Vec<norte_code_core::session_stats::PromptRevision>,
     pub(super) model_selection: norte_code_core::session_stats::ModelSelection,
     /// A model switch accepted while it was busy, applied at the next idle

@@ -55,3 +55,28 @@ fn missing_incompatible_cyclic_duplicate_or_conflicting_candidates_do_not_resolv
     a.api_version += 1;
     assert!(resolve([&a], &policy).is_err());
 }
+
+#[test]
+fn rejects_oversized_or_undeclared_prompt_before_publication() {
+    let mut item = manifest("a");
+    item.prompt = Some(PromptFragment {
+        text: "x".repeat(2048),
+    });
+    let policy = CompositionPolicy::default();
+    assert!(resolve([&item], &policy).is_err());
+    item.capabilities.insert(PluginCapability::ContributePrompt);
+    let mut set = vec![item; 5];
+    for (n, m) in set.iter_mut().enumerate() {
+        m.plugin = PluginId::new(format!("p{n}"));
+    }
+    assert!(resolve(set.iter().take(4), &policy).is_ok());
+    assert!(resolve(&set, &policy).is_err());
+    for invalid in ["😀".repeat(513), "  ".into(), "hello\0".into()] {
+        let mut candidate = manifest("bad");
+        candidate
+            .capabilities
+            .insert(PluginCapability::ContributePrompt);
+        candidate.prompt = Some(PromptFragment { text: invalid });
+        assert!(resolve([&candidate], &policy).is_err());
+    }
+}

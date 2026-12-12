@@ -1,7 +1,7 @@
 //! The model may name a permitted profile and local work key, never a session or raw job.
 use norte_code_plugin_api::{
     ExtensionError, SessionOperations, SessionToolContribution, SessionToolText, TypedSessionTool,
-    supervision::{ChildWork, CompletionDelivery, WorkKey, WorkReceipt},
+    supervision::{ChildWork, CompletionDelivery, WorkKey, WorkMessage, WorkReceipt},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,12 @@ enum Request {
     SubmitNext { candidates: Vec<Candidate> },
     /// List this session's own work keys in lexical order, continuing after an optional key.
     List { after: Option<String> },
+    /// Send a durable follow-up to this work item; retry with the identical message ID and text.
+    Message {
+        key: String,
+        message_id: String,
+        text: String,
+    },
     /// Inspect the current status without starting new work.
     Status { key: String },
     /// Collect the bounded answer of a completed child, only with a separate read grant.
@@ -96,6 +102,18 @@ impl TypedSessionTool<Request> for ChildTool {
                         .collect::<Vec<_>>()
                         .join("\n")
                 }
+            }
+            Request::Message {
+                key,
+                message_id,
+                text,
+            } => {
+                jobs.message(
+                    &WorkKey::new(key)?,
+                    WorkMessage::new(WorkKey::new(message_id)?, text)?,
+                )
+                .await?;
+                "Follow-up accepted.".to_owned()
             }
             Request::Status { key } => jobs
                 .status(&WorkKey::new(key)?)

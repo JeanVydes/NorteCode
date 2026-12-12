@@ -19,7 +19,9 @@ pub use contribution::{
     ActionContribution, ActionOffer, ActionOutput, CommandArgument, CommandName,
     CommandRegistrationError, CommandSpec, SessionExtension,
 };
-pub use norte_code_wire::plugin_manifest::{ContributionKind, PluginCapability, PluginManifest};
+pub use norte_code_wire::plugin_manifest::{
+    ContributionKind, PluginCapability, PluginManifest, PromptFragment,
+};
 pub use norte_code_wire::plugin_state::{StateSnapshot, StateValue};
 pub use norte_code_wire::{
     HistoryContentDetails, HistoryContentPayload, HistoryItemKind, HistoryItemPayload,

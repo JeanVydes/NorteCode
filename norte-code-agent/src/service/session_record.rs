@@ -61,6 +61,7 @@ pub(super) fn record_from(
             agent_binding,
             extension_state: stats.extension_state,
             supervised_work: stats.supervised_work,
+            child_messages: stats.child_messages,
             active_projection: stats.active_projection,
             prompt_revisions: stats.prompt_revisions,
             model_selection: stats.model_selection,

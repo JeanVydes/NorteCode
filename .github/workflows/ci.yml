@@ -72,6 +72,11 @@ jobs:
       - name: Build the CLI
         run: cargo build --locked --bin norte
 
+      - name: Prompt and child extension acceptance
+        run: |
+          python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte
+          python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
+
       - name: Streaming milestones with SDK telemetry
         run: |
           cargo build --locked -p norte-code-raep --example otel_bench_host --features otel

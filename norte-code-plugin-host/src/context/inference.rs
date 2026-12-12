@@ -75,6 +75,36 @@ impl PluginHostAdapter {
         let strategy = resident.read().context_strategy()?;
         Some((owner.clone(), lease, strategy))
     }
+    /// Static fragments from authorized manifests, in resolved dependency/priority/ID order.
+    pub fn prompt_fragments(
+        &self,
+        allow: impl Fn(&PluginId, PluginCapability) -> bool,
+    ) -> Vec<(
+        GenerationLease,
+        (PluginId, norte_code_plugin_api::PromptFragment),
+    )> {
+        let Some(registry) = self.registry.get() else {
+            return Vec::new();
+        };
+        let active = registry.current();
+        let cap = PluginCapability::ContributePrompt;
+        active
+            .resolved
+            .order
+            .iter()
+            .filter_map(|id| {
+                let m = registry.inventory.manifests.get(id.as_str())?;
+                if !m.capabilities.contains(&cap) || !allow(id, cap) {
+                    return None;
+                }
+                Some((
+                    GenerationLease::new(active.permits.get(id.as_str())?),
+                    (id.clone(), m.prompt.clone()?),
+                ))
+            })
+            .collect()
+    }
+
     /// Metadata-only restrictions from the active graph in resolved order.
     pub fn tool_gates(
         &self,

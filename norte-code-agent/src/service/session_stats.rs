@@ -30,6 +30,7 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
             pending_steers: record.live.pending_steers.clone(),
             extension_state: record.durable.extension_state.clone(),
             supervised_work: record.durable.supervised_work.clone(),
+            child_messages: record.durable.child_messages.clone(),
             active_projection: record.durable.active_projection.clone(),
             prompt_revisions: record.durable.prompt_revisions.clone(),
             model_selection: record.durable.model_selection,

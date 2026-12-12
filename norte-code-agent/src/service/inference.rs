@@ -135,12 +135,21 @@ impl Service {
             spec.capabilities.max_context,
             state.revision(),
         );
+        let revision = state.revision();
+        let config = self.configuration.clone();
+        let guidance = self.plugin_configuration.get().and_then(|host| {
+            host.prompt_guidance(
+                &profile.plugins,
+                Arc::new(move || config.active().revision() == revision),
+            )
+        });
         let host = Arc::downgrade(self);
         let key = key.clone();
         Ok(Some(engine.with_activation(
             state.revision(),
             options,
             automatic,
+            guidance,
             move |revision| {
                 let service = host
                     .upgrade()

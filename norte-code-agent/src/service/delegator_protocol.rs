@@ -77,16 +77,23 @@ impl Service {
         &self,
         child: &SessionKey,
         pending: &[String],
+        receipts: Option<norte_code_core::supervised_work::MessageReceipts>,
     ) -> Result<(), ServiceError> {
         let workdir = self.workspace_root.display().to_string();
         let mut row = self
             .sessions
             .read(child, |r| Self::stored_session(r, child, workdir))
             .ok_or_else(|| ServiceError::UnknownSession(child.to_string()))?;
-        row.stats
-            .get_or_insert_with(Default::default)
-            .pending_delegator_messages = pending.to_vec();
+        let stats = row.stats.get_or_insert_with(Default::default);
+        stats.pending_delegator_messages = pending.to_vec();
+        if let Some(receipts) = &receipts {
+            stats.child_messages.clone_from(receipts);
+        }
         self.directory.save_session(&row).await?;
+        if let Some(receipts) = receipts {
+            self.sessions
+                .require_mut(child, |r| r.durable.child_messages = receipts)?;
+        }
         Ok(())
     }
 

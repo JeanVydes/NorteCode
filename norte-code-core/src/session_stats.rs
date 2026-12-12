@@ -139,6 +139,12 @@ pub struct StoredStats {
         skip_serializing_if = "crate::supervised_work::WorkLedger::is_empty"
     )]
     pub supervised_work: crate::supervised_work::WorkLedger,
+    /// Protected child-side receipts, saved atomically with its pending FIFO.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::supervised_work::MessageReceipts::is_empty"
+    )]
+    pub child_messages: crate::supervised_work::MessageReceipts,
     /// Active request-only checkpoint. Stored ownership is not a runtime grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_projection: Option<crate::context_projection::ActiveProjection>,

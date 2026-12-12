@@ -225,6 +225,20 @@ impl norte_code_plugin_api::supervision::SupervisedJobs for BoundSessionOperatio
             })
             .ok_or(ExtensionError::Unavailable)
     }
+    async fn message(
+        &self,
+        key: &norte_code_plugin_api::supervision::WorkKey,
+        message: norte_code_plugin_api::supervision::WorkMessage,
+    ) -> Result<(), ExtensionError> {
+        self.charge()?;
+        self.service
+            .send_plugin_followup(&self.session, &self.owner, key, &message, || {
+                let job = (self.admit)(Some(PluginCapability::SuperviseJobs))?;
+                let send = (self.admit)(Some(PluginCapability::MessageChildWork))?;
+                Ok(Box::new((job, send)))
+            })
+            .await
+    }
     async fn cancel(
         &self,
         key: &norte_code_plugin_api::supervision::WorkKey,

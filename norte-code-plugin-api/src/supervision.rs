@@ -95,6 +95,34 @@ impl ChildWork {
     }
 }
 
+/// A retryable, text-only follow-up. Its identity is local to one admitted child work item.
+pub struct WorkMessage {
+    id: WorkKey,
+    text: String,
+}
+impl WorkMessage {
+    /// Validate the user-role input; no controller, system prompt or tool settings are accepted.
+    ///
+    /// # Errors
+    /// Rejects blank text or more than 16 KiB.
+    pub fn new(id: WorkKey, text: String) -> Result<Self, ExtensionError> {
+        if text.trim().is_empty() || text.len() > 16 * 1024 {
+            return Err(ExtensionError::Invalid);
+        }
+        Ok(Self { id, text })
+    }
+    /// Immutable retry key scoped to this child.
+    #[must_use]
+    pub fn id(&self) -> &WorkKey {
+        &self.id
+    }
+    /// Exact text whose digest is checked on retry.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// Public result for an already-authorized job. Text is not implicitly readable.
 #[derive(Clone, Debug)]
 pub struct WorkReceipt {
@@ -120,6 +148,11 @@ pub trait SupervisedJobs: Send + Sync {
     async fn status(&self, key: &WorkKey) -> Result<Option<WorkReceipt>, ExtensionError>;
     /// Read a separately granted immutable success output. `None` does not imply permission to inspect a child.
     async fn result(&self, _key: &WorkKey) -> Result<Option<WorkOutput>, ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
+    /// Durably admit a follow-up to the owned child FIFO. A replay of the same ID and text
+    /// returns the same admission, not a second delivery. Success does not attest execution.
+    async fn message(&self, _key: &WorkKey, _message: WorkMessage) -> Result<(), ExtensionError> {
         Err(ExtensionError::Denied)
     }
     /// Request cancellation through the existing supervisor; not a client-facing cancel token.

@@ -114,3 +114,32 @@ extension permits it to **read the full prepared request**. It does not grant
 tools, session writes or permission to publish synthetic provider results.
 `require-public-text` uses only `evaluate_inference` and is intentionally
 optional for profiles that can return media or no visible text.
+
+## Optional prompt guidance
+
+Select `prompt-guidance` in `plugin_composition.bundled` and grant
+`contribute_prompt` to that plugin on the intended agent profile. The stock
+policy asks the model to distinguish verified findings from assumptions.
+Third-party policies declare a static `prompt` fragment in their manifest.
+Authorized fragments follow the same resolved order as other contributions.
+They are ordinary user-level context in the outgoing request, not system or
+developer instructions. They do not change the transcript, read history,
+receive a model callback, or grant permission to a delegated profile. A profile
+without the grant does not contribute guidance.
+
+## Follow-ups to supervised children
+
+For an agent already allowed to call `child_work` and granted `supervise_jobs`,
+`message_child_work` separately authorizes follow-ups to that plugin's own work
+in the same logical parent session. The initial child task must have completed
+successfully and its session must still accept input. The tool addresses the
+original work key, not an arbitrary child session ID:
+
+```json
+{"operation":"message","key":"review-docs","message_id":"source-check","text":"Verify the cited example against the fixture."}
+```
+
+Repeat the same message ID and text if an accepted response is lost. The same
+ID with different text is rejected. The receipt refers to queue admission,
+not execution or a successful child response. Receipt retention is bounded;
+the host stops accepting new IDs rather than silently forgetting accepted IDs.

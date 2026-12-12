@@ -1,5 +1,4 @@
 //! The request: from the session's history to what the model receives.
-//!
 //! The history is reconstructed into the wire-ready message sequence, the
 //! layers get to change it, and the stream that comes back is accumulated into
 //! the assistant message the turn commits.
@@ -70,6 +69,7 @@ impl Harness {
         for message in &mut history {
             crate::plugin_artifact::PluginArtifact::omit_from_request(message);
         }
+        let projected = self.project_guidance(&mut history, projected);
         let model_ref = self.model.reference().clone();
         let capabilities = self.model.capabilities();
         let prepared = tokio::select! {

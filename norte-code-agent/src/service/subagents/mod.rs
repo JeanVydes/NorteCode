@@ -352,13 +352,13 @@ pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
 
 /// How much of a child's answer a result keeps.
 pub(super) const CHILD_RESULT_LIMIT: usize = 2048;
-
 mod admission;
 pub(super) use admission::{Gate, Permit};
 mod args;
 mod command;
 mod dispatch;
 mod handlers;
+mod plugin_delivery;
 pub(in crate::service) mod plugin_work;
 mod run;
 mod spawn_control;

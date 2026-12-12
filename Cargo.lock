@@ -2301,6 +2301,7 @@ dependencies = [
  "norte-code-extension-context-recall",
  "norte-code-extension-inference-policy",
  "norte-code-extension-lifecycle-observations",
+ "norte-code-extension-prompt-guidance",
  "norte-code-extension-review-tools",
  "norte-code-extension-session-orchestration",
  "norte-code-plugin-api",
@@ -2400,6 +2401,13 @@ name = "norte-code-extension-lifecycle-observations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-prompt-guidance"
+version = "0.1.0"
+dependencies = [
  "norte-code-plugin-api",
 ]
 

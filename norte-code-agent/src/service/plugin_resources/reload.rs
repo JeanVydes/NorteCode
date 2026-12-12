@@ -27,6 +27,14 @@ pub trait PluginConfigurationHost: Send + Sync {
     ) -> Option<crate::service::plugin_resources::AutomaticContextRegistration> {
         None
     }
+    /// Ordered declarative guidance from the effective session profile, not a model layer grant.
+    fn prompt_guidance(
+        &self,
+        _grants: &norte_code_config::PluginPolicies,
+        _current: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Option<super::PromptGuidance> {
+        None
+    }
     /// Restrictions over registered tool names and origin, never positive grants.
     fn tool_gates(
         &self,

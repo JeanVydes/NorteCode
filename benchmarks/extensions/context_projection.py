@@ -36,14 +36,14 @@ def tool_row(messages):
     return rows[0]
 
 @contextmanager
-def sequential_controller(rt, sid):
+def sequential_controller(rt, sid, *, agent='norte-code'):
     # SSE disconnect notification is asynchronous. We own every client in this
     # isolated HOME: retry only acquisition (never retry the command or takeover).
     deadline = time.monotonic() + 5
     with ExitStack() as stack:
         while True:
             try:
-                session = stack.enter_context(controller(rt,sid))
+                session = stack.enter_context(controller(rt, sid, agent))
                 break
             except urllib.error.HTTPError as error:
                 code=error.code

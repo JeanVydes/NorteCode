@@ -1,5 +1,6 @@
 //! A scoped worker's claim outlives the process, but never grants another plugin access.
 use super::*;
+mod messages;
 use norte_code_plugin_api::{
     ExtensionError,
     supervision::{ChildWork, CompletionDelivery, WorkKey},
@@ -78,12 +79,7 @@ async fn assert_immutable_result(
     key: &WorkKey,
     child: &SessionKey,
 ) {
-    send(
-        reopened,
-        child,
-        "Message from delegator:\na later child answer",
-    )
-    .await;
+    messages::retry_after_restart(reopened, parent, plugin, key, child).await;
     assert_eq!(
         read_result(reopened, parent, plugin, key, true)
             .await
@@ -169,6 +165,15 @@ async fn plugin_work_survives_sqlite_restart_without_second_child_or_cross_names
             .unwrap()
             .is_none()
     );
+    messages::one_followup(
+        &host,
+        &parent,
+        &plugin,
+        &key,
+        terminal.child.as_ref().expect("child"),
+        &fork,
+    )
+    .await;
     host.shutdown().await.expect("shutdown");
     drop(host);
     let reopened = open(&db).await;

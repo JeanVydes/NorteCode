@@ -1,9 +1,9 @@
 //! A queued message is accepted only after its own FIFO proposal is durable.
 use crate::service::{
     Service,
-    subagents::{QueueMessageError, SpawnControl, updates::schedule_child_turn},
+    subagents::{Permit, QueueMessageError, SpawnControl, updates::schedule_child_turn},
 };
-use norte_code_wire::{ChildState, Phase, SessionKey};
+use norte_code_wire::SessionKey;
 use std::sync::Arc;
 
 impl Service {
@@ -35,34 +35,15 @@ impl Service {
         }) {
             Ok(accepted) => accepted,
             Err(QueueMessageError::MessageLimit | QueueMessageError::ByteLimit)
-                if registered.state == ChildState::Idle
-                    && !registered.suspended
-                    && !registered.turn_scoped
-                    && !registered.pending_messages.is_empty()
-                    && self
-                        .sessions
-                        .read(child, crate::service::SessionRecord::phase)
-                        == Some(Phase::Idle)
-                    && self.parent_of(child).as_ref() == Some(parent)
-                    && self.pending_question(child).is_none() =>
+                if self.can_resume_accepted(parent, child, &registered) =>
             {
-                // Restart restored an already accepted FIFO but no worker. The
-                // attempted message stays rejected; only its oldest predecessor
-                // is eligible, under the same current host/profile admission.
-                let child_profile = self.profile_for_session(child).map_err(|e| e.to_string())?;
-                let parent_id = self.require_record(parent).map_err(|e| e.to_string())?.0;
-                let permit = self.reserve(parent_id, Some(&child_profile.id))?;
-                let next = self
-                    .children
-                    .take_queued_message(parent, child)
-                    .ok_or_else(|| queue_error(QueueMessageError::NotFound, child))?;
-                self.sync_child_queue(parent, child);
-                schedule_child_turn(Arc::clone(self), child.clone(), next, permit);
+                // Only the already-accepted backlog is eligible; the new input remains refused.
+                self.resume_accepted(parent, child)?;
                 return Err(queue_error(QueueMessageError::FullBacklogResumed, child));
             }
             Err(e) => return Err(queue_error(e, child)),
         };
-        self.save_proposed_child_queue(child, &pending)
+        self.save_proposed_child_queue(child, &pending, None)
             .await
             .map_err(|e| format!("message_agent: could not persist queued message: {e}"))?;
         self.children
@@ -74,13 +55,51 @@ impl Service {
             }
             self.cancel_turn(child);
         }
+        self.start_accepted_child_message(parent, child, permit);
+        Ok(())
+    }
+    pub(in crate::service) fn can_resume_accepted(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        entry: &crate::service::delegator::Child,
+    ) -> bool {
+        entry.state == norte_code_wire::ChildState::Idle
+            && !entry.suspended
+            && !entry.turn_scoped
+            && !entry.pending_messages.is_empty()
+            && self
+                .sessions
+                .read(child, crate::service::SessionRecord::phase)
+                == Some(norte_code_wire::Phase::Idle)
+            && self.parent_of(child).as_ref() == Some(parent)
+            && self.pending_question(child).is_none()
+    }
+    // Called only under the child writer, after checking the parent, child and idle FIFO.
+    pub(in crate::service) fn resume_accepted(
+        self: &Arc<Self>,
+        parent: &SessionKey,
+        child: &SessionKey,
+    ) -> Result<(), String> {
+        let profile = self.profile_for_session(child).map_err(|e| e.to_string())?;
+        let parent_id = self.require_record(parent).map_err(|e| e.to_string())?.0;
+        let permit = self.reserve(parent_id, Some(&profile.id))?;
+        self.start_accepted_child_message(parent, child, Some(permit));
+        Ok(())
+    }
+
+    pub(in crate::service) fn start_accepted_child_message(
+        self: &Arc<Self>,
+        parent: &SessionKey,
+        child: &SessionKey,
+        permit: Option<Permit>,
+    ) {
         if let Some(permit) = permit
             && let Some(next) = self.children.take_queued_message(parent, child)
         {
-            schedule_child_turn(Arc::clone(self), child.clone(), next, permit);
+            schedule_child_turn(self.clone(), child.clone(), next, permit);
         }
         self.sync_child_queue(parent, child);
-        Ok(())
     }
 }
 fn queue_error(error: QueueMessageError, child: &SessionKey) -> String {

@@ -44,6 +44,11 @@ pub(crate) fn register(plugins: &mut Plugins) -> BundledInventory {
         &mut inventory,
         &norte_code_extension_inference_policy::RequirePublicText,
     );
+    install(
+        plugins,
+        &mut inventory,
+        &norte_code_extension_prompt_guidance::PromptGuidance,
+    );
     inventory
 }
 

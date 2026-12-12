@@ -1,4 +1,5 @@
 //! Plugin tools, their producers and plugin-owned catalogue rows form one contribution.
+pub use crate::runtime::request_projection::PromptGuidance;
 mod automatic_context;
 pub use automatic_context::AutomaticContextRegistration;
 mod reload;

@@ -18,6 +18,7 @@ impl SessionExtension for SessionOrchestration {
             PluginCapability::RunSessionTool,
             PluginCapability::SuperviseJobs,
             PluginCapability::ReadWorkResult,
+            PluginCapability::MessageChildWork,
         ]);
         manifest
             .contributions

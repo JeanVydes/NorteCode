@@ -103,3 +103,24 @@ the tool. The SQLite run also verified the view in a real terminal. No
 request contained retired application tools or their system prompt content.
 
 These receipts cover the named end-to-end entry points, not complete workspace CI.
+
+### Prompt guidance and supervised follow-ups
+
+```sh
+python3 -B benchmarks/extensions/prompt_guidance.py --binary /absolute/path/to/norte
+python3 -B benchmarks/extensions/child_messages.py --binary /absolute/path/to/norte
+```
+
+Both drivers use private SQLite services and loopback inference. The prompt
+probe inspects the privileged request prefix and the literal guidance across a
+real tool round and a later turn, then removes the profile grant on restart and
+compares public history. The child probe compares granted and denied profiles,
+retries the same message before and after service restart, and rejects reuse of
+its ID for different text. It compares actual child requests with durable
+history. Neither probe claims exactly-once model execution after a crash.
+
+Linux debug binary `b9d690758d3948a7fa9ecaabde6c78ad6e726d007e6f3936360a4198b2ba8e9a`
+passed both drivers. The prompt witness saw four provider requests; the
+supervised-child witness saw eight parent requests per profile and one child
+request without the grant versus two with it (initial task plus one follow-up).
+Both runs checked durable history after reopening the service.

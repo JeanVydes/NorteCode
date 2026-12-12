@@ -33,6 +33,30 @@ impl PluginConfigurationHost for RegistryConfig {
         )
     }
 
+    fn prompt_guidance(
+        &self,
+        grants: &norte_code_config::PluginPolicies,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Option<norte_code_agent::service::plugin_resources::PromptGuidance> {
+        let (leases, parts): (Vec<_>, Vec<_>) = self
+            .0
+            .prompt_fragments(|id, cap| norte_code_config::allows_capability(grants, id, cap))
+            .into_iter()
+            .unzip();
+        if parts.is_empty() {
+            return None;
+        }
+        Some(
+            norte_code_agent::service::plugin_resources::PromptGuidance::new(parts, move || {
+                let permits = leases
+                    .iter()
+                    .map(|lease| lease.admit().ok())
+                    .collect::<Option<Vec<_>>>()?;
+                current().then_some(permits)
+            }),
+        )
+    }
+
     fn tool_gates(
         &self,
         surface: norte_code_plugin_api::tool_gate::GateSurface,

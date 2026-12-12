@@ -235,3 +235,7 @@ mod scoped_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/automatic_context.rs"]
 mod automatic_context_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/prompt_guidance.rs"]
+mod prompt_guidance_tests;

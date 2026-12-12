@@ -11,6 +11,7 @@ pub(super) struct Activation {
     revision: u64,
     options: TurnOptions,
     pub(super) context: Option<super::request_projection::AutomaticProjection>,
+    pub(super) guidance: Option<super::request_projection::PromptGuidance>,
     renew: Arc<Renew>,
 }
 impl Harness {
@@ -54,12 +55,14 @@ impl Harness {
         revision: u64,
         options: TurnOptions,
         context: Option<super::request_projection::AutomaticProjection>,
+        guidance: Option<super::request_projection::PromptGuidance>,
         renew: impl Fn(u64) -> Result<Option<Self>> + Send + Sync + 'static,
     ) -> Self {
         self.activation = Some(Activation {
             revision,
             options,
             context,
+            guidance,
             renew: Arc::new(renew),
         });
         self

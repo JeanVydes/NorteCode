@@ -187,6 +187,7 @@ impl Service {
                 model_selection,
                 extension_state: norte_code_core::extension_state::ExtensionState::default(),
                 supervised_work: norte_code_core::supervised_work::WorkLedger::default(),
+                child_messages: norte_code_core::supervised_work::MessageReceipts::default(),
                 active_projection: None,
                 prompt_revisions,
                 agent_profile,

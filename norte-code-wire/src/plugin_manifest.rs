@@ -48,6 +48,10 @@ pub enum PluginCapability {
     EvaluateInference,
     /// Choose only among model IDs approved for this profile and its existing provider.
     SelectInferenceRoute,
+    /// Submit bounded follow-ups only to children owned by this plugin in the bound parent.
+    MessageChildWork,
+    /// Append static user-role guidance to prepared requests; no history or model access.
+    ContributePrompt,
 }
 
 /// Strategy key for selecting a replacement implementation of a named model tool.
@@ -72,6 +76,14 @@ pub enum ContributionKind {
     MandatoryGate,
 }
 
+/// Plain user-role guidance. There is deliberately no role, template or selector here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PromptFragment {
+    /// Literal text, validated by composition before publication.
+    pub text: String,
+}
+
 /// A declared public-programming interface, never a substitute for native binary compatibility.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +94,9 @@ pub struct PluginManifest {
     pub plugin: PluginId,
     /// Revision of this plugin's own contribution contract. Dependencies pin the exact revision.
     pub revision: u32,
+    /// Optional contribution; independently subject to the session profile grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<PromptFragment>,
     /// Operations this declaration may request, subject to current profile authority.
     #[serde(default)]
     pub capabilities: BTreeSet<PluginCapability>,
@@ -106,6 +121,7 @@ impl PluginManifest {
             api_version: PLUGIN_MANIFEST_VERSION,
             plugin,
             revision: 1,
+            prompt: None,
             capabilities: BTreeSet::new(),
             requires: BTreeMap::new(),
             optional: BTreeMap::new(),

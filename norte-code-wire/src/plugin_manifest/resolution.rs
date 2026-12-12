@@ -38,6 +38,33 @@ fn valid_id(id: &PluginId) -> bool {
     valid_key(id.as_str()) && !id.as_str().contains('/')
 }
 
+fn validate_prompt(m: &PluginManifest, prompt_bytes: &mut usize) -> Result<(), CompositionError> {
+    if let Some(fragment) = &m.prompt {
+        let text = &fragment.text;
+        if !m
+            .capabilities
+            .contains(&super::PluginCapability::ContributePrompt)
+            || text.trim().is_empty()
+            || text.len() > 2048
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(CompositionError(format!(
+                "{}: invalid prompt contribution",
+                m.plugin
+            )));
+        }
+        *prompt_bytes = prompt_bytes.saturating_add(text.len());
+        if *prompt_bytes > 8192 {
+            return Err(CompositionError(
+                "aggregate prompt guidance exceeds 8192 bytes".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 type Points<'a> = BTreeMap<&'a str, (ContributionKind, BTreeSet<&'a PluginId>)>;
 
 /// Validates the whole candidate and selects a deterministic order without callbacks or I/O.
@@ -63,7 +90,9 @@ pub fn resolve<'a>(
         ));
     }
     let mut candidates = BTreeMap::new();
+    let mut prompt_bytes = 0usize;
     for m in manifests {
+        validate_prompt(m, &mut prompt_bytes)?;
         if candidates.len() >= MAX_PLUGIN_MANIFESTS {
             return Err(CompositionError("too many plugin declarations".into()));
         }
