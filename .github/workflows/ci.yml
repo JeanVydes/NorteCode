@@ -90,6 +90,7 @@ jobs:
             python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte --crash "$boundary"
           done
           python3 -B benchmarks/replay-latency/sqlite_steps.py --binary target/debug/norte
+          python3 -B benchmarks/replay-latency/sqlite_node_limit.py --binary target/debug/norte
 
       - name: Streaming milestones with SDK telemetry
         run: |
