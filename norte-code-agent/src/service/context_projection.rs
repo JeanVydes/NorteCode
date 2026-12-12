@@ -1,7 +1,10 @@
 //! Session-bound preparation and activation. Only the host receives these
 //! methods: extensions use the narrower invocation port.
+mod candidate;
+mod visible;
 use super::Service;
-use crate::runtime::request_projection::{LiveProjection, editable};
+use crate::runtime::request_projection::LiveProjection;
+pub(super) use candidate::CandidateSlot;
 use norte::{Digest, NodeId};
 use norte_code_core::context_projection::ActiveProjection;
 use norte_code_plugin_api::{
@@ -9,8 +12,7 @@ use norte_code_plugin_api::{
     context_projection::{ProjectionProposal, ScopedContextSnapshot},
 };
 use norte_code_wire::{
-    HistoryContentPayload, HistoryItemKind, HistoryWindowOutcome as Outcome,
-    HistoryWindowRequest as Window, HistoryWindowVersion, PluginId, SessionKey,
+    HistoryContentPayload, HistoryItemKind, PluginId, SessionKey,
     context_projection::{ContextPartId, ContextRevision},
 };
 use std::{
@@ -48,16 +50,22 @@ impl Service {
         let config = self.configuration_revision();
         let session = self.store.load(graph).await.map_err(|_| E::Unavailable)?;
         let head = session.head.ok_or(E::Unavailable)?;
-        let ids = self
-            .store
-            .ancestors(head)
-            .await
-            .map_err(|_| E::Unavailable)?;
-        if ids.len() > ScopedContextSnapshot::MAX_ITEMS {
-            return Err(E::TooLarge);
+        let mut by_node = HashMap::<String, NodeId>::new();
+        let mut cursor = Some(head);
+        while let Some(node) = cursor {
+            if by_node.len() >= ScopedContextSnapshot::MAX_ITEMS {
+                return Err(E::TooLarge);
+            }
+            if by_node.insert(node.to_string(), node).is_some() {
+                return Err(E::Invalid);
+            }
+            cursor = self
+                .store
+                .node(node)
+                .await
+                .map_err(|_| E::Unavailable)?
+                .parent;
         }
-        let by_node: HashMap<String, NodeId> =
-            ids.into_iter().map(|n| (n.to_string(), n)).collect();
         let pages = self.visible_context_pages(key).await?;
         let mut items = Vec::new();
         let mut slots = BTreeMap::new();
@@ -118,73 +126,13 @@ impl Service {
         {
             return Err(E::Unavailable);
         }
-        let source = serde_json::to_vec(&(key, owner, epoch, config, graph, head))
-            .map_err(|_| E::Invalid)?;
+        let source = source_revision(key, owner, epoch, config, graph, head)?;
         Ok(ScopedContextSnapshot {
-            source: ContextRevision(Digest::of(&source)),
+            source,
             active_revision,
             items,
             editable: slots,
         })
-    }
-
-    async fn editable_context_result(
-        &self,
-        node: NodeId,
-        call_id: Option<&str>,
-    ) -> Result<bool, E> {
-        let message = self
-            .store
-            .node(node)
-            .await
-            .map_err(|_| E::Unavailable)?
-            .message;
-        if message.role != norte::Role::Tool || message.origin.is_some() {
-            return Ok(false);
-        }
-        let [part] = message.parts.as_slice() else {
-            return Ok(false);
-        };
-        Ok(editable(part).is_some_and(|(call, _)| call_id == Some(call.to_string().as_str())))
-    }
-
-    async fn visible_context_pages(
-        &self,
-        key: &SessionKey,
-    ) -> Result<Vec<Vec<norte_code_wire::HistoryItemPayload>>, E> {
-        // The public item reader already enforces lineage, content shape and
-        // visibility. Do not read older graphs as if they were request input.
-        let mut cursor = None;
-        let mut pages = Vec::new();
-        for _ in 0..4 {
-            let reply = self
-                .transcript_window(
-                    key,
-                    Window {
-                        pagination: HistoryWindowVersion::ItemsV2,
-                        include_rewound: false,
-                        cursor: cursor.take(),
-                        limit: 32,
-                    },
-                )
-                .await
-                .map_err(|_| E::Unavailable)?;
-            match reply.outcome {
-                Outcome::Page { items, next } => {
-                    pages.push(items);
-                    cursor = next;
-                    if cursor.is_none() {
-                        break;
-                    }
-                }
-                Outcome::ItemTooLarge => return Err(E::TooLarge),
-                _ => return Err(E::Unavailable),
-            }
-        }
-        if cursor.is_some() {
-            return Err(E::TooLarge);
-        }
-        Ok(pages)
     }
 
     /// Promote an inert proposal to the selected request strategy. Source,
@@ -202,6 +150,25 @@ impl Service {
         authorize: impl FnOnce() -> Result<G, E> + Send,
         still_current: Arc<dyn Fn() -> Option<G> + Send + Sync>,
     ) -> Result<u64, E> {
+        let snapshot = self.context_snapshot(key, owner, epoch).await?;
+        let checked = validate(p, &snapshot, None)?;
+        self.commit_validated(key, owner, epoch, checked, authorize, still_current)
+            .await
+    }
+
+    async fn commit_validated<G: Send + Sync + 'static>(
+        self: &Arc<Self>,
+        key: &SessionKey,
+        owner: &PluginId,
+        epoch: Uuid,
+        checked: Validated,
+        authorize: impl FnOnce() -> Result<G, E> + Send,
+        still_current: Arc<dyn Fn() -> Option<G> + Send + Sync>,
+    ) -> Result<u64, E> {
+        let Validated {
+            proposal: p,
+            expires,
+        } = checked;
         let admission = self.turns.try_admit(key).map_err(|_| E::Unavailable)?;
         self.recover_pending_terminal(key)
             .await
@@ -211,19 +178,6 @@ impl Service {
             .writer(key)
             .await
             .map_err(|_| E::Unavailable)?;
-        let snapshot = self.context_snapshot(key, owner, epoch).await?;
-        if p.expected_active != snapshot.active_revision || p.source != snapshot.source {
-            return Err(E::Conflict {
-                current: snapshot.active_revision,
-            });
-        }
-        if p.edits
-            .as_slice()
-            .iter()
-            .any(|e| !snapshot.editable.values().any(|v| *v == e.target))
-        {
-            return Err(E::Invalid);
-        }
         let mut stored = self
             .sessions
             .read(key, |r| {
@@ -235,6 +189,26 @@ impl Service {
             .load(stored.norte)
             .await
             .map_err(|_| E::Unavailable)?;
+        // Only the short revision comparisons and durable publication require exclusive admission.
+        let revision_now = stored
+            .stats
+            .as_ref()
+            .and_then(|s| s.active_projection.as_ref())
+            .map_or(0, |a| a.revision);
+        if revision_now != p.expected_active
+            || source_revision(
+                key,
+                owner,
+                epoch,
+                self.configuration_revision(),
+                graph.id,
+                graph.head.ok_or(E::Unavailable)?,
+            )? != p.source
+        {
+            return Err(E::Conflict {
+                current: revision_now,
+            });
+        }
         if graph.phase != crate::runtime::Phase::Idle {
             return Err(E::Unavailable);
         }
@@ -251,6 +225,9 @@ impl Service {
             .as_mut()
             .ok_or(E::Unavailable)?
             .active_projection = Some(checkpoint.clone());
+        if expires.is_some_and(|limit| std::time::Instant::now() >= limit) {
+            return Err(E::Revoked);
+        }
         let permit = authorize()?;
         let service = self.clone();
         let key = key.clone();
@@ -273,4 +250,46 @@ impl Service {
         .await
         .map_err(|_| E::Unavailable)?
     }
+}
+
+/// Runtime-private proof of validation against an immutable exact source. Never public or persisted.
+#[derive(Debug)]
+struct Validated {
+    proposal: ProjectionProposal,
+    expires: Option<std::time::Instant>,
+}
+fn validate(
+    p: ProjectionProposal,
+    snapshot: &ScopedContextSnapshot,
+    expires: Option<std::time::Instant>,
+) -> Result<Validated, E> {
+    if p.expected_active != snapshot.active_revision || p.source != snapshot.source {
+        return Err(E::Conflict {
+            current: snapshot.active_revision,
+        });
+    }
+    if p.edits
+        .as_slice()
+        .iter()
+        .any(|e| !snapshot.editable.values().any(|v| *v == e.target))
+    {
+        return Err(E::Invalid);
+    }
+    Ok(Validated {
+        proposal: p,
+        expires,
+    })
+}
+
+fn source_revision(
+    key: &SessionKey,
+    owner: &PluginId,
+    epoch: Uuid,
+    config: u64,
+    graph: norte::SessionId,
+    head: NodeId,
+) -> Result<ContextRevision, E> {
+    let source =
+        serde_json::to_vec(&(key, owner, epoch, config, graph, head)).map_err(|_| E::Invalid)?;
+    Ok(ContextRevision(Digest::of(&source)))
 }

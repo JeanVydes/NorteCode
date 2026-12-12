@@ -5,7 +5,7 @@
 /// Equality does **not** establish ABI compatibility: a Rust trait object has
 /// no stable cross-build ABI. Only install trusted plugins built with the same
 /// compiler, target, crate versions, features, and compatible allocator.
-pub const PLUGIN_ABI_VERSION: u32 = 12;
+pub const PLUGIN_ABI_VERSION: u32 = 13;
 
 /// The symbol a plugin exports to say which version it was built against.
 ///

@@ -58,6 +58,8 @@ pub enum PluginCapability {
     GuideCompactionSummary,
     /// Nominate an existing plain input to retain alongside protected compaction context.
     SelectCompactionRetention,
+    /// Queue a bounded, inert request-projection candidate. Cannot activate it.
+    PrepareContext,
 }
 
 /// Exclusive recipe for an already-admitted synchronous compaction; never a trigger.

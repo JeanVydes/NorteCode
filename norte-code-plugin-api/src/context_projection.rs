@@ -45,6 +45,28 @@ pub struct ProjectionProposal {
 /// activation when a prepared slot cannot be mapped without heuristics.
 #[async_trait::async_trait]
 pub trait ContextProjectionPort: Send + Sync {
+    /// Queue validation of an inert candidate; an accepted ID is not a ready checkpoint.
+    /// # Errors
+    /// Refuses missing grants, another candidate or exhausted host capacity.
+    async fn prepare(
+        &self,
+        _proposal: ProjectionProposal,
+    ) -> Result<norte::CallId, ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
+    /// Consume a ready candidate and revalidate it for activation. None means still preparing.
+    /// # Errors
+    /// Invalid, stale, cancelled, expired or unauthorized candidates do not write.
+    async fn apply_prepared(&self, _ticket: norte::CallId) -> Result<Option<u64>, ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
+    /// Discard an in-flight or ready candidate under the same owner's current grant.
+    /// # Errors
+    /// Refuses unknown or unauthorized tickets without affecting any other candidate.
+    async fn cancel_prepared(&self, _ticket: norte::CallId) -> Result<(), ExtensionError> {
+        Err(ExtensionError::Denied)
+    }
+
     /// Return one authorized, bounded snapshot, or an explicit error if unavailable.
     async fn snapshot(&self) -> Result<ScopedContextSnapshot, ExtensionError>;
     /// Under session admission, revalidate source and expected active revision, grant,

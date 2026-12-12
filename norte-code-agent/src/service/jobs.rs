@@ -15,8 +15,7 @@ use norte_code_wire::{JobInfo, JobStateExt};
 /// How much of a job's output is kept for `manage_jobs` to read.
 ///
 /// The executor already bounds what reaches the model; this bounds what the
-/// registry holds on top of that, so a chatty job cannot grow without limit
-/// while nobody is looking at it.
+/// registry holds on top of that.
 pub(super) const JOB_BUFFER_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_CONCURRENT_JOBS: usize = 8;
 /// How many finished jobs one registry keeps before the oldest are dropped.
@@ -45,10 +44,7 @@ pub(super) struct JobSummary {
     pub(super) session: SessionId,
     /// The call it came from, so its output can be found among the events.
     pub(super) call_id: CallId,
-    /// The label, clipped to one line for a listing.
-    ///
-    /// A shell's label is its script; a subagent's is its title. The registry
-    /// does not know which: it is the one line a listing has for the job.
+    /// A single-line display label supplied by the executor.
     pub(super) label: String,
     /// Where it stands.
     pub(super) state: JobState,
@@ -89,6 +85,7 @@ impl Job {
 /// The jobs a service knows about, oldest last.
 pub(super) struct JobRegistry {
     jobs: Mutex<BTreeMap<String, Job>>,
+    pub(super) checkpoint_slots: Arc<tokio::sync::Semaphore>,
     tasks: tokio_util::task::TaskTracker,
     stopping: tokio_util::sync::CancellationToken,
     next: AtomicU64,
@@ -100,6 +97,7 @@ impl Default for JobRegistry {
     fn default() -> Self {
         Self {
             jobs: Mutex::new(BTreeMap::new()),
+            checkpoint_slots: Arc::new(tokio::sync::Semaphore::new(16)),
             tasks: tokio_util::task::TaskTracker::new(),
             stopping: tokio_util::sync::CancellationToken::new(),
             next: AtomicU64::new(0),

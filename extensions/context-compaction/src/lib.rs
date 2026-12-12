@@ -4,6 +4,7 @@
 
 mod activate;
 mod preview;
+mod speculative;
 pub use preview::{ContextCompaction, Preview, manifest};
 
 /// Stable contribution owner used by the policy and its loadable trusted adapter.

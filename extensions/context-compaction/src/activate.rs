@@ -15,45 +15,55 @@ impl SessionAction for Activate {
         args: &[String],
         ops: &dyn SessionOperations,
     ) -> Result<String, ExtensionError> {
-        let budget = match args {
-            [] => 256,
-            [arg] => arg.parse::<usize>().map_err(|_| ExtensionError::Invalid)?,
-            _ => return Err(ExtensionError::Invalid),
+        let proposal = match proposal(args, ops).await? {
+            Ok(proposal) => proposal,
+            Err(message) => return Ok(message),
         };
         let port = ops.context_projection()?;
-        let snap = port.snapshot().await?;
-        let candidate = prepare_allowed(
-            &snap.items,
-            ObservationPolicy::Mask,
-            budget,
-            NonZeroUsize::MIN,
-            |id| snap.editable.contains_key(id),
-        );
-        let candidate = match candidate {
-            Ok(value) => value,
-            Err(CannotPrepare::ProtectedBytes { minimum }) => {
-                return Ok(format!(
-                    "No activation: protected visible text requires {minimum} bytes."
-                ));
-            }
-            Err(CannotPrepare::AmbiguousIdentity) => return Err(ExtensionError::Invalid),
-            Err(CannotPrepare::SizeOverflow) => return Err(ExtensionError::TooLarge),
-        };
-        if candidate.edits.is_empty() {
-            return Ok("No activation: the context already fits.".into());
-        }
-        let edits = bound_edits(candidate, &snap)?;
-        let revision = port
-            .activate(ProjectionProposal {
-                source: snap.source,
-                expected_active: snap.active_revision,
-                edits,
-            })
-            .await?;
+        let revision = port.activate(proposal).await?;
         Ok(format!(
             "Activated request-only context revision {revision}."
         ))
     }
+}
+
+pub(super) async fn proposal(
+    args: &[String],
+    ops: &dyn SessionOperations,
+) -> Result<Result<ProjectionProposal, String>, ExtensionError> {
+    let budget = match args {
+        [] => 256,
+        [arg] => arg.parse::<usize>().map_err(|_| ExtensionError::Invalid)?,
+        _ => return Err(ExtensionError::Invalid),
+    };
+    let port = ops.context_projection()?;
+    let snap = port.snapshot().await?;
+    let candidate = prepare_allowed(
+        &snap.items,
+        ObservationPolicy::Mask,
+        budget,
+        NonZeroUsize::MIN,
+        |id| snap.editable.contains_key(id),
+    );
+    let candidate = match candidate {
+        Ok(value) => value,
+        Err(CannotPrepare::ProtectedBytes { minimum }) => {
+            return Ok(Err(format!(
+                "No activation: protected visible text requires {minimum} bytes."
+            )));
+        }
+        Err(CannotPrepare::AmbiguousIdentity) => return Err(ExtensionError::Invalid),
+        Err(CannotPrepare::SizeOverflow) => return Err(ExtensionError::TooLarge),
+    };
+    if candidate.edits.is_empty() {
+        return Ok(Err("No activation: the context already fits.".into()));
+    }
+    let edits = bound_edits(candidate, &snap)?;
+    Ok(Ok(ProjectionProposal {
+        source: snap.source,
+        expected_active: snap.active_revision,
+        edits,
+    }))
 }
 
 fn bound_edits(

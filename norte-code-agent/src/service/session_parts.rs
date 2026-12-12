@@ -106,6 +106,7 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
+    pub(super) candidate: Option<super::context_projection::CandidateSlot>,
     pub(super) projection_grant: Option<crate::runtime::request_projection::LiveProjection>,
     /// The phase a client observes.
     pub(super) phase: Phase,
@@ -128,6 +129,7 @@ pub(super) struct EphemeralSession {
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
+            candidate: None,
             projection_grant: None,
             phase: Phase::Idle,
             last_turn: 0,

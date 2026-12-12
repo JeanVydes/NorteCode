@@ -18,6 +18,7 @@ pub fn manifest() -> PluginManifest {
         PluginCapability::ReadHistory,
         PluginCapability::ReadContext,
         PluginCapability::ActivateContext,
+        PluginCapability::PrepareContext,
     ]);
     manifest
         .capabilities
@@ -157,7 +158,7 @@ impl norte_code_plugin_api::SessionExtension for ContextCompaction {
         let Ok(activate) = CommandName::new("context-activate") else {
             return Vec::new();
         };
-        vec![ActionContribution {
+        let mut actions = vec![ActionContribution {
             command: CommandSpec {
                 name,
                 description: "Preview reductions of historical tool output; no request or transcript is changed.".into(),
@@ -167,7 +168,9 @@ impl norte_code_plugin_api::SessionExtension for ContextCompaction {
         }, ActionContribution {
             command:CommandSpec{name:activate, description:"Apply a bounded request-only projection; the transcript remains unchanged.".into(), arguments:vec![norte_code_plugin_api::CommandArgument { name:"visible-bytes".into(), description:"Maximum visible bytes; not an estimated model token limit.".into(), required:false, choices:Vec::new() }]},
             action:std::sync::Arc::new(super::activate::Activate),
-        }]
+        }];
+        actions.extend(super::speculative::actions());
+        actions
     }
 }
 
