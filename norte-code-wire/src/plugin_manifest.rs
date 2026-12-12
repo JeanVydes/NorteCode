@@ -54,7 +54,12 @@ pub enum PluginCapability {
     ContributePrompt,
     /// Compose user-role task guidance from public interaction milestones, without reading content.
     ComposeTurnPrompt,
+    /// Supply a literal user-role instruction only to the synchronous summary inference.
+    GuideCompactionSummary,
 }
+
+/// Exclusive recipe for an already-admitted synchronous compaction; never a trigger.
+pub const SUMMARY_STRATEGY: &str = "context.summary";
 
 /// Strategy key for selecting a replacement implementation of a named model tool.
 #[must_use]
@@ -125,6 +130,9 @@ pub struct PluginManifest {
     /// Conditional user-role fragments, independently authorized from static prompt contributions.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub turn_prompts: BTreeMap<PromptAnchor, PromptFragment>,
+    /// Bounded user-role recipe for the host-owned summary request, never session instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_request: Option<PromptFragment>,
     /// Operations this declaration may request, subject to current profile authority.
     #[serde(default)]
     pub capabilities: BTreeSet<PluginCapability>,
@@ -151,6 +159,7 @@ impl PluginManifest {
             revision: 1,
             prompt: None,
             turn_prompts: BTreeMap::new(),
+            summary_request: None,
             capabilities: BTreeSet::new(),
             requires: BTreeMap::new(),
             optional: BTreeMap::new(),

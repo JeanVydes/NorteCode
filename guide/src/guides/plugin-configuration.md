@@ -143,3 +143,25 @@ Repeat the same message ID and text if an accepted response is lost. The same
 ID with different text is rejected. The receipt refers to queue admission,
 not execution or a successful child response. Receipt retention is bounded;
 the host stops accepting new IDs rather than silently forgetting accepted IDs.
+
+## Select a synchronous summary recipe
+
+An operator can select the bundled `context-compaction` summary instruction
+without changing automatic masking or adding a new model route:
+
+```json
+{
+  "plugin_composition": {
+    "bundled": ["context-compaction"],
+    "strategies": {"context.summary": "context-compaction"}
+  }
+}
+```
+
+Grant `guide_compaction_summary` for the `context-compaction` plugin in each
+profile that may use the recipe. Before constructing the scratch inference,
+the host admits the active plugin generation. A selected but ungranted recipe
+fails that compaction; it does not fall back. Without a strategy selection,
+the existing summary instruction applies. The recipe supplies a bounded
+literal instruction only. Model selection, retained and pinned items, history,
+usage, cancellation, and canonical publication stay under host control.

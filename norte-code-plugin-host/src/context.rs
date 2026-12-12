@@ -273,6 +273,7 @@ pub use inference::RoutePolicies;
 mod initialization;
 mod inventory_info;
 mod scoped;
+mod summary;
 pub use scoped::PreparedAction;
 mod widgets;
 pub use widgets::invocation;

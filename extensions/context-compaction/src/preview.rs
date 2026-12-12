@@ -27,6 +27,16 @@ pub fn manifest() -> PluginManifest {
         norte_code_plugin_api::ContributionKind::Strategy,
     );
     manifest
+        .capabilities
+        .insert(PluginCapability::GuideCompactionSummary);
+    manifest.contributions.insert(
+        norte_code_plugin_api::SUMMARY_STRATEGY.into(),
+        norte_code_plugin_api::ContributionKind::Strategy,
+    );
+    manifest.summary_request = Some(norte_code_plugin_api::PromptFragment {
+        text: "Prepare a verification-first handoff. Lead with the current goal and the latest user instructions. Record decisions, exact evidence, failed checks, and unresolved questions. Preserve concrete file paths, commands, child session and job IDs, and pending question_id values. Separate verified facts from assumptions. Do not invent progress, expose private reasoning, or call tools. Return only the handoff.".into(),
+    });
+    manifest
 }
 
 /// Invocation-bound preview for the first public operation gate.

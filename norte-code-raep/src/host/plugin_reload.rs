@@ -33,6 +33,21 @@ impl PluginConfigurationHost for RegistryConfig {
         )
     }
 
+    fn admit_summary_recipe(
+        &self,
+        grants: &norte_code_config::PluginPolicies,
+    ) -> Result<
+        Option<norte_code_agent::service::plugin_resources::SummaryRecipe>,
+        norte_code_plugin_api::ExtensionError,
+    > {
+        Ok(self
+            .0
+            .admit_summary_recipe(|id, cap| norte_code_config::allows_capability(grants, id, cap))?
+            .map(|(instruction, permit)| {
+                norte_code_agent::service::plugin_resources::SummaryRecipe::new(instruction, permit)
+            }))
+    }
+
     fn prompt_guidance(
         &self,
         grants: &norte_code_config::PluginPolicies,

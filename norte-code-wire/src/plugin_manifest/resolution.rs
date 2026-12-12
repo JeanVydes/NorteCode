@@ -38,36 +38,8 @@ fn valid_id(id: &PluginId) -> bool {
     valid_key(id.as_str()) && !id.as_str().contains('/')
 }
 
-fn validate_prompt(m: &PluginManifest, prompt_bytes: &mut usize) -> Result<(), CompositionError> {
-    use super::PluginCapability::{ComposeTurnPrompt, ContributePrompt};
-    let entries = m
-        .prompt
-        .iter()
-        .map(|f| (ContributePrompt, f))
-        .chain(m.turn_prompts.values().map(|f| (ComposeTurnPrompt, f)));
-    for (cap, fragment) in entries {
-        let text = &fragment.text;
-        if !m.capabilities.contains(&cap)
-            || text.trim().is_empty()
-            || text.len() > 2048
-            || text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        {
-            return Err(CompositionError(format!(
-                "{}: invalid prompt contribution",
-                m.plugin
-            )));
-        }
-        *prompt_bytes = prompt_bytes.saturating_add(text.len());
-        if *prompt_bytes > 8192 {
-            return Err(CompositionError(
-                "aggregate prompt guidance exceeds 8192 bytes".into(),
-            ));
-        }
-    }
-    Ok(())
-}
+mod prompt;
+use prompt::validate_prompt;
 
 type Points<'a> = BTreeMap<&'a str, (ContributionKind, BTreeSet<&'a PluginId>)>;
 

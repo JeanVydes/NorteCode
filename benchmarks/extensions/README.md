@@ -180,3 +180,14 @@ legacy wake returned `CHILD_MESSAGE_REVIEW_REQUIRED`. The entry stayed in
 order, no extra child provider call occurred, and public history remained
 readable. Quarantine preserves evidence and stops automatic replay; it does
 not prove a prior execution's outcome or automatically reconcile that row.
+
+### Synchronous summary recipe
+
+`python3 -B benchmarks/extensions/summary_recipe.py --binary target/debug/norte`
+exercises the real SQLite service and loopback provider. On Linux CLI
+`f2ac4a4a9c9511ea04d6cfd634aed8cc0dd1a61d77e1184f428c17bd2be3722a`, the
+selected and unselected controls each made one scratch call and reopened the
+result. The selected request used the declared instruction. A reopened
+profile that no longer grants the strategy made zero scratch calls and retained
+its history. This is instruction selection in the synchronous summarize path,
+not replacement of retention or speculative compaction.

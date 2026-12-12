@@ -27,6 +27,16 @@ pub trait PluginConfigurationHost: Send + Sync {
     ) -> Option<crate::service::plugin_resources::AutomaticContextRegistration> {
         None
     }
+    /// A narrowly admitted recipe for synchronous summary only. Absence preserves legacy.
+    ///
+    /// # Errors
+    /// A refused explicit selection must abort rather than silently invoke a different policy.
+    fn admit_summary_recipe(
+        &self,
+        _grants: &norte_code_config::PluginPolicies,
+    ) -> Result<Option<super::SummaryRecipe>, norte_code_plugin_api::ExtensionError> {
+        Ok(None)
+    }
     /// Ordered declarative guidance from the effective session profile, not a model layer grant.
     fn prompt_guidance(
         &self,

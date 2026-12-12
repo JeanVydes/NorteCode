@@ -173,13 +173,10 @@ impl Service {
     /// seed a fresh Norte session with the summary and the last
     /// `keep_recent` messages. The old session is never modified.
     ///
-    /// The summary comes back with the new session id: it is what the fresh
-    /// session was seeded with, and it is the only record of what the history
-    /// became, so a client that shows it is showing the replacement rather than
-    /// guessing at it.
+    /// The returned summary is precisely the text seeded in the fresh session.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn compact_core(&self, key: &SessionKey) -> Result<Compaction, ServiceError> {
-        let settings = self.profile_for_session(key)?;
+        let (settings, recipe) = self.compaction_inputs(key)?;
         let cancellation = self
             .turns
             .cancellation(key)
@@ -260,7 +257,9 @@ impl Service {
             .with_store(Arc::new(InMemoryStore::new()));
         let scratch = summary_engine.create().await?;
         let mut request_messages = plan.for_summary();
-        request_messages.push(Message::user(SUMMARY_PROMPT));
+        request_messages.push(super::plugin_resources::SummaryRecipe::request(
+            recipe.as_ref(),
+        ));
         summary_engine
             .append_history(scratch.id, request_messages)
             .await?;

@@ -21,7 +21,7 @@ pub use contribution::{
 };
 pub use norte_code_wire::plugin_manifest::{
     AnchoredPrompt, ContributionKind, PluginCapability, PluginManifest, PromptAnchor,
-    PromptFragment,
+    PromptFragment, SUMMARY_STRATEGY,
 };
 pub use norte_code_wire::plugin_state::{StateSnapshot, StateValue};
 pub use norte_code_wire::{
