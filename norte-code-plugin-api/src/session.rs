@@ -75,6 +75,9 @@ pub trait SessionOperations: Send + Sync {
         Err(ExtensionError::Denied)
     }
     /// Access request projection only through a host-issued invocation port.
+    ///
+    /// # Errors
+    /// Denied when the invocation has no projection authority.
     fn context_projection(
         &self,
     ) -> Result<&dyn crate::context_projection::ContextProjectionPort, ExtensionError> {

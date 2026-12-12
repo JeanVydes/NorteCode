@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use norte::{AnyFunction, FnExecutor, ToolMetadata, ToolOutput};
+use norte_code_wire::catalog::{Model, Provider};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
