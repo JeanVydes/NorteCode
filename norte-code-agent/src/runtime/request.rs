@@ -65,6 +65,7 @@ impl Harness {
         cancellation: &CancellationToken,
     ) -> Result<(Message, bool)> {
         let mut history = history;
+        let projected = self.project_history(session, &mut history).await?;
         self.project_prompt(&mut history).await?;
         for message in &mut history {
             crate::plugin_artifact::PluginArtifact::omit_from_request(message);
@@ -157,7 +158,22 @@ impl Harness {
         let continuation = Digesting {
             model: &*self.model,
             digest: &wire_digest,
+            projection: self
+                .projection
+                .as_ref()
+                .filter(|_| projected)
+                .map(|(_, grant)| grant),
         };
+        if projected
+            && !self
+                .projection
+                .as_ref()
+                .is_some_and(|(_, grant)| grant.active())
+        {
+            return Err(Error::InvalidInput(
+                "request projection was revoked during preparation".into(),
+            ));
+        }
         let stream = tokio::select! {
             biased;
             () = cancellation.cancelled() => {

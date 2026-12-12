@@ -149,7 +149,12 @@ impl ReplayJournal for JsonlReplayJournal {
         .await
     }
 
-    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
+    async fn after_bounded(
+        &self,
+        session: &str,
+        after: u64,
+        limit: std::num::NonZeroUsize,
+    ) -> Result<ReplayWindow, ReplayError> {
         let owned = session.to_owned();
         self.locked(Some(session), move |journal| {
             let mut first = None;
@@ -157,7 +162,7 @@ impl ReplayJournal for JsonlReplayJournal {
             journal.scan(&owned, |envelope| {
                 if let Some(seq) = envelope.seq {
                     first.get_or_insert(seq);
-                    if seq > after {
+                    if seq > after && kept.len() < limit.get() {
                         kept.push(ReplayFrame {
                             session: owned.clone(),
                             envelope,

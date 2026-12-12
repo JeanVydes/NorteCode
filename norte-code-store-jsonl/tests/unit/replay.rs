@@ -54,6 +54,14 @@ async fn a_corrupt_line_is_an_error_not_an_empty_window() {
 
     let error = journal.after("s", 0).await.expect_err("must not hide it");
     assert!(error.to_string().contains("corrupt"), "{error}");
+    // The first frame already fills this page. Later damaged bytes must still surface.
+    let bounded = journal
+        .after_bounded("s", 0, std::num::NonZeroUsize::MIN)
+        .await;
+    assert!(
+        bounded.is_err(),
+        "bounded replay must not skip corruption after the page"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 

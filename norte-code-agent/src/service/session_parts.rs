@@ -29,6 +29,9 @@ pub(super) struct DurableSession {
     pub(super) agent_profile: Option<String>,
     pub(super) binding_content: Option<norte::BlobId>,
     pub(super) agent_binding: Option<norte_code_config::SessionAgentBinding>,
+    pub(super) active_projection: Option<norte_code_core::context_projection::ActiveProjection>,
+    pub(super) extension_state: norte_code_core::extension_state::ExtensionState,
+    pub(super) supervised_work: norte_code_core::supervised_work::WorkLedger,
     pub(super) prompt_revisions: Vec<norte_code_core::session_stats::PromptRevision>,
     pub(super) model_selection: norte_code_core::session_stats::ModelSelection,
     /// A model switch accepted while it was busy, applied at the next idle
@@ -102,6 +105,7 @@ pub(super) struct Accounting {
 /// What a live run adds on top: it exists only while the process does.
 #[derive(Debug)]
 pub(super) struct EphemeralSession {
+    pub(super) projection_grant: Option<crate::runtime::request_projection::LiveProjection>,
     /// The phase a client observes.
     pub(super) phase: Phase,
     /// The RAEP turn id of the turn running or last run.
@@ -123,6 +127,7 @@ pub(super) struct EphemeralSession {
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
+            projection_grant: None,
             phase: Phase::Idle,
             last_turn: 0,
             compacting: false,

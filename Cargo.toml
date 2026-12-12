@@ -16,6 +16,13 @@ members = [
     "norte-code-store-memory",
     "norte-code-store-sqlite",
     "tools/app-smoke",
+    "extensions/context-compaction",
+    "extensions/task-planning",
+    "extensions/session-orchestration",
+    "extensions/lifecycle-observations",
+    "extensions/inference-policy",
+    "extensions/review-tools",
+    "extensions/context-recall",
 ]
 
 [workspace.package]

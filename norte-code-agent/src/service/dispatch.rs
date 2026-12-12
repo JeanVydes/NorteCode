@@ -436,6 +436,7 @@ impl Service {
             )),
             Kind::ListPlugins
             | Kind::RunCommand { .. }
+            | Kind::ActivatePluginAction { .. }
             | Kind::InstallPlugin { .. }
             | Kind::UpdatePlugins { .. }
             | Kind::RemovePlugin { .. }

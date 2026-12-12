@@ -1,6 +1,7 @@
 //! Observe actual requests through the service and model port, without a provider account.
 use super::super::*;
 use norte_code_config::ServiceConfig;
+mod plugin_reload;
 
 fn candidate(profile: Config) -> ServiceConfig {
     ServiceConfig {

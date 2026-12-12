@@ -312,6 +312,11 @@ impl Composer {
         Outcome::Consumed
     }
 
+    /// Edit only the local draft, without running clipboard or attachment actions.
+    pub(crate) fn insert_draft_char(&mut self, ch: char) {
+        self.insert_paste_text(ch.encode_utf8(&mut [0; 4]));
+    }
+
     fn insert_paste_text(&mut self, text: &str) {
         let (start, end) = self
             .input

@@ -88,6 +88,21 @@ async fn run(
                     assert!(!window.meta.truncated);
                 }
             }
+            // Read a strict prefix with a nonzero limit, then continue at its last frame.
+            let one = std::num::NonZeroUsize::MIN;
+            let first = journal.after_bounded(&session, 0, one).await?;
+            assert_eq!(first.frames.len(), 1);
+            assert_eq!(first.meta.to_seq, Some(1));
+            assert_eq!(first.frames.first().and_then(ReplayFrame::seq), Some(1));
+            assert!(!first.meta.truncated);
+            let next = journal
+                .after_bounded(&session, first.meta.to_seq.unwrap_or_default(), one)
+                .await?;
+            assert_eq!(next.frames.len(), 1);
+            assert_eq!(next.frames.first().and_then(ReplayFrame::seq), Some(2));
+            let last = journal.after_bounded(&session, depth as u64, one).await?;
+            assert!(last.frames.is_empty());
+            assert_eq!(last.meta.to_seq, Some(depth as u64));
             let window = journal.after(&session, 0).await?;
             assert_eq!(window.frames.len(), depth);
             assert!(window.frames.iter().enumerate().all(

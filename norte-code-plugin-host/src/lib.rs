@@ -16,17 +16,23 @@ mod installer;
 mod lifecycle;
 mod offerings;
 pub mod plugins;
+mod portable;
+pub use portable::ExtensionPlugin;
 
 pub use commands::{
     CommandArgument, CommandExecutionError, CommandName, CommandOutput, CommandRegistrationError,
     CommandRegistry, CommandSpec, RegisteredCommand,
 };
-pub use context::{PluginHostAdapter, SessionAccess, SessionView, invocation};
+pub use context::{
+    BundledInventory, PluginHostAdapter, PreparedAction, SessionAccess, SessionView, invocation,
+};
 pub use installer::{
     install_all_plugins, install_plugin, installed_libraries, plugin_dir, plugin_info,
     recorded_sources, remove_plugin, set_plugin_enabled, update_plugins,
 };
-pub use lifecycle::{PluginPublication, PluginReloadReport};
+pub use lifecycle::{
+    EffectPermit, GenerationLease, PluginPublication, PluginReloadReport, ScopedModelTool,
+};
 pub use offerings::{PluginTools, capture, commands_for, tools_for, widgets_for};
 pub use plugins::{
     PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION, Plugin, PluginContext, PluginInvocation, Plugins,

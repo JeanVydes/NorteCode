@@ -15,6 +15,7 @@ pub mod artifact;
 pub mod builtin;
 pub mod canonical_payloads;
 pub mod catalog;
+pub mod context_projection;
 pub mod document;
 mod frame_extension;
 pub use frame_extension::{FrameExtension, set_runtime_turn};
@@ -65,5 +66,8 @@ pub enum PlanStatus {
 }
 
 /// Plugin widget transport types.
+pub mod plugin_action;
+pub mod plugin_manifest;
+pub mod plugin_state;
 pub mod plugin_widgets;
 pub use canonical_payloads::*;

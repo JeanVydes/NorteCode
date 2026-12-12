@@ -65,7 +65,10 @@ pub use paths::{
     set_user_mcp_enabled, update_user_approval, update_user_default, user_cli_path,
     user_config_path,
 };
-pub use plugins::{PluginPolicies, PluginPolicyConfig, allows_user_messages};
+pub use plugins::{
+    PluginPolicies, PluginPolicyConfig, allows_capability, allows_user_messages,
+    read_plugin_manifest,
+};
 pub use provider_http::{
     DEFAULT_CONNECT_MAX_RETRIES, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
     DEFAULT_STREAM_IDLE_TIMEOUT_MS, ProviderHttpConfig,

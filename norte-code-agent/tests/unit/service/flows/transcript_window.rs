@@ -15,7 +15,7 @@ async fn backend(name: &str, root: &Path) -> (Arc<Service>, Graph) {
     backend_with_model(name, root, scripted_model()).await
 }
 
-async fn backend_with_model(
+pub(super) async fn backend_with_model(
     name: &str,
     root: &Path,
     model: Arc<dyn Model>,

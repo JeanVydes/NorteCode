@@ -209,7 +209,7 @@ impl Agent {
         if let Some(path) = project
             && path.exists()
         {
-            merge(&mut value, read_value(path)?);
+            value = super::ServiceConfig::merge_workspace(value, read_value(path)?)?;
         }
         Self::from_value(value)
     }

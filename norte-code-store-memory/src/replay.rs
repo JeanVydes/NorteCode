@@ -62,7 +62,12 @@ impl ReplayJournal for MemoryReplayJournal {
         Ok(())
     }
 
-    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
+    async fn after_bounded(
+        &self,
+        session: &str,
+        after: u64,
+        limit: std::num::NonZeroUsize,
+    ) -> Result<ReplayWindow, ReplayError> {
         let sessions = self
             .sessions
             .lock()
@@ -80,6 +85,7 @@ impl ReplayJournal for MemoryReplayJournal {
             .iter()
             .map(|(_, frame)| frame)
             .filter(|frame| frame.seq().is_some_and(|seq| seq > after))
+            .take(limit.get())
             .cloned()
             .collect();
         let to_seq = kept.last().and_then(ReplayFrame::seq).unwrap_or(after);

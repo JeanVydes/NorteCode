@@ -61,14 +61,30 @@ pub trait ReplayJournal: Send + Sync {
 
     /// Reads the frames a session keeps after `after`.
     ///
-    /// A log that cannot be read is an empty window, not an error: the client
-    /// still gets a well-formed attach and reloads history.
-    ///
     /// # Errors
     ///
     /// Returns [`ReplayError`] when the journal fails in a way the caller
     /// cannot recover from by reloading.
-    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError>;
+    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
+        self.after_bounded(session, after, std::num::NonZeroUsize::MAX)
+            .await
+    }
+
+    /// Return at most `limit` retained frames strictly after the cursor, oldest first.
+    /// Resume from the last returned sequence; lack of a full page is not a retention gap.
+    /// `meta.truncated` signals unavailable earlier frames, not that this page is full.
+    /// Store implementations bound result materialization before collecting; a backend
+    /// verifying the entire log may still inspect individual records beyond this window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplayError`] on storage, integrity, or decoding failure.
+    async fn after_bounded(
+        &self,
+        session: &str,
+        after: u64,
+        limit: std::num::NonZeroUsize,
+    ) -> Result<ReplayWindow, ReplayError>;
 
     /// The last sequence the journal holds for a session, if it has one.
     ///

@@ -183,20 +183,22 @@ impl Service {
                 // late: after the person switches sessions and comes back.
                 // Sending the list with the call that changed it puts it on
                 // screen at the moment the model writes it.
-                if tool.as_str() == "todo" {
+                if !*is_error
+                    && self.uses_legacy_task_tool()
+                    && tool.as_str() == crate::tools::TodoTool::NAME
+                {
                     let todos = self.todo.list(Some(nid));
-                    if !todos.is_empty()
-                        && !emit(
-                            tx,
-                            ServerEvent::new(
-                                request_id,
-                                Some(key.clone()),
-                                ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
-                                    todos: todos.clone(),
-                                }),
-                            ),
-                        )
-                        .await
+                    if !emit(
+                        tx,
+                        ServerEvent::new(
+                            request_id,
+                            Some(key.clone()),
+                            ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent {
+                                todos,
+                            }),
+                        ),
+                    )
+                    .await
                     {
                         return false;
                     }

@@ -1663,7 +1663,8 @@ async fn plugin_widgets_are_returned_to_an_authenticated_client() {
         Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .unwrap()
-    .with_plugin_host(plug);
+    .with_plugin_host(plug)
+    .expect("single host registry");
     let app = router(Arc::new(host));
     let request = PluginWidgetRequest {
         selection: PluginSelection {

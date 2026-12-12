@@ -133,3 +133,39 @@ fn narrowing_the_trusted_parent_profile_also_narrows_existing_child_budget() {
     host.delegation.max_concurrent = 1;
     assert_eq!(binding.resolve(&host).unwrap().delegation.max_concurrent, 1);
 }
+
+#[test]
+fn session_plugin_permission_ceiling_is_rechecked_on_resolution() {
+    use norte_code_wire::{
+        PluginId,
+        plugin_manifest::PluginCapability::{ReadHistory, WriteState},
+    };
+    let mut host = Agent::default();
+    let plugin = PluginId::new("notes");
+    let policy = super::PluginPolicyConfig {
+        capabilities: [ReadHistory].into(),
+        ..super::PluginPolicyConfig::default()
+    };
+    host.plugins.insert(plugin.clone(), policy);
+    let selection = |a: Agent| AgentSelection::Definition(Box::new(a));
+    let mut too_broad = host.clone();
+    too_broad
+        .plugins
+        .get_mut(&plugin)
+        .expect("plugin")
+        .capabilities
+        .insert(WriteState);
+    assert!(SessionAgentBinding::new(selection(too_broad), &host, 17, None, None).is_err());
+    let saved =
+        SessionAgentBinding::new(selection(host.clone()), &host, 17, None, None).expect("accepted");
+    host.plugins
+        .get_mut(&plugin)
+        .expect("plugin")
+        .capabilities
+        .clear();
+    assert!(!super::allows_capability(
+        &saved.resolve(&host).expect("current profile").plugins,
+        &plugin,
+        ReadHistory
+    ));
+}

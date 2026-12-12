@@ -56,3 +56,17 @@ fn completes_actions_and_eligible_installed_plugins() {
         ["/plugin remove alpha"]
     );
 }
+
+#[test]
+fn private_argument_vector_preserves_whitespace_and_never_guesses_tokens() {
+    use crate::private_actions::Input;
+    assert_eq!(
+        super::private(r#"/plugin run any --args-json ["two  spaces",""]"#),
+        Some(Input::Run(
+            "any".into(),
+            vec!["two  spaces".into(), "".into()]
+        ))
+    );
+    assert_eq!(super::private("/plugin run any --args-json [1]"), None);
+    assert_eq!(super::private("/plugin choose 0"), None);
+}

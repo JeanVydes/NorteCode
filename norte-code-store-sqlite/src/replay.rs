@@ -65,19 +65,31 @@ impl ReplayJournal for SqliteReplayJournal {
         }
     }
 
-    async fn after(&self, session: &str, after: u64) -> Result<ReplayWindow, ReplayError> {
+    async fn after_bounded(
+        &self,
+        session: &str,
+        after: u64,
+        limit: std::num::NonZeroUsize,
+    ) -> Result<ReplayWindow, ReplayError> {
         let cursor = i64::try_from(after).unwrap_or(i64::MAX);
         // Read the truncation boundary and the suffix from the same snapshot.
         let rows = self
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
-                "SELECT head.first_seq, f.frame FROM (
-                SELECT (SELECT seq FROM replay_frames
-                    WHERE session_id = ?1 AND seq IS NOT NULL ORDER BY rowid LIMIT 1) AS first_seq
-             ) head LEFT JOIN replay_frames f ON f.session_id = ?1 AND f.seq > ?2
-             ORDER BY f.rowid",
-                [session.into(), cursor.into()],
+                "WITH page AS (
+                  SELECT seq, rowid, frame FROM replay_frames
+                  WHERE session_id = ?1 AND seq > ?2 ORDER BY seq, rowid LIMIT ?3
+             )
+             SELECT head.first_seq, page.frame FROM (
+                 SELECT (SELECT seq FROM replay_frames WHERE session_id = ?1
+                     AND seq IS NOT NULL ORDER BY rowid LIMIT 1) AS first_seq
+             ) head LEFT JOIN page ON TRUE ORDER BY page.seq, page.rowid",
+                [
+                    session.into(),
+                    cursor.into(),
+                    i64::try_from(limit.get()).unwrap_or(i64::MAX).into(),
+                ],
             ))
             .await
             .map_err(index_of)?;

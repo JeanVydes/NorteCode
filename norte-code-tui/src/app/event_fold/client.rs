@@ -327,6 +327,11 @@ pub(in crate::app) fn drain_server_events(
             count = count.saturating_add(1);
         }
         match next_event {
+            Ok(ClientEvent::PrivateAction(update)) => {
+                if let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock") {
+                    changed |= dock.private.apply(update);
+                }
+            }
             Ok(ClientEvent::PrivateReview(pending)) => {
                 changed |= crate::private_review::admit(model, pending);
             }

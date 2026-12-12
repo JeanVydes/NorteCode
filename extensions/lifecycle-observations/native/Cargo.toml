@@ -1,0 +1,14 @@
+[package]
+name = "lifecycle-observations-native"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+norte-code-extension-lifecycle-observations = { path = ".." }
+norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }

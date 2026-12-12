@@ -11,8 +11,10 @@
 
 pub mod agent_commands;
 pub mod catalog;
+pub mod context_projection;
 pub mod costs;
 pub mod directory;
+pub mod extension_state;
 pub mod offload;
 pub mod pending_model;
 
@@ -23,6 +25,7 @@ pub mod request_record;
 pub mod session_stats;
 pub mod steered;
 pub mod store;
+pub mod supervised_work;
 pub mod time;
 pub mod tool_selection;
 pub mod uploads;

@@ -353,11 +353,13 @@ impl Service {
                 ))
                 .into_declaration(),
         )?;
-        self.register_tool(
-            &mut tools,
-            selection,
-            TodoTool::new(Arc::clone(&self.todo)).into_declaration(),
-        )?;
+        let scoped = self.scoped_model_tools();
+        // Embedded runtimes and existing configurations retain their old tool until the
+        // operator selects a replacement. A selected strategy never falls back on denial.
+        let legacy = TodoTool::new(Arc::clone(&self.todo)).into_declaration();
+        if !scoped.iter().any(|entry| entry.selects(TodoTool::NAME)) {
+            self.register_tool(&mut tools, selection, legacy)?;
+        }
         let subagent = SubagentTool::new(
             self.delegation_ports.runner.clone(),
             Arc::clone(&self.jobs),
@@ -377,6 +379,24 @@ impl Service {
                 snapshot.skills.clone()
             } else {
                 Arc::new(super::skills::discover_skills(config, &self.workspace_root))
+            };
+            let gates = self
+                .plugin_configuration
+                .get()
+                .map_or_else(Vec::new, |host| {
+                    host.tool_gates(
+                        norte_code_plugin_api::tool_gate::GateSurface::Skills,
+                        &config.plugins,
+                    )
+                });
+            let skills = if gates.is_empty() {
+                skills
+            } else {
+                Arc::new(skills.select(|skill| {
+                    gates
+                        .iter()
+                        .all(|gate| gate.retain_skill(&skill.allowed_tools))
+                }))
             };
             self.register_tool(
                 &mut tools,
@@ -480,6 +500,60 @@ impl Service {
                 Arc::clone(&self.blobs),
             )))?;
         }
+        self.register_session_extensions(
+            &scoped,
+            selection,
+            session,
+            config,
+            snapshot.revision(),
+            (&mut tools, &mut identities),
+        )?;
         Ok((tools, identities))
+    }
+
+    pub(super) fn uses_legacy_task_tool(&self) -> bool {
+        !self
+            .scoped_model_tools()
+            .iter()
+            .any(|entry| entry.selects(TodoTool::NAME))
+    }
+
+    fn scoped_model_tools(&self) -> Vec<super::model_tools::ModelToolRegistration> {
+        self.plugin_configuration
+            .get()
+            .map_or_else(Vec::new, |host| host.session_tools())
+    }
+
+    fn register_session_extensions(
+        &self,
+        registrations: &[super::model_tools::ModelToolRegistration],
+        selection: &ToolSelection,
+        session: Option<&SessionKey>,
+        config: &Config,
+        revision: u64,
+        (tools, identities): (&mut ToolRegistry, &mut ToolIdentities),
+    ) -> Result<(), ServiceError> {
+        let lease = session.and_then(|key| self.turns.preparing_or_running_lease(key));
+        let policy = PluginMessagePolicy::new(config);
+        for registration in registrations {
+            if !registration.visible(config) || !selection.allows(registration.name()) {
+                continue;
+            }
+            let owner = registration.owner().clone();
+            let tool = registration.bind(session, lease.clone(), revision);
+            identities.insert(
+                norte::ToolName::new(tool.name())?,
+                ToolIdentity::plugin(owner.as_str(), tool.as_ref())?,
+            );
+            tools.register(Arc::new(RecordingFunction::new(
+                tool,
+                Arc::clone(&self.activity),
+                Arc::clone(&self.plugin_messages),
+                owner,
+                policy.clone(),
+                Arc::clone(&self.blobs),
+            )))?;
+        }
+        Ok(())
     }
 }

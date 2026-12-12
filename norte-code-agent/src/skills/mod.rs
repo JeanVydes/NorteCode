@@ -46,9 +46,9 @@ pub use validation::*;
 /// The skills discovered from a set of roots.
 #[derive(Debug)]
 pub struct SkillRegistry {
-    skills: BTreeMap<String, Skill>,
+    skills: BTreeMap<String, Arc<Skill>>,
     warnings: Vec<SkillWarning>,
-    active: Mutex<BTreeMap<SessionId, BTreeSet<String>>>,
+    active: Arc<Mutex<BTreeMap<SessionId, BTreeSet<String>>>>,
     limits: SkillLimitsConfig,
 }
 
@@ -63,7 +63,7 @@ impl SkillRegistry {
         let mut registry = Self {
             skills: BTreeMap::new(),
             warnings: Vec::new(),
-            active: Mutex::new(BTreeMap::new()),
+            active: Arc::default(),
             limits,
         };
         let limit = max_skills.max(1);
@@ -119,7 +119,7 @@ impl SkillRegistry {
                         }
                         let mut skill = skill;
                         skill.origin = (rank, root.clone());
-                        registry.skills.insert(skill.name.clone(), skill);
+                        registry.skills.insert(skill.name.clone(), Arc::new(skill));
                     }
                     Err(message) => registry.warn(path, message),
                 }
@@ -135,10 +135,26 @@ impl SkillRegistry {
         });
     }
 
+    /// A profile-local catalogue sharing immutable skill bodies and session activation state.
+    /// Omit discovery warnings: their paths can name entries excluded from this view.
+    pub(crate) fn select(&self, keep: impl Fn(&Skill) -> bool) -> Self {
+        Self {
+            skills: self
+                .skills
+                .iter()
+                .filter(|(_, skill)| keep(skill))
+                .map(|(id, skill)| (id.clone(), skill.clone()))
+                .collect(),
+            active: self.active.clone(),
+            warnings: Vec::new(),
+            limits: self.limits,
+        }
+    }
+
     /// Every valid skill, ordered by name.
     #[must_use]
     pub fn skills(&self) -> Vec<&Skill> {
-        self.skills.values().collect()
+        self.skills.values().map(Arc::as_ref).collect()
     }
 
     /// Every valid skill, most-specific root first, by name within a root.
@@ -149,7 +165,7 @@ impl SkillRegistry {
     /// `rust-best-practices` and gives the budget to the wrong one.
     #[must_use]
     pub fn skills_by_precedence(&self) -> Vec<&Skill> {
-        let mut out: Vec<&Skill> = self.skills.values().collect();
+        let mut out = self.skills();
         // The later root in `discovery_roots` is the more specific one, so the
         // ranking is reversed: a workspace skill shadows a user-wide one.
         out.sort_by(|a, b| {
@@ -164,7 +180,7 @@ impl SkillRegistry {
     /// One skill by name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Skill> {
-        self.skills.get(name)
+        self.skills.get(name).map(Arc::as_ref)
     }
 
     /// How many valid skills were discovered.
@@ -225,11 +241,12 @@ impl SkillRegistry {
     /// Whether a skill is active for a session.
     #[must_use]
     pub fn is_active(&self, session: Option<SessionId>, name: &str) -> bool {
-        session.is_some_and(|session| {
-            self.lock_active()
-                .get(&session)
-                .is_some_and(|active| active.contains(name))
-        })
+        self.skills.contains_key(name)
+            && session.is_some_and(|session| {
+                self.lock_active()
+                    .get(&session)
+                    .is_some_and(|active| active.contains(name))
+            })
     }
 
     /// The names active for a session.
@@ -238,7 +255,13 @@ impl SkillRegistry {
         session.map_or_else(Vec::new, |session| {
             self.lock_active()
                 .get(&session)
-                .map(|active| active.iter().cloned().collect())
+                .map(|active| {
+                    active
+                        .iter()
+                        .filter(|name| self.skills.contains_key(*name))
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default()
         })
     }

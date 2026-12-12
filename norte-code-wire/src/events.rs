@@ -470,6 +470,9 @@ pub struct PluginCommandCompleted {
     pub command: String,
     /// User-facing result text.
     pub message: String,
+    /// Rich content only for the authenticated requester, absent in legacy replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<crate::plugin_action::ActionPresentation>,
 }
 
 /// A plugin operation reported a step.

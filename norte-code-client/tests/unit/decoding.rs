@@ -670,3 +670,17 @@ fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
         matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == Some(21))
     );
 }
+
+#[test]
+fn strict_private_command_body_decodes_after_the_canonical_tag_is_consumed() {
+    let payload = serde_json::json!({"event":"plugin_command_completed","command":"task-show","message":"found",
+        "presentation":{"view":{"title":"future","content":[{"kind":"future"}]}}});
+    let mut reply = frame(FrameType::Extension("norte_code".into()), "s", payload);
+    assert!(
+        matches!(server_event_from_frame(&reply).expect("known event").expect("private result").kind,
+        norte_code_wire::ServerEventKind::PluginCommandCompleted(result) if result.command == "task-show" &&
+        result.presentation.is_some_and(|p| p.view.is_none()))
+    );
+    reply.payload["unrecognized_body_field"] = serde_json::json!(true);
+    assert!(server_event_from_frame(&reply).is_err());
+}

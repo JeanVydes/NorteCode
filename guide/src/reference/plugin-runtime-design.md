@@ -27,6 +27,8 @@ Acceptance means running the same public operations with a first-party fixture a
 
 ## Release gates and ownership
 
+See the [acceptance ledger](extension-acceptance.md) for the baseline, fixture boundaries and implementation gates.
+
 The following are acceptance criteria, not APIs that are already available. Gate 0 must pass before building the bookmark. A later gate may reuse an existing implementation; passage requires exercising its **public** entry point, not counting traits or copying an earlier run.
 
 | Existing owner, at the design baseline | Foundation that stays there | Replaceable behavior or adapter |

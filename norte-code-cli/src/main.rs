@@ -9,6 +9,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 mod config;
+mod distribution;
 mod headless;
 mod mcps;
 mod output;

@@ -11,6 +11,7 @@ pub struct ApprovalReview {
     http: reqwest::Client,
     headers: HeaderMap,
     endpoint: reqwest::Url,
+    session: String,
 }
 const WINDOW: usize = 16;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
@@ -116,10 +117,14 @@ impl RemoteClient {
                 http,
                 headers,
                 endpoint,
+                session: session.to_owned(),
             },
         ))
     }
 }
+#[path = "review/action.rs"]
+mod action;
+
 impl ApprovalReview {
     /// Fetch current pending invocations over the private channel. Never replay or log the returned arguments.
     ///

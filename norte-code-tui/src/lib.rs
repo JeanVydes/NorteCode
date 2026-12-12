@@ -26,6 +26,7 @@ pub mod lifecycle;
 mod metrics;
 mod palette;
 mod plugin_widgets;
+mod private_actions;
 mod private_review;
 mod process_stats;
 mod session_registry;

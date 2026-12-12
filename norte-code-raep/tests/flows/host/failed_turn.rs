@@ -48,6 +48,22 @@ async fn rejected_inference_has_one_failed_terminal_in_live_and_replay() {
         }
     }
     assert_eq!(observed, expected);
+    // The scoped extension feed sees only the published identity/outcome after
+    // the actual host terminal, not the diagnostic text or the underlying model request.
+    let key = SessionKey::new(&session);
+    let cut = host
+        .lifecycle_observation(&key, expected[0].seq)
+        .await
+        .expect("published terminal");
+    assert_eq!(cut.kind, norte_code_plugin_api::ObservationKind::Stopped);
+    assert_eq!(cut.turn_id, expected[1].turn_id);
+    assert_eq!(Some(cut.sequence), expected[1].seq);
+    let stale = host
+        .lifecycle_observation(&key, Some(u64::MAX))
+        .await
+        .expect("future cursor");
+    assert_eq!(stale.kind, norte_code_plugin_api::ObservationKind::Gap);
+    assert!(stale.turn_id.is_none());
     let replay: Vec<_> = host
         .replay_after(&session, 0)
         .await

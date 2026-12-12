@@ -7,6 +7,8 @@ mod history_window;
 #[cfg(unix)]
 #[path = "host/job_continuation.rs"]
 mod job_continuation;
+#[path = "host/scoped_actions.rs"]
+mod scoped_actions;
 use super::*;
 use crate::runtime::AgentRuntime;
 use norte_code_config::RaepLimitsConfig;

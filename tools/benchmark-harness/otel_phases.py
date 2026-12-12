@@ -122,7 +122,7 @@ def model_times(rt, case):
     return {'decoded_output': decoded, 'visible_text': visible, 'duration': row['duration_ms']}, len(rows) - len(observed)
 
 
-def sample(cli, host, backend, case):
+def sample(cli, host, backend, case, *, configure=None, verify=None):
     with tempfile.TemporaryDirectory(prefix='norte-otel-') as tmp, ThreadingHTTPServer(('127.0.0.1', 0), Responses) as fixture:
         root = Path(tmp)
         fixture.case, fixture.calls, fixture.release = case, 0, threading.Event()
@@ -130,12 +130,16 @@ def sample(cli, host, backend, case):
         path = root / 'metrics.json'
         try:
             rt = Runtime(str(cli), root, backend, fixture, 'fixture.txt', 'unused')
+            if configure is not None:
+                configure(rt)
             providers = rt.config / 'providers.json'
             cfg = json.loads(providers.read_text())
             cfg['providers']['fixture']['wires'][0]['schema'] = 'responses'
             save(providers, cfg)
             try:
                 rt.start([str(host), backend, str(root / 'store'), str(path)])
+                if verify is not None:
+                    verify(rt)
                 if case == 'cli':
                     session = rt.api('sessions', {'agent_id': 'norte-code', 'title': 'otel-cli'})['session_id']
                     if rt.cli('-p', 'fixture', '--timeout', '8', '--session-id', session) != 'fixture-ok':

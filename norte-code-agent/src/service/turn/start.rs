@@ -158,16 +158,16 @@ impl Service {
             // therefore survived the restart. Reading it back puts the widget on
             // screen and, just as much, gives the next compaction a list to
             // summarise instead of nothing.
-            if let Ok(history) = engine.history(nid).await {
-                let todos = restored_todos(&history);
-                if !todos.is_empty() {
-                    self.todo.restore(nid, todos.clone());
-                    events.push(ServerEvent::new(
-                        request_id,
-                        Some(key.clone()),
-                        ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent { todos }),
-                    ));
-                }
+            if self.uses_legacy_task_tool()
+                && let Ok(history) = engine.history(nid).await
+                && let Some(todos) = restored_todos(&history)
+            {
+                self.todo.restore(nid, todos.clone());
+                events.push(ServerEvent::new(
+                    request_id,
+                    Some(key.clone()),
+                    ServerEventKind::SessionTodos(norte_code_wire::SessionTodosEvent { todos }),
+                ));
             }
             events
         } else {

@@ -43,16 +43,48 @@ pub(super) fn parse(args: &[&str]) -> Result<PluginOp, ()> {
     }
 }
 
+pub(super) fn private(input: &str) -> Option<crate::private_actions::Input> {
+    let (_, mut tail) = input.trim_start().split_once(char::is_whitespace)?;
+    tail = tail.trim_start();
+    let args: Vec<_> = tail.split_ascii_whitespace().collect();
+    use crate::private_actions::Input;
+    match args.as_slice() {
+        ["run", name, "--args-json", ..] => {
+            let tail = tail
+                .strip_prefix("run")?
+                .trim_start()
+                .strip_prefix(name)?
+                .trim_start()
+                .strip_prefix("--args-json")?
+                .trim_start();
+            let values = serde_json::from_str::<Vec<String>>(tail).ok()?;
+            Some(Input::Run((*name).into(), values))
+        }
+        ["run", name, rest @ ..] if !name.is_empty() => Some(Input::Run(
+            (*name).into(),
+            rest.iter().map(|s| (*s).to_owned()).collect(),
+        )),
+        ["choose", number] => number
+            .parse::<std::num::NonZeroUsize>()
+            .ok()
+            .map(|n| Input::Choose(n.get())),
+        ["close"] => Some(Input::Close),
+        _ => None,
+    }
+}
+
 pub(super) fn suggestions(input: &str, plugins: &[PluginSummary]) -> Vec<String> {
     let Some(args) = input.strip_prefix("/plugin ") else {
         return Vec::new();
     };
     if !args.contains(' ') {
-        return ["list", "enable", "disable", "install", "update", "remove"]
-            .into_iter()
-            .filter(|action| action.starts_with(args))
-            .map(|action| format!("/plugin {action} "))
-            .collect();
+        return [
+            "run", "choose", "close", "list", "enable", "disable", "install", "update", "remove",
+        ]
+        .into_iter()
+        .filter(|action| action.starts_with(args))
+        .map(|action| format!("/plugin {action} "))
+        .collect();
     }
     let Some((action, prefix)) = args.split_once(' ') else {
         return Vec::new();
@@ -70,6 +102,37 @@ pub(super) fn suggestions(input: &str, plugins: &[PluginSummary]) -> Vec<String>
         .filter(|plugin| plugin.name.starts_with(prefix))
         .map(|plugin| format!("/plugin {action} {}", plugin.name))
         .collect()
+}
+
+pub(super) fn invoke(
+    tree: &mut terminalui::Tree,
+    model: &crate::ui_model::UiModel,
+    action: &crate::private_actions::Input,
+) {
+    use crate::ui::{CommandDock, Composer};
+    let Some(dock) = tree.find_mut::<CommandDock>("command_dock") else {
+        return;
+    };
+    let Some(key) = model.session().key.as_ref() else {
+        dock.show("Open a session first", false);
+        return;
+    };
+    if model.session().control_mode != Some(raep_types::AttachMode::Controller) {
+        dock.show_for_session(
+            key.as_str(),
+            "Private plugin actions require control of this session",
+            false,
+        );
+        return;
+    }
+    if let Err(message) = dock.private.send(key, action) {
+        dock.show_for_session(key.as_str(), message, false);
+        return;
+    }
+    // Don't save private command names, arguments or selections in composer history.
+    if let Some(composer) = tree.find_mut::<Composer>("composer") {
+        composer.clear();
+    }
 }
 
 #[cfg(test)]

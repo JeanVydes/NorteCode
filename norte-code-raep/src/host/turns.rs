@@ -54,9 +54,19 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
         principal: Option<&str>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
+        self.handle_controlled(frame, principal, None).await
+    }
+
+    pub(crate) async fn handle_controlled(
+        &self,
+        frame: Envelope<Value>,
+        principal: Option<&str>,
+        proof: Option<uuid::Uuid>,
+    ) -> Result<Vec<Envelope<Value>>, HostError> {
         self.dispatch(
             frame,
             principal,
+            proof,
             AttachmentLifetime::Standalone,
             &mut TurnAdmission::default(),
         )
@@ -71,6 +81,7 @@ impl NorteCodeRaepHost {
         self.dispatch(
             frame,
             Some(principal),
+            None,
             AttachmentLifetime::Stream,
             &mut TurnAdmission::default(),
         )
@@ -82,6 +93,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
         principal: Option<&str>,
+        proof: Option<uuid::Uuid>,
         lifetime: AttachmentLifetime,
         admission: &mut TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
@@ -106,7 +118,16 @@ impl NorteCodeRaepHost {
         let read_only = match &frame.kind {
             FrameType::Extension(name) if name == NorteCodeExtension::Command.as_str() => {
                 let request: ClientRequest = serde_json::from_value(frame.payload.clone())?;
-                if requires_admin(&request.kind)
+                // The separately authenticated controller may invoke a scoped action,
+                // never an unscoped legacy command or an installation/admin operation.
+                let scoped = proof.is_some()
+                    && matches!(
+                        &request.kind,
+                        ClientRequestKind::RunCommand { .. }
+                            | ClientRequestKind::ActivatePluginAction { .. }
+                    );
+                if !scoped
+                    && requires_admin(&request.kind)
                     && principal.is_some_and(|owner| !self.is_administrator(owner))
                 {
                     return Err(HostError::Forbidden);
@@ -232,7 +253,8 @@ impl NorteCodeRaepHost {
             FrameType::Standard(StandardFrameType::Handoff) => Self::handoff(&frame),
             FrameType::Standard(StandardFrameType::AuthRefresh) => Self::auth_refresh(&frame),
             FrameType::Extension(ref name) if name == NorteCodeExtension::Command.as_str() => {
-                self.extension_command(frame, admission).await
+                self.extension_command(frame, admission, principal.zip(proof))
+                    .await
             }
             kind => Err(HostError::UnknownType(format!("{kind:?}"))),
         };
@@ -247,7 +269,13 @@ impl NorteCodeRaepHost {
         if !read_only {
             let response = serde_json::to_vec(&result)
                 .ok()
-                .filter(|bytes| bytes.len() <= MAX_CACHED_RESPONSE_BYTES)
+                .filter(|bytes| {
+                    bytes.len() <= MAX_CACHED_RESPONSE_BYTES
+                        && !result.iter().any(|frame| {
+                            frame.reference.as_ref() == Some(&idempotency_key.2)
+                                && frame.seq.is_none()
+                        })
+                })
                 .map(|_| result.clone());
             let mut state = self.state.lock().await;
             state.requests.remember(
@@ -322,41 +350,5 @@ impl NorteCodeRaepHost {
             )
             .await?,
         ])
-    }
-    pub(crate) async fn extension_command(
-        &self,
-        frame: Envelope<Value>,
-        admission: &mut TurnAdmission,
-    ) -> Result<Vec<Envelope<Value>>, HostError> {
-        let request: ClientRequest = serde_json::from_value(frame.payload)?;
-        if is_plugin_request(&request.kind) {
-            return self.plugin_command(&frame.session_id, request).await;
-        }
-        // Connection-scoped commands deliberately ignore the route's
-        // placeholder session id. The HTTP adapter has a session-shaped URL
-        // for every command, but listing sessions, creating one, and querying
-        // host-wide catalogues must work before any session is attached.
-        let session_id = session_for_request(&request.kind)
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default();
-        // Reads that only look at what already happened (telemetry, cost,
-        // jobs, history) do not need a live attachment: the session exists or
-        // it does not, and a dashboard opening a session to read its usage
-        // would otherwise have to attach — and displace the stream a
-        // conversation page is already holding.
-        if !session_id.is_empty() && !is_read_only_request(&request.kind) {
-            self.require_attached(&session_id)?;
-        }
-        let service = if session_id.is_empty() {
-            Arc::clone(&self.runtime.service)
-        } else {
-            self.service_for_session(&session_id)?
-        };
-        let events = service
-            .submit(request)
-            .await
-            .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-        admission.accept();
-        self.collect_service_events(&session_id, events).await
     }
 }

@@ -16,10 +16,27 @@ pub(super) fn run(command: Command) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?
-        .block_on(dispatch(&client, command))
+        .block_on(dispatch(&client, &cli.agent_id, command))
 }
-async fn dispatch(client: &RestClient, command: Command) -> Result<(), String> {
+async fn dispatch(
+    client: &RestClient,
+    configured_agent: &str,
+    command: Command,
+) -> Result<(), String> {
     let reply = match command {
+        Command::Plan { .. } => {
+            return Err("plan checks local declarations only; omit --live".into());
+        }
+        Command::Run { session, agent, command, arguments } => {
+            let companion=client.streaming_companion(&session, agent.as_deref().unwrap_or(configured_agent)).map_err(|e|e.to_string())?;
+            let (stream,controller)=companion.open_review_controller(&session).await.map_err(|_|"private controller unavailable; no action was sent (check bearer, session, agent and current controller)".to_owned())?;
+            let result=controller.run_plugin_action(&command,arguments).await.map_err(|e|e.to_string());
+            drop(stream);
+            let message = result?;
+            let text: String = message.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+            println!("{text}");
+            return Ok(());
+        }
         Command::List => {
             for row in client.plugins().await.map_err(|e| e.to_string())? {
                 println!(

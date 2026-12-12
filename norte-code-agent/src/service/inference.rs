@@ -12,6 +12,7 @@ use norte::{
 };
 use norte_code_wire::{Reasoning, SessionKey};
 use std::sync::Arc;
+mod policy;
 
 impl Service {
     pub(super) fn effective_spec_at(
@@ -49,13 +50,45 @@ impl Service {
         gate: Option<Arc<CompactionGate>>,
         requested: Option<Reasoning>,
     ) -> Result<Harness, ServiceError> {
+        self.routed_engine(key, gate, requested, &Default::default(), None)?
+            .ok_or_else(|| ServiceError::History("initial engine was not prepared".into()))
+    }
+    pub(super) fn routed_engine(
+        self: &Arc<Self>,
+        key: &SessionKey,
+        gate: Option<Arc<CompactionGate>>,
+        requested: Option<Reasoning>,
+        attempted: &std::collections::BTreeSet<String>,
+        previous: Option<&norte::ModelRef>,
+    ) -> Result<Option<Harness>, ServiceError> {
         let state = self.configuration.active();
-        let spec = self
+        let mut spec = self
             .effective_spec_at(key, &state)?
             .ok_or_else(|| self.missing_model_error_for_session(key))?;
         let profile = self.profile_for_session_in(key, &state)?;
+        let original_cap = spec.capabilities.max_output;
+        if let Some(host) = self.plugin_configuration.get()
+            && state.routes_validated
+        {
+            let (alternatives, policies) =
+                host.route_policies(&profile.id, &spec.provider, &profile.plugins);
+            if let Some(selected) =
+                policy::select_model(&spec.model, &alternatives, &policies, attempted)?
+            {
+                spec =
+                    self.default_spec_for(&profile, &state.catalog(), &spec.provider, &selected)?;
+            }
+        }
+        if previous
+            .is_some_and(|r| r.provider.as_str() == spec.provider && r.model.as_str() == spec.model)
+        {
+            return Ok(None);
+        }
         let mut options = TurnOptions::default();
-        options.params.max_output_tokens = spec.capabilities.max_output;
+        options.params.max_output_tokens = match (original_cap, spec.capabilities.max_output) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         options.reasoning = Some(super::models::resolve_reasoning(
             requested.as_ref(),
             &profile.reasoning.default,
@@ -74,7 +107,17 @@ impl Service {
         }
         let engine = self
             .engine_with_layers(&spec, Some(key), gate.clone(), None)?
-            .with_prompt_override(self.bound_prompt(key));
+            .with_prompt_override(self.bound_prompt(key))
+            .with_projection(
+                self.sessions
+                    .read(key, |r| {
+                        r.durable
+                            .active_projection
+                            .clone()
+                            .zip(r.live.projection_grant.clone())
+                    })
+                    .flatten(),
+            );
         if !Arc::ptr_eq(&state, &self.configuration.active()) {
             return Err(ServiceError::Norte(Error::Other(
                 "configuration changed during inference preparation; retry".to_owned(),
@@ -82,8 +125,10 @@ impl Service {
         }
         let host = Arc::downgrade(self);
         let key = key.clone();
-        Ok(
-            engine.with_activation(state.revision(), options, move |revision| {
+        Ok(Some(engine.with_activation(
+            state.revision(),
+            options,
+            move |revision| {
                 let service = host
                     .upgrade()
                     .ok_or_else(|| Error::Other("inference service stopped".to_owned()))?;
@@ -94,7 +139,7 @@ impl Service {
                     .live_engine(&key, gate.clone(), requested.clone())
                     .map(Some)
                     .map_err(|e| Error::InvalidInput(e.to_string()))
-            }),
-        )
+            },
+        )))
     }
 }

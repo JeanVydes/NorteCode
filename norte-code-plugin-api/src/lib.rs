@@ -5,8 +5,31 @@
 
 #![forbid(unsafe_code)]
 
+pub mod context_projection;
+mod contribution;
 mod host_effects;
+pub mod inference_policy;
+mod session;
+mod session_tool;
+pub mod supervision;
+pub mod tool_gate;
 mod user_message_draft;
+
+pub use contribution::{
+    ActionContribution, ActionOffer, ActionOutput, CommandArgument, CommandName,
+    CommandRegistrationError, CommandSpec, SessionExtension,
+};
+pub use norte_code_wire::plugin_manifest::{PluginCapability, PluginManifest};
+pub use norte_code_wire::plugin_state::{StateSnapshot, StateValue};
+pub use norte_code_wire::{
+    HistoryContentDetails, HistoryContentPayload, HistoryItemKind, HistoryItemPayload,
+    HistoryWindowCursor, HistoryWindowOutcome, HistoryWindowReply, MessageRole, PluginId,
+};
+pub use session::{
+    ExtensionError, ObservationKind, SessionAction, SessionObservation, SessionOperations,
+};
+
+pub use session_tool::{SessionToolContribution, SessionToolText, TypedSessionTool};
 
 pub use host_effects::{HOST_EFFECTS_KEY, HostEffects};
 pub use user_message_draft::UserMessageDraft;

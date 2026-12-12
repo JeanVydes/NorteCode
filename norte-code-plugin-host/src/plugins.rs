@@ -1,5 +1,6 @@
 //! Plugin declarations, commands and widgets.
 
+mod commands;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use norte_code_wire::plugin_widgets::{
 /// Equality does **not** establish ABI compatibility: a Rust trait object has
 /// no stable cross-build ABI. Only install trusted plugins built with the same
 /// compiler, target, crate versions, features, and compatible allocator.
-pub const PLUGIN_ABI_VERSION: u32 = 5;
+pub const PLUGIN_ABI_VERSION: u32 = 7;
 
 /// The symbol a plugin exports to say which version it was built against.
 ///
@@ -36,6 +37,46 @@ pub trait Plugin: Send + Sync {
     /// The name the host reports it by, in `/plugins` and in an error.
     fn name(&self) -> &str;
 
+    /// Versioned declaration; legacy plugins request no session capabilities.
+    fn manifest(&self) -> norte_code_plugin_api::PluginManifest {
+        norte_code_plugin_api::PluginManifest::new(norte_code_wire::PluginId::new(self.name()))
+    }
+
+    /// A scoped action for a declared command. Older synchronous commands get no new powers.
+    fn session_action(
+        &self,
+        _name: &CommandName,
+    ) -> Option<Arc<dyn norte_code_plugin_api::SessionAction>> {
+        None
+    }
+
+    /// Declare model tools that receive bounded operations for one admitted turn.
+    ///
+    /// # Errors
+    /// An invalid declaration prevents publication of the candidate registry.
+    fn session_tools(
+        &self,
+    ) -> Result<
+        Vec<norte_code_plugin_api::SessionToolContribution>,
+        norte_code_plugin_api::ExtensionError,
+    > {
+        Ok(Vec::new())
+    }
+
+    /// Optional metadata-only gate which can restrict, never authorize, a registered tool.
+    fn tool_gate(&self) -> Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>> {
+        None
+    }
+    /// A trusted SDK layer; the host requires a separate full-request capability.
+    fn inference_layer(&self) -> Option<Arc<dyn norte::Layer>> {
+        None
+    }
+    /// A data-only policy; cannot invoke a model or read session history.
+    fn inference_policy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>> {
+        None
+    }
     /// The tools this plugin adds to the tool registry.
     ///
     /// The host registers each one with `ToolRegistry`, so a plugin tool has the
@@ -210,15 +251,15 @@ impl fmt::Debug for PluginContext {
 pub struct Plugins {
     loaded: Vec<Arc<Resident>>,
 }
-struct Resident {
+pub(crate) struct Resident {
     name: String,
     plugin: std::sync::RwLock<Box<dyn Plugin>>,
 }
 impl Resident {
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Box<dyn Plugin>> {
+    pub(crate) fn read(&self) -> std::sync::RwLockReadGuard<'_, Box<dyn Plugin>> {
         self.plugin
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -282,6 +323,13 @@ impl Plugins {
         self.loaded.iter().map(|plugin| plugin.name()).collect()
     }
 
+    pub(crate) fn resident(&self, name: &str) -> Option<&Resident> {
+        self.loaded
+            .iter()
+            .find(|plugin| plugin.name() == name)
+            .map(Arc::as_ref)
+    }
+
     /// Every tool every plugin adds, in load order.
     ///
     /// The host registers these with `ToolRegistry`, which rejects duplicate
@@ -331,6 +379,21 @@ impl Plugins {
             .widget(&key.widget, invocation)
     }
 
+    pub(crate) fn session_tools_named(
+        &self,
+    ) -> Result<Vec<(String, norte_code_plugin_api::SessionToolContribution)>, String> {
+        let mut tools = Vec::new();
+        for plugin in &self.loaded {
+            let name = plugin.name();
+            let declared = plugin
+                .read()
+                .session_tools()
+                .map_err(|err| format!("invalid model tool from {name}: {err}"))?;
+            tools.extend(declared.into_iter().map(|tool| (name.to_owned(), tool)));
+        }
+        Ok(tools)
+    }
+
     /// Every tool paired with the name of the plugin that declared it.
     #[must_use]
     pub fn tools_named(&self) -> Vec<(String, Arc<dyn AnyFunction>)> {
@@ -372,43 +435,10 @@ impl Plugins {
         arguments: &[String],
         invocation: Option<&PluginInvocation>,
     ) -> Result<CommandOutput, CommandExecutionError> {
-        let registered = registry
-            .get(command)
-            .ok_or(CommandExecutionError::UnknownCommand)?;
-        let plugin = registered
-            .owner_index
-            .and_then(|index| self.loaded.get(index))
-            .or_else(|| {
-                self.loaded
-                    .iter()
-                    .find(|plugin| plugin.name() == registered.plugin)
-            })
-            .ok_or(CommandExecutionError::UnknownCommand)?;
-        let argument_count = arguments.len();
-        if argument_count > registered.spec.arguments.len()
-            || registered
-                .spec
-                .arguments
-                .iter()
-                .take(argument_count)
-                .zip(arguments)
-                .any(|(spec, value)| !spec.choices.is_empty() && !spec.choices.contains(value))
-            || registered
-                .spec
-                .arguments
-                .iter()
-                .skip(argument_count)
-                .any(|spec| spec.required)
-        {
-            return Err(CommandExecutionError::Rejected(
-                "arguments do not match the registered command".to_owned(),
-            ));
-        }
-        plugin
+        self.command_owner(registry, command, arguments)?
             .read()
             .execute_command(command, arguments, invocation)
     }
-
     /// Aggregates the first offering for each distinct provider or model key.
     #[must_use]
     pub fn catalogue(&self) -> Catalogue {

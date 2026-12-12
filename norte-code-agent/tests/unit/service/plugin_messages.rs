@@ -28,6 +28,7 @@ fn policy(allow_media: bool) -> PluginMessagePolicy {
         PluginId::new("browser"),
         PluginPolicyConfig {
             allow_user_messages: true,
+            ..norte_code_config::PluginPolicyConfig::default()
         },
     );
     PluginMessagePolicy::new(&config)
@@ -98,6 +99,7 @@ fn a_disabled_global_switch_drops_every_message() {
         PluginId::new("browser"),
         PluginPolicyConfig {
             allow_user_messages: true,
+            ..norte_code_config::PluginPolicyConfig::default()
         },
     );
 
@@ -126,6 +128,7 @@ fn an_oversized_message_is_dropped() {
         PluginId::new("browser"),
         PluginPolicyConfig {
             allow_user_messages: true,
+            ..norte_code_config::PluginPolicyConfig::default()
         },
     );
 

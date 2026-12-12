@@ -1,0 +1,17 @@
+[package]
+name = "public-bookmark-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Independent consumer. Do not add it to the host workspace or depend on the service.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+async-trait = "0.1.89"
+norte-code-plugin-api = { path = "../../../norte-code-plugin-api" }
+# Used only by the native ABI adapter, not the bookmark strategy.
+norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }

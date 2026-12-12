@@ -213,51 +213,37 @@ impl Service {
 /// How many messages to replay to a client resuming with a blank screen.
 const REPLAY_MESSAGES: usize = 100;
 
-/// The task list the session's last `todo` call left, read back from its call.
-///
-/// The list lives in the model's own call, which is committed with the rest of
-/// the conversation, so it survives a process: this is the read that puts it
-/// back. The newest call wins: the model sends the complete list every time -
-/// and a call whose arguments do not parse is skipped rather than guessed at,
-/// which is what the tool would do.
-pub(crate) fn restored_todos(history: &[Message]) -> Vec<norte_code_wire::TodoInfo> {
-    use norte_code_wire::{TodoInfo, TodoStatus};
-    let mut latest = Vec::new();
+/// Restore only the most recently *executed* legacy checklist. An attempted call can be
+/// denied or abandoned; its arguments alone are not evidence of a successful mutation.
+pub(crate) fn restored_todos(history: &[Message]) -> Option<Vec<norte_code_wire::TodoInfo>> {
+    use crate::tools::{TodoArgs, TodoTool};
+    use std::collections::HashMap;
+    let mut pending = HashMap::new();
+    let mut latest = None;
     for message in history {
-        for call in message.tool_calls() {
-            if call.name.as_str() != "todo" {
-                continue;
+        match message.role {
+            norte::Role::Assistant => {
+                pending.clear();
+                for call in message.tool_calls() {
+                    let args = (call.name.as_str() == TodoTool::NAME)
+                        .then(|| serde_json::from_value::<TodoArgs>(call.arguments.clone()).ok())
+                        .flatten();
+                    pending
+                        .entry(call.call_id)
+                        .and_modify(|v| *v = None)
+                        .or_insert(args);
+                }
             }
-            let Some(todos) = call.arguments.get("todos").and_then(|it| it.as_array()) else {
-                continue;
-            };
-            let mut items = Vec::with_capacity(todos.len());
-            let mut ok = true;
-            for todo in todos {
-                let (Some(content), Some(status)) = (
-                    todo.get("content").and_then(|it| it.as_str()),
-                    todo.get("status").and_then(|it| it.as_str()),
-                ) else {
-                    ok = false;
-                    break;
-                };
-                let status = match status {
-                    "pending" => TodoStatus::Pending,
-                    "in_progress" => TodoStatus::InProgress,
-                    "completed" => TodoStatus::Completed,
-                    _ => {
-                        ok = false;
-                        break;
+            norte::Role::Tool => {
+                for result in message.tool_results() {
+                    if let Some(Some(args)) = pending.remove(&result.call_id)
+                        && !result.is_error
+                    {
+                        latest = Some(args.todos);
                     }
-                };
-                items.push(TodoInfo {
-                    content: content.to_owned(),
-                    status,
-                });
+                }
             }
-            if ok {
-                latest = items;
-            }
+            _ => pending.clear(),
         }
     }
     latest

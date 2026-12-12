@@ -60,9 +60,12 @@ pub(super) async fn commands(
     }
     let request_id = frame.id.clone();
     let request_session_id = frame.session_id.clone();
+    let Ok(proof) = controller_proof(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let result = tokio::time::timeout(
         host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
+        host.handle_controlled(frame, Some(&principal), proof),
     )
     .await;
     command_reply(result, request_id, request_session_id)
@@ -105,6 +108,7 @@ async fn run_http_turn(
         .dispatch(
             frame,
             Some(principal),
+            None,
             AttachmentLifetime::Standalone,
             &mut admission,
         )
@@ -138,12 +142,30 @@ pub(super) async fn agent_commands(
     };
     let request_id = frame.id.clone();
     let request_session_id = frame.session_id.clone();
+    let Ok(proof) = controller_proof(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let result = tokio::time::timeout(
         host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
+        host.handle_controlled(frame, Some(&principal), proof),
     )
     .await;
     command_reply(result, request_id, request_session_id)
+}
+
+// A controller credential is private transport metadata: never attach it to a RAEP
+// envelope, a command fingerprint, a journal, or the plugin invocation itself.
+fn controller_proof(headers: &HeaderMap) -> Result<Option<uuid::Uuid>, ()> {
+    headers
+        .get(norte_code_wire::approval::CONTROLLER_HEADER)
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or(())
+        })
+        .transpose()
 }
 
 fn command_reply(

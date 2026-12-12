@@ -25,6 +25,7 @@ impl HarnessBuilder {
         Ok(Harness {
             activation: None,
             prompt_override: None,
+            projection: None,
             store,
             blobs,
             model,

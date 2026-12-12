@@ -8,11 +8,17 @@ use serde::Serialize;
 use std::{any::Any, collections::HashMap, time::Duration};
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
 
+mod private;
+
 const LIFETIME: Duration = Duration::from_secs(5);
 const SLIDE: Duration = Duration::from_millis(300);
 
 #[derive(Default, Serialize)]
 pub(crate) struct CommandDock {
+    #[serde(skip)]
+    pub(crate) private: private::Panel,
+    #[serde(skip)]
+    pub(crate) controller: bool,
     message: String,
     progress: bool,
     visible: bool,
@@ -66,7 +72,8 @@ impl CommandDock {
         }
     }
     pub(crate) fn is_active(&self) -> bool {
-        self.active_entry().is_some()
+        (self.controller && self.private.visible(self.active_session.as_deref()))
+            || self.active_entry().is_some()
     }
     pub(crate) fn set_chat_visible(&mut self, visible: bool) {
         self.chat_visible = visible;
@@ -96,6 +103,7 @@ impl View for CommandDock {
         self
     }
     fn tick(&mut self, delta: Duration, _: &mut Context) {
+        self.private.retire();
         if self.visible {
             self.elapsed = self.elapsed.saturating_add(delta);
             if !self.progress && self.elapsed >= LIFETIME.saturating_add(SLIDE) {
@@ -115,6 +123,14 @@ impl View for CommandDock {
             .retain(|_, entry| entry.visible || entry.progress);
     }
     fn render(&mut self, area: Rect, buf: &mut Buffer, _: &mut Context, theme: &Theme) {
+        if self.chat_visible
+            && self.controller
+            && self
+                .private
+                .paint(self.active_session.as_deref(), area, buf, theme)
+        {
+            return;
+        }
         let Some((message, progress, elapsed)) = self.active_entry() else {
             return;
         };

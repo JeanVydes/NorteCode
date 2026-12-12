@@ -359,6 +359,7 @@ mod args;
 mod command;
 mod dispatch;
 mod handlers;
+pub(in crate::service) mod plugin_work;
 mod run;
 mod spawn_control;
 mod state;

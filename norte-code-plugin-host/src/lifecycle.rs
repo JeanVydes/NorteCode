@@ -1,13 +1,13 @@
 //! Active views of trusted resident plugins; a disk edit never loads native code.
 use crate::{CommandRegistry, PluginTools, Plugins, identity::LibraryIdentity, plugins::Catalogue};
 use norte::{AnyFunction, ToolContext, ToolOutput};
+use norte_code_wire::plugin_manifest::{
+    CompositionPolicy, PluginManifest, ResolvedPlugins, resolve,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
 };
 
 /// Everything the service must replace together at one configuration revision.
@@ -17,7 +17,30 @@ pub struct PluginPublication {
     pub tools: PluginTools,
     /// Catalogue contributions, excluding the host's file catalogue.
     pub catalogue: Catalogue,
+    /// Turn-bound tools from the same immutable registry view.
+    pub scoped_tools: Vec<ScopedModelTool>,
 }
+/// Scoped model tool paired with the exact live owner and generation that declared it.
+#[derive(Clone)]
+pub struct ScopedModelTool {
+    /// Manifest defining the contribution's capability ceiling.
+    pub manifest: Arc<PluginManifest>,
+    /// Tool declaration and implementation.
+    pub tool: norte_code_plugin_api::SessionToolContribution,
+    /// The manifest and composition designate this implementation as a strategy.
+    pub selected_strategy: bool,
+    /// Generation checked again at every permitted effect.
+    pub generation: GenerationLease,
+}
+
+impl std::fmt::Debug for ScopedModelTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScopedModelTool")
+            .field("tool", &self.tool)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Native disk changes which the running process could not safely load.
 #[derive(Debug, Clone, Default)]
 pub struct PluginReloadReport {
@@ -25,23 +48,9 @@ pub struct PluginReloadReport {
     pub restart_required: Vec<String>,
 }
 
-#[derive(Default)]
-pub(crate) struct Permit(AtomicBool, Arc<std::sync::RwLock<()>>);
-impl Permit {
-    pub fn new(epoch: &Arc<std::sync::RwLock<()>>) -> Arc<Self> {
-        Arc::new(Self(AtomicBool::new(false), epoch.clone()))
-    }
-    pub fn active(&self) -> bool {
-        let _epoch = self
-            .1
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.0.load(Ordering::Acquire)
-    }
-    pub fn set(&self, on: bool) {
-        self.0.store(on, Ordering::Release);
-    }
-}
+mod generation;
+pub(crate) use generation::Permit;
+pub use generation::{EffectPermit, GenerationLease};
 #[derive(Debug)]
 struct Function {
     inner: Arc<dyn AnyFunction>,
@@ -83,69 +92,150 @@ pub(crate) struct View {
     pub commands: CommandRegistry,
     pub widgets: Vec<norte_code_wire::plugin_widgets::WidgetRegistration>,
     pub permits: BTreeMap<String, Arc<Permit>>,
+    pub resolved: ResolvedPlugins,
+    pub policy: CompositionPolicy,
     pub publication: PluginPublication,
 }
 pub(crate) struct Inventory {
     pub residents: Arc<Plugins>,
+    pub manifests: BTreeMap<String, Arc<PluginManifest>>,
     pub libraries: BTreeMap<String, LibraryIdentity>,
     widgets: Vec<norte_code_wire::plugin_widgets::WidgetRegistration>,
     tools: Vec<(String, Arc<dyn AnyFunction>)>,
     catalogues: Vec<(String, Catalogue)>,
+    scoped_tools: Vec<(String, norte_code_plugin_api::SessionToolContribution)>,
 }
 impl Inventory {
     pub fn new(
         residents: Arc<Plugins>,
         widgets: &[norte_code_wire::plugin_widgets::WidgetRegistration],
-    ) -> Self {
+    ) -> Result<Self, String> {
+        let manifests = residents.manifests()?;
         let libraries = crate::identity::identities()
             .into_iter()
             .filter(|(name, _)| residents.names().contains(&name.as_str()))
             .collect();
         let tools = residents.tools_named();
+        let scoped_tools = residents.session_tools_named()?;
         let catalogues = residents
             .names()
             .into_iter()
             .map(|name| (name.to_owned(), residents.select(|p| p == name).catalogue()))
             .collect();
-        Self {
+        Ok(Self {
             residents,
+            manifests,
             widgets: widgets.to_vec(),
             libraries,
             tools,
             catalogues,
-        }
+            scoped_tools,
+        })
     }
-    pub fn view(&self, permits: BTreeMap<String, Arc<Permit>>) -> View {
-        let plugins = self.residents.select(|name| permits.contains_key(name));
+    pub fn resolve(
+        &self,
+        desired: &BTreeSet<String>,
+        policy: &CompositionPolicy,
+    ) -> Result<ResolvedPlugins, String> {
+        resolve(
+            self.manifests
+                .iter()
+                .filter(|(owner, _)| desired.contains(*owner))
+                .map(|(_, manifest)| manifest.as_ref()),
+            policy,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn view(
+        &self,
+        permits: BTreeMap<String, Arc<Permit>>,
+        resolved: ResolvedPlugins,
+        policy: &CompositionPolicy,
+    ) -> Result<View, String> {
+        let plugins = self.residents.ordered(&resolved.order);
         let commands = plugins.command_registry();
+        if let Some(error) = &commands.first_error {
+            return Err(error.to_string());
+        }
         let mut tools = PluginTools::default();
-        for (name, inner) in &self.tools {
-            if let Some(permit) = permits.get(name) {
-                tools.origins.insert(inner.name().to_owned(), name.clone());
+        let mut offers = Vec::new();
+        let mut scoped_tools = Vec::new();
+        let mut names = BTreeSet::new();
+        let mut widgets = Vec::new();
+        for owner in &resolved.order {
+            let name = owner.as_str();
+            let permit = permits
+                .get(name)
+                .ok_or_else(|| format!("inactive plugin: {name}"))?;
+            for (_, inner) in self.tools.iter().filter(|(id, _)| id == name) {
+                if !names.insert(inner.name()) {
+                    return Err(format!("ambiguous plugin tool: {}", inner.name()));
+                }
+                tools
+                    .origins
+                    .insert(inner.name().to_owned(), name.to_owned());
                 tools.functions.push(Arc::new(Function {
                     inner: inner.clone(),
                     permit: Arc::downgrade(permit),
                 }));
             }
+            for (_, tool) in self.scoped_tools.iter().filter(|(id, _)| id == name) {
+                let manifest = self
+                    .manifests
+                    .get(name)
+                    .ok_or_else(|| format!("missing plugin manifest: {name}"))?;
+                if !manifest
+                    .capabilities
+                    .contains(&norte_code_plugin_api::PluginCapability::RunSessionTool)
+                {
+                    return Err(format!(
+                        "model tool missing its manifest capability: {name}"
+                    ));
+                }
+                let key = norte_code_wire::plugin_manifest::tool_strategy(tool.name.as_str());
+                let selected_strategy = match resolved.strategies.get(&key) {
+                    Some(selected) if selected == owner => policy.strategies.contains_key(&key),
+                    Some(_) => continue,
+                    None => false,
+                };
+                if !names.insert(tool.name.as_str()) {
+                    return Err(format!("ambiguous plugin tool: {}", tool.name));
+                }
+                scoped_tools.push(ScopedModelTool {
+                    manifest: manifest.clone(),
+                    tool: tool.clone(),
+                    selected_strategy,
+                    generation: GenerationLease::new(permit),
+                });
+            }
+            offers.extend(
+                self.catalogues
+                    .iter()
+                    .filter(|(id, _)| id == name)
+                    .map(|(_, c)| c.clone()),
+            );
+            widgets.extend(
+                self.widgets
+                    .iter()
+                    .filter(|w| w.key.plugin == name)
+                    .cloned(),
+            );
         }
-        let catalogue = Catalogue::merge(
-            self.catalogues
-                .iter()
-                .filter(|(owner, _)| permits.contains_key(owner))
-                .map(|(_, offer)| offer.clone()),
-        );
-        View {
+        let catalogue = Catalogue::merge(offers);
+        Ok(View {
             plugins,
-            widgets: self
-                .widgets
-                .iter()
-                .filter(|w| permits.contains_key(&w.key.plugin))
-                .cloned()
-                .collect(),
+            widgets,
+            resolved,
+            policy: policy.clone(),
             commands,
             permits,
-            publication: PluginPublication { tools, catalogue },
-        }
+            publication: PluginPublication {
+                tools,
+                catalogue,
+                scoped_tools,
+            },
+        })
     }
 
     pub fn desired(

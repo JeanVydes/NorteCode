@@ -1,0 +1,124 @@
+# Extension runtime: evidence and open gates
+
+This is an acceptance ledger, not a promise that a declaration is implemented. The stable local comparison is `c2ce1bbb`. Re-run the affected rows on the actual candidate: results from an older binary or an SDK checkout do not certify it. The [design decision](plugin-runtime-design.md) explains the ownership boundaries.
+
+## Baseline that extensions must not break
+
+| Requirement | Exercised path at the baseline | Bound on the claim |
+|---|---|---|
+| One turn owner regardless of origin | Both client collection and the autonomous drain call `publish_turn_event`; host tests `subagent_child_completion_starts_a_distinct_parent_turn_live_and_on_replay` and `autonomous_job_turn_keeps_its_real_id_across_reattach_steer_queue_and_cancel`. | Producers remain separate. A terminal follows the durable transition. This is not a guarantee that all consumers stay caught up. |
+| Canonical identity to the screen | `benchmarks/replay-latency/autonomous.py`, live and detached with an explicitly requested takeover; `norte-code-cli/tests/headless_receipt.py`. A child can be active after the parent's terminal; autonomous text survives reattach. | Scope is SQLite, real daemon/sockets/terminal, loopback provider. The client never treats a numeric ordinal as an opaque ID. |
+| Per-parent quotas and optional host ceiling | Agent tests `subagent_admission_is_per_logical_parent_with_an_optional_service_ceiling`, `subagent_spawn_and_cancel_return_capacity_even_when_job_registration_fails`, and restart/delivery failure cases. | Per-parent executions are separate from global jobs limits; an idle/restored child does not occupy a slot. |
+| Replay append/read scaling | `norte-code-store-sqlite/tests/replay_scale.rs` and [store, observer and PTY methodology](../../../benchmarks/replay-latency/README.md), across memory, JSONL, SQLite. | SQLite's indexed cursor and transactional byte accounting are not an end-to-end latency measurement. JSONL still scans for integrity; the depth-512 workload does **not** demonstrate sustained rotation cost. |
+| Slow observers, cross-session broadcast, ordering and head-of-line blocking | The per-session emission queue, bounded runtime ingress and journal-loss recovery have functional tests. | Mixed-rate publishers with a lagging peer need a separate workload; do not infer fanout cost from a single healthy client. |
+| Host-to-client delivery | The terminal benchmark records the fixture's provider write, a real peer's matching data and a tmux screen observation with one monotonic clock. | Those three instants do **not** identify when the host persisted a frame, enqueued a socket write or applied a TUI event. Keep unobserved stages unknown. |
+| Transcript across compaction | `multigraph_public_item_pages_preserve_every_accepted_delivery_after_sqlite_reopen` checks all 17 original items; `sealed_transcript_*` and `sealed_history_frontier_is_visible_without_stopping_the_active_turn` exercise real stores and consumer behavior. | No legacy migration. If original identity cannot be proved, expose the frontier, not fabricated items or a terminal error. |
+| Config startup and compatibility | `norte-code-cli/tests/config_startup.rs` runs the actual CLI with isolated HOME/XDG; valid legacy input, concurrent invalid configuration, redaction and non-mutating validation. | Rewriting user files is not necessary for compatibility; test plugin-specific format changes separately. |
+| SDK / RAEP compatibility | Baseline workspace manifest and lock pin Norte `a9116c7f` and RAEP `462d687c`. Runtime and OTel tests use these pins. | SDK `621be840` is a **different revision**. No implicit dependency update or RAEP migration. |
+| Release gates | Workspace default / no-defaults: 1,462 pass, 0 fail, 5 ignored **per profile**; strict Clippy both profiles, docs, WASM client, configuration recipes and three-store loopback OTel. | Baseline is local only. Hosted CI, native Windows/macOS, minimum toolchain, advisory/deny/machete and coverage were not run on this commit. |
+
+## Implementation acceptance
+
+One application-independent operation contract must serve third parties and all bundled policies. A fixture that calls into private host internals is not evidence of this.
+
+| Gate | Proof required before calling it complete |
+|---|---|
+| 1. Authorized public operations | Build an independent bookmark against the public API and load it. A real authenticated invocation reads bounded public history, observes a durable settlement or explicit gap, and uses namespaced state with CAS. Check empty vs denied, conflicting revisions, cross-session/plugin denial, revoked generation, backend failure, restart and quota. |
+| 2. Composition and interface | Reject incompatible manifests/conflicts before swapping; withdraw contributions on disable. Prove stable order and revocation of in-flight authority, generic views/actions over CLI and PTY, observer denied effects, and readable fallback with an unknown view. |
+| 3. Applications | Independently compile compaction, task planning and session orchestration. Verify all three together and removed separately, with no application-specific dispatch in the runtime/RAEP/TUI. Preserve historical presentation and legacy task state; prove fork/rewind/restart behavior. |
+| 4. Harness and SDK mechanisms | Reuse the pinned SDK's actual layer/continuation, arbitrate scoped contributions and meter each downstream call. Harness hooks transform only their public operations. Test a distinct router, scoped resources, context-only hints, supervised jobs and idempotency. For compaction run sync vs speculative planning, atomic activation vs stale/revoked candidates, protected content and immutable historical retrieval. |
+| 5. Measurements and compatibility | Reproducible workload with no extensions vs defaults vs multiple observers/hooks and interactive actions; report provider and host phases separately, raw counts/failures/gaps. Verify additive legacy compatibility on real clients. No claim of native sandboxing, portable ABI or an isolated binding until implemented and exercised. |
+
+Do not sum repeated profiles as unique tests or report a skipped workload as a pass.
+
+## Choosing a different harness without forking the runtime
+
+Application source lives in `extensions/<policy>/`: `context-compaction`, `task-planning`, and `session-orchestration` are the three intended production migrations, not three privileged adapters. Each policy crate consumes the public API; a thin native entry point in its `native/` directory packages that same implementation for the trusted loader. A third party can keep its policy in a separate repository and use the same registration, manifest, scope and ABI checks. The independent consumer fixture is in `benchmarks/extensions/bookmark-fixture/`. Declaring a directory, building a library or returning a preview is not enabling a distribution.
+
+Default and minimal distributions must select contributions by configuration/registration, not by branching on their identities in the runtime or clients. Before enabling these as defaults, verify parity for saved users, deactivation, replacement and historical display. A restart to load a changed native binary is not hot-swapping code. The operator grants access; a plugin cannot enlarge its own manifest ceiling.
+
+| Production policy to extract or supply | Authoritative or protected mechanism that stays put | Demonstration before extraction |
+|---|---|---|
+| Context, compaction, transient/retrieved memory (`service/compaction`, `runtime/request`) | Logical history and item identities are immutable; effective request context is a separate typed projection. Bound reads, scope references, require source revision for activation and revalidate tool/opaque continuity. | Selection, pruning, enrichment/retrieval and budgeting change the **effective** request. Compare original history separately. Persist only an explicitly activated checkpoint, not every temporary hint. |
+| Prompt composition and skills (`norte-code-prompts`, `service/prompt`, `service/skills`) | Authorization, precedence of mandatory instructions, provenance, cache lifetime and resource grants. | Two contributions compose deterministically; a removed skill no longer contributes future context. |
+| Model routing, fallback, retry and evaluation (`service/inference`, `runtime/request`, `runtime/interceptor`) | Meter all inference through the SDK's real stack, enforce selected model capabilities, cancellation, retries, protected data and budgets. Terminal ownership stays in the host. | One permitted alternate route and a bounded recovery demonstrate the same contracts; a policy cannot claim an uncommitted success or retry forever. |
+| Tool discovery/execution and integrations (`service/tooling`, `runtime/tools`, plugin registry) | Final-effect permission and confinement, registered tool identity, result and cancellation semantics. | An independent policy can narrow an offered tool; a context grant cannot execute a tool or bypass review. |
+| Tasks and UI (`tools/todo`, `norte-code-tui`), custom presentation and observability | Durable storage/visibility and revision-bound action authorization; client renders a neutral view or text fallback. | Compare built-in and external contributions in the CLI/PTY. Historical messages remain legible after removal, and an observer cannot write. |
+| Scheduling, orchestration and execution policy (`service/jobs`, `service/subagents`) | Supervision, isolated sessions, limits, lifecycle, identity and cancel/shutdown. A scheduled callback is not a retained controller. | An independent policy can choose manual or automatic continuation without duplicate work; the host enforces quotas and revocation for either one. |
+
+The three first migrations are the beginning, not the whole distribution. Each family below must ship a useful selectable policy rather than an empty package or an adapter with a privileged path.
+
+| Family / migration owner | Product evidence still required |
+|---|---|
+| Effective context, prompts, memory and compaction | Configurable selection/pruning, scoped retrieval/enrichment, budget/cache provenance and stable instructions, enabled separately. Test a real inspected outgoing request vs its unchanged public transcript, across restart/conflict/cancel. |
+| Model policy, recovery and evaluation | Permitted route or fallback, bounded retry and completion evaluation. Verify actual selected model/downstream attempts, errors, usage and no false terminal using a controlled provider. |
+| Planning, tool interception, restrictive approvals, skills and workspace policy | External task planning in place of the built-in tool and shared UI; show skill selection and an additional restriction being applied in the actual tool path. Denial from the host cannot be overridden. |
+| Session orchestration, supervised scheduling/priorities and telemetry | Distinct supervised work policies and passive observation; match session/turn IDs, bounded status and deltas without revealing prompts/keys. Bench disabled/default/alternative separately from provider time. |
+| Presentation and integrations | Interactive and text-only clients consume the same view; an authorized action uses the normal effect gate. A reader can query a scoped integration without inheriting arbitrary filesystem or network access. |
+
+The runtime remains the authority for sessions, transactions, isolation, actual execution, hard budgets, permissions, cancellation, shutdown and recovery. A directory name or declaration is not acceptance for any row.
+
+
+## Scoped context receipts
+
+The bundled `context-compaction` package exposes both a read-only preview and
+a separately granted explicit activation. The latter masks only plain,
+correlated historical tool observations. The request path and canonical read
+are independently observed, not inferred from a plugin callback.
+
+A local Linux build with SHA-256
+`59e99d500642bb4723983a61732b2d310e1bf73570e96cab267221809b6dd298`
+passed `python3 -B benchmarks/extensions/context_projection.py --binary <norte> --backend <store>`
+against memory (4 provider HTTP requests), JSONL (6) and SQLite (6). The synthetic
+file had 3,391 bytes. The provider observed the original before activation and
+the masked text under the same tool-call ID afterward. A separate client
+retrieved exactly the original canonical item, with its original ID. On
+JSONL/SQLite, after restart the provider received the original input until the
+new generation explicitly reauthorized a replacement at revision 2. No model
+call occurred during either activation. This is a receipt for that binary, not
+for every subsequent edit or the untested native packaging path.
+
+A separate `context-recall` policy uses this same snapshot and activation API.
+It retrieves bounded exact-match excerpts from eligible old observations in
+the current logical session and treats them as tool data. It is not global
+memory, a new instruction level, or permission to read previous sessions.
+The optional `--recall` path checks actual provider receipt of that second
+policy's excerpt and a separately unchanged historical original. This witness
+does not certify speculative background work or the replacement of legacy
+automatic transcript compaction.
+
+The two-policy `--recall` driver passed on local Linux executable SHA-256
+`a94bca2e4a27c460399575a3af700b429ee198040e51444ab6fa8d039bf35469`:
+SQLite 7 provider calls, JSONL 7, memory 5. Using a 3,421-byte fixture it
+verified original observation → mask → no-match/no revision change → exact
+bounded Unicode-capable excerpt from the original, with the unselected tail
+absent and original call ID intact. The independently read original row was
+unchanged. On both durable stores, restart suspended the effective policy
+until a new authorized invocation committed revision 3. The memory driver's
+first attempt encountered HTTP 409 while the previous isolated SSE controller
+was still releasing its lease. The final driver waits up to five seconds
+only on acquisition conflicts; it never retries an operation or forces takeover.
+
+### Remaining extraction gates (not satisfied by either receipt)
+
+- **Automatic compaction:** `service/compaction.rs::compaction_due`, eager
+  `CompactionGate`, and the summary prompt/model plus prefix/pin/suffix policy
+  in `compaction/seed.rs` remain the legacy implementation. Define a scoped
+  automatic policy invocation, remove duplicate selection after proving parity,
+  and keep transactional graph rebind, lineage, admission, cancellation and
+  terminal ownership in the host. Treat missing provider usage as unknown;
+  legacy `used_context` / `estimate_context` fallback is bytes/4, not measured
+  tokens, and is not used as evidence for the new plugins.
+- **Speculation:** supervised bounded background preparation, staleness and
+  revocation during preparation, and activation races across competing jobs
+  need explicit failure/restart tests. Synchronous activation and durable
+  reauthorization are not that evidence.
+- **Prompts/skills:** core `service/prompt.rs` still controls prompt assembly;
+  `prompt_revision.rs` stores and applies the reviewed revision. A general
+  contribution must preserve mandatory instruction precedence, provenance
+  and source limits and remain distinct from the privileged full SDK layer.
+  Scoped retrieval of old tool-result data is not prompt composition.
+- **Wider memory:** cross-session/global memory is neither implemented nor
+  granted; the receipt selects proven coordinates only from this active graph.
+  Limits (128 visible items, 16 replacement slots, 16 KiB total replacements)
+  intentionally refuse over-limit inputs rather than retrieving a broader scope.

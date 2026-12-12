@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// A client request: a numbered command for the service.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientRequest {
+    /// Chosen by the client and echoed on every event that answers it.
+    pub request_id: u64,
+    /// What to do.
+    pub kind: ClientRequestKind,
+}
+
 /// One tool and the rule currently deciding whether it may run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolInfo {

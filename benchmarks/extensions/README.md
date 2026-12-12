@@ -1,0 +1,92 @@
+# Public extension acceptance
+
+Exercise public operations from outside the application. A plugin fixture must not open the session store, construct a private service, impersonate an event publisher or depend on RAEP internals. The **driver**, not the plugin, owns each temporary HOME, fixture peer, loopback provider, restart and independent observation. Native plugins are trusted code built with the same ABI and compiler as the host; this is an API contract test, not a sandbox.
+
+| Case | Positive witness | Counterexample the test must detect |
+| --- | --- | --- |
+| Bookmark | A separate consumer reads two bounded pages, observes an event, saves a schema-versioned bookmark by CAS, then reads it from the same session. | Wrong revision, another session, disabled grant, or retired action cannot change the winner. Reopening SQLite/JSONL keeps state; restarting memory does not. A callback alone is not proof of persistence. |
+| Compaction | The fixture provider sees the selected request-only projection; an independently attached client still reads the original canonical history. | A cancelled/revoked/stale prepared checkpoint cannot replace one for the newer head. Missing usage is not an estimated token count. |
+| TODOs | Two clients race revisions; one state wins. A generic view reads the winner; removing the contribution withdraws its action without erasing history. | A successful last-writer-wins overwrite or an old handle writing after retirement is a failure. |
+| Child orchestration | The parent ends while a real child is held. With no UI or SSE attached, releasing the child triggers a **different** parent turn. A fresh terminal recovers both answers, then explicitly takes control from a peer. | A child status badge, an in-process event subscriber, or a display that never lost its controller is not a terminal or takeover witness. This counts as **plugin** coverage only when the tool and job actually originate in the extension; built-in execution is a control. |
+
+## Controls and measurement
+
+* [Real TUI + SQLite](../replay-latency/README.md): run the matched `autonomous.py` live and detached commands on an identified binary. Preserve raw stage receipts outside the checkout. This is the host/client/UI baseline, not proof of a plugin.
+* [SDK transport + host ledger + client](../README.md#sdk-transport-model-and-client-stream-timing): retain separate clocks for headers/body, decoded output, visible text, terminal and render. `c2ce1bbb` baseline: 9/9 loopback samples, three cases per store; one sample per cell is correctness evidence, not a performance distribution. Operator can enable the SDK transport sink; stock binaries do not install an exporter.
+* An enabled/disabled comparison needs the **same binary**, workload, storage, seed and caps, an independently observed enabled contribution, and raw attempts/failures for both conditions. Do not subtract two non-nested spans and label the difference plugin overhead. Instrument dispatch directly, or report only matched end-to-end differences and describe confounders.
+* [Live model smoke](../savant-storage/README.md) is separate: historical 14 downstream turns plus three backend restart checks, not a provider-side timing trace. No network credentials or live models are required by these acceptance tests.
+
+A pass in one row does not imply an unimplemented row or another backend passed. Document the binary and fixture hashes, expected/actual coverage and which condition stopped a failed run.
+
+### Bookmark
+
+On Linux, compile the independent fixture with the same Rust toolchain, ABI and dependency versions as the host, and pass the resulting trusted library to the driver:
+
+```sh
+cargo build --offline --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml
+python3 -B benchmarks/extensions/bookmark.py --binary /path/to/verified/norte \
+  --fixture /path/to/libpublic_bookmark_fixture.so --backend sqlite
+```
+
+Repeat with `jsonl` and `memory`. Every invocation creates a new CLI home and private service. Only the initial source turn uses a model fixture; bookmark actions must not make extra model calls. The driver races two writes at revision zero, checks the stored winner from the same session, checks an independent namespace, and reopens the service. A missing plugin or grant must not be interpreted as a successful empty bookmark.
+
+The same fixture also attempts a read under an operator profile with no grants. A genuine HTTP 403 is required: success, missing output or a generic error does not count. To exercise an independent read-only compaction contribution alongside bookmark, pass `--preview /path/to/libcontext_compaction_native.so`. Preview reports counts only; it does **not** apply a projection, change canonical history or add a model call.
+
+Add `--tasks /path/to/libtask_planning_native.so` to check that the independently distributed TODO extension can create and read a board while the bookmark **in the exact same session** is still absent. This tests namespace isolation; no built-in model tool is used. After a restart, the driver calls `norte service plugins --live run --session <id> public-bookmark get` through the real user CLI, which negotiates its own private controller rather than borrowing one from the test.
+
+For a paired **resident but not invoked** plugin comparison on the OTel host, use `python3 -B benchmarks/extensions/phase_cost.py --binary /path/to/norte --host /path/to/otel_bench_host --fixture /path/to/libpublic_bookmark_fixture.so --backend sqlite --iterations 2`. The driver verifies that the plugin is loaded and exports the expected action, or that no plugin is installed for the baseline. It alternates test order, reuses the same SDK/ledger/client phase checks and reports every attempt. This does not time child orchestration, invoke an SDK layer or demonstrate the cost of 100 observers.
+
+### Packaged model-facing checklist
+
+Run `python3 -B benchmarks/extensions/task_planning.py --binary /path/to/norte --backend sqlite --terminal`
+with a candidate binary containing the packaged task extension. Repeat without `--terminal` for JSONL and memory.
+The private host configuration selects `task-planning` and the `tool.todo` strategy. A loopback model must
+receive exactly one checklist function and return its tool-call result. The check matches the model's write
+to revision 1 of the extension's private state; identical output from the built-in tool would not pass.
+A second profile on the same host has no grant and must not see a fallback checklist tool. The optional PTY
+uses an explicitly opted-in private controller; closing the UI does not consume the model's tool budget.
+
+Local reference: Linux executable SHA-256 `a94bca2e4a27c460399575a3af700b429ee198040e51444ab6fa8d039bf35469`;
+driver SHA-256 `efbe618b34a139e72283c11408ecff00bc3964e2526c45a16334c1c5658cdc8e`.
+Three independent isolated runs passed: memory, JSONL, and SQLite with the real tmux terminal.
+Each run made exactly three local fixture requests: one checklist call, its result continuation, and
+one separate no-grant profile check. The CLI read the same revision after JSONL/SQLite reopen;
+memory reopened empty. The SQLite terminal displayed the task list, revision and completion marker.
+This scopes the claim to explicitly selected packaging, not default selection, full-workspace CI or live-provider latency.
+
+### Bundled session orchestration and terminal takeover
+
+Use the stock binary and an isolated SQLite service. The model must actually be offered and invoke the bundled extension's `child_work` tool; the legacy `spawn_agent` control is a different workload. Both commands require exactly one real child, the first parent terminal while the child is held, a distinct continuation with no clients, replay in an observer TUI, an explicit takeover, and a successful new write.
+
+```sh
+python3 -B benchmarks/replay-latency/autonomous.py --binary /absolute/path/to/norte --mode detached --takeover --orchestration --takeover-readiness host
+python3 -B benchmarks/replay-latency/autonomous.py --binary /absolute/path/to/norte --mode detached --takeover --orchestration --takeover-readiness client
+```
+
+`host` sends keys as soon as the host journal grants control. `client` also waits for the terminal's controller status and observes the entire synthetic phrase in the composer before pressing Enter. A grant is not a client input-ready barrier. The driver records only expected-fixture text fragments and bounded status counts, not arbitrary prompt content.
+
+| Linux debug binary SHA-256 | Readiness / observations | Full end-to-end result |
+| --- | --- | --- |
+| `59e99d500642bb4723983a61732b2d310e1bf73570e96cab267221809b6dd298` | Immediate on host grant | 1 pass / 0 failures |
+| `a94bca2e4a27c460399575a3af700b429ee198040e51444ab6fa8d039bf35469` | Immediate on host grant, including diagnostic repetitions | 2 passes / 3 failures |
+| Same `a94bca2e…` | Visible client takeover toast, exact phrase observed in composer, then Enter | 1 pass / 0 failures |
+
+All five immediate attempts on `a94bca2e…` verified the child, detached continuation, both reopened responses and host grant. Only the subsequent control write was intermittent. In one failure, the provider received `eply to the controller check.` (29 characters) instead of the intended 30. The host accepted input and committed a new terminal, but neither the provider nor the journal contained the expected reply. This is not evidence that the TUI simply missed rendering a committed response. Waiting for the client is a separate control condition; its pass does **not** establish a fix for the immediate-input race. The persisted client-mode driver uses the controller status instead of the transient toast.
+
+### Integrated CLI distribution checkpoint
+
+Stock Linux CLI binary SHA-256 `4510086981c9a60ee5e934e0943317fe7c9ccc4c9c242e71557e4d1118c6711b`. The executable supplies packaged policy registrations to RAEP; the production dependency check also passes with no dependency from RAEP or the runtime to application policy crates.
+
+| Fixture | Observed result on this binary |
+| --- | --- |
+| `task_planning.py --backend sqlite --terminal` | Scoped model tool and independent CLI read agreed on persisted state; terminal displayed the replacement view. |
+| `context_projection.py --backend sqlite --recall` | Seven provider requests; bounded masking and recall changed only effective context. Original row and ID survived restart; a new grant was required. |
+| `inference.py` | Four cases and six requests. The ungranted profile stayed on the initial model/output cap; the granted profile used the permitted alternate and smaller cap. Empty output was rejected only when the final policy was granted; the durable terminal then was not completed. |
+| `review_tools.py --skills` | Fourteen requests: tool and skill visibility narrowed, attempted writes were refused even with baseline permission, and an authorized read still worked. |
+| `autonomous.py --mode detached --takeover --takeover-readiness client --orchestration` | One child, detached continuation, resumed transcript, explicit controller confirmation and complete follow-up prompt received. |
+
+These are real host/CLI or terminal tests against loopback providers. They do not certify a native third-party binary, all compatibility paths, automatic compaction or the full release suite.
+
+### Takeover draft checkpoint
+
+On CLI binary `cba8fc4e1c62bd8cc8adbf5bf52584a93da5dd65eb8e08f094d5cb05065a124c` driver `749608c29d0049e512eb5b6a2d553c2087f9becc818c9af9a809a315993c6188`, the bundled orchestration probe ran with `--takeover-readiness draft`. It typed early after the host grant, waited for client control and full composer text before Enter, and recovered all 30 of 30 characters at the provider; a durable reply then rendered. Enter before actual client control is intentionally not replayed. The runtime library suite reported 390 passed, 0 failed, 2 ignored. This is not a full workspace or CI result.

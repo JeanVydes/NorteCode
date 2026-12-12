@@ -68,6 +68,7 @@ impl SessionAccess {
 
 struct Registry {
     inventory: Inventory,
+    bundles: BundledInventory,
     active: RwLock<Arc<View>>,
     retired: Mutex<BTreeSet<String>>,
 }
@@ -140,7 +141,13 @@ impl PluginHostAdapter {
                     .or_insert_with(|| Permit::new(&self.transition))
                     .clone()
             },
-            |r| r.current().permits.get(plugin).cloned().unwrap_or_default(),
+            |r| {
+                r.current()
+                    .permits
+                    .get(plugin)
+                    .cloned()
+                    .unwrap_or_else(|| Permit::new(&self.transition))
+            },
         );
         self.bound_context(plugin, &permit)
     }
@@ -190,31 +197,9 @@ impl PluginHostAdapter {
 
     /// Installs the loaded plugins and the widgets they declare.
     pub fn install_plugins(&self, plugins: Arc<Plugins>, widgets: &[WidgetRegistration]) {
-        self.registry.get_or_init(|| {
-            self.revisions.send_modify(|revisions| {
-                revisions.by_widget = widgets.iter().map(|entry| (entry.key.clone(), 0)).collect();
-            });
-            let inventory = Inventory::new(plugins, widgets);
-            let mut pending = self.startup.lock().unwrap_or_else(PoisonError::into_inner);
-            let permits = inventory
-                .residents
-                .names()
-                .into_iter()
-                .map(|name| {
-                    let permit = pending
-                        .remove(name)
-                        .unwrap_or_else(|| Permit::new(&self.transition));
-                    permit.set(true);
-                    (name.to_owned(), permit)
-                })
-                .collect();
-            let active = RwLock::new(Arc::new(inventory.view(permits)));
-            Registry {
-                inventory,
-                active,
-                retired: Mutex::default(),
-            }
-        });
+        if let Err(error) = self.try_install_plugins(plugins, widgets, &Default::default()) {
+            tracing::error!(%error, "plugin manifest rejected; candidate not published");
+        }
     }
 
     /// The widget values a client asked for, after waiting for a change.
@@ -277,6 +262,12 @@ impl PluginHostAdapter {
     }
 }
 
+mod distribution;
+pub use distribution::BundledInventory;
+mod inference;
+mod initialization;
+mod scoped;
+pub use scoped::PreparedAction;
 mod widgets;
 pub use widgets::invocation;
 use widgets::{session_access, wait_for_revision, widget_updates};

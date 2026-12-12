@@ -69,18 +69,13 @@ impl SubagentTool {
             delete_after: args.delete_after,
             child_started: Some(child_started),
         };
-        let job = RunningChildJob {
-            jobs: Arc::clone(&self.jobs),
-            id: id.clone(),
-            permit: Some(permit),
-            settled: false,
-        };
+        let job = RunningChildJob::new(Arc::clone(&self.jobs), id.clone(), permit);
         tokio::spawn(async move {
             worker
-                .run(&cancel, async {
-                    let outcome = runner.run(request, Arc::clone(&cancel)).await;
-                    job.finish(&control, &cancel, &outcome).await;
-                })
+                .run(
+                    &cancel,
+                    job.execute(runner, control, request, &cancel, None),
+                )
                 .await;
         });
         self.detaches.release(parent, &token);
@@ -103,7 +98,7 @@ impl SubagentTool {
 
 /// Owns both admission and the registry row, even if a worker is dropped
 /// before its first poll. Only the runner that owns this value can settle it.
-struct RunningChildJob {
+pub(super) struct RunningChildJob {
     jobs: Arc<JobRegistry>,
     id: String,
     permit: Option<Permit>,
@@ -120,11 +115,33 @@ impl Drop for RunningChildJob {
 }
 
 impl RunningChildJob {
+    pub(super) fn new(jobs: Arc<JobRegistry>, id: String, permit: Permit) -> Self {
+        Self {
+            jobs,
+            id,
+            permit: Some(permit),
+            settled: false,
+        }
+    }
+
+    pub(super) async fn execute(
+        self,
+        runner: Arc<dyn super::SubagentRunner>,
+        control: Slot<dyn SpawnControl>,
+        request: SubagentRequest,
+        cancel: &Arc<Cancellation>,
+        settlement: Option<super::plugin_work::Settlement>,
+    ) {
+        let outcome = runner.run(request, Arc::clone(cancel)).await;
+        self.finish(&control, cancel, &outcome, settlement).await;
+    }
+
     async fn finish(
         mut self,
         control: &Slot<dyn SpawnControl>,
         cancel: &Cancellation,
         outcome: &SubagentOutcome,
+        settlement: Option<super::plugin_work::Settlement>,
     ) {
         let Some(permit) = self.permit.take() else {
             return;
@@ -141,7 +158,10 @@ impl RunningChildJob {
             .map(|child| child.as_str().to_owned());
         let mut message = Steered::new(
             format!("subagent:{job_id}"),
-            report(job_id, outcome),
+            settlement.as_ref().map_or_else(
+                || report(job_id, outcome),
+                super::plugin_work::Settlement::notice,
+            ),
             Vec::new(),
             Vec::new(),
         );
@@ -155,10 +175,18 @@ impl RunningChildJob {
         } else {
             drop(permit);
         }
-        // A terminal receipt allows the parent to admit a replacement immediately.
+        // Publish the durable outcome before the live job becomes terminal. Otherwise a
+        // concurrent retry can see neither a running worker nor its committed result.
+        let permission = match settlement {
+            None => Some(Box::new(()) as crate::service::model_tools::HeldEffect),
+            Some(settlement) => settlement
+                .finish(cancel.is_cancelled(), outcome)
+                .await
+                .and_then(|authorize| authorize().ok()),
+        };
         jobs.finish(job_id, outcome.is_error.then_some(1));
         self.settled = true;
-        if let Some(host) = control {
+        if let (Some(host), Some(_effect)) = (control, permission) {
             host.report(&parent, message);
         }
     }

@@ -19,16 +19,6 @@ fn default_resume_replay() -> bool {
     true
 }
 
-/// A client request: a numbered command for the service.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClientRequest {
-    /// Chosen by the client and echoed on every event that answers it.
-    pub request_id: u64,
-    /// What to do.
-    pub kind: ClientRequestKind,
-}
-
 /// The command itself.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -235,6 +225,13 @@ pub enum ClientRequestKind {
         command: String,
         /// Parsed arguments after the command name.
         arguments: Vec<String>,
+    },
+    /// Activate an offered, one-time action from this session's authenticated controller.
+    ActivatePluginAction {
+        /// Must be the session owning the verified controller; this field confers no authority.
+        session: SessionKey,
+        /// Opaque handle from a private action result.
+        ticket: raep_types::FrameId,
     },
     /// Install one plugin from a remote git repository.
     InstallPlugin {

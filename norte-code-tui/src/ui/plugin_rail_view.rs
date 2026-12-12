@@ -34,7 +34,7 @@ pub(super) fn height(updates: &[WidgetUpdate]) -> u16 {
         .min(MAX_ROWS)
 }
 
-fn widget_height(widget: &Widget) -> u16 {
+pub(super) fn widget_height(widget: &Widget) -> u16 {
     let count = |len: usize| u16::try_from(len.min(MAX_ITEMS)).unwrap_or(0);
     match widget {
         Widget::Text { .. } | Widget::Badge { .. } | Widget::Divider => 1,
@@ -86,7 +86,13 @@ pub(super) fn paint(
     y
 }
 
-fn paint_widget(widget: &Widget, buf: &mut Buffer, area: Rect, style: Style, theme: &Theme) {
+pub(super) fn paint_widget(
+    widget: &Widget,
+    buf: &mut Buffer,
+    area: Rect,
+    style: Style,
+    theme: &Theme,
+) {
     match widget {
         Widget::Text { text } => line(buf, area, text, style),
         Widget::Progress {
@@ -218,7 +224,7 @@ fn paint_lines(buf: &mut Buffer, area: Rect, style: Style, lines: impl Iterator<
     }
 }
 
-fn line(buf: &mut Buffer, area: Rect, text: &str, style: Style) {
+pub(super) fn line(buf: &mut Buffer, area: Rect, text: &str, style: Style) {
     buf.set_stringn(
         area.x,
         area.y,

@@ -102,11 +102,9 @@ pub(super) fn check(h: &Agent, a: &Agent) -> Result<(), ConfigError> {
         ),
         (
             "plugins",
-            a.plugins.iter().all(|(id, p)| {
-                h.plugins
-                    .get(id)
-                    .is_some_and(|hp| !p.allow_user_messages || hp.allow_user_messages)
-            }),
+            a.plugins
+                .iter()
+                .all(|(id, p)| h.plugins.get(id).is_some_and(|hp| p.within(hp))),
         ),
         (
             "mcp_limits",
@@ -201,7 +199,7 @@ pub(super) fn refresh(host: &Agent, agent: &mut Agent) {
         let Some(base) = host.plugins.get(name) else {
             return false;
         };
-        p.allow_user_messages &= base.allow_user_messages;
+        p.narrow(base);
         true
     });
     agent.delegation.max_concurrent = agent

@@ -4,7 +4,10 @@ use norte_code_core::directory::StoredSession;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
+mod plugin_state;
+
 struct Fault {
+    commit_after_wait: bool,
     inner: Arc<dyn SessionDirectory>,
     fail: AtomicBool,
     writing: Notify,
@@ -23,7 +26,9 @@ impl SessionDirectory for Fault {
         if terminal && self.fail.load(Ordering::SeqCst) {
             self.writing.notify_one();
             self.release.notified().await;
-            return Err(norte::Error::Other("injected terminal save failure".into()));
+            if !self.commit_after_wait {
+                return Err(norte::Error::Other("injected terminal save failure".into()));
+            }
         }
         self.inner.save_session(row).await
     }
@@ -95,6 +100,7 @@ async fn terminal_checkpoint_failure_is_correlated_and_repaired_on_real_stores()
         };
         let mut service = open(&backend).await;
         let fault = Arc::new(Fault {
+            commit_after_wait: false,
             inner: service.directory.clone(),
             fail: AtomicBool::new(true),
             writing: Notify::new(),
@@ -379,6 +385,7 @@ async fn failed_permission_write_preserves_the_prior_rule_in_memory_and_storage(
     );
     let mut service = open(&backend).await;
     let fault = Arc::new(Fault {
+        commit_after_wait: false,
         inner: service.directory.clone(),
         fail: AtomicBool::new(false),
         writing: Notify::new(),

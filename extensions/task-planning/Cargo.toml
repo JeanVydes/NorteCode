@@ -1,0 +1,22 @@
+[package]
+name = "norte-code-extension-task-planning"
+description = "A session-scoped checklist extension for Norte Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+norte-code-plugin-api = { path = "../../norte-code-plugin-api" }
+norte-code-wire = { path = "../../norte-code-wire" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

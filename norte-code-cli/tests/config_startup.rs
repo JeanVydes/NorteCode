@@ -87,3 +87,71 @@ fn check_effective_startup_sources_without_writing_files_or_disclosing_configura
     assert_eq!(fs::read_to_string(&models).expect("unchanged"), invalid);
     fs::remove_dir_all(root)
 }
+
+#[test]
+fn plugin_plan_reads_manifests_without_loading_or_installing_and_never_widens_profile()
+-> io::Result<()> {
+    let home = std::env::temp_dir().join(format!(
+        "norte-plugin-plan-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let user = home.join("cfg/norte-code");
+    let project = home.join("workspace");
+    let overlay = project.join(".norte-code");
+    fs::create_dir_all(&user)?;
+    fs::create_dir_all(&overlay)?;
+    fs::write(
+        user.join("service.json"),
+        r#"{"plugins":{"notes":{"capabilities":["read_state","write_state"]}}}"#,
+    )?;
+    fs::write(
+        overlay.join("service.json"),
+        r#"{"plugins":{"notes":{"capabilities":["read_state"]}}}"#,
+    )?;
+    fs::write(
+        project.join("notes.json"),
+        r#"{"api_version":1,"plugin":"notes","revision":1,"requires":{"base":1},"capabilities":["read_state","write_state"]}"#,
+    )?;
+    fs::write(
+        project.join("base.json"),
+        r#"{"api_version":1,"plugin":"base","revision":1}"#,
+    )?;
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_norte"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("cfg"))
+            .current_dir(&project)
+            .args(["service", "plugins", "plan", "notes.json", "base.json"])
+            .output()
+    };
+    let actual = run()?;
+    assert!(
+        actual.status.success(),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    let report = String::from_utf8_lossy(&actual.stdout);
+    assert!(
+        report.contains("1. base")
+            && report.contains(
+                "2. notes: profile allows [\"read_state\"]; not granted [\"write_state\"]"
+            )
+    );
+    assert!(!home.join(".local").exists());
+    fs::write(
+        overlay.join("service.json"),
+        r#"{"plugins":{"notes":{"capabilities":["observe_session"]}}}"#,
+    )?;
+    assert!(!run()?.status.success());
+    fs::write(
+        overlay.join("service.json"),
+        r#"{"plugin_composition":null}"#,
+    )?;
+    assert!(!run()?.status.success());
+    fs::remove_dir_all(home)
+}

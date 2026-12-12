@@ -4,15 +4,17 @@ use std::sync::Arc;
 use super::super::tooling::ToolActivity;
 use super::{ApprovalRules, PendingApproval, Rule, Subject, ToolIdentities};
 use crate::runtime::authorization::{Claim, ExecutionPolicy, denied};
-use norte::ToolSpec;
 use norte::domain::part::ToolCallPart;
 use norte::id::{Digest, SessionId};
+use norte::{ToolName, ToolSpec};
+use norte_code_plugin_api::tool_gate::{ToolChoiceGate, ToolOffer};
 use uuid::Uuid;
 
 pub(in crate::service) struct SessionPolicy {
     rules: Arc<ApprovalRules>,
     activity: Arc<ToolActivity>,
     identities: ToolIdentities,
+    gates: Arc<[Arc<dyn ToolChoiceGate>]>,
     profile: String,
     registered_revision: u64,
     overlay: Option<norte_code_config::ApprovalsConfig>,
@@ -30,11 +32,33 @@ impl SessionPolicy {
         Self {
             rules,
             activity,
+            gates: Arc::default(),
             identities,
             profile,
             registered_revision,
             overlay,
         }
+    }
+
+    pub(in crate::service) fn with_tool_gates(
+        mut self,
+        gates: Vec<Arc<dyn ToolChoiceGate>>,
+    ) -> Self {
+        self.gates = gates.into();
+        self
+    }
+
+    fn retained(
+        gates: &[Arc<dyn ToolChoiceGate>],
+        name: &ToolName,
+        identity: &super::ToolIdentity,
+    ) -> bool {
+        let offer = if identity.builtin {
+            ToolOffer::Builtin(name)
+        } else {
+            ToolOffer::External(name)
+        };
+        gates.iter().all(|gate| gate.retain(offer))
     }
 
     async fn admission(
@@ -48,6 +72,9 @@ impl SessionPolicy {
             .get(&call.name)
             .ok_or_else(|| denied(&call.name))?
             .clone();
+        if !Self::retained(&self.gates, &call.name, &tool) {
+            return Err(denied(&call.name));
+        }
         let args = Digest::of_json(&call.arguments);
         let subject = Subject {
             session,
@@ -95,6 +122,7 @@ impl SessionPolicy {
         let profile = self.profile.clone();
         let rules = Arc::clone(&self.rules);
         let activity = Arc::clone(&self.activity);
+        let gates = self.gates.clone();
         Ok(Box::new(move |actual_session, actual_turn, actual| {
             let current = rules.evaluate(&Subject {
                 session,
@@ -117,6 +145,7 @@ impl SessionPolicy {
                     && current.decision_revision == epoch
             });
             if !bound
+                || !Self::retained(&gates, &name, &tool)
                 || current.config_revision != revision
                 || policy == Rule::Deny
                 || (expires.is_some() && !fresh)
@@ -139,18 +168,19 @@ impl ExecutionPolicy for SessionPolicy {
         let config = self.rules.config.active();
         specs.retain(|s| {
             self.identities.get(&s.name).is_some_and(|tool| {
-                Subject {
-                    session,
-                    turn: Some(turn),
-                    name: s.name.as_str(),
-                    identity: tool,
-                    profile: Some(&self.profile),
-                    overlay: self.overlay.as_ref(),
-                    arguments: None,
-                }
-                .evaluate(&config, &dynamic)
-                .decision
-                    != Rule::Deny
+                Self::retained(&self.gates, &s.name, tool)
+                    && Subject {
+                        session,
+                        turn: Some(turn),
+                        name: s.name.as_str(),
+                        identity: tool,
+                        profile: Some(&self.profile),
+                        overlay: self.overlay.as_ref(),
+                        arguments: None,
+                    }
+                    .evaluate(&config, &dynamic)
+                    .decision
+                        != Rule::Deny
             })
         });
     }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a real child completion and parent continuation in a private terminal."""
 import argparse
+import difflib
 from contextlib import closing, ExitStack
 import json
 from pathlib import Path
@@ -51,11 +52,13 @@ class CheckedScreen(Terminal):
 
 class DelegationReplay(Replay):
     """Only inference is scripted. The real tool, session and work scheduler run."""
-    def __init__(self):
+    def __init__(self, extension=False):
+        self.extension = extension
         self.child_started = threading.Event()
         self.child_reply = threading.Event()
         self.steps = 0
         self.child_calls = 0
+        self.verify_input = None
         super().__init__()
 
     def select_reply(self, payload, user, last):
@@ -74,17 +77,25 @@ class DelegationReplay(Replay):
             return super().select_reply(payload, user, last)
         if step == 2 and REQUEST in user:
             exposed = {t.get('function', {}).get('name') for t in payload.get('tools', [])}
-            require('spawn_agent' in exposed, 'host did not expose spawn_agent')
-            args = {'agent_id': 'qa-child', 'task': TASK, 'lifetime': 'session', 'title': 'qa-child'}
+            name = 'child_work' if self.extension else 'spawn_agent'
+            require(name in exposed, f'host did not expose {name}')
+            args = ({'operation': 'submit', 'key': 'qa-first', 'profile': 'qa-child', 'task': TASK,
+                     'notify_parent': True} if self.extension else
+                    {'agent_id': 'qa-child', 'task': TASK, 'lifetime': 'session', 'title': 'qa-child'})
             call = {'id': 'qa-spawn', 'index': 0, 'type': 'function',
-                    'function': {'name': 'spawn_agent', 'arguments': json.dumps(args)}}
+                    'function': {'name': name, 'arguments': json.dumps(args)}}
             return {'tool_calls': [call]}, 'tool_calls'
         if step == 3 and self.child_started.wait(12):
             return {'content': FIRST}, 'stop'
         if step == 4 and self.child_reply.is_set():
             return {'content': FOLLOW}, 'stop'
-        if step == 5 and VERIFY in user:
-            return {'content': CONTROL}, 'stop'
+        if step == 5:
+            match = difflib.SequenceMatcher(None, VERIFY, user).find_longest_match()
+            self.verify_input = dict(exact=VERIFY in user, characters=len(user),
+                                     intended_fragment=VERIFY[match.a:match.a + match.size],
+                                     intended_start=match.a, observed_start=match.b)
+            if VERIFY in user:
+                return {'content': CONTROL}, 'stop'
         return {'content': 'unexpected-parent-request'}, 'stop'
 
 
@@ -163,7 +174,7 @@ def from_store(db, session, cursor, marker):
     return wait_for(read, 'SQLite terminal ' + marker)
 
 
-def reopen(binary, rt, root, db, session, cursor, stack, emit, takeover):
+def reopen(binary, rt, root, db, session, cursor, stack, emit, takeover, replay, readiness):
     title = next(s.get('title') or 'Untitled session' for s in rt.api('sessions')['sessions']
                  if s['session_id'] == session)
     screen = CheckedScreen(binary, rt, root)
@@ -217,22 +228,52 @@ def reopen(binary, rt, root, db, session, cursor, stack, emit, takeover):
     grant = wait_for(lambda: attachment(opened['seq'], 'controller', viewer), 'explicit TUI takeover grant')
     emit('explicit_takeover', client=viewer, seq=grant['seq'])
     # An actual write/read response proves authority; a toast alone does not.
-    screen.submit(VERIFY)
-    screen.expect(CONTROL)
+    before_text = cells()
+    if readiness in ('client', 'draft'):
+        if readiness == 'draft':
+            # Probe early local text without asking the server to write before UI readiness.
+            screen.run('send-keys', '-t', 'probe', '-l', VERIFY)
+            screen.expect('● controller')
+            screen.expect(VERIFY)
+        else:
+            screen.expect('● controller')
+            screen.composed(VERIFY)
+        emit('client_control_and_composer_verified', early_text=readiness == 'draft')
+        screen.run('send-keys', '-t', 'probe', 'Enter')
+    else:
+        screen.submit(VERIFY)
+    try:
+        screen.expect(CONTROL)
+    except RuntimeError:
+        final_text = cells()
+        frames = journal(db, session, grant['seq'])
+        emit('control_failure', readiness=readiness, provider_parent_steps=replay.steps, provider_child_calls=replay.child_calls,
+             provider_input=replay.verify_input,
+             post_grant_types=[f['type'] for f in frames],
+             post_grant_states=[f['payload'].get('state') for f in frames if f['type'] == 'TURN_STATE_CHANGED'],
+             durable_marker=any(f['payload'].get('delta') == CONTROL for f in frames),
+             still_observer_at_send='Alt+C' in before_text, still_observer_now='Alt+C' in final_text,
+             rendered_prompt=VERIFY in final_text, rendered_control=CONTROL in final_text)
+        raise
     turn = from_store(db, session, cursor, CONTROL)
-    emit('control_verified', turn=turn)
+    emit('control_verified', turn=turn, readiness=readiness, provider_input=replay.verify_input)
 
 
-def run(binary, mode, takeover, emit):
+def run(binary, mode, takeover, emit, extension=False, readiness='host'):
     with TemporaryDirectory(prefix='norte-child-pty-') as tmp, ExitStack() as stack:
         root = Path(tmp)
-        replay = DelegationReplay()
+        replay = DelegationReplay(extension)
         stack.callback(replay.server_close)
         stack.callback(replay.shutdown)
         rt = Runtime(str(binary), root, 'sqlite', replay, 'fixture.txt', 'unused')
         cfg = json.loads((rt.config / 'service.json').read_text())
         cfg['agents'][0].update(delegates=['qa-child'], approvals={'allow': ['spawn_agent']},
                                 tools={'auto_turn_on_job_end': True})
+        if extension:
+            cfg['plugin_composition'] = {'bundled': ['session-orchestration']}
+            cfg['agents'][0]['approvals'] = {'allow': ['child_work']}
+            cfg['agents'][0]['plugins'] = {'session-orchestration': {'capabilities': ['run_session_tool', 'supervise_jobs']}}
+            emit('extension', distribution='bundled', tool='child_work')
         cfg['agents'].append(dict(id='qa-child', name='Child', default_provider='fixture',
                                   default_model='child-model', max_iterations=2))
         save(rt.config / 'service.json', cfg)
@@ -290,7 +331,7 @@ def run(binary, mode, takeover, emit):
         observed = from_sse(stream, session, cursor, FOLLOW)
         require(observed == durable and first[0][1] != observed[0][1], 'replay or turn identity mismatch')
         if mode == 'detached':
-            reopen(binary, rt, root, db, session, observed[-1][0], stack, emit, takeover)
+            reopen(binary, rt, root, db, session, observed[-1][0], stack, emit, takeover, replay, readiness)
         else:
             screen.expect(FIRST)
             screen.expect(FOLLOW)
@@ -302,6 +343,9 @@ def main():
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--mode', choices=['live', 'detached'], required=True)
     parser.add_argument('--takeover', action='store_true', help='verify write authority after reopening')
+    parser.add_argument('--orchestration', action='store_true', help='select the bundled session-orchestration plugin and use its real child_work tool')
+    parser.add_argument('--takeover-readiness', choices=['host', 'client', 'draft'], default='host',
+                        help='send on the host grant, after client readiness, or buffer early text and send on client readiness')
     args = parser.parse_args()
     if args.takeover and args.mode != 'detached':
         parser.error('--takeover requires --mode detached')
@@ -312,7 +356,7 @@ def main():
         print(json.dumps(dict(stage=stage, **fields)), flush=True)
 
     emit('inputs', binary_sha256=signature, runner_sha256=digest(Path(__file__)))
-    run(binary, args.mode, args.takeover, emit)
+    run(binary, args.mode, args.takeover, emit, args.orchestration, args.takeover_readiness)
     require(digest(binary) == signature, 'binary changed during probe')
     emit('complete', mode=args.mode, binary_sha256=signature)
 

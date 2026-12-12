@@ -272,6 +272,24 @@ pub(in crate::app) fn handle_key(
     if handle_palette_key(tree, key, commands, model) {
         return false;
     }
+    // The host may have transferred control before this client folds the grant.
+    // Keep printable input locally, never replay Enter or dispatch draft commands.
+    if model.tab == Tab::Chat
+        && model.session().observer()
+        && model.session().takeover_pending
+        && !overlay_owns_enter(tree)
+    {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(ch)) if !ch.is_control() => {
+                if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+                    composer.insert_draft_char(ch);
+                }
+                return false;
+            }
+            (_, KeyCode::Enter) => return false,
+            _ => {}
+        }
+    }
     if !overlay_owns_enter(tree) && handle_slash_suggestion_key(tree, key, model) {
         settle_input(tree, commands, model);
         return false;

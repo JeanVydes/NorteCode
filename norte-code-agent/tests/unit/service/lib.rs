@@ -1240,6 +1240,7 @@ fn plugin_message_config(enabled: bool) -> Config {
         norte_code_wire::PluginId::new("browser"),
         norte_code_config::PluginPolicyConfig {
             allow_user_messages: true,
+            ..norte_code_config::PluginPolicyConfig::default()
         },
     );
     config

@@ -195,6 +195,14 @@ impl JobRegistry {
             .expect("test job is within the default limit")
     }
 
+    /// Lookup using a trusted durable call identity. Never match a recycled numeric job label.
+    pub(super) fn active_identity_for_call(&self, call: CallId) -> Option<(SessionId, String)> {
+        self.jobs()
+            .values()
+            .find(|job| job.summary.call_id == call && !job.terminal)
+            .map(|job| (job.summary.session, job.summary.id.clone()))
+    }
+
     /// Appends a chunk of a call's output to its job, when it is one.
     ///
     /// Chunks arrive for every tool call, so this is a no-op for a call that is

@@ -9,6 +9,23 @@ from source_quality import CLONE_LINES, metrics, previous_dirs
 
 
 class DependencyBoundaryTests(unittest.TestCase):
+    def test_application_uses_public_ports_only_and_runtime_does_not_depend_on_it(self):
+        graph = members()
+        root = Path(graph["norte-code-agent"]["manifest_path"]).parent.parent
+        name = "fixture-context-policy"
+        app = {"name": name, "manifest_path": str(root / "extensions/fixture/Cargo.toml"), "dependencies": []}
+        graph[name] = app
+        def edge(source, target):
+            source["dependencies"].append({"name": target["name"], "source": None, "kind": None,
+                                          "path": str(Path(target["manifest_path"]).parent)})
+        edge(app, graph["norte-code-plugin-api"])
+        self.assertFalse(any(name in err for err in violations(graph)))
+        edge(app, graph["norte-code-agent"])
+        edge(graph["norte-code-agent"], app)
+        errors = list(violations(graph))
+        self.assertTrue(any(f"{name} -> norte-code-agent" in err for err in errors))
+        self.assertTrue(any(f"norte-code-agent -> {name}" in err for err in errors))
+
     def test_optional_target_specific_alias_cannot_bypass_a_boundary(self):
         graph = members()
         origin = graph["norte-code-wire"]

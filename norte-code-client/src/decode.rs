@@ -1047,13 +1047,8 @@ pub(crate) fn server_event_from_frame(
                 })
             }
             CanonicalEvent::PluginCommandCompleted => {
-                let decoded: CanonicalPluginCommandCompleted = canonical.decode()?;
-                norte_code_wire::ServerEventKind::PluginCommandCompleted(
-                    norte_code_wire::PluginCommandCompleted {
-                        command: decoded.command,
-                        message: decoded.message,
-                    },
-                )
+                let decoded: CanonicalPluginCommandCompleted = canonical.into_body()?;
+                norte_code_wire::ServerEventKind::PluginCommandCompleted(decoded)
             }
             CanonicalEvent::PluginChanged => {
                 let decoded: CanonicalPluginChanged = canonical.decode()?;
@@ -1219,7 +1214,8 @@ pub(crate) fn session_from_request(request: &ClientRequest) -> Option<String> {
         | ClientRequestKind::SessionRewind { session, .. }
         | ClientRequestKind::HistoryGet { session, .. }
         | ClientRequestKind::SessionExport { session, .. }
-        | ClientRequestKind::RunCommand { session, .. } => Some(session),
+        | ClientRequestKind::RunCommand { session, .. }
+        | ClientRequestKind::ActivatePluginAction { session, .. } => Some(session),
         ClientRequestKind::SendMessage { session, .. }
         | ClientRequestKind::CostReport { session } => session.as_ref(),
         ClientRequestKind::ListMcp

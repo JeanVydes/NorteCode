@@ -294,10 +294,13 @@ impl Service {
             ));
         }
         let fresh = engine.create().await?;
-        let todos = self.todo.text(Some(old));
+        let legacy_tasks = self.uses_legacy_task_tool();
+        let todos = legacy_tasks.then(|| self.todo.text(Some(old)));
         let seed = plan.seed(
             &summary,
-            (!todos.starts_with("(the task list is empty)")).then_some(todos.as_str()),
+            todos
+                .as_deref()
+                .filter(|text| *text != "(the task list is empty)"),
         );
         let anchor = self.compaction_anchor(key, &state, fresh.id)?;
         engine.append_seed(fresh.id, seed, Some(anchor)).await?;
@@ -323,7 +326,9 @@ impl Service {
                 );
             });
         }
-        self.todo.carry(old, fresh.id);
+        if legacy_tasks {
+            self.todo.carry(old, fresh.id);
+        }
         Ok(Compaction {
             fresh: fresh.id,
             summary,

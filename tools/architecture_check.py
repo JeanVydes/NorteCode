@@ -45,6 +45,20 @@ def violations(packages):
         "norte-code-plugin-api": {wire}, "norte-code-prompts": {wire},
         **{name: {wire, core} for name in edges if name.startswith("norte-code-store-")},
     }
+    # An application policy is independently replaceable. Its only production
+    # workspace contracts are the public plugin API and wire shapes. A distribution
+    # can choose applications; the execution engine may not depend on that choice.
+    applications = {
+        name for name, package in packages.items()
+        if Path(package["manifest_path"]).resolve().is_relative_to(ROOT / "extensions")
+    }
+    for name in applications:
+        allowed[name] = {wire, "norte-code-plugin-api"}
+    for name in edges:
+        if name in applications or name == "norte-code-cli":
+            continue
+        for app in sorted(edges[name] & applications):
+            yield f"foundation depends on an application extension: {name} -> {app}"
     for origin, permitted in allowed.items():
         if origin not in edges:
             yield f"missing expected architectural boundary: {origin}"

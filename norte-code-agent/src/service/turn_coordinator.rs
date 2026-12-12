@@ -259,6 +259,13 @@ impl TurnCoordinator {
         Some(Cancelled(Arc::downgrade(&owner)))
     }
 
+    pub(super) fn preparing_or_running_lease(
+        &self,
+        session: &SessionKey,
+    ) -> Option<Weak<Admission>> {
+        self.owner(session).as_ref().map(Arc::downgrade)
+    }
+
     pub(super) fn active_lease(&self, session: &SessionKey, turn: u64) -> Option<Weak<Admission>> {
         let owner = self.owner(session)?;
         owner.is_running(turn).then(|| Arc::downgrade(&owner))

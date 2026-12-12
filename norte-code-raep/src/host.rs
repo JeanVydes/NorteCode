@@ -31,6 +31,7 @@ mod emission;
 mod emit;
 mod event_mapping;
 mod exports;
+mod extension_command;
 mod frame_extension;
 mod frames;
 mod history;
@@ -54,6 +55,8 @@ mod modalities;
 mod overrides;
 pub(crate) mod payloads;
 mod plugin_commands;
+mod plugin_operations;
+mod plugin_reload;
 mod queue;
 mod replay_access;
 mod request_cache;
@@ -232,9 +235,18 @@ impl NorteCodeRaepHost {
 
     /// Gives plugins a way to ask this host about the current session.
     #[must_use]
-    pub(crate) fn with_plugin_host(mut self, plugin_host: Arc<PluginHostAdapter>) -> Self {
+    pub(crate) fn with_plugin_host(
+        mut self,
+        plugin_host: Arc<PluginHostAdapter>,
+    ) -> Result<Self, norte_code_agent::ServiceError> {
+        self.runtime
+            .service
+            .bind_plugin_configuration(Arc::new(plugin_reload::RegistryConfig(
+                plugin_host.clone(),
+                Arc::downgrade(&self.runtime.service),
+            )))?;
         self.plugin_host = Some(plugin_host);
-        self
+        Ok(self)
     }
 
     /// Enables durable storage for client-uploaded artifacts.

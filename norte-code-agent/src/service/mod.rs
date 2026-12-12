@@ -17,7 +17,9 @@ pub(crate) mod configuration;
 mod confined_files;
 mod confined_runner;
 mod construction;
+mod context_projection;
 mod ephemeral_agent;
+mod extension_state;
 mod profiles;
 mod turn_names;
 pub use profiles::ServiceProfiles;
@@ -35,12 +37,13 @@ mod environment;
 mod inference;
 mod job_control;
 mod jobs;
-
 mod manage;
 mod mapping;
 mod mcp;
 mod mcp_control;
 mod media_wire;
+/// Binding between a public model tool and the host turn that admits it.
+pub mod model_tools;
 mod models;
 pub use crate::runtime::reasoning::ReasoningError;
 mod plans;
@@ -50,7 +53,7 @@ pub mod pins;
 mod plugin_message_interceptor;
 mod plugin_message_provenance;
 mod plugin_messages;
-mod plugin_resources;
+pub mod plugin_resources;
 mod prompt;
 mod prompt_revision;
 mod sandbox;
@@ -90,8 +93,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use crate::runtime::Store;
-use crate::runtime::TurnInterceptor;
+use crate::runtime::{Store, TurnInterceptor};
 use crate::tools::TodoState;
 use norte::BlobStore;
 use norte_code_core::costs::CostRecord;
@@ -202,6 +204,7 @@ pub struct Service {
     /// for a client request's.
     auto_request_id: AtomicU64,
     approval_rules: Arc<ApprovalRules>,
+    plugin_configuration: std::sync::OnceLock<Arc<dyn plugin_resources::PluginConfigurationHost>>,
     config_path: Mutex<Option<PathBuf>>,
     telemetry: Arc<Telemetry>,
 }

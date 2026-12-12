@@ -102,8 +102,13 @@ impl ReplayJournal for FailOnce {
         }
         self.0.append(f).await
     }
-    async fn after(&self, s: &str, n: u64) -> Result<ReplayWindow, ReplayError> {
-        self.0.after(s, n).await
+    async fn after_bounded(
+        &self,
+        s: &str,
+        n: u64,
+        limit: std::num::NonZeroUsize,
+    ) -> Result<ReplayWindow, ReplayError> {
+        self.0.after_bounded(s, n, limit).await
     }
     async fn last_seq(&self, s: &str) -> Result<Option<u64>, ReplayError> {
         self.0.last_seq(s).await

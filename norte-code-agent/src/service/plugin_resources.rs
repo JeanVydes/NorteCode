@@ -1,9 +1,11 @@
 //! Plugin tools, their producers and plugin-owned catalogue rows form one contribution.
+mod reload;
 use super::Service;
 use crate::{ModelSpec, ServiceError};
 use norte::AnyFunction;
 use norte_code_core::catalog::Catalog;
 use norte_code_wire::catalog::{Models, Providers};
+pub use reload::{CommitPluginConfig, PluginConfigurationHost, PreparePluginConfig};
 use std::{collections::BTreeMap, sync::Arc};
 
 impl Service {

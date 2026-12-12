@@ -29,6 +29,7 @@ norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
 norte-code-wire = { path = "../norte-code-wire" }
+norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte = { workspace = true }
 raep-types = { workspace = true }

@@ -733,3 +733,49 @@ fn observer_can_request_control_once_but_cannot_cancel_or_detach_the_hosts_turn(
     assert!(model.session().takeover_pending);
     assert!(!model.session().can_write());
 }
+
+#[test]
+fn pending_takeover_keeps_shifted_first_letter_without_replaying_enter() {
+    let mut model = model_with_active_turn();
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    let mut tree = ui::build_tree(&model);
+    ui::sync_views(&mut tree, &model);
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut commands = Some(tx);
+    let mut press = |tree: &mut terminalui::Tree, model: &mut UiModel, code, mods| {
+        handle_key(
+            tree,
+            KeyEvent::new(code, mods),
+            &mut commands,
+            &mut None,
+            model,
+            None,
+        );
+    };
+    press(&mut tree, &mut model, KeyCode::Char('c'), KeyModifiers::ALT);
+    assert!(matches!(rx.try_recv(), Ok(UiCommand::TakeControl(_))));
+    for (code, mods) in [
+        (KeyCode::Char('R'), KeyModifiers::SHIFT),
+        (KeyCode::Char('é'), KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::NONE),
+    ] {
+        press(&mut tree, &mut model, code, mods);
+    }
+    assert!(rx.try_recv().is_err());
+    // The transfer was refused: observer keystrokes do not alter the retained draft.
+    model.session_mut().takeover_pending = false;
+    ui::sync_views(&mut tree, &model);
+    press(
+        &mut tree,
+        &mut model,
+        KeyCode::Char('x'),
+        KeyModifiers::NONE,
+    );
+    assert_eq!(
+        tree.find::<ui::Composer>("composer")
+            .unwrap()
+            .expanded_text(),
+        "Ré"
+    );
+    assert!(rx.try_recv().is_err());
+}

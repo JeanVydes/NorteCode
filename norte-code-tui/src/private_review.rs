@@ -82,6 +82,13 @@ pub(crate) async fn service(
     let Some(review) = review else {
         return std::future::pending().await;
     };
+    tokio::select! {
+        () = crate::private_actions::serve(&review,key,events) => {},
+        () = approvals(&review,key,events) => {},
+    }
+}
+
+async fn approvals(review: &ApprovalReview, key: &SessionKey, events: &Sender<ClientEvent>) {
     loop {
         let Ok(mut rows) = review.pending().await else {
             return;

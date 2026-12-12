@@ -1,11 +1,13 @@
 //! The service file: its agents and their defaults.
 
+use norte_code_wire::plugin_manifest::CompositionPolicy;
 use std::path::Path;
+mod sources;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::loading::{invalid, merge, read_value};
+use super::loading::{invalid, read_value};
 use super::{Agent, CONFIG_VERSION, ConfigError, RaepLimitsConfig};
 
 /// Server configuration containing the available agents.
@@ -24,6 +26,8 @@ pub struct ServiceConfig {
     pub raep_limits: RaepLimitsConfig,
     /// Mandatory host and workspace tool policy with separate origins.
     pub tool_policy: super::ScopedToolPolicy,
+    /// Host-selected plugin order and exclusive strategy choices. A workspace cannot replace this policy.
+    pub plugin_composition: CompositionPolicy,
 }
 
 impl Default for ServiceConfig {
@@ -34,6 +38,7 @@ impl Default for ServiceConfig {
             agents: vec![Agent::default()],
             raep_limits: RaepLimitsConfig::default(),
             tool_policy: super::ScopedToolPolicy::default(),
+            plugin_composition: CompositionPolicy::default(),
         }
     }
 }
@@ -94,59 +99,6 @@ impl ServiceConfig {
         Self::inspect_document(Self::merge_sources(user, project)?)
     }
 
-    fn merge_sources(user: Option<&Path>, project: Option<&Path>) -> Result<Value, ConfigError> {
-        let mut value = Value::Object(serde_json::Map::new());
-        if let Some(path) = user {
-            let raw = match read_value(path) {
-                Err(ConfigError::Read { source, .. })
-                    if source.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    super::loading::read_text(super::paths::DEFAULT_SERVICE_JSON)?
-                }
-                result => result?,
-            };
-            Self::check_user_source(&raw)?;
-            merge(&mut value, raw);
-        }
-        if let Some(path) = project
-            && path.exists()
-        {
-            let raw = read_value(path)?;
-            if let Some(limits) = raw.get("raep_limits")
-                && (!limits.is_object() || limits.get("max_concurrent_subagents_global").is_some())
-            {
-                return Err(invalid(
-                    "raep_limits.max_concurrent_subagents_global",
-                    "the global child budget belongs to the host configuration, not the workspace",
-                ));
-            }
-            if let Some(policy) = raw.get("tool_policy")
-                && (!policy.is_object() || policy.get("host").is_some())
-            {
-                return Err(invalid(
-                    "tool_policy.host",
-                    "the project may restrict its workspace, not replace the host policy",
-                ));
-            }
-            merge(&mut value, raw);
-        }
-        Ok(value)
-    }
-
-    fn check_user_source(raw: &Value) -> Result<(), ConfigError> {
-        if raw
-            .get("tool_policy")
-            .and_then(|p| p.get("workspace"))
-            .is_some()
-        {
-            return Err(invalid(
-                "tool_policy.workspace",
-                "workspace policy belongs to the bound project's service file; use tool_policy.host for host restrictions",
-            ));
-        }
-        Ok(())
-    }
-
     /// Validates a proposed host service file without writing the proposal to disk.
     ///
     /// # Errors
@@ -203,10 +155,16 @@ impl ServiceConfig {
                 .map(|raw| decode(raw.clone(), "tool_policy"))
                 .transpose()?
                 .unwrap_or_default();
+            let plugin_composition = value
+                .get("plugin_composition")
+                .map(|raw| decode(raw.clone(), "plugin_composition"))
+                .transpose()?
+                .unwrap_or_default();
             let mut agent_value = value;
             if let Some(object) = agent_value.as_object_mut() {
                 object.remove("raep_limits");
                 object.remove("tool_policy");
+                object.remove("plugin_composition");
             }
             Agent::default_flat_identity(&mut agent_value);
             let agent: Agent = decode(agent_value, "")?;
@@ -216,6 +174,7 @@ impl ServiceConfig {
                 agents: vec![agent],
                 raep_limits,
                 tool_policy,
+                plugin_composition,
             }
         } else {
             decode(value, "")?

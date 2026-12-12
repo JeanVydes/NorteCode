@@ -53,6 +53,12 @@ pub(super) fn check_keys(mut value: Value) -> Result<(), ConfigError> {
         return check::<ServiceConfig>(value, "");
     }
     if let Some(root) = value.as_object_mut() {
+        if let Some(composition) = root.remove("plugin_composition") {
+            check::<norte_code_wire::plugin_manifest::CompositionPolicy>(
+                composition,
+                "plugin_composition.",
+            )?;
+        }
         if let Some(limits) = root.remove("raep_limits") {
             check::<RaepLimitsConfig>(limits, "raep_limits.")?;
         }

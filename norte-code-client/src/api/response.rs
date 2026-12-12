@@ -76,7 +76,7 @@ async fn bounded_text(response: reqwest::Response, limit: usize) -> String {
 }
 
 /// Reads a body incrementally, refusing one larger than `limit`.
-pub(super) async fn bounded_bytes(
+pub(crate) async fn bounded_bytes(
     response: reqwest::Response,
     limit: usize,
 ) -> Result<Vec<u8>, ApiError> {

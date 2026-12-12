@@ -111,10 +111,36 @@ async fn a_reload_reaches_an_open_sessions_spec() {
     // A reload rebuilds the spec of every session that is already open, because
     // the configuration is the authority on the model and its limits. The pair
     // a session is on does not change under it: the model stays its own.
+    // Reload reads trusted configuration and catalogues from the process environment.
+    // Do not mutate the parallel test runner's environment or consult the user's HOME.
+    const CHILD: &str = "NORTE_TEST_ISOLATED_RELOAD_HOME";
+    if std::env::var_os(CHILD).is_none() {
+        let temp = std::env::temp_dir().join(format!("norte-reload-spec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp).expect("isolated HOME");
+        let thread = std::thread::current();
+        let name = thread.name().expect("test name");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", name, "--nocapture"])
+            .current_dir(&temp)
+            .env(CHILD, &temp)
+            .env("HOME", &temp)
+            .env("XDG_CONFIG_HOME", &temp)
+            .env("XDG_DATA_HOME", &temp)
+            .env("XDG_CACHE_HOME", &temp)
+            .env("XDG_STATE_HOME", &temp)
+            .output()
+            .expect("isolated test process");
+        std::fs::remove_dir_all(temp).expect("remove isolated HOME");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+            "isolated reload failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let (service, _model) = scripted_service(spec("scripted"), &["hello"]);
-    let dir = std::env::temp_dir().join(format!("norte-reload-spec-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    let path = dir.join("config.json");
+    let path = std::env::temp_dir().join(format!("norte-spec-{}.json", uuid::Uuid::new_v4()));
     std::fs::write(
         &path,
         r#"{"default_provider":"test","default_model":"scripted"}"#,
@@ -153,8 +179,7 @@ async fn a_reload_reaches_an_open_sessions_spec() {
     service.reload_config().expect("reload");
     let after = service.session_spec(&key).expect("spec");
     assert_eq!(after.label(), before.label(), "the session keeps its model");
-
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_file(path).expect("remove isolated config");
 }
 #[tokio::test]
 
@@ -198,7 +223,7 @@ async fn a_resume_sends_the_task_list_the_session_last_had() {
     let key = created[0].session.clone().expect("session");
     let (nid, _, _) = service.require_record(&key).expect("record");
 
-    // Write a list the way the model does: a committed `todo` call.
+    // Persist the successful result together with the matching model call.
     let call = CallId::new();
     let engine = service.engine(&spec("scripted"), None).expect("engine");
     let node = crate::runtime::Node::message(
@@ -220,24 +245,23 @@ async fn a_resume_sends_the_task_list_the_session_last_had() {
         None,
     );
     let session = engine.session(nid).await.expect("session");
-    // The head has to be the node itself: a commit with `head: None` leaves the
-    // session where it was, which for a fresh one is nowhere, and the history
-    // read back below would be empty. `Idle` is what a finished assistant turn
-    // leaves, so the resume reads the history instead of trying to run the call
-    // the model already made.
-    let head = node.id;
+    let result = crate::runtime::Node::message(
+        Message::tool(vec![norte::ToolResultPart::text(call, "ok")]),
+        Some(node.id),
+    );
+    let head = result.id;
     store
         .commit(crate::runtime::Commit {
             session_id: nid,
             expected_version: Some(session.version),
-            nodes: vec![node],
+            nodes: vec![node, result],
             head: Some(head),
             phase: crate::runtime::Phase::Idle,
             turn: session.turn,
             metadata: None,
         })
         .await
-        .expect("commit the todo call");
+        .expect("commit the todo call and result");
 
     // A fresh service over the same store is a relaunch; the resume is what
     // asks for the list back.

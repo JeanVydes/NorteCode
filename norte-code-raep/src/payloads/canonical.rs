@@ -357,13 +357,9 @@ pub(crate) fn canonical_event_payload(
                 plugins: listed.plugins.clone(),
             },
         ),
-        ServerEventKind::PluginCommandCompleted(completed) => event_payload(
-            CanonicalEvent::PluginCommandCompleted,
-            norte_code_wire::CanonicalPluginCommandCompleted {
-                command: completed.command.clone(),
-                message: completed.message.clone(),
-            },
-        ),
+        ServerEventKind::PluginCommandCompleted(completed) => {
+            event_payload(CanonicalEvent::PluginCommandCompleted, completed.clone())
+        }
         ServerEventKind::PluginChanged(changed) => event_payload(
             CanonicalEvent::PluginChanged,
             norte_code_wire::CanonicalPluginChanged {

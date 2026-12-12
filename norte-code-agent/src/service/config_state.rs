@@ -130,10 +130,8 @@ impl Service {
         candidate.set_file_catalog(catalog);
         candidate.set_profiles(default.clone(), profiles);
         candidate.skills = Arc::new(discover_skills(&default, &self.workspace_root));
-        self.prepare_routes(&mut candidate)?;
-        candidate.refresh_redactions();
-        let warnings = candidate.catalog().warnings().to_vec();
-        let active = self.configuration.publish(base, candidate)?;
+        let active = self.publish_composed_config(base, candidate, &service.plugin_composition)?;
+        let warnings = active.catalog().warnings().to_vec();
         self.retire_changed_mcp(&active);
         Ok(ReloadedConfig {
             config: default,

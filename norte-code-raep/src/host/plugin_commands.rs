@@ -12,7 +12,9 @@ impl NorteCodeRaepHost {
     pub(crate) async fn plugin_command(
         &self,
         session_id: &str,
+        id: &raep_types::FrameId,
         request: ClientRequest,
+        controller: Option<(&str, uuid::Uuid)>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let mut restart = false;
         let event = match request.kind {
@@ -24,9 +26,29 @@ impl NorteCodeRaepHost {
                         .map_or_else(plugin_info, |host| host.plugin_info()),
                 })
             }
+            ClientRequestKind::ActivatePluginAction { ticket, .. } => {
+                let (principal, proof) = controller.ok_or(HostError::Forbidden)?;
+                let action = self.take_plugin_action(session_id, principal, proof, &ticket)?;
+                let command = action.name().as_str().to_owned();
+                return self
+                    .run_scoped_action(session_id, id, controller, action, command)
+                    .await;
+            }
             ClientRequestKind::RunCommand {
                 command, arguments, ..
             } => {
+                if let Some(adapter) = &self.plugin_host
+                    && let Some(action) = adapter
+                        .prepare_action(&command, &arguments)
+                        .map_err(|e| HostError::Service(ServiceFailure::caused_by(e)))?
+                {
+                    return self
+                        .run_scoped_action(session_id, id, controller, action, command)
+                        .await;
+                }
+                if controller.is_some() {
+                    return Err(HostError::Forbidden);
+                }
                 self.run_plugin_command(session_id, command, arguments)
                     .await?
             }
@@ -235,6 +257,7 @@ impl NorteCodeRaepHost {
             norte_code_wire::PluginCommandCompleted {
                 command,
                 message: output.message,
+                presentation: None,
             },
         ))
     }

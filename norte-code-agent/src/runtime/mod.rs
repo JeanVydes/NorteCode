@@ -16,6 +16,7 @@ pub mod observer;
 pub mod reasoning;
 /// Building and reconstructing one request.
 pub mod request;
+pub(crate) mod request_projection;
 /// Reading and committing a session's durable state.
 pub mod session;
 /// The ports the runtime persists through.
@@ -262,6 +263,10 @@ fn cache_boundaries(messages: &[Message]) -> Vec<u32> {
 pub struct Harness {
     activation: Option<activation::Activation>,
     prompt_override: Option<norte::BlobId>,
+    projection: Option<(
+        norte_code_core::context_projection::ActiveProjection,
+        request_projection::LiveProjection,
+    )>,
     store: Arc<dyn Store>,
     blobs: Arc<dyn BlobStore>,
     model: Arc<dyn Model>,
@@ -276,6 +281,10 @@ pub struct Harness {
 }
 
 impl Harness {
+    pub(crate) fn effective_model(&self) -> &norte::ModelRef {
+        self.model.reference()
+    }
+
     /// Starts a fluent builder.
     #[must_use]
     pub fn builder() -> HarnessBuilder {
@@ -609,11 +618,18 @@ pub(crate) fn digest_of(request: &ModelRequest) -> Digest {
 struct Digesting<'a> {
     model: &'a dyn Model,
     digest: &'a Mutex<Option<Digest>>,
+    projection: Option<&'a request_projection::LiveProjection>,
 }
 
 #[async_trait::async_trait]
 impl Continuation for Digesting<'_> {
     async fn call(&self, _context: &LayerContext, request: ModelRequest) -> Result<ModelStream> {
+        // Layers may await or issue more than one downstream request. Admit each
+        // model call separately, keeping the grant alive through stream opening.
+        let _permit = self
+            .projection
+            .map(request_projection::LiveProjection::admit)
+            .transpose()?;
         self.model
             .capabilities()
             .check_request(self.model.reference(), &request)?;

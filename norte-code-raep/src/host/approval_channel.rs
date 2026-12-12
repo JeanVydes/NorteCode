@@ -10,7 +10,11 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+mod presentation;
+use presentation::ActionTickets;
+
 pub(super) struct ApprovalChannel {
+    actions: ActionTickets,
     frame: FrameId,
     principal: String,
     secret: Uuid,
@@ -19,23 +23,33 @@ pub(super) struct ApprovalChannel {
 }
 
 impl AttachmentRegistry {
-    fn authorize<T>(
+    pub(super) fn authorize<T>(
         &self,
         session: &str,
         principal: &str,
         secret: Uuid,
         op: impl FnOnce() -> T,
     ) -> Option<T> {
-        let leases = self.leases();
-        let entry = leases.get(session)?;
-        let approved = entry.approvals.as_ref()?;
+        self.with_channel(session, principal, secret, |_| op())
+    }
+
+    fn with_channel<T>(
+        &self,
+        session: &str,
+        principal: &str,
+        secret: Uuid,
+        op: impl FnOnce(&mut ApprovalChannel) -> T,
+    ) -> Option<T> {
+        let mut leases = self.leases();
+        let entry = leases.get_mut(session)?;
         let controller = entry.active.controller()?;
+        let approved = entry.approvals.as_mut()?;
         (entry.pending.is_none()
             && controller.id == approved.frame
             && controller.lifetime == AttachmentLifetime::Stream
             && approved.principal == principal
             && approved.secret == secret)
-            .then(op)
+            .then(|| op(approved))
     }
 }
 impl NorteCodeRaepHost {
@@ -66,6 +80,7 @@ impl NorteCodeRaepHost {
             .watch_approvals(&SessionKey::new(session.to_owned()))
             .map_err(|e| HostError::Service(ServiceFailure::caused_by(e)))?;
         entry.approvals = Some(ApprovalChannel {
+            actions: ActionTickets::default(),
             frame: frame.clone(),
             principal: principal.into(),
             secret,

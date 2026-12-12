@@ -108,7 +108,8 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SessionRewind { session, .. }
         | ClientRequestKind::HistoryGet { session, .. }
         | ClientRequestKind::SessionExport { session, .. }
-        | ClientRequestKind::RunCommand { session, .. } => Some(session),
+        | ClientRequestKind::RunCommand { session, .. }
+        | ClientRequestKind::ActivatePluginAction { session, .. } => Some(session),
         ClientRequestKind::SendMessage { session, .. }
         | ClientRequestKind::CostReport { session } => session.as_ref(),
         ClientRequestKind::CreateSession { .. }
@@ -181,6 +182,7 @@ pub(super) fn requires_admin(kind: &ClientRequestKind) -> bool {
             | K::RemovePlugin { .. }
             | K::SetPluginEnabled { .. }
             | K::RunCommand { .. }
+            | K::ActivatePluginAction { .. }
             | K::SaveSecret { .. }
             | K::DeleteSecret { .. }
             | K::CostReport { session: None }
@@ -194,6 +196,7 @@ pub(crate) fn is_plugin_request(kind: &ClientRequestKind) -> bool {
         kind,
         ClientRequestKind::ListPlugins
             | ClientRequestKind::RunCommand { .. }
+            | ClientRequestKind::ActivatePluginAction { .. }
             | ClientRequestKind::InstallPlugin { .. }
             | ClientRequestKind::UpdatePlugins { .. }
             | ClientRequestKind::RemovePlugin { .. }

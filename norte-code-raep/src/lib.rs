@@ -60,8 +60,8 @@ use norte_code_config::{
     Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
 };
 use norte_code_core::catalog::{Catalog, ensure_catalog_files, models_path, providers_path};
-use norte_code_plugin_host::PluginPublication;
 use norte_code_plugin_host::plugins::Plugins;
+use norte_code_plugin_host::{BundledInventory, PluginPublication};
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the
@@ -173,14 +173,24 @@ fn load_catalog() -> Result<Catalog, Box<dyn std::error::Error>> {
     Ok(Catalog::for_startup(&providers_path()?, &models_path()?)?)
 }
 
-fn load_plugins_for_host() -> (PluginPublication, Arc<PluginHostAdapter>) {
+fn load_plugins_for_host(
+    register: fn(&mut Plugins) -> BundledInventory,
+    policy: &norte_code_wire::plugin_manifest::CompositionPolicy,
+) -> Result<(PluginPublication, Arc<PluginHostAdapter>), String> {
     let host = PluginHostAdapter::new();
     let mut plugins = Plugins::new();
+    let bundled = register(&mut plugins);
     load_plugins(&mut plugins, |name| host.context(name));
     tracing::info!(plugins=?plugins.names(),"plugin loading complete");
     let widgets = plugins.widget_registrations();
-    host.install_plugins(Arc::new(plugins), &widgets);
-    (host.initial_publication(), host)
+    host.try_install_distribution(
+        Arc::new(plugins),
+        &widgets,
+        policy,
+        &bundled,
+        policy.bundled.as_ref(),
+    )?;
+    Ok((host.initial_publication(), host))
 }
 
 fn allowed_origins() -> Vec<String> {
@@ -238,6 +248,20 @@ pub async fn run_server_at_with_data(
     run_server_with_factory(bind, backend, data_dir, Arc::new(VendorModels)).await
 }
 
+/// Runs the server with an executable-supplied inventory of packaged public extensions.
+/// The server does not depend on, or choose, any packaged policy.
+///
+/// # Errors
+/// Returns the usual startup errors or an invalid distribution configuration.
+pub async fn run_server_at_with_distribution(
+    bind: Option<SocketAddr>,
+    backend: storage::Backend,
+    data_dir: Option<&std::path::Path>,
+    register: fn(&mut Plugins) -> BundledInventory,
+) -> Result<(), Box<dyn std::error::Error>> {
+    serve_with_distribution(bind, backend, data_dir, Arc::new(VendorModels), register).await
+}
+
 /// Runs the same server with a host-supplied model factory (including observability).
 ///
 /// # Errors
@@ -249,6 +273,19 @@ pub async fn run_server_with_factory(
     data_dir: Option<&std::path::Path>,
     factory: Arc<dyn ModelFactory>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    serve_with_distribution(bind, backend, data_dir, factory, |_| {
+        BundledInventory::default()
+    })
+    .await
+}
+
+async fn serve_with_distribution(
+    bind: Option<SocketAddr>,
+    backend: storage::Backend,
+    data_dir: Option<&std::path::Path>,
+    factory: Arc<dyn ModelFactory>,
+    register: fn(&mut Plugins) -> BundledInventory,
+) -> Result<(), Box<dyn std::error::Error>> {
     let bind = match bind {
         Some(bind) => bind,
         None => std::env::var("NORTE_CODE_BIND")
@@ -257,7 +294,7 @@ pub async fn run_server_with_factory(
     };
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let actual_bind = listener.local_addr()?;
-    let (host, service) = prepare_host_with(backend, factory, data_dir).await?;
+    let (host, service) = prepare_host_with(backend, factory, data_dir, register).await?;
     if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {
         std::fs::write(&path, actual_bind.to_string())?;
     }
@@ -268,6 +305,7 @@ async fn prepare_host_with(
     backend: storage::Backend,
     factory: Arc<dyn ModelFactory>,
     data_dir: Option<&std::path::Path>,
+    register: fn(&mut Plugins) -> BundledInventory,
 ) -> Result<(Arc<NorteCodeRaepHost>, Arc<Service>), Box<dyn std::error::Error>> {
     let workspace = std::env::current_dir()?;
     tracing::info!(workspace = %workspace.display(), "starting RAEP service");
@@ -283,10 +321,12 @@ async fn prepare_host_with(
         agents = service_config.agents.len(),
         "service configuration loaded"
     );
-    let (publication, plugin_host) = load_plugins_for_host();
+    let (publication, plugin_host) =
+        load_plugins_for_host(register, &service_config.plugin_composition)?;
     let PluginPublication {
         tools: plugin_tools,
         catalogue: offered,
+        ..
     } = publication;
     let created = ensure_catalog_files()?;
     if created.providers || created.models {
@@ -358,7 +398,7 @@ async fn prepare_host_with(
     let service = Arc::clone(&runtime.service);
     let host = Arc::new(
         NorteCodeRaepHost::new(runtime, host_config, storage.replay)?
-            .with_plugin_host(plugin_host)
+            .with_plugin_host(plugin_host)?
             .with_artifact_store(artifact_store)
             .with_upload_index(upload_index),
     );

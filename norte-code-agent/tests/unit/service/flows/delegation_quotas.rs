@@ -4,6 +4,7 @@ use crate::service::subagents::{SpawnControl, SubagentTool};
 mod delivery;
 mod fixture;
 mod history;
+mod plugin_work;
 use fixture::{WaitForStop, open, spawn, stop};
 #[tokio::test]
 async fn subagent_admission_is_per_logical_parent_with_an_optional_service_ceiling() {

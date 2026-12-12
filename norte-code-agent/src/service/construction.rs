@@ -11,8 +11,7 @@ use norte::{BlobStore, Layer, LayerStack, MediaAdapter, Model};
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
 use norte_code_core::directory::DirectoryBackend;
-use norte_code_store_memory::InMemoryDirectory;
-use norte_code_store_memory::InMemoryStore;
+use norte_code_store_memory::{InMemoryDirectory, InMemoryStore};
 use norte_code_wire::{CompactionWhen, SessionKey};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -24,8 +23,7 @@ use crate::telemetry::{Telemetry, TelemetryLayer, TelemetryObserver};
 use crate::{DEFAULT_SUBAGENT_SYSTEM_PROMPT, ServiceError};
 
 use super::approvals::{ApprovalRules, SessionPolicy};
-use super::compaction_mechanism::CompactionGate;
-use super::compaction_mechanism::CompactionLayer;
+use super::compaction_mechanism::{CompactionGate, CompactionLayer};
 use super::confined_files::ConfinedFileSystem;
 use super::delegator;
 use super::detach::DetachRegistry;
@@ -261,6 +259,7 @@ impl Service {
             session_tree_lock: AsyncMutex::new(()),
             auto_request_id: AtomicU64::new(1 << 62),
             approval_rules,
+            plugin_configuration: std::sync::OnceLock::new(),
             config_path: Mutex::new(norte_code_config::user_config_path()),
             telemetry: Arc::new(Telemetry::default()),
         };
@@ -360,14 +359,25 @@ impl Service {
             .media_adapter(media)
             .model(model)
             .tools(tools)
-            .authorization(Arc::new(SessionPolicy::new(
-                Arc::clone(&self.approval_rules),
-                Arc::clone(&self.activity),
-                identities,
-                profile.id.clone(),
-                registered_revision,
-                self.session_approval_overlay(key)?,
-            )))
+            .authorization(Arc::new(
+                SessionPolicy::new(
+                    Arc::clone(&self.approval_rules),
+                    Arc::clone(&self.activity),
+                    identities,
+                    profile.id.clone(),
+                    registered_revision,
+                    self.session_approval_overlay(key)?,
+                )
+                .with_tool_gates(self.plugin_configuration.get().map_or_else(
+                    Vec::new,
+                    |host| {
+                        host.tool_gates(
+                            norte_code_plugin_api::tool_gate::GateSurface::Tools,
+                            &profile.plugins,
+                        )
+                    },
+                )),
+            ))
             .config(HarnessConfig {
                 max_iterations: max_iterations
                     .or(profile.max_iterations)
@@ -432,6 +442,15 @@ impl Service {
             profile.tools.confinement.sandbox.enabled,
             profile.tools.confinement.sandbox.network,
         )));
+        if key.is_some()
+            && let Some(host) = self.plugin_configuration.get()
+        {
+            let config = Arc::clone(&self.configuration);
+            layers.extend(host.inference_layers(
+                &profile.plugins,
+                Arc::new(move || config.active().revision() == registered_revision),
+            ));
+        }
         builder = builder.layers(LayerStack::new(layers));
         Ok(builder.build()?)
     }

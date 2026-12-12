@@ -2297,6 +2297,14 @@ dependencies = [
  "norte-code-client",
  "norte-code-config",
  "norte-code-core",
+ "norte-code-extension-context-compaction",
+ "norte-code-extension-context-recall",
+ "norte-code-extension-inference-policy",
+ "norte-code-extension-lifecycle-observations",
+ "norte-code-extension-review-tools",
+ "norte-code-extension-session-orchestration",
+ "norte-code-extension-task-planning",
+ "norte-code-plugin-api",
  "norte-code-plugin-host",
  "norte-code-raep",
  "norte-code-tui",
@@ -2364,12 +2372,81 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-extension-context-compaction"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-context-recall"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-inference-policy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-lifecycle-observations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-review-tools"
+version = "0.1.0"
+dependencies = [
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-session-orchestration"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+ "norte-code-wire",
+ "schemars",
+ "serde",
+]
+
+[[package]]
+name = "norte-code-extension-task-planning"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+ "norte-code-wire",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "norte-code-plugin-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "norte",
+ "norte-code-wire",
+ "raep-types",
+ "schemars",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -2379,6 +2456,7 @@ dependencies = [
  "async-trait",
  "libloading",
  "norte",
+ "norte-code-plugin-api",
  "norte-code-wire",
  "schemars",
  "serde",
@@ -2407,6 +2485,7 @@ dependencies = [
  "norte-code-agent",
  "norte-code-config",
  "norte-code-core",
+ "norte-code-plugin-api",
  "norte-code-plugin-host",
  "norte-code-store-jsonl",
  "norte-code-store-memory",

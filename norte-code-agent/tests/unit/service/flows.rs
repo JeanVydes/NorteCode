@@ -49,4 +49,5 @@ mod activation;
 
 mod binding_recovery;
 
+mod extension_state;
 mod fork_options;

@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte = { workspace = true }
 libloading = "0.9"
 serde = { workspace = true }

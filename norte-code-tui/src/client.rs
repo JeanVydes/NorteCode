@@ -27,6 +27,7 @@ use serde::Serialize;
 #[derive(Clone, Debug)]
 pub(crate) enum ClientEvent {
     PrivateReview(crate::private_review::Pending),
+    PrivateAction(crate::private_actions::Update),
     /// Something that happened to one particular session.
     Session {
         /// The session it is about.

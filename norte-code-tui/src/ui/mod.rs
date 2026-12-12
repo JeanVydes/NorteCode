@@ -410,6 +410,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
         usize::from(prompt_open)
     };
     if let Some(dock) = tree.find_mut::<CommandDock>("command_dock") {
+        dock.controller = model.session().control_mode == Some(raep_types::AttachMode::Controller);
         dock.set_chat_visible(chat && visible == 0);
         dock.set_active_session(
             model

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use raep_types::{Envelope, FrameType};
 
-use norte_code_wire::{ClientRequest, ClientRequestKind};
+use norte_code_wire::ClientRequestKind;
 
 use super::endpoint::SessionEventsRequest;
 use super::response::{MAX_DOWNLOAD_BYTES, bounded_bytes, decode, request_error, status_error};
@@ -185,24 +185,8 @@ impl RestClient {
             ClientRequestKind::InstallPlugin { .. } | ClientRequestKind::UpdatePlugins { .. }
         )
         .then_some(std::time::Duration::from_mins(30));
-        let request = ClientRequest {
-            request_id: u64::try_from(now_millis()?)
-                .map_err(|error| ApiError::InvalidResponse(error.to_string()))?,
-            kind,
-        };
-        let kind = FrameType::Extension("norte_code.command".to_owned());
-        let payload = serde_json::to_value(request)
-            .map_err(|error| ApiError::InvalidResponse(error.to_string()))?;
-        let mut frame = Envelope::new(kind, payload, now_millis()?);
-        let endpoint = match session {
-            Some(session) => {
-                frame.session_id = session.to_owned();
-                Endpoint::SessionCommands { id: session }
-            }
-            // Catalogue writes, plugins, skills and MCP belong to the agent,
-            // and the host serves them without inventing a session id.
-            None => Endpoint::Commands,
-        };
+        let frame = Self::command_frame(session, kind)?;
+        let endpoint = session.map_or(Endpoint::Commands, |id| Endpoint::SessionCommands { id });
         let response = self
             .post_frame_at(endpoint, &frame, timeout)
             .await

@@ -16,7 +16,7 @@ use super::context::TurnContext;
 use crate::service::compaction_mechanism::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
-use crate::service::mapping::{ToolResultText, emit, error_code, retry_plan, to_phase};
+use crate::service::mapping::{ToolResultText, emit, error_code, to_phase};
 use crate::service::{Service, ServiceError, Stats};
 
 impl Service {
@@ -49,6 +49,7 @@ impl Service {
         let mut stats = self.stats(key, turn);
         let mut compacted_eagerly = false;
         let mut retries = 0u32;
+        let mut attempted_models = std::collections::BTreeSet::new();
         loop {
             let mut turn_builder = engine.turn(current_nid);
             if let Some(text) = input.take() {
@@ -146,6 +147,7 @@ impl Service {
                     // That request succeeded: the next one's failure is its first
                     // attempt, not a continuation of this one's retries.
                     retries = 0;
+                    attempted_models.clear();
                 }
                 if matches!(event, EngineEvent::GenerationCommitted { .. })
                     && !self
@@ -336,7 +338,7 @@ impl Service {
             if !cancelled
                 && !interrupted
                 && let Err(error) = &outcome
-                && let Some((delay, reason)) = retry_plan(error, retry, retries)
+                && let Some((delay, reason)) = self.admitted_retry(key, error, retry, retries)
             {
                 if let Ok(session) = engine.session(current_nid).await {
                     self.set_phase(key, to_phase(session.phase)).await;
@@ -395,6 +397,18 @@ impl Service {
                     .await;
                     return Ok(());
                 }
+                attempted_models.insert(engine.effective_model().model.as_str().to_owned());
+                if self.plugin_configuration.get().is_some()
+                    && let Some(replacement) = self.routed_engine(
+                        key,
+                        gate.clone(),
+                        reasoning.clone(),
+                        &attempted_models,
+                        Some(engine.effective_model()),
+                    )?
+                {
+                    engine = replacement;
+                }
                 retries = retries.saturating_add(1);
                 // What the agent actually waited, hint or fallback, so the row
                 // can be audited against the provider's Retry-After.
@@ -434,6 +448,15 @@ impl Service {
                     } else {
                         to_phase(outcome.session.phase)
                     };
+                    if !interrupted
+                        && policy_stop.is_none()
+                        && outcome
+                            .message
+                            .as_ref()
+                            .is_some_and(|msg| !self.accepts_completion(key, msg, None))
+                    {
+                        policy_stop = Some("inference policy rejected completion".to_owned());
+                    }
                     let published = self
                         .finish_turn(
                             &mut TurnContext {

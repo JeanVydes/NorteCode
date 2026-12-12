@@ -67,6 +67,25 @@ impl Service {
             })
             .expect("fixture configuration");
     }
+    /// Revalidate the actual session-bound profile for a plugin operation. A reload
+    /// or scope change during an invocation never broadens an old handle.
+    #[must_use]
+    pub fn permits_extension_operation(
+        &self,
+        session: &norte_code_wire::SessionKey,
+        plugin: &norte_code_wire::PluginId,
+        capability: norte_code_wire::plugin_manifest::PluginCapability,
+        revision: u64,
+    ) -> bool {
+        let state = self.configuration.active();
+        state.revision() == revision
+            && self
+                .profile_for_session_in(session, &state)
+                .is_ok_and(|profile| {
+                    norte_code_config::allows_capability(&profile.plugins, plugin, capability)
+                })
+    }
+
     /// Supplies the service-owned agent definitions used by delegated turns.
     ///
     /// The active service still owns its own sessions; the additional

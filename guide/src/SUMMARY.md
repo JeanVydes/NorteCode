@@ -11,6 +11,7 @@
 - [Use the sandbox](guides/use-the-sandbox.md)
 - [Configure a provider](guides/configure-a-provider.md)
 - [Plugins](guides/plugins.md)
+  - [Composition, grants and session actions](guides/plugin-configuration.md)
 
 # Reference
 

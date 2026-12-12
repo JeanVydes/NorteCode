@@ -127,6 +127,21 @@ pub struct StoredStats {
     /// Messages queued for the next turn boundary, in arrival order.
     #[serde(default)]
     pub pending_steers: Vec<Steered>,
+    /// Private namespaced state; absent on legacy rows and never portable across sessions.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::extension_state::ExtensionState::is_empty"
+    )]
+    pub extension_state: crate::extension_state::ExtensionState,
+    /// Protected, bounded work claims; never the plugin-writable state namespace.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::supervised_work::WorkLedger::is_empty"
+    )]
+    pub supervised_work: crate::supervised_work::WorkLedger,
+    /// Active request-only checkpoint. Stored ownership is not a runtime grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_projection: Option<crate::context_projection::ActiveProjection>,
     /// Explicit prompt transitions. Never inferred from a config reload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_revisions: Vec<PromptRevision>,

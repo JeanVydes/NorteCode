@@ -476,6 +476,7 @@ fn a_plugin_command_completion_round_trips() {
         ServerEventKind::PluginCommandCompleted(PluginCommandCompleted {
             command: "deploy".to_owned(),
             message: "deployed to staging".to_owned(),
+            presentation: None,
         }),
     );
     let json = serde_json::to_string(&event).expect("serialize a plugin command completion");
@@ -483,7 +484,11 @@ fn a_plugin_command_completion_round_trips() {
     let back: ServerEvent =
         serde_json::from_str(&json).expect("a plugin command completion reads back");
     match back.kind {
-        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted { command, message }) => {
+        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted {
+            command,
+            message,
+            ..
+        }) => {
             assert_eq!(command, "deploy");
             assert_eq!(message, "deployed to staging");
         }

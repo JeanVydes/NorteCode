@@ -71,6 +71,9 @@ pub struct TodoTool {
 }
 
 impl TodoTool {
+    /// Stable name of the legacy model-facing function.
+    pub const NAME: &'static str = "todo";
+
     /// A tool backed by `state`.
     #[must_use]
     pub fn new(state: Arc<TodoState>) -> Self {
@@ -80,7 +83,7 @@ impl TodoTool {
     /// Turns the tool into a declaration the core registry accepts.
     #[must_use]
     pub fn into_declaration(self) -> ToolDeclaration<TodoArgs> {
-        ToolDeclaration::new("todo", TOOL_TODO, Arc::new(self))
+        ToolDeclaration::new(Self::NAME, TOOL_TODO, Arc::new(self))
     }
 }
 

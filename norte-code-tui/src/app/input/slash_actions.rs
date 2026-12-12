@@ -230,7 +230,8 @@ fn queue_service_command(
             select_models(tree, Some(commands), model, selection);
             Ok(())
         }
-        SlashCommand::SetQueueMode(_)
+        SlashCommand::PrivateAction(_)
+        | SlashCommand::SetQueueMode(_)
         | SlashCommand::McpOverlay
         | SlashCommand::ToggleDebug
         | SlashCommand::Artifacts
@@ -286,6 +287,10 @@ fn execute_local_slash_command(
     command: &SlashCommand,
     input: &str,
 ) -> bool {
+    if let SlashCommand::PrivateAction(action) = command {
+        super::plugin_command::invoke(tree, model, action);
+        return true;
+    }
     if matches!(command, SlashCommand::Host) {
         if let Some(overlay) = tree.find_mut::<ui::HostOverlay>("host_overlay") {
             overlay.open(model);
