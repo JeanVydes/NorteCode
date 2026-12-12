@@ -67,6 +67,7 @@ impl RemoteClient {
         // followed, including when fetching/answering prompts after the handshake.
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(45))
             .build()
@@ -124,6 +125,9 @@ impl RemoteClient {
 }
 #[path = "review/action.rs"]
 mod action;
+#[path = "review/summary.rs"]
+mod summary;
+pub use summary::SummaryReview;
 
 impl ApprovalReview {
     /// Fetch current pending invocations over the private channel. Never replay or log the returned arguments.

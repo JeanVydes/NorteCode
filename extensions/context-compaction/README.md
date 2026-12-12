@@ -92,6 +92,8 @@ python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --
 This path summarizes **one** eligible, complete plain-text tool result. It is
 separate from automatic projection and from the deterministic `context-prepare`
 command. Installation or a capability grant alone never calls a model.
+For terminal use, see [private summary review](../../norte-code-tui/SUMMARY_REVIEW.md).
+The steps below describe the equivalent RAEP protocol.
 
 1. Grant this plugin `read_history`, `read_context`, `prepare_context` and
    `request_budgeted_summary` in the effective agent profile. `activate_context`

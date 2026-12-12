@@ -8,11 +8,13 @@ use tokio::sync::mpsc;
 pub(crate) enum Input {
     Run(String, Vec<String>),
     Choose(usize),
+    Summary(String, String, u64, u64),
     Close,
 }
 
 pub(crate) enum Request {
     Invoke(String, Vec<String>),
+    Summary(String, String, u64, u64),
     Choose(raep_types::FrameId),
 }
 
@@ -29,6 +31,7 @@ pub(crate) enum State {
     Ready,
     Completed(Box<PluginCommandCompleted>),
     Rejected,
+    Notice(String),
 }
 
 impl std::fmt::Debug for Update {
@@ -55,6 +58,19 @@ pub(crate) async fn serve(
     }
     while let Some(request) = rx.recv().await {
         let reply = match request {
+            Request::Summary(action, source, total, output) => {
+                let result = crate::private_review::summary(
+                    review, session, events, &action, &source, total, output,
+                )
+                .await;
+                if publish(result.map_or(State::Rejected, State::Notice))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
             Request::Invoke(name, args) => review.run_plugin_action_result(&name, args).await,
             Request::Choose(ticket) => review.activate_plugin_action(ticket).await,
         };

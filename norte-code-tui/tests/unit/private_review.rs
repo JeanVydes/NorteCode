@@ -15,7 +15,7 @@ fn setup(mode: AttachMode, size: usize) -> (UiModel, Pending, oneshot::Receiver<
     .unwrap();
     let pending = Pending {
         session: key,
-        row: Arc::new(row),
+        row: ReviewKind::Tool(Arc::new(row)),
         answer: Arc::new(Mutex::new(Some(tx))),
     };
     (model, pending, rx)
@@ -81,4 +81,42 @@ fn fields_print_as_data_not_terminal_controls() {
     assert!(safe.is_ascii());
     assert!(!safe.contains(char::is_control));
     assert!(safe.contains(r"\u{202e}"));
+}
+
+#[test]
+fn summary_only_confirms_after_review_and_arming_then_drops_on_focus_loss() {
+    let (mut model, mut pending, mut decision) = setup(AttachMode::Controller, 0);
+    pending.row = ReviewKind::Summary(vec![
+        "Provider: synthetic".into(),
+        "Total: 32; output: 8".into(),
+    ]);
+    assert!(admit(&mut model, pending));
+    let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
+    term.draw(|f| model.review.as_ref().unwrap().draw(f))
+        .unwrap();
+    key(&mut model, KeyCode::Enter);
+    key(&mut model, KeyCode::F(10));
+    assert!(decision.try_recv().is_err());
+    key(&mut model, KeyCode::F(8));
+    assert!(decision.try_recv().is_err());
+    assert!(handle(&mut model, &Event::FocusLost));
+    assert!(!decision.try_recv().unwrap());
+    let (mut model, mut pending, mut decision) = setup(AttachMode::Controller, 0);
+    pending.row = ReviewKind::Summary(vec!["Source item: fixture:0".into()]);
+    assert!(admit(&mut model, pending));
+    term.draw(|f| model.review.as_ref().unwrap().draw(f))
+        .unwrap();
+    key(&mut model, KeyCode::F(8));
+    key(&mut model, KeyCode::F(10)); // Already queued, before the confirmation prompt rendered.
+    assert!(decision.try_recv().is_err());
+    term.draw(|f| model.review.as_ref().unwrap().draw(f))
+        .unwrap();
+    key(&mut model, KeyCode::F(10)); // The terminal still has queued input.
+    assert!(decision.try_recv().is_err());
+    model.review.as_mut().unwrap().observed_quiet_input();
+    let repeat = KeyEvent::new_with_kind(KeyCode::F(10), KeyModifiers::NONE, KeyEventKind::Repeat);
+    assert!(handle(&mut model, &Event::Key(repeat)));
+    assert!(decision.try_recv().is_err());
+    key(&mut model, KeyCode::F(10));
+    assert!(decision.try_recv().unwrap());
 }

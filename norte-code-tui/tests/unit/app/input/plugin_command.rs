@@ -70,3 +70,24 @@ fn private_argument_vector_preserves_whitespace_and_never_guesses_tokens() {
     assert_eq!(super::private("/plugin run any --args-json [1]"), None);
     assert_eq!(super::private("/plugin choose 0"), None);
 }
+
+#[test]
+fn summary_intent_is_local_and_requires_exact_item_and_positive_limits() {
+    use crate::private_actions::Input;
+    assert_eq!(
+        super::private("/plugin summary context-prepare node:0 32 8"),
+        Some(Input::Summary(
+            "context-prepare".into(),
+            "node:0".into(),
+            32,
+            8
+        ))
+    );
+    for input in [
+        "/plugin summary context-prepare node:0 2 3",
+        "/plugin summary context-prepare node:0 8 0",
+        "/plugin summary context-prepare 32 8",
+    ] {
+        assert_eq!(super::private(input), None);
+    }
+}

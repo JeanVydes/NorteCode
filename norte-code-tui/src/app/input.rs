@@ -64,6 +64,14 @@ pub(in crate::app) fn poll_event(
     config: Option<&ClientConfig>,
     timeout: Duration,
 ) -> io::Result<PollOutcome> {
+    // A queued F8/F10 pair cannot authorize spending. Arm only after the
+    // confirmation hint has painted and the terminal input queue was empty.
+    if let Some(page) = model.review.as_mut()
+        && page.awaits_quiet_input()
+        && !event::poll(Duration::ZERO)?
+    {
+        page.observed_quiet_input();
+    }
     if !event::poll(timeout)? {
         return Ok(PollOutcome::Idle);
     }

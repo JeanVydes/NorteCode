@@ -6,7 +6,7 @@ mod mock_host;
 mod session;
 mod session_cache;
 mod stream;
-pub use stream::review::ApprovalReview;
+pub use stream::review::{ApprovalReview, SummaryReview};
 mod turns;
 use norte_code_wire::{ClientRequest, SessionTitleSource};
 use raep_types::{ClientInfo, Envelope, FrameType, SessionAttach, StandardFrameType, TurnId};

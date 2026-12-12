@@ -38,7 +38,7 @@ pub use host_error::HostError;
 pub use raep_types::{AttachMode, TurnId};
 pub use received::{DecodedEvent, ReceivedEvent, ReceivedKind};
 #[cfg(feature = "native")]
-pub use remote::{ApprovalReview, RemoteClient, RemoteSessionStats};
+pub use remote::{ApprovalReview, RemoteClient, RemoteSessionStats, SummaryReview};
 pub use sse::take_sse_events;
 pub use upload::{input_part_kind, mime_of_path, modality_of, modality_word, upload_part};
 

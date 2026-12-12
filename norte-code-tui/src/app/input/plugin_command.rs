@@ -8,7 +8,7 @@ pub(super) fn parse_manager(
 ) -> Result<super::slash_command::SlashCommand, super::slash_command::SlashCommandError> {
     use super::slash_command::{SlashCommand, SlashCommandError};
     match args {
-        ["run" | "choose" | "close", ..] => private(input)
+        ["run" | "choose" | "close" | "summary", ..] => private(input)
             .map(SlashCommand::PrivateAction)
             .ok_or(SlashCommandError::InvalidArguments),
         ["list"] => Ok(SlashCommand::ListPlugins),
@@ -106,6 +106,12 @@ pub(super) fn private(input: &str) -> Option<crate::private_actions::Input> {
             .parse::<std::num::NonZeroUsize>()
             .ok()
             .map(|n| Input::Choose(n.get())),
+        ["summary", action, source, total, output] => {
+            let total = total.parse().ok()?;
+            let output = output.parse().ok()?;
+            (output > 0 && output <= total)
+                .then(|| Input::Summary((*action).into(), (*source).into(), total, output))
+        }
         ["close"] => Some(Input::Close),
         _ => None,
     }
@@ -117,7 +123,8 @@ pub(super) fn suggestions(input: &str, plugins: &[PluginSummary]) -> Vec<String>
     };
     if !args.contains(' ') {
         return [
-            "run", "choose", "close", "list", "enable", "disable", "install", "update", "remove",
+            "run", "choose", "close", "summary", "list", "enable", "disable", "install", "update",
+            "remove",
         ]
         .into_iter()
         .filter(|action| action.starts_with(args))

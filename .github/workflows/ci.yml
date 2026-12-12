@@ -72,6 +72,13 @@ jobs:
       - name: Build the CLI
         run: cargo build --locked --bin norte
 
+      - name: Terminal acceptance dependency
+        run: |
+          if ! command -v tmux >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+
       - name: Runtime composition and extension acceptance
         run: |
           python3 -B benchmarks/extensions/minimal_distribution.py --binary target/debug/norte
@@ -81,6 +88,7 @@ jobs:
           python3 -B benchmarks/extensions/retention.py --binary target/debug/norte
           python3 -B benchmarks/extensions/prepared_checkpoint.py --binary target/debug/norte
           python3 -B benchmarks/extensions/budgeted_summary.py --binary target/debug/norte
+          python3 -B norte-code-tui/tests/summary_review_pty.py --daemon target/debug/norte --tui target/debug/norte
           cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --example alternate_context --target-dir target
           python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so
           python3 -B benchmarks/extensions/inference.py --binary target/debug/norte

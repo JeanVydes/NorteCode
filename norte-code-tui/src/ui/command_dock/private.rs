@@ -20,6 +20,7 @@ enum Phase {
     Pending,
     Completed(Box<PluginCommandCompleted>),
     Rejected,
+    Notice(String),
 }
 
 impl Panel {
@@ -47,6 +48,7 @@ impl Panel {
             State::Ready => return false,
             State::Completed(result) => Phase::Completed(result),
             State::Rejected => Phase::Rejected,
+            State::Notice(msg) => Phase::Notice(msg),
         };
         true
     }
@@ -61,6 +63,9 @@ impl Panel {
             return Err("An action is pending; do not retry it");
         }
         let request = match input {
+            Input::Summary(action, source, total, output) => {
+                Request::Summary(action.clone(), source.clone(), *total, *output)
+            }
             Input::Close => {
                 entry.phase = Phase::Ready;
                 return Ok(());
@@ -115,6 +120,7 @@ impl Panel {
             Phase::Ready => return false,
             Phase::Completed(result) => (result.message.as_str(), result.presentation.as_ref()),
             Phase::Pending => ("Private action pending", None),
+            Phase::Notice(msg) => (msg.as_str(), None),
             Phase::Rejected => (
                 "Action unavailable; verify its outcome before retrying",
                 None,
