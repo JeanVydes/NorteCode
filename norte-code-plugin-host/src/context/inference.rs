@@ -44,6 +44,19 @@ impl PluginHostAdapter {
             })
             .collect()
     }
+    /// Whether the published operator policy names an automatic-context owner.
+    /// No grant, generation permit or executable callback is implied by a selection.
+    #[must_use]
+    pub fn has_context_strategy_selection(&self) -> bool {
+        use norte_code_plugin_api::context_projection::AUTOMATIC_CONTEXT;
+        self.registry.get().is_some_and(|registry| {
+            registry
+                .current()
+                .policy
+                .strategies
+                .contains_key(AUTOMATIC_CONTEXT)
+        })
+    }
     /// Return the explicitly selected context strategy and the generation needed
     /// to reserve its callbacks. A sole installed contributor is not an opt-in.
     pub fn context_strategy(

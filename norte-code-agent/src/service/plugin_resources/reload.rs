@@ -20,6 +20,11 @@ pub type PreparePluginConfig<'a> = Box<
 
 /// Composition authority supplied by the executable, never by an installed plugin.
 pub trait PluginConfigurationHost: Send + Sync {
+    /// Whether a published operator selection reserves automatic context, even if
+    /// the current profile cannot invoke it. Does not grant access to context.
+    fn has_context_strategy_selection(&self) -> bool {
+        false
+    }
     /// Selected data-only context strategy, its identity stamp and nontransferable generation reservation.
     fn context_strategy(
         &self,
@@ -111,6 +116,14 @@ pub trait PluginConfigurationHost: Send + Sync {
 }
 
 impl Service {
+    /// Legacy automatic compaction may operate only when no owner was selected.
+    pub(in crate::service) fn legacy_automatic_context_available(&self) -> bool {
+        !self
+            .plugin_configuration
+            .get()
+            .is_some_and(|host| host.has_context_strategy_selection())
+    }
+
     /// Bind the trusted host publisher once during startup. It cannot replace a live owner.
     ///
     /// # Errors

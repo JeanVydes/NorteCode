@@ -33,7 +33,7 @@ impl Service {
         nid: norte::SessionId,
     ) -> Result<bool, ServiceError> {
         let profile = self.profile_for_session(key)?;
-        if self.selected_context_strategy(&profile).is_some() {
+        if !self.legacy_automatic_context_available() {
             return Ok(false);
         }
         let settings = profile.compaction;

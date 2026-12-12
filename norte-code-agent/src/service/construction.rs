@@ -444,7 +444,7 @@ impl Service {
     ) -> Option<Arc<CompactionGate>> {
         if !profile.compaction.enabled
             || profile.compaction.trigger != CompactionWhen::Eager
-            || self.selected_context_strategy(profile).is_some()
+            || !self.legacy_automatic_context_available()
         {
             return None;
         }

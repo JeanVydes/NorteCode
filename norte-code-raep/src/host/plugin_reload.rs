@@ -15,6 +15,9 @@ pub(super) struct RegistryConfig(
 );
 
 impl PluginConfigurationHost for RegistryConfig {
+    fn has_context_strategy_selection(&self) -> bool {
+        self.0.has_context_strategy_selection()
+    }
     fn context_strategy(
         &self,
         grants: &norte_code_config::PluginPolicies,
