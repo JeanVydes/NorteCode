@@ -198,7 +198,7 @@ mod tests {
         let mut receipts = MessageReceipts::default();
         let fingerprint = Digest::of(b"identical text");
         for id in ["waiting", "removed", "in_flight", "completed"] {
-            assert!(receipts.insert(id, fingerprint.clone()));
+            assert!(receipts.insert(id, fingerprint));
         }
         for id in ["in_flight", "completed"] {
             assert!(receipts.advance(id, DeliveryPhase::Queued, DeliveryPhase::Dispatching));
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn old_digest_does_not_certify_an_outcome_or_authorize_a_resend() {
         let digest = Digest::of(b"one old operation");
-        let data = serde_json::to_vec(&BTreeMap::from([("old", digest.clone())])).unwrap();
+        let data = serde_json::to_vec(&BTreeMap::from([("old", digest)])).unwrap();
         let receipts: MessageReceipts = serde_json::from_slice(&data).unwrap();
         assert_eq!(
             receipts.get("old"),
