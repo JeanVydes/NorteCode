@@ -37,6 +37,29 @@ fn validate(keys: Vec<String>) -> Result<Vec<WorkKey>, ExtensionError> {
     keys.into_iter().map(WorkKey::new).collect()
 }
 
+/// A one-shot gate. Only a settled success is monotonic; absence or other outcomes cannot authorize work.
+pub(super) async fn first_blocker(
+    jobs: &dyn SupervisedJobs,
+    prerequisites: Vec<String>,
+    target: &WorkKey,
+) -> Result<Option<String>, ExtensionError> {
+    let keys = validate(prerequisites)?;
+    if keys.contains(target) {
+        return Err(ExtensionError::Invalid);
+    }
+    for key in keys {
+        let state = jobs.status(&key).await?.map(|receipt| receipt.state);
+        if state != Some(JobState::Completed) {
+            return Ok(Some(format!(
+                "Prerequisite {}: {}. No work submitted.",
+                key.as_str(),
+                state.as_ref().map_or("unknown", JobStateExt::label)
+            )));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) async fn inspect(
     jobs: &dyn SupervisedJobs,
     keys: Vec<String>,

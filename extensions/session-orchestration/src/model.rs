@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 enum Request {
     /// Start this specification once. Reusing the key for a different task is an error.
     Submit(Specification),
+    /// Submit one task only if all 1–16 distinct prerequisites have already succeeded. Never waits or retries.
+    SubmitAfter {
+        prerequisites: Vec<String>,
+        work: Specification,
+    },
     /// Start exactly one candidate in a bounded list; priorities compare only inside this call.
     SubmitNext { candidates: Vec<Candidate> },
     /// List this session's own work keys in lexical order, continuing after an optional key.
@@ -93,6 +98,16 @@ impl TypedSessionTool<Request> for ChildTool {
         let jobs = session.supervised_jobs()?;
         let text = match request {
             Request::Submit(spec) => summary(&jobs.submit(spec.into_work()?).await?),
+            Request::SubmitAfter {
+                prerequisites,
+                work,
+            } => {
+                let work = work.into_work()?;
+                match super::group::first_blocker(jobs, prerequisites, work.key()).await? {
+                    Some(blocked) => blocked,
+                    None => summary(&jobs.submit(work).await?),
+                }
+            }
             Request::SubmitNext { candidates } => {
                 summary(&jobs.submit(select(candidates)?.into_work()?).await?)
             }

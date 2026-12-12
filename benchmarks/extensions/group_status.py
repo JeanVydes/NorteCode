@@ -5,24 +5,36 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import secrets
+import threading
 from tempfile import TemporaryDirectory
 
 from bookmark import SignedRuntime, digest, save
-from child_messages import KEY, OWNER, READY, MessageReplay, wait_initial_settlement
+from child_messages import KEY, OWNER, READY, TASK, MessageReplay, wait_initial_settlement
 
 
 class GroupReplay(MessageReplay):
     def select_reply(self, payload, user, last):
         if payload['model'] == 'child-model' or self.steps < 2:
-            return super().select_reply(payload, user, last)
+            result = super().select_reply(payload, user, last)
+            if payload['model'] == 'child-model' and '_SUCCESSOR' in user:
+                self.successor_started.set()
+            return result
         self.steps += 1
-        if self.steps in (4, 5):
+        if self.steps in (4, 5, 7, 9, 10):
             assert last['role'] == 'tool', last
             self.results.append(last['content'])
         if self.steps == 5:
             return {'content': 'group-observed'}, 'stop'
-        keys = ['unclaimed', KEY] if self.steps == 3 else [KEY, 'unclaimed']
-        args = dict(operation='group_status', keys=keys, condition='any' if self.steps == 3 else 'all')
+        if self.steps in (7, 10):
+            return {'content': 'dependency-observed'}, 'stop'
+        if self.steps in (3, 4):
+            keys = ['unclaimed', KEY] if self.steps == 3 else [KEY, 'unclaimed']
+            args = dict(operation='group_status', keys=keys, condition='any' if self.steps == 3 else 'all')
+        else:
+            assert self.steps in (6, 8, 9), self.steps
+            work = dict(key='successor', profile='qa-child', task=TASK + '_SUCCESSOR', notify_parent=False)
+            args = dict(operation='submit_after', prerequisites=[KEY, 'unclaimed'] if self.steps == 6 else [KEY],
+                        work=work)
         action = dict(index=0, id=f'group-{self.steps}', type='function',
                       function=dict(name='child_work', arguments=json.dumps(args)))
         return {'tool_calls': [action]}, 'tool_calls'
@@ -31,6 +43,7 @@ class GroupReplay(MessageReplay):
 def run(binary):
     with TemporaryDirectory(prefix='norte-group-') as tmp, ExitStack() as cleanup:
         replay = GroupReplay()
+        replay.successor_started = threading.Event()
         cleanup.callback(replay.server_close)
         cleanup.callback(replay.shutdown)
         rt = SignedRuntime(str(binary), Path(tmp), 'sqlite', replay, 'unused.txt', 'fixture')
@@ -65,7 +78,16 @@ def run(binary):
                     f'terminal condition met: false\n{KEY}: completed\nunclaimed: unknown']
         assert replay.results == expected, replay.results
         assert len(replay.child_received) == 1
-        return dict(sha256=digest(binary), parent_requests=replay.steps, child_requests=1,
+        assert turn('BENCH_DEPENDENCY_BLOCKED') == 'dependency-observed'
+        assert replay.results[-1] == 'Prerequisite unclaimed: unknown. No work submitted.', replay.results
+        assert [row['session_id'] for row in rt.api(f'sessions/{parent}/children')['children']] == [children[0]['session_id']]
+        assert turn('BENCH_DEPENDENCY_ELIGIBLE_AND_REPEAT') == 'dependency-observed'
+        assert all(reply.startswith('work=successor state=') for reply in replay.results[-2:]), replay.results
+        # The provider sees only a single child call for the two identical eligible submissions.
+        assert replay.successor_started.wait(10), 'eligible successor never reached provider'
+        assert len(rt.api(f'sessions/{parent}/children')['children']) == 2
+        assert len(replay.child_received) == 2
+        return dict(sha256=digest(binary), parent_requests=replay.steps, child_requests=2,
                     observations=replay.results)
 
 
