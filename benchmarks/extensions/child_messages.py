@@ -175,8 +175,9 @@ def run(binary, granted, crash=False, legacy_binary=None):
             return rt.cli('--session-id', parent, '--timeout', '15', '-p', text)
 
         assert turn('BENCH_CHILD_PARENT_SETUP') == READY
+        assert replay.child_started.wait(10), 'initial work did not reach the child provider'
         children = rt.api(f'sessions/{parent}/children')['children']
-        assert len(children) == 1
+        assert len(children) == 1, children
         child = children[0]['session_id']
         replay.child = child
         wait_initial_settlement(rt, parent, child)
@@ -209,6 +210,10 @@ def run(binary, granted, crash=False, legacy_binary=None):
             replay.release.set()
         else:
             wait_history(rt, child, NEXT_REPLY if granted else FIRST_REPLY)
+            if granted:
+                # The child reply is visible before the supervisor commits its receipt.
+                # This clean-restart control is intentionally not the dispatch-crash case.
+                wait_receipt(rt, child, IDENTITY, 'settled')
         rt.stop()
         rt.binary = str(binary)
         rt.start()
