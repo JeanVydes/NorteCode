@@ -91,6 +91,7 @@ jobs:
           python3 -B benchmarks/extensions/budgeted_summary.py --binary target/debug/norte
           python3 -B norte-code-tui/tests/summary_review_pty.py --daemon target/debug/norte --tui target/debug/norte
           cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --lib --example alternate_context --example bookmark_upgrade --target-dir target
+          python3 -B benchmarks/extensions/bookmark_controller.py --binary target/debug/norte --fixture target/debug/libpublic_bookmark_fixture.so
           python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so --compose-guidance
           for backend in sqlite jsonl; do
             python3 -B benchmarks/extensions/bookmark_upgrade.py --binary target/debug/norte --v1 target/debug/libpublic_bookmark_fixture.so --v2 target/debug/examples/libbookmark_upgrade.so --backend "$backend"

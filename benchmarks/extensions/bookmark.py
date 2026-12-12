@@ -79,9 +79,10 @@ class SignedRuntime(Runtime):
 
 
 @contextmanager
-def controller(rt, session, agent='norte-code'):
-    client = str(uuid.uuid4())
-    url = f'{rt.base}/raep/v1/sessions/{session}/events?mode=controller&takeover=false&agent_id={agent}&client_id={client}'
+def controller(rt, session, agent='norte-code', *, client=None, takeover=False):
+    client = client or str(uuid.uuid4())
+    replace = str(takeover).lower()
+    url = f'{rt.base}/raep/v1/sessions/{session}/events?mode=controller&takeover={replace}&agent_id={agent}&client_id={client}'
     headers = {**rt.headers(), 'accept': 'text/event-stream', 'x-norte-client-id': client, 'x-norte-approval-review': 'interactive'}
     with HTTP.open(urllib.request.Request(url, headers=headers), timeout=12) as lease:
         # This transient credential never leaves this isolated service or enters a result file.
