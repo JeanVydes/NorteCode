@@ -25,7 +25,7 @@ impl NorteCodeRaepHost {
         &self,
         frame: Envelope<Value>,
         lifetime: super::attachments::AttachmentLifetime,
-        live: Option<&mut Option<super::live_delivery::ScopedLive>>,
+        binding: Option<super::live_delivery::StreamBinding<'_>>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         let client_id = super::client_id_from_frame(&frame);
         let attach: SessionAttach = serde_json::from_value(frame.payload)?;
@@ -82,7 +82,7 @@ impl NorteCodeRaepHost {
             }
         }
         // Bind before replay or attachment emission, even when the host allocated the id.
-        if let Some(slot) = live {
+        if let Some(super::live_delivery::StreamBinding::Attach(slot)) = binding {
             *slot = Some(self.events.scoped(&session_id));
         }
         let attachment = super::attachments::Attachment {

@@ -48,7 +48,15 @@ impl NorteCodeRaepHost {
         // The execution's stream publishes the terminal result after cancellation actually completes.
         Ok(Vec::new())
     }
-    pub(crate) fn detach(&self, frame: &Envelope<Value>) -> Vec<Envelope<Value>> {
+    pub(crate) fn detach(
+        &self,
+        frame: &Envelope<Value>,
+        binding: Option<super::live_delivery::StreamBinding<'_>>,
+    ) -> Vec<Envelope<Value>> {
+        if let Some(super::live_delivery::StreamBinding::Detach(lease)) = binding {
+            self.detach_stream(&frame.session_id, lease);
+            return Vec::new();
+        }
         let caller = super::client_id_from_frame(frame);
         self.leases.detach(&frame.session_id, caller.as_deref());
         Vec::new()

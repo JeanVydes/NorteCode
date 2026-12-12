@@ -20,8 +20,6 @@ use payloads::{
 /// while the completion remains in the bounded journal.
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
-use super::NorteCodeRaepHost;
-use super::ServiceFailure;
 use super::attachments::AttachmentLifetime;
 use super::turn_admission::TurnAdmission;
 
@@ -82,7 +80,7 @@ impl NorteCodeRaepHost {
         proof: Option<uuid::Uuid>,
         lifetime: AttachmentLifetime,
         admission: &mut TurnAdmission,
-        live: Option<&mut Option<super::live_delivery::ScopedLive>>,
+        binding: Option<super::live_delivery::StreamBinding<'_>>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
         if frame.version != WIRE_VERSION {
             return Err(HostError::UnsupportedVersion);
@@ -197,13 +195,15 @@ impl NorteCodeRaepHost {
         );
         let outcome = match frame.kind {
             FrameType::Standard(StandardFrameType::SessionAttach) => {
-                self.attach(frame, lifetime, live).await
+                self.attach(frame, lifetime, binding).await
             }
             FrameType::Standard(StandardFrameType::UserInput) => {
                 self.user_input(frame, principal, admission).await
             }
             FrameType::Standard(StandardFrameType::CancelTurn) => self.cancel(frame).await,
-            FrameType::Standard(StandardFrameType::SessionDetach) => Ok(self.detach(&frame)),
+            FrameType::Standard(StandardFrameType::SessionDetach) => {
+                Ok(self.detach(&frame, binding))
+            }
             FrameType::Standard(StandardFrameType::SessionClose) => self.close(frame).await,
             FrameType::Standard(StandardFrameType::Ack) => self.ack(frame).await,
             FrameType::Standard(StandardFrameType::SessionConfigure) => {

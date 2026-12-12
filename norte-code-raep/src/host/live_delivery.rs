@@ -64,6 +64,11 @@ impl LiveDelivery {
     }
 }
 
+pub(crate) enum StreamBinding<'a> {
+    Attach(&'a mut Option<ScopedLive>),
+    Detach(&'a raep_types::FrameId),
+}
+
 pub(crate) struct ScopedLive {
     channels: Channels,
     id: String,
@@ -83,6 +88,10 @@ impl Drop for ScopedLive {
 }
 
 impl ScopedLive {
+    pub(crate) fn session(&self) -> &str {
+        &self.id
+    }
+
     pub(crate) async fn recv(&mut self) -> Result<Frame, RecvError> {
         self.receiver.recv().await
     }
@@ -93,6 +102,23 @@ impl super::NorteCodeRaepHost {
     #[must_use]
     pub fn subscribe(&self) -> Receiver<Envelope<Value>> {
         self.events.subscribe()
+    }
+
+    pub(crate) async fn handle_stream_detach(
+        &self,
+        frame: Frame,
+        principal: &str,
+        lease: &raep_types::FrameId,
+    ) -> Result<Vec<Frame>, HostError> {
+        self.dispatch(
+            frame,
+            Some(principal),
+            None,
+            AttachmentLifetime::Stream,
+            &mut TurnAdmission::default(),
+            Some(StreamBinding::Detach(lease)),
+        )
+        .await
     }
 
     pub(crate) async fn handle_stream(
@@ -111,7 +137,23 @@ impl super::NorteCodeRaepHost {
         .await
     }
 
-    /// SSE uses a fresh host-generated attachment request id, not a client idempotency key.
+    #[cfg(test)]
+    pub(crate) fn live_session_count(&self) -> usize {
+        self.events
+            .channels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    pub(crate) fn holds_stream(&self, session: &str, id: &raep_types::FrameId) -> bool {
+        self.leases
+            .leases()
+            .get(session)
+            .is_some_and(|leases| leases.active.holds_stream(id))
+    }
+
+    /// A cached attach response alone does not return a fresh stream capability.
     pub(crate) async fn open_event_stream(
         &self,
         frame: Frame,
@@ -125,7 +167,7 @@ impl super::NorteCodeRaepHost {
                 None,
                 AttachmentLifetime::Stream,
                 &mut TurnAdmission::default(),
-                Some(&mut live),
+                Some(StreamBinding::Attach(&mut live)),
             )
             .await?;
         Ok((initial, live.ok_or(HostError::ResponseNotRetained)?))

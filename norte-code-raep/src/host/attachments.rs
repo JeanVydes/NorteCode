@@ -130,6 +130,14 @@ impl Attachments {
         }
     }
 
+    /// Recheck just this stream's attachment identity, including a demoted controller.
+    pub(super) fn holds_stream(&self, id: &FrameId) -> bool {
+        self.controller()
+            .filter(|held| &held.id == id)
+            .or_else(|| self.observers.get(id))
+            .is_some_and(|held| held.lifetime == AttachmentLifetime::Stream)
+    }
+
     /// Closes one connection by its attachment id.
     pub(super) fn close(&mut self, id: &FrameId) {
         if self.controller.as_ref().is_some_and(|held| &held.id == id) {

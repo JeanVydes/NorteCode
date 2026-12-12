@@ -1723,3 +1723,6 @@ fn a_filter_splits_on_the_first_equals_that_is_not_a_comparison() {
 mod approval_channel;
 #[path = "http/slow_observer.rs"]
 mod slow_observer;
+
+#[path = "http/websocket_routes.rs"]
+mod websocket_routes;
