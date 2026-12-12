@@ -183,7 +183,7 @@ pub struct StoredStats {
     pub delegator_queue: Vec<String>,
     /// Messages queued for a child turn after its current run.
     #[serde(default)]
-    pub pending_delegator_messages: Vec<String>,
+    pub pending_delegator_messages: Vec<crate::supervised_work::QueuedMessage>,
     /// The outstanding delegator question, when one exists.
     #[serde(default)]
     pub pending_delegator_question_id: Option<String>,

@@ -28,7 +28,7 @@ impl Service {
             .map_err(|e| e.to_string())?
             .delegation
             .max_concurrent;
-        let (pending, permit) = match registered.proposed_queue(message, || {
+        let (pending, permit) = match registered.proposed_queue(message.into(), || {
             self.subagent_gate
                 .acquire(parent, limit)
                 .map_err(|e| e.to_string())
@@ -67,7 +67,10 @@ impl Service {
         entry.state == norte_code_wire::ChildState::Idle
             && !entry.suspended
             && !entry.turn_scoped
-            && !entry.pending_messages.is_empty()
+            && entry
+                .pending_messages
+                .first()
+                .is_some_and(|m| !m.is_quarantined())
             && self
                 .sessions
                 .read(child, crate::service::SessionRecord::phase)
@@ -96,8 +99,11 @@ impl Service {
     ) {
         if let Some(permit) = permit
             && let Some(next) = self.children.take_queued_message(parent, child)
+            && self.claim_child_input(child, &next)
         {
+            self.sync_child_queue(parent, child);
             schedule_child_turn(self.clone(), child.clone(), next, permit);
+            return;
         }
         self.sync_child_queue(parent, child);
     }
@@ -105,6 +111,7 @@ impl Service {
 fn queue_error(error: QueueMessageError, child: &SessionKey) -> String {
     match error {
         QueueMessageError::Admission(reason) => reason,
+        QueueMessageError::ReviewRequired => "CHILD_MESSAGE_REVIEW_REQUIRED: an unkeyed legacy FIFO entry may have already executed; preserved in place for reconciliation".into(),
         QueueMessageError::NotFound | QueueMessageError::Terminal => {
             format!("CHILD_NOT_ACTIVE: child `{child}` is terminal or missing")
         }

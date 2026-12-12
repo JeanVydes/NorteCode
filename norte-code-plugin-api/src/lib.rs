@@ -20,7 +20,8 @@ pub use contribution::{
     CommandRegistrationError, CommandSpec, SessionExtension,
 };
 pub use norte_code_wire::plugin_manifest::{
-    ContributionKind, PluginCapability, PluginManifest, PromptFragment,
+    AnchoredPrompt, ContributionKind, PluginCapability, PluginManifest, PromptAnchor,
+    PromptFragment,
 };
 pub use norte_code_wire::plugin_state::{StateSnapshot, StateValue};
 pub use norte_code_wire::{

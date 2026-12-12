@@ -80,3 +80,36 @@ fn rejects_oversized_or_undeclared_prompt_before_publication() {
         assert!(resolve([&candidate], &policy).is_err());
     }
 }
+
+#[test]
+fn conditional_prompt_needs_its_own_capability_and_shares_the_registry_budget() {
+    let mut plugin = manifest("turn-policy");
+    plugin
+        .capabilities
+        .insert(PluginCapability::ContributePrompt);
+    let fragment = PromptFragment {
+        text: "x".repeat(2048),
+    };
+    plugin
+        .turn_prompts
+        .insert(PromptAnchor::FirstToolFollowUp, fragment.clone());
+    let policy = CompositionPolicy::default();
+    assert!(resolve([&plugin], &policy).is_err());
+    plugin
+        .capabilities
+        .insert(PluginCapability::ComposeTurnPrompt);
+    plugin.prompt = Some(fragment.clone());
+    plugin
+        .turn_prompts
+        .insert(PromptAnchor::InitialTask, fragment.clone());
+    plugin
+        .turn_prompts
+        .insert(PromptAnchor::FirstFollowUp, fragment);
+    assert!(resolve([&plugin], &policy).is_ok());
+    let mut extra = manifest("extra");
+    extra
+        .capabilities
+        .insert(PluginCapability::ContributePrompt);
+    extra.prompt = Some(PromptFragment { text: "x".into() });
+    assert!(resolve([&plugin, &extra], &policy).is_err());
+}

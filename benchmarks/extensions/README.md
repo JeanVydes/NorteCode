@@ -136,3 +136,47 @@ loopback requests. The canonical history matched across restart in both
 persistent stores. Memory is not durable. Configuring only an empty bundle,
 without narrowing the profile's tool selection, still advertises legacy tools
 on this binary; that control did not satisfy the minimal acceptance assertion.
+
+### Composition, evaluation and recovery receipts
+
+Linux debug binary `038578ecb97c9c9269502ef875e6e5e421ecec4033eba226ac27a28f75fe5dbc`
+passed real loopback acceptance:
+
+* The minimal composition passed again in memory, JSONL and SQLite.
+* In seven SQLite provider requests, `prompt_guidance.py --turns` replaced
+  conditional guidance with static guidance on the same saved session,
+  restored it and revoked its grant. The host prefix and canonical history
+  were unchanged. The implemented anchors are initial input, first follow-up
+  and first follow-up after covered tool work, not arbitrary prompt access.
+* The same one-cent receipt mismatch completed with evaluation disabled and
+  was stopped with evaluation enabled. The correct receipt completed with
+  evaluation enabled. Each case used a single provider request and terminal.
+* The isolated daemon was killed at three witnessed boundaries. An accepted
+  queued item ran once after reopening; a dispatched item returned an
+  indeterminate outcome on retry without another provider request; a durably
+  settled item did not duplicate. This digest covers newly identified queue
+  entries, not recovery of ambiguous older entries or exactly-once effects.
+* The service installed the SQLite index and the production-query fixture
+  measured 105 VM instructions for the same two-frame suffix after all
+  three unsequenced prefixes. See [SQLite VM work](../replay-latency/sqlite-vm.md).
+* The [SSE pressure fixture](../replay-latency/slow-observer.md) forced real lag
+  on one socket; another session completed and the busy session's fast
+  controller received the full output. The WebSocket path remains separate.
+
+The independent ABI-10 bookmark library
+`df522327cb6ebbfa257aa659dc8ae23127e784013086eca388b58ca2e9419dff` was built
+against matching dependency versions and passed the tool/CAS/private-action,
+denial, removal and restart checks on the same CLI in all three stores.
+The same CLI passed the real offline PTY startup, typing, resize and restore
+probe and the detached autonomous continuation plus Alt+C takeover probe.
+These are separate receipts from the policy and crash checks, not full CI.
+
+A separate upgrade witness used the older CLI
+`b9d690758d3948a7fa9ecaabde6c78ad6e726d007e6f3936360a4198b2ba8e9a`
+to leave an ambiguous unkeyed entry in a real private SQLite FIFO. CLI
+`905908bcc2a9821bb9486caa14e1bceddcb088570288ae62811021cd53f1e32e`
+reopened it. The duplicate returned an indeterminate result; an independent
+legacy wake returned `CHILD_MESSAGE_REVIEW_REQUIRED`. The entry stayed in
+order, no extra child provider call occurred, and public history remained
+readable. Quarantine preserves evidence and stops automatic replay; it does
+not prove a prior execution's outcome or automatically reconcile that row.

@@ -1,12 +1,14 @@
 //! Distribution policies. No host, model handle, credential or execution loop lives here.
 #![forbid(unsafe_code)]
 mod alternatives;
+mod receipt;
 pub use alternatives::{ConserveOutput, RequirePublicText};
 use norte::ProviderErrorKind;
 use norte_code_plugin_api::inference_policy::{
     CompletionDecision, CompletionInput, InferencePolicy, RecoveryDecision, RecoveryInput,
     RouteCandidate, RoutingPoint,
 };
+pub use receipt::RequireBalancedReceipt;
 
 /// Default recovery honors a provider wait or uses capped exponential backoff. Initial
 /// routing and schema/length rejection are both opt-in to preserve configured defaults.

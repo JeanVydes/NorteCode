@@ -76,7 +76,7 @@ impl Service {
     pub(super) async fn save_proposed_child_queue(
         &self,
         child: &SessionKey,
-        pending: &[String],
+        pending: &[norte_code_core::supervised_work::QueuedMessage],
         receipts: Option<norte_code_core::supervised_work::MessageReceipts>,
     ) -> Result<(), ServiceError> {
         let workdir = self.workspace_root.display().to_string();

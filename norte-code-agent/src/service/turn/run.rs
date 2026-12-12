@@ -453,7 +453,7 @@ impl Service {
                         && outcome
                             .message
                             .as_ref()
-                            .is_some_and(|msg| !self.accepts_completion(key, msg, None))
+                            .is_some_and(|msg| !self.accepts_completion(key, msg))
                     {
                         policy_stop = Some("inference policy rejected completion".to_owned());
                     }

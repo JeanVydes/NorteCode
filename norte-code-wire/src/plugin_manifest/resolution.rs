@@ -39,11 +39,15 @@ fn valid_id(id: &PluginId) -> bool {
 }
 
 fn validate_prompt(m: &PluginManifest, prompt_bytes: &mut usize) -> Result<(), CompositionError> {
-    if let Some(fragment) = &m.prompt {
+    use super::PluginCapability::{ComposeTurnPrompt, ContributePrompt};
+    let entries = m
+        .prompt
+        .iter()
+        .map(|f| (ContributePrompt, f))
+        .chain(m.turn_prompts.values().map(|f| (ComposeTurnPrompt, f)));
+    for (cap, fragment) in entries {
         let text = &fragment.text;
-        if !m
-            .capabilities
-            .contains(&super::PluginCapability::ContributePrompt)
+        if !m.capabilities.contains(&cap)
             || text.trim().is_empty()
             || text.len() > 2048
             || text

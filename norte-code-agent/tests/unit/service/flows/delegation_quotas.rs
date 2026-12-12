@@ -191,7 +191,11 @@ async fn reopened_child_delivery(count: usize, check_public_pages: bool) {
                 .any(|text| text.contains("PARENT_SUBAGENT_LIMIT_EXCEEDED"))
     );
     assert_eq!(
-        svc.children.pending_messages(&parent, &id),
+        svc.children
+            .pending_messages(&parent, &id)
+            .iter()
+            .map(|m| m.text())
+            .collect::<Vec<_>>(),
         backlog,
         "rejection must preserve the accepted backlog without consuming quota"
     );
@@ -283,7 +287,7 @@ async fn prepare_saved_queue(
         .collect();
     svc.sessions
         .require_mut(&id, |r| {
-            r.live.pending_delegator_messages.clone_from(&backlog);
+            r.live.pending_delegator_messages = backlog.iter().cloned().map(Into::into).collect();
         })
         .expect("child");
     svc.persist(&id).await.expect("checkpoint waiting input");

@@ -47,6 +47,7 @@ pub(super) enum QueueMessageError {
     MessageLimit,
     ByteLimit,
     FullBacklogResumed,
+    ReviewRequired,
     Admission(String),
 }
 
@@ -83,7 +84,7 @@ pub(super) struct Child {
     /// Messages held while suspended, oldest first. Flushed on release.
     pub(super) held: Vec<String>,
     /// Messages accepted with `delivery: queue` or `interrupt`.
-    pub(super) pending_messages: Vec<String>,
+    pub(super) pending_messages: Vec<norte_code_core::supervised_work::QueuedMessage>,
     pub(super) turn_scoped: bool,
     /// Current lifecycle state.
     pub(super) state: ChildState,
@@ -138,10 +139,6 @@ impl Child {
     }
 }
 
-/// Claims the next queued message, marking the child running while it runs.
-///
-/// Shared by the two paths that start a queued turn (a run ending and an
-/// interrupt), so both leave the child in the same state.
 /// The children the service has spawned, by parent.
 #[derive(Debug, Default)]
 pub(super) struct ChildRegistry {
@@ -251,7 +248,7 @@ impl ChildRegistry {
         id: &SessionKey,
         ended: RunEnd,
         keep_turn_scoped_open: bool,
-    ) -> Option<String> {
+    ) -> Option<norte_code_core::supervised_work::QueuedMessage> {
         let (changed, message) = {
             let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
             let child = children
@@ -273,7 +270,9 @@ impl ChildRegistry {
                     };
             }
             let message = if child.state.is_terminal() {
-                child.pending_messages.clear();
+                child
+                    .pending_messages
+                    .retain(norte_code_core::supervised_work::QueuedMessage::is_quarantined);
                 None
             } else {
                 claim_queued_message(child)
@@ -326,7 +325,7 @@ impl ChildRegistry {
                 .and_then(|list| list.iter_mut().find(|child| child.child == *id))
                 .map(|child| {
                     child.state = RunEnd::Stopped.into_state();
-                    child.pending_messages.clear();
+                    child.discard_runnable_messages();
                     Arc::clone(&child.changed)
                 })
         };

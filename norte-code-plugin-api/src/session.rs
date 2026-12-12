@@ -25,6 +25,9 @@ pub enum ExtensionError {
     /// The plugin supplied an invalid argument.
     #[error("invalid extension input")]
     Invalid,
+    /// Dispatch may have run; manual reconciliation required, never an invitation to retry the effect.
+    #[error("delivery outcome indeterminate; do not resend under a new ID")]
+    Indeterminate,
 }
 
 impl From<norte_code_wire::plugin_state::StateValueError> for ExtensionError {

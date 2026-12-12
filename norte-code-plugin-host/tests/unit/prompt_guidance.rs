@@ -32,7 +32,7 @@ fn prompt_fragments_follow_dependencies_grants_and_generation_revocation() -> Re
     let both = host.prompt_fragments(|_, cap| cap == PluginCapability::ContributePrompt);
     let rows: Vec<_> = both
         .iter()
-        .map(|(_, (id, f))| (id.as_str(), f.text.as_str()))
+        .map(|(_, (id, f))| (id.as_str(), f.fragment.text.as_str()))
         .collect();
     assert_eq!(rows, [("zulu", "first"), ("alpha", "second")]);
     assert!(host.prompt_fragments(|_, _| false).is_empty());

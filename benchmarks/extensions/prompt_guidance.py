@@ -18,7 +18,8 @@ SECOND = 'BENCH_PROMPT_STABILITY'
 AFTER = 'BENCH_PROMPT_AFTER_REVOKE'
 
 
-def run(binary):
+def run(binary, turns=False):
+    plugin, grant = ('turn-guidance', 'compose_turn_prompt') if turns else (PLUGIN, GRANT)
     with TemporaryDirectory(prefix='norte-prompt-guidance-') as folder, ExitStack() as cleanup:
         replay = Witness()
         cleanup.callback(replay.server_close)
@@ -27,10 +28,10 @@ def run(binary):
         rt.env['NORTE_CODE_AUTH_TOKEN'] = secrets.token_urlsafe(32)
         service = rt.config / 'service.json'
         cfg = json.loads(service.read_text())
-        cfg['plugin_composition'] = {'bundled': [PLUGIN]}
+        cfg['plugin_composition'] = {'bundled': [plugin]}
         agent = cfg['agents'][0]
         agent['approvals']['allow'].append('grep')
-        agent['plugins'] = {PLUGIN: {'capabilities': [GRANT]}}
+        agent['plugins'] = {plugin: {'capabilities': [grant]}}
         save(service, cfg)
         cleanup.callback(rt.stop)
         rt.start()
@@ -45,6 +46,16 @@ def run(binary):
                                     controller.client)
             return next(frame['payload']['items'] for frame in result['events']
                         if frame['type'] == 'HISTORY_PAGE')
+
+        if turns:
+            from turn_guidance import exercise
+            def replace(active_plugin, active_grant):
+                rt.stop()
+                cfg['plugin_composition']['bundled'] = [active_plugin]
+                agent['plugins'] = {active_plugin: {'capabilities': [active_grant]}}
+                save(service, cfg)
+                rt.start()
+            return exercise(binary, replay, cli, canonical, replace)
 
         assert cli(FIRST) == SOURCE
         assert cli(SECOND) == 'bench-ok'
@@ -88,5 +99,6 @@ def run(binary):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--binary', required=True, type=Path)
+    parser.add_argument('--turns', action='store_true', help='Exercise conditional milestones instead of static guidance')
     args = parser.parse_args()
-    print(json.dumps(run(args.binary.resolve(strict=True))))
+    print(json.dumps(run(args.binary.resolve(strict=True), args.turns)))

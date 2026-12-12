@@ -21,3 +21,23 @@ profile/registry may change the effective prefix; stale contributions cannot
 authorize a new provider request. A child uses its own effective profile.
 This contribution does not provide access to any request or authorize tool
 calls, model routing, file reads or plugin state.
+
+## Conditional guidance
+
+The independently selected `turn-guidance` example uses
+`PluginManifest.turn_prompts` and requires the profile's `compose_turn_prompt`
+capability, not `contribute_prompt`. Each entry maps a typed anchor to a
+literal fragment. The host evaluates the conditions; no plugin callback can
+inspect user text or tool arguments/results.
+
+The current public anchors are the first eligible plain user input, its first
+eligible follow-up, and the first eligible follow-up after ordinary tool work
+since the preceding user message. All are relative to the **effective lineage
+provided to the request**, not a global session counter. Each rule contributes
+at most once in that lineage. Later requests retain the same anchor for old
+rows; tool loops and retries cannot multiply a contribution. A deliberate
+rewind or graph compaction may change which row is first eligible. The
+original host instructions, canonical messages and cache indices are untouched.
+Rules share the static validation budgets: 2 KiB per fragment, 8 KiB total.
+The authorization is bound to the effective profile and active registry and
+is rechecked by the host on actual model admission.

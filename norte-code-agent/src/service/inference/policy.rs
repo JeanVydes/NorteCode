@@ -5,6 +5,8 @@ use norte_code_plugin_api::inference_policy::{
     CompletionDecision, CompletionInput, InferencePolicy, RecoveryDecision, RecoveryInput,
 };
 use std::{sync::Arc, time::Duration};
+mod structured;
+
 impl Service {
     fn inference_policies_for(&self, key: &SessionKey) -> Option<Vec<Arc<dyn InferencePolicy>>> {
         let Some(host) = self.plugin_configuration.get() else {
@@ -43,7 +45,6 @@ impl Service {
         &self,
         key: &SessionKey,
         message: &norte::Message,
-        structured_valid: Option<bool>,
     ) -> bool {
         let Some(policies) = self.inference_policies_for(key) else {
             return false;
@@ -59,7 +60,14 @@ impl Service {
                 _ => None,
             })
             .fold(0usize, usize::saturating_add);
+        let facts = std::cell::OnceCell::new();
         policies.into_iter().all(|p| {
+            let structured_valid = p.structured_check().map(|check| {
+                facts
+                    .get_or_init(|| structured::NumericRecord::read(message))
+                    .as_ref()
+                    .is_some_and(|record| record.matches(check))
+            });
             p.evaluate(CompletionInput {
                 public_characters: count,
                 structured_valid,

@@ -106,36 +106,5 @@ impl WorkLedger {
     }
 }
 
-/// Retry index for one child's durable FIFO. Each child is tied to one immutable supervisor call.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "BTreeMap<String, Digest>")]
-pub struct MessageReceipts(BTreeMap<String, Digest>);
-impl TryFrom<BTreeMap<String, Digest>> for MessageReceipts {
-    type Error = &'static str;
-    fn try_from(rows: BTreeMap<String, Digest>) -> Result<Self, Self::Error> {
-        if rows.len() > CAPACITY || rows.keys().any(|k| k.is_empty() || k.len() > 64) {
-            return Err("invalid child-message receipts");
-        }
-        Ok(Self(rows))
-    }
-}
-impl MessageReceipts {
-    /// No admissions yet (legacy rows need no field).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-    /// Previously accepted text fingerprint. A receipt is not a completion.
-    #[must_use]
-    pub fn get(&self, id: &str) -> Option<&Digest> {
-        self.0.get(id)
-    }
-    /// Never silently evict or replace admitted identities.
-    pub fn insert(&mut self, id: &str, digest: Digest) -> bool {
-        if self.0.len() >= CAPACITY || self.0.contains_key(id) {
-            return false;
-        }
-        self.0.insert(id.to_owned(), digest);
-        true
-    }
-}
+mod messages;
+pub use messages::{DeliveryPhase, MessageReceipts, QueuedMessage};

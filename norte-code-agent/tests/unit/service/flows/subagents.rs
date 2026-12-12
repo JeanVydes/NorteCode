@@ -344,7 +344,11 @@ async fn delegator_question_requires_and_consumes_its_correlation_id() {
         None,
         "an accepted response consumes the pending question"
     );
-    assert!(service.children.pending_messages(&parent, &child)[0].contains(&question_id));
+    assert!(
+        service.children.pending_messages(&parent, &child)[0]
+            .text()
+            .contains(&question_id)
+    );
 }
 #[tokio::test]
 
@@ -492,7 +496,14 @@ async fn child_registry_restores_persisted_delegation_state() {
         .expect("restored child");
     assert!(restored.suspended);
     assert_eq!(restored.held, ["held"]);
-    assert_eq!(restored.pending_messages, ["pending"]);
+    assert_eq!(
+        restored
+            .pending_messages
+            .iter()
+            .map(|m| m.text())
+            .collect::<Vec<_>>(),
+        ["pending"]
+    );
     assert_eq!(restored.tool_call_id, "call-1");
 }
 

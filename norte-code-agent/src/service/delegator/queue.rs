@@ -3,11 +3,17 @@ use super::{
     Child, ChildRegistry, ChildState, MAX_PENDING_CHILD_MESSAGE_BYTES, MAX_PENDING_CHILD_MESSAGES,
     QueueMessageError,
 };
+use norte_code_core::supervised_work::QueuedMessage;
 use norte_code_wire::SessionKey;
 use std::sync::PoisonError;
 
-pub(super) fn claim_queued_message(child: &mut Child) -> Option<String> {
-    if child.state.is_terminal() || child.pending_messages.is_empty() {
+pub(super) fn claim_queued_message(child: &mut Child) -> Option<QueuedMessage> {
+    if child.state.is_terminal()
+        || child
+            .pending_messages
+            .first()
+            .is_none_or(QueuedMessage::is_quarantined)
+    {
         return None;
     }
     child.state = ChildState::Running;
@@ -15,21 +21,36 @@ pub(super) fn claim_queued_message(child: &mut Child) -> Option<String> {
 }
 
 impl Child {
+    /// Terminal transitions may discard runnable work, never unresolved v9 evidence.
+    pub(super) fn discard_runnable_messages(&mut self) {
+        self.pending_messages.retain(QueuedMessage::is_quarantined);
+    }
     /// Prepare an undelivered FIFO without exposing it to a running child.
     /// The caller holds the session writer until the durable save and publish.
     pub(in crate::service) fn proposed_queue<T>(
         &self,
-        message: String,
+        message: QueuedMessage,
         reserve: impl FnOnce() -> Result<T, String>,
-    ) -> Result<(Vec<String>, Option<T>), QueueMessageError> {
+    ) -> Result<(Vec<QueuedMessage>, Option<T>), QueueMessageError> {
         if self.state.is_terminal() {
             return Err(QueueMessageError::Terminal);
+        }
+        if self
+            .pending_messages
+            .iter()
+            .any(QueuedMessage::is_quarantined)
+        {
+            return Err(QueueMessageError::ReviewRequired);
         }
         if self.pending_messages.len() >= MAX_PENDING_CHILD_MESSAGES {
             return Err(QueueMessageError::MessageLimit);
         }
-        let bytes = self.pending_messages.iter().map(String::len).sum::<usize>();
-        if bytes.saturating_add(message.len()) > MAX_PENDING_CHILD_MESSAGE_BYTES {
+        let bytes = self
+            .pending_messages
+            .iter()
+            .map(|m| m.text().len())
+            .sum::<usize>();
+        if bytes.saturating_add(message.text().len()) > MAX_PENDING_CHILD_MESSAGE_BYTES {
             return Err(QueueMessageError::ByteLimit);
         }
         // Restored idle children can already have accepted work but no worker.
@@ -48,7 +69,7 @@ impl ChildRegistry {
         &self,
         parent: &SessionKey,
         id: &SessionKey,
-        pending: Vec<String>,
+        pending: Vec<QueuedMessage>,
         start: bool,
     ) -> Result<(), QueueMessageError> {
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
@@ -76,7 +97,7 @@ impl ChildRegistry {
         let (queue, permit) = self
             .get(parent, id)
             .ok_or(QueueMessageError::NotFound)?
-            .proposed_queue(message, || Ok(()))?;
+            .proposed_queue(message.into(), || Ok(()))?;
         self.publish_queue(parent, id, queue, permit.is_some())?;
         Ok(permit.is_some())
     }
@@ -85,7 +106,7 @@ impl ChildRegistry {
         &self,
         parent: &SessionKey,
         id: &SessionKey,
-    ) -> Vec<String> {
+    ) -> Vec<QueuedMessage> {
         let children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
         children
             .get(parent)
@@ -98,7 +119,7 @@ impl ChildRegistry {
         &self,
         parent: &SessionKey,
         id: &SessionKey,
-    ) -> Option<String> {
+    ) -> Option<QueuedMessage> {
         let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
         claim_queued_message(
             children
@@ -114,7 +135,7 @@ impl ChildRegistry {
             .get_mut(parent)
             .and_then(|list| list.iter_mut().find(|child| child.child == *id))
         {
-            child.pending_messages.clear();
+            child.discard_runnable_messages();
         }
     }
 }

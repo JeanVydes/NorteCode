@@ -52,6 +52,8 @@ pub enum PluginCapability {
     MessageChildWork,
     /// Append static user-role guidance to prepared requests; no history or model access.
     ContributePrompt,
+    /// Compose user-role task guidance from public interaction milestones, without reading content.
+    ComposeTurnPrompt,
 }
 
 /// Strategy key for selecting a replacement implementation of a named model tool.
@@ -84,6 +86,29 @@ pub struct PromptFragment {
     pub text: String,
 }
 
+/// Immutable interaction milestone in the current effective lineage. At most one anchor per kind.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptAnchor {
+    /// First eligible plain user input.
+    InitialTask,
+    /// Next eligible plain user input after the first.
+    FirstFollowUp,
+    /// First eligible follow-up following an ordinary tool result since the preceding user input.
+    FirstToolFollowUp,
+}
+
+/// An already resolved rule; this is pure data and never receives session objects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchoredPrompt {
+    /// Milestone at which the fragment first contributes.
+    pub anchor: PromptAnchor,
+    /// Literal, bounded model-facing content.
+    pub fragment: PromptFragment,
+}
+
 /// A declared public-programming interface, never a substitute for native binary compatibility.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +122,9 @@ pub struct PluginManifest {
     /// Optional contribution; independently subject to the session profile grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptFragment>,
+    /// Conditional user-role fragments, independently authorized from static prompt contributions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub turn_prompts: BTreeMap<PromptAnchor, PromptFragment>,
     /// Operations this declaration may request, subject to current profile authority.
     #[serde(default)]
     pub capabilities: BTreeSet<PluginCapability>,
@@ -122,6 +150,7 @@ impl PluginManifest {
             plugin,
             revision: 1,
             prompt: None,
+            turn_prompts: BTreeMap::new(),
             capabilities: BTreeSet::new(),
             requires: BTreeMap::new(),
             optional: BTreeMap::new(),

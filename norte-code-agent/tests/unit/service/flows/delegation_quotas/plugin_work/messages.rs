@@ -102,7 +102,11 @@ pub(super) async fn one_followup(
         .await
         .expect("admitted to occupied FIFO");
     assert_eq!(
-        host.children.pending_messages(parent, child),
+        host.children
+            .pending_messages(parent, child)
+            .into_iter()
+            .map(|m| m.into_text())
+            .collect::<Vec<_>>(),
         vec![format!("Message from delegator:\n{PENDING}")]
     );
 }
@@ -117,7 +121,11 @@ pub(super) async fn retry_after_restart(
     let mut events = host.delegation_rx_take().expect("reopened event receiver");
     let queued = format!("Message from delegator:\n{PENDING}");
     assert_eq!(
-        host.children.pending_messages(parent, child),
+        host.children
+            .pending_messages(parent, child)
+            .into_iter()
+            .map(|m| m.into_text())
+            .collect::<Vec<_>>(),
         vec![queued.clone()]
     );
     sender
@@ -144,7 +152,11 @@ pub(super) async fn retry_after_restart(
     let expected = format!("Message from delegator:\n{FOLLOWUP}");
     super::super::history::durable_deliveries(host, child, &[expected, queued]).await;
     assert_eq!(
-        host.children.pending_messages(parent, child),
+        host.children
+            .pending_messages(parent, child)
+            .into_iter()
+            .map(|m| m.into_text())
+            .collect::<Vec<_>>(),
         Vec::<String>::new()
     );
 }

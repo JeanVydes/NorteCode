@@ -45,6 +45,17 @@ pub(super) fn record_from(
     agent_binding: Option<norte_code_config::SessionAgentBinding>,
 ) -> SessionRecord {
     let mut stats = entry.stats.unwrap_or_default();
+    stats
+        .child_messages
+        .recover(&mut stats.pending_delegator_messages);
+    let ambiguous = stats
+        .pending_delegator_messages
+        .iter()
+        .filter(|m| m.is_quarantined())
+        .count();
+    if ambiguous != 0 {
+        tracing::warn!(session=%entry.key, ambiguous, "legacy child input retained in FIFO for manual reconciliation; automatic dispatch blocked");
+    }
     for (position, steer) in stats.pending_steers.iter_mut().enumerate() {
         if steer.id.is_empty() {
             steer.id = format!("legacy:{}:{position}", entry.norte);

@@ -75,34 +75,53 @@ impl PluginHostAdapter {
         let strategy = resident.read().context_strategy()?;
         Some((owner.clone(), lease, strategy))
     }
-    /// Static fragments from authorized manifests, in resolved dependency/priority/ID order.
+    /// Granted static and conditional rules in resolved dependency/priority/ID order.
     pub fn prompt_fragments(
         &self,
         allow: impl Fn(&PluginId, PluginCapability) -> bool,
     ) -> Vec<(
         GenerationLease,
-        (PluginId, norte_code_plugin_api::PromptFragment),
+        (PluginId, norte_code_plugin_api::AnchoredPrompt),
     )> {
+        use PluginCapability::{ComposeTurnPrompt, ContributePrompt};
+        use norte_code_plugin_api::{AnchoredPrompt, PromptAnchor};
         let Some(registry) = self.registry.get() else {
             return Vec::new();
         };
         let active = registry.current();
-        let cap = PluginCapability::ContributePrompt;
-        active
-            .resolved
-            .order
-            .iter()
-            .filter_map(|id| {
-                let m = registry.inventory.manifests.get(id.as_str())?;
-                if !m.capabilities.contains(&cap) || !allow(id, cap) {
-                    return None;
+        let mut out = Vec::new();
+        for id in &active.resolved.order {
+            let Some(m) = registry.inventory.manifests.get(id.as_str()) else {
+                continue;
+            };
+            let Some(permit) = active.permits.get(id.as_str()) else {
+                continue;
+            };
+            let rules = m
+                .prompt
+                .iter()
+                .map(|f| (ContributePrompt, PromptAnchor::InitialTask, f))
+                .chain(
+                    m.turn_prompts
+                        .iter()
+                        .map(|(a, f)| (ComposeTurnPrompt, *a, f)),
+                );
+            for (cap, anchor, fragment) in rules {
+                if m.capabilities.contains(&cap) && allow(id, cap) {
+                    out.push((
+                        GenerationLease::new(permit),
+                        (
+                            id.clone(),
+                            AnchoredPrompt {
+                                anchor,
+                                fragment: fragment.clone(),
+                            },
+                        ),
+                    ));
                 }
-                Some((
-                    GenerationLease::new(active.permits.get(id.as_str())?),
-                    (id.clone(), m.prompt.clone()?),
-                ))
-            })
-            .collect()
+            }
+        }
+        out
     }
 
     /// Metadata-only restrictions from the active graph in resolved order.

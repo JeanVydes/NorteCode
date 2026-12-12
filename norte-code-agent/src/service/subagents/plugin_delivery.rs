@@ -2,6 +2,7 @@
 use super::{QueueMessageError, SpawnControl};
 use crate::service::{Service, model_tools::HeldEffect};
 use norte::Digest;
+use norte_code_core::supervised_work::{DeliveryPhase, QueuedMessage};
 use norte_code_plugin_api::{
     ExtensionError,
     supervision::{WorkKey, WorkMessage},
@@ -57,11 +58,24 @@ impl Service {
         self.subagent_settings(parent, Some(&profile.id))
             .map_err(|_| ExtensionError::Denied)?;
         let digest = Digest::of(message.text().as_bytes());
-        if let Some(previous) = receipts.get(message.id().as_str()) {
+        if let Some((previous, phase)) = receipts.get(message.id().as_str()) {
             if previous != &digest {
                 return Err(ExtensionError::Invalid);
             }
-            if self.can_resume_accepted(parent, &child, &registered) {
+            if phase == DeliveryPhase::Indeterminate {
+                return Err(ExtensionError::Indeterminate);
+            }
+            if phase == DeliveryPhase::Queued
+                && !registered
+                    .pending_messages
+                    .iter()
+                    .any(|m| m.id() == Some(message.id().as_str()))
+            {
+                return Err(ExtensionError::Indeterminate);
+            }
+            if phase == DeliveryPhase::Queued
+                && self.can_resume_accepted(parent, &child, &registered)
+            {
                 // This is a receipt for prior admission. A busy quota does not undo it.
                 // A successful retry can wake old work but cannot append a second copy.
                 let _ = self.resume_accepted(parent, &child);
@@ -82,13 +96,17 @@ impl Service {
             .require_record(parent)
             .map_err(|_| ExtensionError::Unavailable)?
             .0;
-        let text = format!("Message from delegator:\n{}", message.text());
+        let text = QueuedMessage::Identified {
+            id: message.id().as_str().to_owned(),
+            text: format!("Message from delegator:\n{}", message.text()),
+        };
         let (pending, permit) = registered
             .proposed_queue(text, || self.reserve(parent_id, Some(&profile.id)))
             .map_err(|e| match e {
                 QueueMessageError::ByteLimit | QueueMessageError::MessageLimit => {
                     ExtensionError::TooLarge
                 }
+                QueueMessageError::ReviewRequired => ExtensionError::Indeterminate,
                 _ => ExtensionError::Denied,
             })?;
         let service = self.clone();

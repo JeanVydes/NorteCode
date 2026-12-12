@@ -85,12 +85,12 @@ def check(binary, can_route):
         print(json.dumps(dict(route_granted=can_route, observed_requests=provider.requests, completed=can_route)),flush=True)
 
 
-def check_evaluation(binary, enabled):
+def check_evaluation(binary, enabled, policy="require-public-text", answer="", valid=False):
     with TemporaryDirectory(prefix='norte-evaluation-') as folder, ExitStack() as stack:
         root=Path(folder)
         provider=ThreadingHTTPServer(('127.0.0.1',0),Provider)
         provider.requests=[]
-        provider.answer=''
+        provider.answer=answer
         threading.Thread(target=provider.serve_forever,daemon=True).start()
         stack.callback(provider.server_close)
         stack.callback(provider.shutdown)
@@ -98,8 +98,8 @@ def check_evaluation(binary, enabled):
         rt.env['NORTE_CODE_AUTH_TOKEN']=secrets.token_urlsafe(32)
         service=rt.config/'service.json'
         cfg=json.loads(service.read_text())
-        cfg['plugin_composition']={'bundled':['require-public-text']}
-        cfg['agents'][0].update(default_model='backup',plugins={'require-public-text':{'capabilities':['evaluate_inference'] if enabled else []}})
+        cfg['plugin_composition']={'bundled':[policy]}
+        cfg['agents'][0].update(default_model='backup',plugins={policy:{'capabilities':['evaluate_inference'] if enabled else []}})
         save(service,cfg)
         models=rt.config/'models.json'
         doc=json.loads(models.read_text())
@@ -109,7 +109,7 @@ def check_evaluation(binary, enabled):
         rt.start()
         sid=rt.api('sessions',{'agent_id':'norte-code','title':'completion fixture'})['session_id']
         try:
-            rt.cli('--session-id',sid,'--timeout','9','-p','empty-final')
+            rt.cli('--session-id',sid,'--timeout','9','-p','verify this fixture')
         except RuntimeError:
             pass  # The durable terminal, not formatted CLI output, decides this assertion.
         db=root/'store'/'norte-code'/'sessions.db'
@@ -118,11 +118,11 @@ def check_evaluation(binary, enabled):
         rows=[json.loads(raw) for raw, in connection.execute('select frame from replay_frames where session_id=? order by seq',(sid,))]
         terminal=[frame for frame in rows if frame['type']=='TURN_STATE_CHANGED' and frame['payload']['state'] in ('FAILED','CANCELLED','COMPLETED')]
         assert len(terminal)==1 and len(provider.requests)==1,(terminal,provider.requests)
-        expected='CANCELLED' if enabled else 'COMPLETED'
+        expected='CANCELLED' if enabled and not valid else 'COMPLETED'
         assert terminal[0]['payload']['state']==expected,terminal
-        if enabled:
+        if expected=='CANCELLED':
             assert 'inference policy rejected completion' in json.dumps(terminal[0].get('ext')),terminal
-        print(json.dumps(dict(evaluation_granted=enabled, provider_requests=len(provider.requests),terminal=expected)),flush=True)
+        print(json.dumps(dict(policy=policy, evaluation_granted=enabled, provider_requests=len(provider.requests),terminal=expected)),flush=True)
 
 
 if __name__=='__main__':
@@ -133,3 +133,8 @@ if __name__=='__main__':
     check(binary,True)
     check_evaluation(binary,False)
     check_evaluation(binary,True)
+    # The selected evaluator only receives a boolean check result. A valid JSON
+    # shape is insufficient: changing just one cent must change the terminal.
+    for granted, amount in [(False,1349),(True,1350),(True,1349)]:
+        answer=json.dumps(dict(subtotal_cents=1250,tax_cents=100,total_cents=amount))
+        check_evaluation(binary,granted,"require-balanced-receipt",answer,amount==1350)

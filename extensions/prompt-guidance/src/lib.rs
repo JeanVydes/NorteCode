@@ -23,3 +23,37 @@ impl SessionExtension for PromptGuidance {
         Vec::new()
     }
 }
+
+/// A milestone-based review policy; receives no transcript or tool handles.
+pub struct TurnGuidance;
+impl SessionExtension for TurnGuidance {
+    fn manifest(&self) -> PluginManifest {
+        use norte_code_plugin_api::PromptAnchor::{FirstFollowUp, FirstToolFollowUp, InitialTask};
+        let mut manifest = PluginManifest::new(PluginId::new("turn-guidance"));
+        manifest
+            .capabilities
+            .insert(PluginCapability::ComposeTurnPrompt);
+        for (anchor, text) in [
+            (
+                InitialTask,
+                "Identify the requested outcome before choosing an action.",
+            ),
+            (
+                FirstFollowUp,
+                "Treat the follow-up as a revision of the task; retain constraints that still apply.",
+            ),
+            (
+                FirstToolFollowUp,
+                "Distinguish what the earlier tool work established from what the follow-up still requires.",
+            ),
+        ] {
+            manifest
+                .turn_prompts
+                .insert(anchor, PromptFragment { text: text.into() });
+        }
+        manifest
+    }
+    fn actions(&self) -> Vec<ActionContribution> {
+        Vec::new()
+    }
+}

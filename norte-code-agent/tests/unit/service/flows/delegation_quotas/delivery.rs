@@ -21,7 +21,7 @@ impl SessionDirectory for FailFirst {
         if row.stats.as_ref().is_some_and(|s| {
             s.pending_delegator_messages
                 .iter()
-                .any(|v| v.ends_with("first delivery"))
+                .any(|v| v.text().ends_with("first delivery"))
         }) && self.fail.swap(false, std::sync::atomic::Ordering::SeqCst)
         {
             self.entered.notify_one();
@@ -111,7 +111,7 @@ async fn subagent_concurrent_delivery_failure_never_consumes_the_next_message_or
     assert_eq!(seen, ["Message from delegator:\nsecond delivery"]);
     assert_eq!(
         service.children.pending_messages(&parent, &child),
-        Vec::<String>::new()
+        Vec::<norte_code_core::supervised_work::QueuedMessage>::new()
     );
     service.persist(&child).await.expect("flush");
     let persisted = faults
@@ -123,7 +123,7 @@ async fn subagent_concurrent_delivery_failure_never_consumes_the_next_message_or
         .expect("saved child");
     assert_eq!(
         persisted.stats.expect("stats").pending_delegator_messages,
-        Vec::<String>::new()
+        Vec::<norte_code_core::supervised_work::QueuedMessage>::new()
     );
 }
 

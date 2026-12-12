@@ -118,7 +118,7 @@ pub(super) struct EphemeralSession {
     /// Whether the delegator is suspended (RFC 8.2.11).
     pub(super) delegator_suspended: bool,
     pub(super) delegator_queue: Vec<String>,
-    pub(super) pending_delegator_messages: Vec<String>,
+    pub(super) pending_delegator_messages: Vec<norte_code_core::supervised_work::QueuedMessage>,
     pub(super) pending_delegator_question_id: Option<String>,
     /// When it was last active, in milliseconds since the epoch.
     pub(super) activity_at_ms: Option<i64>,

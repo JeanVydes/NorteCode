@@ -50,12 +50,27 @@ pub enum RecoveryDecision {
     RetryAfter(Duration),
 }
 
+/// A bounded check on public final output. Only its boolean result crosses back
+/// to the policy. Field names must be distinct ASCII identifiers of at most 64 bytes.
+#[derive(Clone, Copy, Debug)]
+pub enum StructuredCheck {
+    /// Exactly three unsigned integer fields; addition must not overflow.
+    UnsignedSum {
+        /// First addend.
+        left: &'static str,
+        /// Second addend.
+        right: &'static str,
+        /// Expected sum.
+        total: &'static str,
+    },
+}
+
 /// Metadata for a final assistant result, before its host-owned settlement.
 #[derive(Clone, Copy, Debug)]
 pub struct CompletionInput {
     /// Character count of public assistant text, not reasoning or tool arguments.
     pub public_characters: usize,
-    /// Whether an explicitly requested schema validated; absent if not requested.
+    /// Whether the structured requirement was verified, absent when none was requested.
     pub structured_valid: Option<bool>,
 }
 
@@ -74,6 +89,10 @@ pub trait InferencePolicy: Send + Sync {
     fn route(&self, at: RoutingPoint, eligible: &[RouteCandidate<'_>]) -> Option<usize>;
     /// Select whether and how to wait for a host-admitted retry.
     fn recover(&self, input: RecoveryInput) -> RecoveryDecision;
+    /// Optional check to perform on this policy's behalf before evaluation.
+    fn structured_check(&self) -> Option<StructuredCheck> {
+        None
+    }
     /// Evaluate an otherwise complete result without acquiring turn authority.
     fn evaluate(&self, input: CompletionInput) -> CompletionDecision;
 }

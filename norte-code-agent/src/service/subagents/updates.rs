@@ -4,6 +4,7 @@ use super::{
 };
 use crate::service::{Service, delegator};
 use norte::Cancellation;
+use norte_code_core::supervised_work::{DeliveryPhase, QueuedMessage};
 use norte_code_wire::{ChildState, ServerEvent, ServerEventKind, SessionKey};
 use std::sync::Arc;
 
@@ -47,7 +48,9 @@ pub(super) async fn emit_child_update(
         );
         // A queued continuation transfers this worker's reservation. An idle or
         // terminal child releases it before publishing its terminal update.
-        let next_message = next_message.map(|message| (message, permit));
+        let next_message = next_message
+            .filter(|message| service.claim_child_input(child, message))
+            .map(|message| (message, permit));
         let service_for_persist = Arc::clone(&service);
         service.sync_child_queue(&parent_key, child);
         drop(writer);
@@ -129,7 +132,7 @@ pub(super) fn emit_child_state(
 pub(super) fn schedule_child_turn(
     service: Arc<Service>,
     child: SessionKey,
-    message: String,
+    message: QueuedMessage,
     permit: Permit,
 ) {
     let cancel = Arc::new(Cancellation::new());
@@ -147,7 +150,81 @@ pub(super) fn schedule_child_turn(
         );
     }
     tokio::spawn(async move {
-        let outcome = run_session_message(&service, &child, message, Some(&cancel)).await;
+        // No external operation may precede the durable dequeue. If the process dies after
+        // this write but before settlement, a restarted process cannot repeat the effect.
+        let id = message.id().map(str::to_owned);
+        let outcome = if service.persist(&child).await.is_ok() {
+            run_session_message(&service, &child, message.into_text(), Some(&cancel)).await
+        } else {
+            SubagentOutcome {
+                text: "Could not checkpoint child dispatch; input not executed".into(),
+                child: Some(child.clone()),
+                is_error: true,
+                output_schema_valid: None,
+            }
+        };
+        if let Some(id) = id {
+            let phase = if outcome.is_error {
+                DeliveryPhase::Indeterminate
+            } else {
+                DeliveryPhase::Settled
+            };
+            if let Err(error) = service
+                .settle_child_input(permit.parent(), &child, &id, phase)
+                .await
+            {
+                tracing::warn!(%error, "durable child delivery settlement unavailable");
+            }
+        }
         emit_child_update(service, &outcome, permit).await;
     });
+}
+
+impl Service {
+    async fn settle_child_input(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        id: &str,
+        phase: DeliveryPhase,
+    ) -> Result<(), crate::ServiceError> {
+        let _writer = self.sessions.writer(child).await?;
+        let mut receipts = self
+            .sessions
+            .read(child, |r| r.durable.child_messages.clone())
+            .ok_or_else(|| crate::ServiceError::UnknownSession(child.to_string()))?;
+        if receipts.advance(id, DeliveryPhase::Dispatching, phase) {
+            let pending = self.children.pending_messages(parent, child);
+            if let Err(error) = self
+                .save_proposed_child_queue(child, &pending, Some(receipts))
+                .await
+            {
+                self.sessions.edit(child, |r| {
+                    r.durable.child_messages.advance(
+                        id,
+                        DeliveryPhase::Dispatching,
+                        DeliveryPhase::Indeterminate,
+                    )
+                });
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+    // Call with the child writer, in the same transition that removes this exact FIFO item.
+    pub(in crate::service) fn claim_child_input(
+        &self,
+        child: &SessionKey,
+        message: &QueuedMessage,
+    ) -> bool {
+        message.id().is_none_or(|id| {
+            self.sessions.edit(child, |r| {
+                r.durable.child_messages.advance(
+                    id,
+                    DeliveryPhase::Queued,
+                    DeliveryPhase::Dispatching,
+                )
+            }) == Some(true)
+        })
+    }
 }

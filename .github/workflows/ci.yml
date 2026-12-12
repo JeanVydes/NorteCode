@@ -72,10 +72,17 @@ jobs:
       - name: Build the CLI
         run: cargo build --locked --bin norte
 
-      - name: Prompt and child extension acceptance
+      - name: Runtime composition and extension acceptance
         run: |
+          python3 -B benchmarks/extensions/minimal_distribution.py --binary target/debug/norte
           python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte
+          python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte --turns
+          python3 -B benchmarks/extensions/inference.py --binary target/debug/norte
           python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
+          for boundary in queued dispatch settled; do
+            python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte --crash "$boundary"
+          done
+          python3 -B benchmarks/replay-latency/sqlite_steps.py --binary target/debug/norte
 
       - name: Streaming milestones with SDK telemetry
         run: |

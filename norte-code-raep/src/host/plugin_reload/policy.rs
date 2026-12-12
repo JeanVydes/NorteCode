@@ -20,6 +20,10 @@ impl InferencePolicy for GrantedPolicy {
         };
         self.inner.recover(input)
     }
+    fn structured_check(&self) -> Option<norte_code_plugin_api::inference_policy::StructuredCheck> {
+        let _guard = self.generation.admit().ok()?;
+        self.inner.structured_check()
+    }
     fn evaluate(&self, input: CompletionInput) -> CompletionDecision {
         let Ok(_guard) = self.generation.admit() else {
             return CompletionDecision::Reject;
