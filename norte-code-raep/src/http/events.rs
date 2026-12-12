@@ -184,6 +184,7 @@ pub(super) async fn events(
     } else {
         None
     };
+    receiver.retain_sse_prelude(&mut initial);
     let seen = Arc::new(std::sync::Mutex::new(SeenFrames::from_initial(
         initial.iter().map(|frame| frame.id.clone()),
     )));
@@ -210,7 +211,7 @@ pub(super) async fn events(
                 return None;
             }
             loop {
-                match receiver.recv().await {
+                match receiver.next_sse_frame().await {
                     Ok(frame)
                         if frame.session_id == session_id
                             && seen

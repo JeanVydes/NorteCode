@@ -43,6 +43,7 @@ impl LiveDelivery {
             channels: self.channels.clone(),
             id: id.to_owned(),
             receiver: sender.subscribe(),
+            replay_through: None,
         }
     }
 
@@ -73,6 +74,7 @@ pub(crate) struct ScopedLive {
     channels: Channels,
     id: String,
     receiver: Receiver<Frame>,
+    replay_through: Option<u64>,
 }
 
 impl Drop for ScopedLive {
@@ -88,6 +90,44 @@ impl Drop for ScopedLive {
 }
 
 impl ScopedLive {
+    pub(super) fn record_replay(&mut self, replay: &[Frame]) {
+        self.replay_through = replay.iter().filter_map(|frame| frame.seq).max();
+    }
+
+    /// Send unsequenced/private replies directly; the already-subscribed session writer
+    /// supplies all newer numbered frames, including the attachment itself.
+    pub(crate) fn retain_sse_prelude(&self, initial: &mut Vec<Frame>) {
+        // Overrides emitted before the replay snapshot can also appear in its reply.
+        // Only the original replay prefix goes out of band, never such a duplicate.
+        let mut remaining = self.replay_through;
+        initial.retain(|frame| match (frame.seq, remaining) {
+            (None, _) => true,
+            (Some(seq), Some(end)) if seq <= end => {
+                if seq == end {
+                    remaining = None;
+                }
+                true
+            }
+            _ => false,
+        });
+    }
+
+    fn in_replay(&self, frame: &Frame) -> bool {
+        frame
+            .seq
+            .zip(self.replay_through)
+            .is_some_and(|(seq, end)| seq <= end)
+    }
+
+    pub(crate) async fn next_sse_frame(&mut self) -> Result<Frame, RecvError> {
+        loop {
+            let frame = self.recv().await?;
+            if !self.in_replay(&frame) {
+                return Ok(frame);
+            }
+        }
+    }
+
     pub(crate) fn session(&self) -> &str {
         &self.id
     }
@@ -173,3 +213,7 @@ impl super::NorteCodeRaepHost {
         Ok((initial, live.ok_or(HostError::ResponseNotRetained)?))
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/http/sse_attach_cutover.rs"]
+mod sse_attach_cutover;

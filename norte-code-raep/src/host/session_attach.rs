@@ -82,9 +82,12 @@ impl NorteCodeRaepHost {
             }
         }
         // Bind before replay or attachment emission, even when the host allocated the id.
-        if let Some(super::live_delivery::StreamBinding::Attach(slot)) = binding {
-            *slot = Some(self.events.scoped(&session_id));
-        }
+        let live = match binding {
+            Some(super::live_delivery::StreamBinding::Attach(slot)) => {
+                Some(slot.insert(self.events.scoped(&session_id)))
+            }
+            _ => None,
+        };
         let attachment = super::attachments::Attachment {
             id: frame.id.clone(),
             client_id: client_id.clone(),
@@ -136,6 +139,9 @@ impl NorteCodeRaepHost {
                 }
                 None => (Vec::new(), norte_code_wire::ReplayMeta::default()),
             };
+            if let Some(live) = live {
+                live.record_replay(&replayed);
+            }
             let last_seq = self.current_seq(&session_id).await;
             let session_key = SessionKey::new(session_id.clone());
             let active_turn = {
