@@ -1,6 +1,44 @@
 use crate::client::PluginOp;
 use norte_code_client::PluginSummary;
 
+pub(super) fn parse_manager(
+    input: &str,
+    args: &[&str],
+) -> Result<super::slash_command::SlashCommand, super::slash_command::SlashCommandError> {
+    use super::slash_command::{SlashCommand, SlashCommandError};
+    match args {
+        ["run" | "choose" | "close", ..] => private(input)
+            .map(SlashCommand::PrivateAction)
+            .ok_or(SlashCommandError::InvalidArguments),
+        ["list"] => Ok(SlashCommand::ListPlugins),
+        _ => parse(args)
+            .map(SlashCommand::ManagePlugin)
+            .map_err(|()| SlashCommandError::InvalidArguments),
+    }
+}
+
+pub(super) fn open_list(
+    tree: &mut terminalui::Tree,
+    commands: Option<&tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
+    model: &crate::ui_model::UiModel,
+) {
+    use crate::{client::UiCommand, ui};
+    if let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay") {
+        overlay.open(model.plugins.clone());
+        if commands.is_some() {
+            overlay.set_loading(true);
+        } else {
+            overlay.fail("service is not connected".to_owned());
+        }
+    }
+    if let Some(commands) = commands
+        && let Err(error) = commands.try_send(UiCommand::RefreshPlugins)
+        && let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay")
+    {
+        overlay.fail(format!("could not request plugin list: {error}"));
+    }
+}
+
 pub(super) fn parse(args: &[&str]) -> Result<PluginOp, ()> {
     match args {
         ["install", url] if !url.is_empty() => Ok(PluginOp::InstallAll {

@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-/// Everything the service must replace together at one configuration revision.
+/// Atomic plugin configuration resources.
 #[derive(Debug, Clone, Default)]
 pub struct PluginPublication {
     /// Functions and their declaring plugin.
@@ -40,8 +40,7 @@ impl std::fmt::Debug for ScopedModelTool {
             .finish_non_exhaustive()
     }
 }
-
-/// Native disk changes which the running process could not safely load.
+/// Native changes requiring restart.
 #[derive(Debug, Clone, Default)]
 pub struct PluginReloadReport {
     /// New or replaced, enabled libraries requiring a host restart.
@@ -237,7 +236,6 @@ impl Inventory {
             },
         })
     }
-
     pub fn desired(
         &self,
         paths: &[PathBuf],

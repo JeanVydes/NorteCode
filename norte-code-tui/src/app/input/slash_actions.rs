@@ -345,20 +345,7 @@ fn execute_local_slash_command(
         return true;
     }
     if matches!(command, SlashCommand::ListPlugins) {
-        if let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay") {
-            overlay.open(model.plugins.clone());
-            if commands.is_some() {
-                overlay.set_loading(true);
-            } else {
-                overlay.fail("service is not connected".to_owned());
-            }
-        }
-        if let Some(commands) = commands
-            && let Err(error) = commands.try_send(UiCommand::RefreshPlugins)
-            && let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay")
-        {
-            overlay.fail(format!("could not request plugin list: {error}"));
-        }
+        super::plugin_command::open_list(tree, commands, model);
         clear_command_draft(tree, input);
         ui::sync_views(tree, model);
         return true;

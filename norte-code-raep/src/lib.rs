@@ -207,10 +207,7 @@ fn allowed_origins() -> Vec<String> {
     )
 }
 
-/// Runs the RAEP server process until it is asked to stop.
-///
-/// The address is the one [`run_server_at`] gets, from `--bind` or the
-/// environment.
+/// Runs the server with the configured bind address.
 ///
 /// # Errors
 ///
@@ -230,12 +227,7 @@ pub async fn run_server_at(
     run_server_at_with_data(bind, storage::Backend::default(), None).await
 }
 
-/// Runs the server, storing its state where the caller says.
-///
-/// `backend` picks the adapter (memory, SQLite or JSON Lines) and `data_dir`
-/// the directory a durable one writes to. `data_dir` is only used when set, so
-/// a caller that passes nothing gets the configured location.
-///
+/// Runs the server with the chosen storage adapter and optional data directory.
 /// # Errors
 ///
 /// Returns an error when the store cannot be opened, the router cannot be
@@ -248,9 +240,7 @@ pub async fn run_server_at_with_data(
     run_server_with_factory(bind, backend, data_dir, Arc::new(VendorModels)).await
 }
 
-/// Runs the server with an executable-supplied inventory of packaged public extensions.
-/// The server does not depend on, or choose, any packaged policy.
-///
+/// Runs the server with packaged extensions supplied by the executable.
 /// # Errors
 /// Returns the usual startup errors or an invalid distribution configuration.
 pub async fn run_server_at_with_distribution(

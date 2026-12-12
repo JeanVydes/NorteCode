@@ -49,24 +49,7 @@ pub fn resolve<'a>(
     manifests: impl IntoIterator<Item = &'a PluginManifest>,
     policy: &CompositionPolicy,
 ) -> Result<ResolvedPlugins, CompositionError> {
-    if policy.fallback_models.len() > MAX_KEYS
-        || policy.fallback_models.iter().any(|(profile, providers)| {
-            !valid_key(profile)
-                || providers.len() > MAX_KEYS
-                || providers.iter().any(|(provider, models)| {
-                    !valid_key(provider)
-                        || models.len() > 16
-                        || models.iter().any(|model| {
-                            model.is_empty()
-                                || model.len() > 512
-                                || model.chars().any(char::is_control)
-                        })
-                        || models.iter().collect::<BTreeSet<_>>().len() != models.len()
-                })
-        })
-    {
-        return Err(CompositionError("invalid host fallback model set".into()));
-    }
+    validate_fallback_models(policy)?;
     if policy.priorities.len() > MAX_PLUGIN_MANIFESTS
         || policy.strategies.len() > MAX_KEYS
         || !policy.priorities.keys().all(valid_id)
@@ -158,11 +141,38 @@ pub fn resolve<'a>(
     Ok(ResolvedPlugins { order, strategies })
 }
 
+fn validate_fallback_models(policy: &CompositionPolicy) -> Result<(), CompositionError> {
+    if policy.fallback_models.len() > MAX_KEYS
+        || policy.fallback_models.iter().any(|(profile, providers)| {
+            !valid_key(profile)
+                || providers.len() > MAX_KEYS
+                || providers.iter().any(|(provider, models)| {
+                    !valid_key(provider)
+                        || models.len() > 16
+                        || models.iter().any(|model| {
+                            model.is_empty()
+                                || model.len() > 512
+                                || model.chars().any(char::is_control)
+                        })
+                        || models.iter().collect::<BTreeSet<_>>().len() != models.len()
+                })
+        })
+    {
+        return Err(CompositionError("invalid host fallback model set".into()));
+    }
+    Ok(())
+}
+
 fn dependencies<'a>(
     m: &'a PluginManifest,
     all: &BTreeMap<&'a PluginId, &'a PluginManifest>,
 ) -> Result<BTreeSet<&'a PluginId>, CompositionError> {
-    if m.requires.len() + m.optional.len() + m.conflicts.len() > MAX_KEYS {
+    if m.requires
+        .len()
+        .saturating_add(m.optional.len())
+        .saturating_add(m.conflicts.len())
+        > MAX_KEYS
+    {
         return Err(CompositionError(format!(
             "{}: too many dependency declarations",
             m.plugin

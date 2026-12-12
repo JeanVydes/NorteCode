@@ -266,6 +266,7 @@ mod distribution;
 pub use distribution::BundledInventory;
 mod inference;
 mod initialization;
+mod inventory_info;
 mod scoped;
 pub use scoped::PreparedAction;
 mod widgets;

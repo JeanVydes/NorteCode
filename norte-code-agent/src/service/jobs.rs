@@ -78,12 +78,7 @@ struct Job {
 }
 
 impl Job {
-    /// Records how long it has run, if it is still running.
-    ///
-    /// A job that has ended keeps the time its end recorded. Without this a
-    /// finished job reported the time since it *started*, which grew every
-    /// time it was read: a build that took eight seconds read as seventeen,
-    /// then twenty-nine, for as long as anyone asked about it.
+    /// Update elapsed time only for active jobs; finished jobs keep their final duration.
     fn refresh_elapsed(&mut self) {
         if !self.summary.state.is_done() {
             self.summary.elapsed_ms = millis(self.started.elapsed());

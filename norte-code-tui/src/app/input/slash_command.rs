@@ -318,19 +318,7 @@ pub(super) fn parse(
             .map_err(|()| SlashCommandError::InvalidArguments);
     }
     match CommandName::parse(label) {
-        Some(CommandName::PluginManager)
-            if matches!(args.first(), Some(&("run" | "choose" | "close"))) =>
-        {
-            super::plugin_command::private(input)
-                .map(SlashCommand::PrivateAction)
-                .ok_or(SlashCommandError::InvalidArguments)
-        }
-        Some(CommandName::PluginManager) if args.as_slice() == ["list"] => {
-            Ok(SlashCommand::ListPlugins)
-        }
-        Some(CommandName::PluginManager) => super::plugin_command::parse(&args)
-            .map(SlashCommand::ManagePlugin)
-            .map_err(|()| SlashCommandError::InvalidArguments),
+        Some(CommandName::PluginManager) => super::plugin_command::parse_manager(input, &args),
         Some(CommandName::Host) if args.is_empty() => Ok(SlashCommand::Host),
         Some(CommandName::Agent) => parse_agent(&args),
         Some(CommandName::ClearData) if args.is_empty() => Ok(SlashCommand::ClearData),

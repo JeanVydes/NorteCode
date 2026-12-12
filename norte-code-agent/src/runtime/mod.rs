@@ -284,20 +284,19 @@ impl Harness {
     pub(crate) fn effective_model(&self) -> &norte::ModelRef {
         self.model.reference()
     }
-
-    /// Starts a fluent builder.
+    /// Start a fluent builder.
     #[must_use]
     pub fn builder() -> HarnessBuilder {
         HarnessBuilder::default()
     }
 
-    /// The engine-level configuration.
+    /// Engine configuration.
     #[must_use]
     pub fn config(&self) -> &HarnessConfig {
         &self.config
     }
 
-    /// The registry the engine consults.
+    /// Tool registry.
     #[must_use]
     pub fn tools(&self) -> &ToolRegistry {
         &self.tools

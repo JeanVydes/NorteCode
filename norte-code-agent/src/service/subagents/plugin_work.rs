@@ -104,8 +104,7 @@ impl Service {
             .ok_or(ExtensionError::Unavailable)
     }
 
-    // Order reads/cancellation with a claim's publication and worker registration. Recheck
-    // the invocation after waiting: a preceding config reload or takeover must win.
+    // Reauthorize after the claim writer: intervening configuration changes or takeover must win.
     pub(in crate::service) async fn access_plugin_work(
         &self,
         parent: &SessionKey,

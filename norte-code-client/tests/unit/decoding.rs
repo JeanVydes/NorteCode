@@ -679,7 +679,7 @@ fn strict_private_command_body_decodes_after_the_canonical_tag_is_consumed() {
     assert!(
         matches!(server_event_from_frame(&reply).expect("known event").expect("private result").kind,
         norte_code_wire::ServerEventKind::PluginCommandCompleted(result) if result.command == "task-show" &&
-        result.presentation.is_some_and(|p| p.view.is_none()))
+        result.presentation.as_ref().is_some_and(|p| p.view.is_none()))
     );
     reply.payload["unrecognized_body_field"] = serde_json::json!(true);
     assert!(server_event_from_frame(&reply).is_err());

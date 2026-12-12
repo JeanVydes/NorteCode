@@ -215,10 +215,7 @@ pub struct Service {
 /// over HTTP: a second struct here would be a copy that drifts.
 pub use norte_code_wire::ChildSessionSummary;
 
-/// The current state of a child session runner.
-///
-/// It is the protocol's own closed set, so the runner and the event stream
-/// cannot disagree about what a child is doing.
+/// Protocol-defined child runner state.
 pub type ChildSessionState = norte_code_wire::ChildState;
 
 impl Service {
@@ -265,15 +262,13 @@ impl Service {
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
     }
 
-    /// Measures the static prompt material: the system prompt and the tool
-    /// declarations.
+    /// Measures the system prompt and tool declarations.
     ///
     /// # Errors
     ///
     /// Returns the tool-declaration error when the registry cannot build them.
     pub fn prompt_size(&self) -> Result<PromptSize, ServiceError> {
-        // No session: this measures the static material of a prompt about to be
-        // built, which is the configuration's list before anything froze it.
+        // Use the unbound tool declarations.
         let tool_chars = self
             .tools(None)?
             .specs()
