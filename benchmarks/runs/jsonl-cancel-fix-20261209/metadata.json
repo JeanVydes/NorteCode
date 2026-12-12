@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "checkout_head": "968822c3b09211904905e45ffc1b01e138d54cd4",
+  "tracked_diff_sha256": "d5eeb7e76b2a236138c973e64d6b7cbe5044995f326aa8a2adf8b4ea523f4667",
+  "binary_sha256": "1569f3d3df1b9fd4222c53bf85aba777030b8ac3b4b2bb721b5bf299f9087268",
+  "binary_version": "norte 0.1.0",
+  "plan_sha256": "168e9ee1dbbe667a5132e257df9751680625256cac9e7ef15374645e4cd9eadb",
+  "seed": 76331,
+  "cases": [
+    "recovery",
+    "history_pages",
+    "repo_repair"
+  ],
+  "iterations": 3,
+  "backend": "jsonl",
+  "platform": "Linux 7.3.6-1-liquorix-amd64",
+  "architecture": "x86_64",
+  "available_cpus": 12,
+  "clock_ticks_per_second": 100,
+  "python": "3.13.5",
+  "provider": "deterministic loopback SSE; no model inference or token estimates",
+  "started_utc": "2026-12-09T14:43:09Z",
+  "source_inputs_sha256": "2966b98cccfa676d44c57fdb61af150d23b06a7d0f153ffa97c2af8dc19a00e7",
+  "runner_sha256": "5683eb32e837f80b4cd835ea6679fdf22355f35f862e2f66fff918dffe51b2d8"
+}

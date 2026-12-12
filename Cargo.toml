@@ -1,10 +1,11 @@
 [workspace]
 resolver = "3"
 members = [
+    "norte-code-config",
     "norte-code-agent",
     "norte-code-cli",
     "norte-code-client",
-    "norte-code-protocol",
+    "norte-code-core",
     "norte-code-tui",
     "norte-code-wire",
     "norte-code-raep",
@@ -15,12 +16,19 @@ members = [
     "norte-code-store-memory",
     "norte-code-store-sqlite",
     "tools/app-smoke",
+    "extensions/context-compaction",
+    "extensions/session-orchestration",
+    "extensions/lifecycle-observations",
+    "extensions/inference-policy",
+    "extensions/review-tools",
+    "extensions/context-recall",
+    "extensions/prompt-guidance",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/JeanVydes/NorteCode"
 authors = ["Jean Vides <j@vyde.dev>"]
@@ -28,16 +36,16 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
-norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
+norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "462d687c65903face0507422eddbdce8c58a92ec", package = "raep-types" }
-norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
-norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
-norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8" }
+norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
+norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
+norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 futures-core = "0.3.31"
@@ -46,10 +54,11 @@ globset = "0.4"
 ignore = "0.4"
 regex = "1"
 schemars = "1.1.0"
-sha2 = "0.10"
-signal-hook = "0.3"
+sha2 = "0.11"
+signal-hook = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
+serde_path_to_error = "0.1"
 serde_json = "1"
 serde_norway = "0.9.42"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -58,7 +67,7 @@ thiserror = "2.0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "signal", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
-tower-http = { version = "0.6", features = ["limit", "timeout", "trace"] }
+tower-http = { version = "0.7", features = ["limit", "timeout", "trace"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
@@ -72,6 +81,14 @@ missing_docs = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
 
 # Line tables are enough to debug a development build, and they are a fraction
 # of the binary and link time full debug info costs. The test profile carries no

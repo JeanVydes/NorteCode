@@ -11,35 +11,6 @@ pub(crate) struct ForkPayload {
     pub(crate) session_id: String,
 }
 
-/// A command response body: the events a command produced, or the error
-/// that rejected it. Decoded as a struct, never by key.
-#[cfg(feature = "native")]
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct CommandResponseBody {
-    #[serde(default)]
-    pub(crate) events: Vec<Envelope<Value>>,
-    #[serde(default)]
-    pub(crate) error: Option<RejectError>,
-}
-
-#[cfg(feature = "native")]
-impl CommandResponseBody {
-    pub(crate) fn error_message(&self) -> String {
-        self.error.as_ref().map_or_else(
-            || "RAEP command failed".to_owned(),
-            |error| error.message.clone(),
-        )
-    }
-}
-
-/// A rejected command's error body.
-#[cfg(feature = "native")]
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct RejectError {
-    #[serde(default)]
-    pub(crate) message: String,
-}
-
 /// The frame kinds this client maps onto protocol events. The wire spells
 /// them in screaming snake case; the enum is the closed set, so a new frame
 /// type is a compile error here, not a silent fall-through.
@@ -108,7 +79,7 @@ pub(crate) struct FrameView {
     pub(crate) frame_type: Option<FrameKind>,
     pub(crate) payload: Option<Value>,
     pub(crate) session: Option<norte_code_wire::SessionKey>,
-    pub(crate) turn: u64,
+    pub(crate) turn: Option<u64>,
     pub(crate) job_id: Option<String>,
 }
 
@@ -120,11 +91,7 @@ impl FrameView {
         };
         let session = (!frame.session_id.is_empty())
             .then(|| norte_code_wire::SessionKey::new(frame.session_id.clone()));
-        let turn = frame
-            .turn_id
-            .as_ref()
-            .and_then(|id| id.as_str().parse::<u64>().ok())
-            .unwrap_or(0);
+        let turn = norte_code_wire::FrameExtension::of(frame.ext.as_ref()).runtime_turn();
         Self {
             frame_type,
             payload: Some(frame.payload.clone()),

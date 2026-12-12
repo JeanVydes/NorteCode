@@ -10,10 +10,8 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct HostError {
     /// The machine-readable category.
-    #[serde(default)]
     pub code: String,
     /// The message written for the person reading it.
-    #[serde(default)]
     pub message: String,
     /// Whether the host considers the request worth retrying.
     #[serde(default)]

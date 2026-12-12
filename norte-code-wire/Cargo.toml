@@ -15,7 +15,7 @@ authors.workspace = true
 # The workspace entry turns on every provider adapter; the wire carries shapes
 # only, so it pins the same revision with no features and keeps the wasm build
 # free of the HTTP stack.
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "0b7dad8", default-features = false }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6", default-features = false }
 norte-types = { workspace = true }
 raep-types = { workspace = true }
 base64 = { workspace = true }
@@ -23,6 +23,7 @@ chrono = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_path_to_error = { workspace = true }
 
 [lints]
 workspace = true

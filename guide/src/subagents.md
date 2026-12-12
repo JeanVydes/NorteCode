@@ -27,6 +27,13 @@ Every spawn is a background job: `wait_agent` waits for it, `manage_jobs`
 lists, checks or stops it, and its result reaches the parent as a message
 when it ends.
 
+After a host restart, a session-scoped idle child can have accepted messages but no worker.
+An authorized `message_agent` delivery reactivates them in FIFO order within the current
+parent and service limits. If the queue is already full, the call returns
+`CHILD_MESSAGE_QUEUE_FULL`: **the new message was not accepted**. The diagnostic says
+when previously queued work is resuming. If current admission denies the restart,
+the FIFO stays intact and nothing runs. Restarting the host alone does not start a worker.
+
 ## Lifetime
 
 `lifetime` is `turn` (the child closes after its first completed turn) or

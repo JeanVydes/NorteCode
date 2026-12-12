@@ -1,0 +1,634 @@
+//! Running a turn: the stream, the tools and the compaction it may trigger.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::runtime::{EngineEvent, Harness};
+use norte::MessageStatus;
+use norte::id::SessionId;
+use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
+
+use super::context::TurnContext;
+use crate::service::compaction_mechanism::{
+    COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
+};
+use crate::service::mapping::{ToolResultText, emit, error_code, to_phase};
+use crate::service::{Service, ServiceError, Stats};
+
+impl Service {
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub(super) async fn run_turn(
+        self: Arc<Self>,
+        mut engine: Harness,
+        mut gate: Option<Arc<CompactionGate>>,
+        request_id: u64,
+        key: &SessionKey,
+        nid: SessionId,
+        turn: u64,
+        input: Option<String>,
+        attachments: Vec<Attachment>,
+        reasoning: Option<norte_code_wire::Reasoning>,
+        retry: &norte_code_config::RetryConfig,
+        tx: &mpsc::Sender<ServerEvent>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), ServiceError> {
+        let mut current_nid = nid;
+        let mut input = input;
+        let mut pending_title = if turn == 1 {
+            input
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let mut stats = self.stats(key, turn);
+        let mut compacted_eagerly = false;
+        let mut retries = 0u32;
+        let mut attempted_models = std::collections::BTreeSet::new();
+        loop {
+            let mut turn_builder = engine.turn(current_nid);
+            if let Some(text) = input.take() {
+                let message = self.input_message(text, &attachments).await?;
+                turn_builder = turn_builder.input(message);
+            }
+            let mut running_turn = turn_builder.cancellation(cancellation.clone()).start();
+
+            let mut policy_stop = None;
+            let mut interrupted = false;
+            let mut cancelled_without_close = false;
+            let mut failure: Option<String> = None;
+            let mut failure_code = None;
+            let mut tool_results: Option<HashMap<String, ToolResultText>> = None;
+
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    event = running_turn.next() => event,
+                    () = cancellation.cancelled() => {
+                        if let Ok(event) = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            running_turn.next(),
+                        )
+                        .await
+                        {
+                            event
+                        } else {
+                            cancelled_without_close = true;
+                            None
+                        }
+                    }
+                };
+                let Some(event) = event else { break };
+                self.title_from_first_commit(
+                    &mut pending_title,
+                    &event,
+                    request_id,
+                    key,
+                    tx,
+                    cancellation,
+                );
+                if let EngineEvent::TurnStopped { reason, .. } = &event {
+                    policy_stop = Some(
+                        reason
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(512)
+                            .collect(),
+                    );
+                }
+                if is_compaction_abort(&event) {
+                    failure = Some(COMPACTION_SAFE_POINT.to_owned());
+                }
+                // A call that finished after the cancel is the engine's last
+                // word: report it, then end the turn, because the engine no
+                // longer owns it and will send nothing more.
+                if cancellation.is_cancelled()
+                    && matches!(event, EngineEvent::ToolCallFinished { .. })
+                {
+                    let _ = self
+                        .handle(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            &event,
+                            &mut tool_results,
+                        )
+                        .await;
+                    self.finish_turn(
+                        &mut TurnContext {
+                            engine: &engine,
+                            request_id,
+                            key,
+                            nid: current_nid,
+                            stats: &mut stats,
+                            tx,
+                            gate: gate.as_deref(),
+                            output_schema_valid: None,
+                        },
+                        norte_code_wire::Phase::Idle,
+                        Ok(false),
+                    )
+                    .await;
+                    return Ok(());
+                }
+                if matches!(event, EngineEvent::GenerationCommitted { .. }) {
+                    // That request succeeded: the next one's failure is its first
+                    // attempt, not a continuation of this one's retries.
+                    retries = 0;
+                    attempted_models.clear();
+                }
+                if matches!(event, EngineEvent::GenerationCommitted { .. })
+                    && !self
+                        .settle(&mut TurnContext {
+                            engine: &engine,
+                            request_id,
+                            key,
+                            nid: current_nid,
+                            stats: &mut stats,
+                            tx,
+                            gate: gate.as_deref(),
+                            output_schema_valid: None,
+                        })
+                        .await
+                {
+                    cancellation.cancel();
+                    return Ok(());
+                }
+                if !matches!(event, EngineEvent::Error { .. })
+                    && !self
+                        .handle(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            &event,
+                            &mut tool_results,
+                        )
+                        .await
+                {
+                    cancellation.cancel();
+                    return Ok(());
+                }
+                if cancelled_without_close {
+                    break;
+                }
+            }
+            // A turn the engine abandoned mid-call still has to end, or the
+            // session can never be used again.
+            if cancelled_without_close {
+                self.finish_turn(
+                    &mut TurnContext {
+                        engine: &engine,
+                        request_id,
+                        key,
+                        nid: current_nid,
+                        stats: &mut stats,
+                        tx,
+                        gate: gate.as_deref(),
+                        output_schema_valid: None,
+                    },
+                    norte_code_wire::Phase::Idle,
+                    Ok(false),
+                )
+                .await;
+                return Ok(());
+            }
+            let outcome = running_turn.finish().await;
+            if let Ok(result) = &outcome {
+                interrupted = result.message.as_ref().is_some_and(|message| {
+                    message
+                        .origin
+                        .as_ref()
+                        .is_some_and(|origin| origin.status == MessageStatus::Interrupted)
+                });
+            } else if let Err(error) = &outcome {
+                failure_code = Some(error_code(error));
+                failure.get_or_insert_with(|| error.to_string());
+            }
+            if outcome.is_ok() {
+                retries = 0;
+            }
+            let cancelled = cancellation.is_cancelled();
+            if interrupted || cancelled {
+                self.finish_turn(
+                    &mut TurnContext {
+                        engine: &engine,
+                        request_id,
+                        key,
+                        nid: current_nid,
+                        stats: &mut stats,
+                        tx,
+                        gate: gate.as_deref(),
+                        output_schema_valid: None,
+                    },
+                    norte_code_wire::Phase::Idle,
+                    Ok(false),
+                )
+                .await;
+                return Ok(());
+            }
+
+            let _ = self
+                .settle(&mut TurnContext {
+                    engine: &engine,
+                    request_id,
+                    key,
+                    nid: current_nid,
+                    stats: &mut stats,
+                    tx,
+                    gate: gate.as_deref(),
+                    output_schema_valid: None,
+                })
+                .await;
+            self.store_stats(key, &stats).await;
+
+            let compaction_abort = failure.as_deref().is_some_and(is_compaction_message)
+                || matches!(&outcome, Err(e) if is_compaction_message(&e.to_string()));
+
+            if !cancelled && !interrupted && compaction_abort {
+                match self
+                    .compact_and_rebuild(
+                        reasoning.clone(),
+                        &mut engine,
+                        request_id,
+                        key,
+                        current_nid,
+                        &mut stats,
+                        Some(tx),
+                    )
+                    .await
+                {
+                    Ok(Some(new_nid)) => {
+                        current_nid = new_nid;
+                    }
+                    Ok(None) => {
+                        self.finish_turn(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            norte_code_wire::Phase::Idle,
+                            Ok(false),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        emit(
+                            tx,
+                            ServerEvent::error(
+                                request_id,
+                                Some(key.clone()),
+                                ErrorCode::Internal,
+                                error.to_string(),
+                            ),
+                        )
+                        .await;
+                        self.finish_turn(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            norte_code_wire::Phase::Idle,
+                            Err(ErrorCode::Internal),
+                        )
+                        .await;
+                        return Ok(());
+                    }
+                }
+                input = None;
+                gate = None;
+                compacted_eagerly = true;
+                continue;
+            }
+
+            // A transient failure is retried by resuming the same session with
+            // no new input, so the user's message is never appended twice. The
+            // engine left the session streaming from that message.
+            if !cancelled
+                && !interrupted
+                && let Err(error) = &outcome
+                && let Some((delay, reason)) = self.admitted_retry(key, error, retry, retries)
+            {
+                if let Ok(session) = engine.session(current_nid).await {
+                    self.set_phase(key, to_phase(session.phase)).await;
+                }
+                let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+                if !emit(
+                    tx,
+                    ServerEvent::new(
+                        request_id,
+                        Some(key.clone()),
+                        ServerEventKind::RetryScheduled(norte_code_wire::RetryScheduled {
+                            turn,
+                            attempt: retries.saturating_add(1),
+                            delay_ms,
+                            reason,
+                        }),
+                    ),
+                )
+                .await
+                {
+                    return Ok(());
+                }
+                let wait_started = std::time::Instant::now();
+                let waited = tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => false,
+                    () = tokio::time::sleep(delay) => true,
+                };
+                // The clock, not the plan: a cancelled or stretched wait shows.
+                self.telemetry
+                    .record_retry_waited(current_nid, wait_started.elapsed());
+                if !waited {
+                    // Cancelled while waiting to retry: the failure that
+                    // scheduled this retry already left the session
+                    // `Streaming`, and this turn is not coming back to
+                    // lower it.
+                    self.settle_streaming_to_idle(current_nid).await;
+                    let phase = engine
+                        .session(current_nid)
+                        .await
+                        .map_or(norte_code_wire::Phase::Idle, |s| to_phase(s.phase));
+                    self.finish_turn(
+                        &mut TurnContext {
+                            engine: &engine,
+                            request_id,
+                            key,
+                            nid: current_nid,
+                            stats: &mut stats,
+                            tx,
+                            gate: gate.as_deref(),
+                            output_schema_valid: None,
+                        },
+                        phase,
+                        Ok(false),
+                    )
+                    .await;
+                    return Ok(());
+                }
+                attempted_models.insert(engine.effective_model().model.as_str().to_owned());
+                if self.plugin_configuration.get().is_some()
+                    && let Some(replacement) = self.routed_engine(
+                        key,
+                        gate.clone(),
+                        reasoning.clone(),
+                        &attempted_models,
+                        Some(engine.effective_model()),
+                    )?
+                {
+                    engine = replacement;
+                }
+                retries = retries.saturating_add(1);
+                // What the agent actually waited, hint or fallback, so the row
+                // can be audited against the provider's Retry-After.
+                self.telemetry.record_retry_wait(current_nid, delay);
+                if !emit(
+                    tx,
+                    ServerEvent::new(
+                        request_id,
+                        Some(key.clone()),
+                        ServerEventKind::RetryStarted(norte_code_wire::RetryStarted {
+                            turn,
+                            attempt: retries,
+                        }),
+                    ),
+                )
+                .await
+                {
+                    return Ok(());
+                }
+                input = None;
+                continue;
+            }
+
+            match outcome {
+                Ok(outcome) => {
+                    // A turn that parked keeps its phase; one that ended is
+                    // over, so nothing is streaming it any more. `Streaming`
+                    // here is a leftover an interceptor left behind by stopping
+                    // the turn after the input was appended. The failure arm
+                    // settles the same leftover, and the invariant is one rule
+                    // either way: the host never leaves a session it is not
+                    // streaming in `Streaming`.
+                    let settled = outcome.session.phase == crate::runtime::Phase::Running
+                        && self.settle_streaming_to_idle(current_nid).await;
+                    let phase = if settled {
+                        norte_code_wire::Phase::Idle
+                    } else {
+                        to_phase(outcome.session.phase)
+                    };
+                    if !interrupted
+                        && policy_stop.is_none()
+                        && outcome
+                            .message
+                            .as_ref()
+                            .is_some_and(|msg| !self.accepts_completion(key, msg))
+                    {
+                        policy_stop = Some("inference policy rejected completion".to_owned());
+                    }
+                    let published = self
+                        .finish_turn(
+                            &mut TurnContext {
+                                engine: &engine,
+                                request_id,
+                                key,
+                                nid: current_nid,
+                                stats: &mut stats,
+                                tx,
+                                gate: gate.as_deref(),
+                                output_schema_valid: None,
+                            },
+                            phase,
+                            super::finish::Completion::after_inference(
+                                outcome.message.is_some(),
+                                policy_stop,
+                            ),
+                        )
+                        .await;
+                    if published
+                        && !compacted_eagerly
+                        && !interrupted
+                        && outcome.session.phase == crate::runtime::Phase::Idle
+                        && let Ok((current, Some(spec), _)) = self.require_record(key)
+                        && self
+                            .compaction_due(key, &spec, current)
+                            .await
+                            .unwrap_or(false)
+                    {
+                        match self
+                            .compact_and_rebuild(
+                                reasoning.clone(),
+                                &mut engine,
+                                request_id,
+                                key,
+                                current,
+                                &mut stats,
+                                Some(tx),
+                            )
+                            .await
+                        {
+                            Ok(_) => {}
+                            Err(error) => {
+                                let _ = emit(
+                                    tx,
+                                    ServerEvent::error(
+                                        request_id,
+                                        Some(key.clone()),
+                                        ErrorCode::Internal,
+                                        error.to_string(),
+                                    ),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    let code = failure_code.unwrap_or_else(|| error_code(&error));
+                    let message = failure.unwrap_or_else(|| error.to_string());
+                    let message = if code == ErrorCode::Conflict {
+                        format!(
+                            "{message}; the session had already advanced, so this turn did not commit. \
+                             Resume the session to continue from the latest commit."
+                        )
+                    } else {
+                        message
+                    };
+                    // The turn is over and no retry follows: the engine left the
+                    // session `Streaming` so `resume` could pick it up (FR-ERR-5),
+                    // but nothing in this process will. Left there, every
+                    // `/model` queues behind an idle boundary that never
+                    // arrives. Settle it here, where the decision that there is
+                    // no retry was just made: the retry path above `continue`s
+                    // and never reaches this arm, so the resume it depends on
+                    // still finds the session as it left it.
+                    self.settle_streaming_to_idle(current_nid).await;
+                    let phase = engine
+                        .session(current_nid)
+                        .await
+                        .map_or(norte_code_wire::Phase::Idle, |s| to_phase(s.phase));
+                    emit(
+                        tx,
+                        ServerEvent::error(request_id, Some(key.clone()), code, message),
+                    )
+                    .await;
+                    if code == ErrorCode::Conflict {
+                        // The failed turn may have raced with another writer.
+                        // Send the committed history before closing the stream so
+                        // a client can reconcile its view without resending the
+                        // user's message or requiring a manual resume.
+                        for replay in self.recent_replay_events(request_id, key).await {
+                            if !emit(tx, replay).await {
+                                break;
+                            }
+                        }
+                    }
+                    self.finish_turn(
+                        &mut TurnContext {
+                            engine: &engine,
+                            request_id,
+                            key,
+                            nid: current_nid,
+                            stats: &mut stats,
+                            tx,
+                            gate: gate.as_deref(),
+                            output_schema_valid: None,
+                        },
+                        phase,
+                        Err(code),
+                    )
+                    .await;
+                }
+            }
+            break;
+        }
+        Ok(())
+    }
+
+    /// Runs a compaction and rebuilds the engine on the new session.
+    ///
+    /// The eight parameters are the turn's state; grouping them would be a
+    /// bigger change than this extraction.
+    ///
+    /// The mid-turn abort and the post-turn threshold both compact; the
+    /// differences (whether events are emitted to `tx`, whether the engine
+    /// is rebuilt) used to be copied at each site. This is the one place
+    /// that compacts, reloads the stats the compaction replaced, rebuilds
+    /// the engine and reports the new session id.
+    ///
+    /// Returns `None` when the compaction failed or left the session
+    /// unchanged: the caller finishes the turn in that case.
+    #[allow(clippy::too_many_arguments)]
+    async fn compact_and_rebuild(
+        self: &Arc<Self>,
+        reasoning: Option<norte_code_wire::Reasoning>,
+        engine: &mut Harness,
+        request_id: u64,
+        key: &SessionKey,
+        current_nid: SessionId,
+        stats: &mut Stats,
+        tx: Option<&mpsc::Sender<ServerEvent>>,
+    ) -> Result<Option<SessionId>, ServiceError> {
+        let events = self
+            .perform_compaction(
+                request_id,
+                key,
+                norte_code_wire::CompactionReason::Threshold,
+                tx,
+            )
+            .await
+            .map_err(|error| ServiceError::Compaction(format!("compaction failed: {error}")))?;
+        if let Some(tx) = tx {
+            for event in events {
+                if !emit(tx, event).await {
+                    return Ok(None);
+                }
+            }
+        }
+        let (new_nid, _, _) = self.require_record(key)?;
+        if new_nid == current_nid {
+            return Ok(None);
+        }
+        self.sessions.read(key, |record| {
+            let usage = record.durable.accounting;
+            (stats.billed, stats.requests, stats.cost, stats.unpriced) =
+                (usage.billed, usage.requests, usage.cost, usage.unpriced);
+            (stats.input_tokens, stats.output_tokens) = (usage.input_tokens, usage.output_tokens);
+            (stats.cache_read_tokens, stats.cache_write_tokens) =
+                (usage.cache_read_tokens, usage.cache_write_tokens);
+        });
+        *engine = self.live_engine(key, None, reasoning)?;
+        Ok(Some(new_nid))
+    }
+}

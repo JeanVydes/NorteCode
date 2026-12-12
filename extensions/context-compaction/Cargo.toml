@@ -1,0 +1,15 @@
+[package]
+name = "norte-code-extension-context-compaction"
+description = "An independent request-context policy for Norte Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+norte-code-plugin-api = { path = "../../norte-code-plugin-api" }
+
+[lints]
+workspace = true

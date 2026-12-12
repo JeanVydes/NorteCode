@@ -531,48 +531,6 @@ fn control_shift_enter_adds_a_newline_without_sending() {
 }
 #[test]
 
-fn escape_closing_the_plan_preview_does_not_cancel_the_turn() {
-    let mut model = model_with_active_turn();
-    for index in 0..4 {
-        model
-            .session_mut()
-            .plans
-            .push(plan(&format!("plan_{index}")));
-    }
-    let mut tree = rendered_tree(&model, 24);
-    tree.find_mut::<ui::PlanOverlay>("plan_overlay")
-        .unwrap()
-        .open(model.session().plans[3].clone());
-    ui::sync_views(&mut tree, &model);
-    assert!(
-        tree.find::<ui::PlanOverlay>("plan_overlay")
-            .expect("plan overlay")
-            .is_open()
-    );
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    assert!(!handle_key(
-        &mut tree,
-        escape(),
-        &mut commands,
-        &mut None,
-        &mut model,
-        None
-    ));
-    let queued = commands_rx.try_recv();
-    assert!(queued.is_err(), "queued command: {queued:?}");
-    assert_eq!(model.session().turn, TurnState::Thinking);
-    assert!(model.session().active_turn.is_some());
-    assert!(
-        !tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .expect("plan overlay")
-            .is_open()
-    );
-}
-#[test]
-
 fn ctrl_d_opens_and_enter_confirms_the_delete_dialog() {
     use std::collections::HashMap;
 
@@ -694,4 +652,88 @@ fn tab_and_arrows_navigate_the_delete_dialog_before_enter() {
             .expect("models")
             .confirming_delete()
     );
+}
+
+#[test]
+fn observer_can_request_control_once_but_cannot_cancel_or_detach_the_hosts_turn() {
+    let mut model = model_with_active_turn();
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    let mut tree = ui::build_tree(&model);
+    ui::sync_views(&mut tree, &model);
+    let (tx, mut rx) = mpsc::channel(4);
+    let mut commands = Some(tx);
+    for (code, mods) in [
+        (KeyCode::Esc, KeyModifiers::NONE),
+        (KeyCode::Char('g'), KeyModifiers::CONTROL),
+    ] {
+        handle_key(
+            &mut tree,
+            KeyEvent::new(code, mods),
+            &mut commands,
+            &mut None,
+            &mut model,
+            None,
+        );
+    }
+    assert!(rx.try_recv().is_err());
+    for _ in 0..2 {
+        handle_key(
+            &mut tree,
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut commands,
+            &mut None,
+            &mut model,
+            None,
+        );
+    }
+    assert!(matches!(rx.try_recv(), Ok(UiCommand::TakeControl(_))));
+    assert!(rx.try_recv().is_err());
+    assert!(model.session().takeover_pending);
+    assert!(!model.session().can_write());
+}
+
+#[test]
+fn pending_takeover_keeps_shifted_first_letter_without_replaying_enter() {
+    let mut model = model_with_active_turn();
+    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    let mut tree = ui::build_tree(&model);
+    ui::sync_views(&mut tree, &model);
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut commands = Some(tx);
+    let mut press = |tree: &mut terminalui::Tree, model: &mut UiModel, code, mods| {
+        handle_key(
+            tree,
+            KeyEvent::new(code, mods),
+            &mut commands,
+            &mut None,
+            model,
+            None,
+        );
+    };
+    press(&mut tree, &mut model, KeyCode::Char('c'), KeyModifiers::ALT);
+    assert!(matches!(rx.try_recv(), Ok(UiCommand::TakeControl(_))));
+    for (code, mods) in [
+        (KeyCode::Char('R'), KeyModifiers::SHIFT),
+        (KeyCode::Char('é'), KeyModifiers::NONE),
+        (KeyCode::Enter, KeyModifiers::NONE),
+    ] {
+        press(&mut tree, &mut model, code, mods);
+    }
+    assert!(rx.try_recv().is_err());
+    // The transfer was refused: observer keystrokes do not alter the retained draft.
+    model.session_mut().takeover_pending = false;
+    ui::sync_views(&mut tree, &model);
+    press(
+        &mut tree,
+        &mut model,
+        KeyCode::Char('x'),
+        KeyModifiers::NONE,
+    );
+    assert_eq!(
+        tree.find::<ui::Composer>("composer")
+            .unwrap()
+            .expanded_text(),
+        "Ré"
+    );
+    assert!(rx.try_recv().is_err());
 }

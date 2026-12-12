@@ -2,14 +2,14 @@ use super::{CanonicalEvent, CatalogKind};
 
 #[test]
 fn the_tag_and_its_kind_decode_together() {
-    let payload = serde_json::json!({"event": "agent_catalog", "kind": "plans", "entries": []});
+    let payload = serde_json::json!({"event": "agent_catalog", "kind": "providers", "entries": []});
     assert_eq!(
         CanonicalEvent::decode(&payload),
         Some(CanonicalEvent::AgentCatalog {
-            kind: CatalogKind::Plans
+            kind: CatalogKind::Providers
         })
     );
-    assert!(CanonicalEvent::plan_list().matches(&payload));
+    assert!(CanonicalEvent::catalog_providers().matches(&payload));
     assert!(!CanonicalEvent::agent_models().matches(&payload));
 }
 

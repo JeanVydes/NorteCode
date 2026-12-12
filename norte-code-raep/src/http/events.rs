@@ -45,14 +45,7 @@ struct StreamAttachmentGuard {
 
 impl Drop for StreamAttachmentGuard {
     fn drop(&mut self) {
-        let host = Arc::clone(&self.host);
-        let session_id = self.session_id.clone();
-        let attachment = self.attachment.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                host.detach_stream(&session_id, &attachment).await;
-            });
-        }
+        self.host.detach_stream(&self.session_id, &self.attachment);
     }
 }
 
@@ -81,7 +74,6 @@ pub(super) async fn events(
     let Some(permit) = host.try_connection() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let receiver = host.subscribe();
     let resume_from_seq = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -120,6 +112,17 @@ pub(super) async fn events(
             options: None,
         }
     };
+    let review = headers
+        .get(norte_code_wire::approval::REVIEW_REQUEST_HEADER)
+        .is_some_and(|v| v == "interactive");
+    if review
+        && (!host.authentication_enabled()
+            || attach_payload.mode != Some(AttachMode::Controller)
+            || attach_payload.takeover.is_none()
+            || session_id == "new")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut attach = Envelope {
         kind: FrameType::Standard(StandardFrameType::SessionAttach),
         payload: payload(attach_payload),
@@ -144,8 +147,11 @@ pub(super) async fn events(
     let request_id = attach.id.clone();
     let request_session_id = attach.session_id.clone();
     let mut initial = vec![host.hello()];
-    match host.handle_stream(attach, &principal).await {
-        Ok(frames) => initial.extend(frames),
+    let receiver = match host.open_event_stream(attach, &principal).await {
+        Ok((frames, live)) => {
+            initial.extend(frames);
+            live
+        }
         Err(error) => {
             return (
                 error_status(&error),
@@ -157,7 +163,7 @@ pub(super) async fn events(
             )
                 .into_response();
         }
-    }
+    };
     let stream_session_id = initial
         .iter()
         .find(|frame| frame.kind == FrameType::Standard(StandardFrameType::SessionAttached))
@@ -168,8 +174,17 @@ pub(super) async fn events(
         .then(|| StreamAttachmentGuard {
             host: Arc::clone(&host),
             session_id: stream_session_id.clone(),
-            attachment: request_id,
+            attachment: request_id.clone(),
         });
+    let review_secret = if review {
+        match host.enable_review(&stream_session_id, &principal, &request_id) {
+            Ok(secret) => Some(secret),
+            Err(_) => return StatusCode::FORBIDDEN.into_response(),
+        }
+    } else {
+        None
+    };
+    receiver.retain_sse_prelude(&mut initial);
     let seen = Arc::new(std::sync::Mutex::new(SeenFrames::from_initial(
         initial.iter().map(|frame| frame.id.clone()),
     )));
@@ -196,7 +211,7 @@ pub(super) async fn events(
                 return None;
             }
             loop {
-                match receiver.recv().await {
+                match receiver.next_sse_frame().await {
                     Ok(frame)
                         if frame.session_id == session_id
                             && seen
@@ -248,9 +263,18 @@ pub(super) async fn events(
                 .text("keepalive"),
         )
         .into_response();
+    if let Some(secret) = review_secret {
+        let Ok(mut value) = HeaderValue::from_str(&secret.to_string()) else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        value.set_sensitive(true);
+        response
+            .headers_mut()
+            .insert(norte_code_wire::approval::CONTROLLER_HEADER, value);
+    }
     response
         .headers_mut()
-        .insert("cache-control", HeaderValue::from_static("no-cache"));
+        .insert("cache-control", HeaderValue::from_static("no-store"));
     response
         .headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));

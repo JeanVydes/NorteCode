@@ -3,12 +3,33 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use norte_code_wire::{CanonicalEvent, ClientRequestKind};
+use norte_code_wire::{CanonicalEvent, ClientRequest, ClientRequestKind};
 use raep_types::{Envelope, FrameType};
 
 use super::{ApiError, CommandResponse, RestClient};
 
 impl RestClient {
+    pub(crate) fn command_frame(
+        session: Option<&str>,
+        operation: ClientRequestKind,
+    ) -> Result<Envelope<Value>, ApiError> {
+        let timestamp = super::now_millis()?;
+        let request = ClientRequest {
+            request_id: u64::try_from(timestamp)
+                .map_err(|e| ApiError::InvalidResponse(e.to_string()))?,
+            kind: operation,
+        };
+        let mut frame = Envelope::new(
+            FrameType::Extension("norte_code.command".to_owned()),
+            serde_json::to_value(request).map_err(|e| ApiError::InvalidResponse(e.to_string()))?,
+            timestamp,
+        );
+        if let Some(session) = session {
+            session.clone_into(&mut frame.session_id);
+        }
+        Ok(frame)
+    }
+
     pub(super) async fn command_ok(
         &self,
         session: Option<&str>,

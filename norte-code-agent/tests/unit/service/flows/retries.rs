@@ -2,7 +2,7 @@ use super::super::*;
 
 #[tokio::test]
 
-async fn a_transient_failure_retries_the_same_session() {
+async fn a_transient_failure_retries_the_same_session_using_its_own_profile() {
     let reference = ModelRef::new(
         ProviderId::new("test").expect("provider"),
         ModelId::new("scripted").expect("model"),
@@ -18,11 +18,24 @@ async fn a_transient_failure_retries_the_same_session() {
     config.retry.max_attempts = 1;
     config.retry.max_delay_ms = 10;
     config.retry.backoff_ms = 1;
-    let (service, _store) = persistent_service_with_config(config, model).await;
+    let mut base = config.clone();
+    base.retry.max_attempts = 0;
+    config.id = "retry-worker".to_owned();
+    config.default_provider = Some("test".to_owned());
+    config.default_model = Some("scripted".to_owned());
+    let (service, _store) = persistent_service_with_config(base.clone(), model).await;
+    let service = service.with_agent_profiles(std::collections::BTreeMap::from([
+        (base.id.clone(), base),
+        (config.id.clone(), config),
+    ]));
+    let key = service
+        .start_session_for("retry-worker".to_owned(), None)
+        .await
+        .expect("named session");
     let events = drain(
         &service,
         ClientRequestKind::SendMessage {
-            session: None,
+            session: Some(key),
             text: "work".to_owned(),
             attachments: Vec::new(),
             reasoning: None,
@@ -168,7 +181,7 @@ async fn a_retry_count_belongs_to_one_request() {
     let call = CallId::new();
     let scripted = Arc::new(
         ScriptedModel::new(reference)
-            .turn_tool_call(call, "todo", &serde_json::json!({"todos": []}))
+            .turn_tool_call(call, "manage_jobs", &serde_json::json!({}))
             .turn_text("done"),
     );
     let model = Arc::new(FailsPerRequest::new(Arc::clone(&scripted), vec![1, 2]));

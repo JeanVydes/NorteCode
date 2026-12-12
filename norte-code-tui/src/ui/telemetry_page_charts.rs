@@ -107,7 +107,7 @@ impl TelemetryPage {
         self.chart_tuning.density = if self.chart_tuning.density >= 6 {
             2
         } else {
-            self.chart_tuning.density + 1
+            self.chart_tuning.density.saturating_add(1)
         };
     }
 
@@ -369,7 +369,8 @@ impl TelemetryPage {
         };
         let max = isize::try_from(self.bucket_labels.len().saturating_sub(1)).unwrap_or(isize::MAX);
         let current = isize::try_from(chart.state.scroll_back).unwrap_or(isize::MAX);
-        chart.state.scroll_back = usize::try_from((current + delta).clamp(0, max)).unwrap_or(0);
+        chart.state.scroll_back =
+            usize::try_from(current.saturating_add(delta).clamp(0, max)).unwrap_or(0);
     }
 
     pub(crate) fn scroll_chart_view(&mut self, delta: isize) {
@@ -377,7 +378,7 @@ impl TelemetryPage {
             return;
         }
         if self.chart_grid {
-            self.scroll_chart_history(-delta);
+            self.scroll_chart_history(delta.saturating_neg());
         } else {
             self.chart_scroll.scroll(delta, CHART_ROWS);
         }
@@ -399,10 +400,10 @@ impl TelemetryPage {
     fn paint_chart_slot(&mut self, layout: ChartSlotLayout, cx: &mut Context, theme: &Theme) {
         let page = &mut self.chart_page;
         let body = paint_slot_title(page, layout.y, layout.area.width, layout.title, theme);
-        let body_y = layout.y + 1;
+        let body_y = layout.y.saturating_add(1);
         let pointer_origin = (
             i32::from(layout.area.x),
-            i32::from(layout.area.y) - i32::from(layout.offset),
+            i32::from(layout.area.y).saturating_sub(i32::from(layout.offset)),
         );
         match layout.index {
             0 | 1 | 3 => {
@@ -448,7 +449,10 @@ impl TelemetryPage {
         if layout.index == 0 {
             self.chart_areas.push(Rect {
                 x: layout.area.x,
-                y: layout.area.y + body_y.saturating_sub(layout.offset),
+                y: layout
+                    .area
+                    .y
+                    .saturating_add(body_y.saturating_sub(layout.offset)),
                 width: layout.area.width,
                 height: CHART_SLOT - 1,
             });
@@ -457,7 +461,7 @@ impl TelemetryPage {
             paint_time_labels(
                 &self.bucket_labels,
                 page,
-                body_y + CHART_SLOT - 1,
+                body_y.saturating_add(CHART_SLOT).saturating_sub(1),
                 layout.area.width,
                 layout.window,
                 theme,
@@ -465,7 +469,10 @@ impl TelemetryPage {
         }
         self.chart_areas.push(Rect {
             x: layout.area.x,
-            y: layout.area.y + body_y.saturating_sub(layout.offset),
+            y: layout
+                .area
+                .y
+                .saturating_add(body_y.saturating_sub(layout.offset)),
             width: layout.area.width,
             height: CHART_SLOT - 1,
         });
@@ -519,16 +526,18 @@ impl TelemetryPage {
         for (index, title_text) in CHART_TITLES.iter().enumerate() {
             let column = index % GRID;
             let row = index / GRID;
-            let width = base_width + u16::from(column < usize::from(extra_width));
-            let height = base_height + u16::from(row < usize::from(extra_height));
-            let x = area.x
-                + (base_width * u16::try_from(column).unwrap_or(0))
-                + GAP * u16::try_from(column).unwrap_or(0)
-                + u16::try_from(column.min(usize::from(extra_width))).unwrap_or(0);
-            let y = area.y
-                + (base_height * u16::try_from(row).unwrap_or(0))
-                + GAP * u16::try_from(row).unwrap_or(0)
-                + u16::try_from(row.min(usize::from(extra_height))).unwrap_or(0);
+            let width = base_width.saturating_add(u16::from(column < usize::from(extra_width)));
+            let height = base_height.saturating_add(u16::from(row < usize::from(extra_height)));
+            let x = area
+                .x
+                .saturating_add(base_width.saturating_mul(u16::try_from(column).unwrap_or(0)))
+                .saturating_add(GAP.saturating_mul(u16::try_from(column).unwrap_or(0)))
+                .saturating_add(u16::try_from(column.min(usize::from(extra_width))).unwrap_or(0));
+            let y = area
+                .y
+                .saturating_add(base_height.saturating_mul(u16::try_from(row).unwrap_or(0)))
+                .saturating_add(GAP.saturating_mul(u16::try_from(row).unwrap_or(0)))
+                .saturating_add(u16::try_from(row.min(usize::from(extra_height))).unwrap_or(0));
             let title = Rect::new(x, y, width, 1);
             buf.set_style(title, Style::default().bg(theme.secondary));
             buf.set_stringn(
@@ -618,7 +627,9 @@ impl TelemetryPage {
             let layout = ChartSlotLayout {
                 index,
                 title,
-                y: u16::try_from(index).unwrap_or(u16::MAX) * (CHART_SLOT + CHART_GAP),
+                y: u16::try_from(index)
+                    .unwrap_or(u16::MAX)
+                    .saturating_mul(CHART_SLOT.saturating_add(CHART_GAP)),
                 window,
                 area,
                 offset,
@@ -644,88 +655,9 @@ fn bucket_hover_labels(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_cost_mix(
-    provider_chart: &mut PieChart,
-    model_chart: &mut PieChart,
-    model_tokens_chart: &mut PieChart,
-    area: Rect,
-    pointer_origin: (i32, i32),
-    buf: &mut Buffer,
-    cx: &mut Context,
-    theme: &Theme,
-) {
-    if area.width < 24 || area.height < 2 {
-        return;
-    }
-    // Three pies share the row: spend per provider, spend per model, and the
-    // models by tokens, which is what a model that reports no price still has.
-    let third = area.width / 3;
-    let chart_width = third.saturating_sub(1);
-    let second_x = area.x + third;
-    let third_x = area.x + third * 2;
-    let third_width = area.width.saturating_sub(third * 2);
-    let header_style = Style::default().fg(theme.muted);
-    for (x, width, title) in [
-        (area.x, chart_width, "provider"),
-        (second_x, chart_width, "model"),
-        (third_x, third_width, "model · tokens"),
-    ] {
-        buf.set_stringn(x, area.y, title, usize::from(width), header_style);
-    }
-    let chart_area = |x, width| Rect::new(x, area.y + 1, width, area.height.saturating_sub(1));
-    for (chart, x, width) in [
-        (provider_chart, area.x, chart_width),
-        (model_chart, second_x, chart_width),
-        (model_tokens_chart, third_x, third_width),
-    ] {
-        chart.set_pointer_origin(pointer_origin.0, pointer_origin.1);
-        chart.render(chart_area(x, width), buf, cx, theme);
-    }
-}
-
-/// Models by the tokens they moved, so a model with no reported price still
-/// shows up in the mix.
-fn model_token_slices(
-    overview: Option<&norte_code_wire::TelemetryOverview>,
-    theme: &Theme,
-) -> Vec<PieSlice> {
-    let mut values: Vec<(String, f64)> = overview
-        .map(|overview| {
-            overview
-                .models
-                .iter()
-                .map(|bucket| {
-                    let tokens = bucket.input_tokens.saturating_add(bucket.output_tokens);
-                    #[allow(clippy::cast_precision_loss)]
-                    let tokens = tokens as f64;
-                    (bucket.key.clone(), tokens)
-                })
-                .filter(|(_, tokens)| *tokens > 0.0)
-                .collect()
-        })
-        .unwrap_or_default();
-    values.sort_by(|left, right| right.1.total_cmp(&left.1));
-    let colors = [
-        theme.accent,
-        theme.success,
-        theme.warning,
-        theme.destructive,
-        theme.foreground,
-    ];
-    let mut slices: Vec<PieSlice> = values
-        .drain(..)
-        .take(colors.len())
-        .enumerate()
-        .map(|(index, (label, tokens))| PieSlice::new(label, tokens, colors[index]))
-        .collect();
-    let other: f64 = values.into_iter().map(|(_, tokens)| tokens).sum();
-    if other > 0.0 {
-        slices.push(PieSlice::new("Other", other, theme.muted));
-    }
-    slices
-}
-
+#[path = "telemetry_chart_mix.rs"]
+mod telemetry_chart_mix;
+use telemetry_chart_mix::{model_token_slices, paint_cost_mix};
 impl TelemetryPage {
     fn chart_by_index_mut(&mut self, index: usize) -> Option<&mut LineChart> {
         match index {
@@ -786,24 +718,5 @@ fn cost_slices(
             }
         }
     }
-    let mut values: Vec<_> = grouped.into_iter().collect();
-    values.sort_by(|left, right| right.1.total_cmp(&left.1));
-    let colors = [
-        theme.accent,
-        theme.success,
-        theme.warning,
-        theme.destructive,
-        theme.foreground,
-    ];
-    let mut slices: Vec<_> = values
-        .drain(..)
-        .take(colors.len())
-        .enumerate()
-        .map(|(index, (label, cost))| PieSlice::new(label, cost, colors[index]))
-        .collect();
-    let other: f64 = values.into_iter().map(|(_, cost)| cost).sum();
-    if other > 0.0 {
-        slices.push(PieSlice::new("Other", other, theme.muted));
-    }
-    slices
+    telemetry_chart_mix::ranked_slices(grouped.into_iter().collect(), theme)
 }

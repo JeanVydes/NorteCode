@@ -107,18 +107,11 @@ impl Draft {
             next.push(Segment::Text(insert.to_owned()));
         }
         push_text_suffix(&mut next, self.segments.get(end_segment), end_offset);
-        let tail = if matches!(self.segments.get(end_segment), Some(Segment::Chip(_))) {
-            end_segment
-        } else {
-            end_segment + 1
-        };
-        for segment in self.segments.iter().skip(tail) {
-            next.push(segment.clone());
-        }
+        self.push_tail(&mut next, end_segment);
 
         self.segments = merge_text(next);
         self.rebuild();
-        start + insert.chars().count()
+        start.saturating_add(insert.chars().count())
     }
 
     /// Turn a long paste into one atomic chip.
@@ -171,28 +164,26 @@ impl Draft {
     /// The expanded text covered by a display range.
     pub(crate) fn expanded_range(&self, start: usize, end: usize) -> String {
         let (start, end) = self.expand_range(start, end);
-        let chars = self.display.chars().collect::<Vec<_>>();
-        let mut out = String::new();
-        let mut position = start;
-        for span in self
-            .spans
-            .iter()
-            .filter(|span| span.end > start && span.start < end)
-        {
-            if span.start > position {
-                out.extend(chars[position..span.start].iter());
+        let mut result = String::new();
+        let mut position = 0usize;
+        for segment in &self.segments {
+            if position >= end {
+                break;
             }
-            let Some(chip) = self.chip(span.id) else {
-                position = span.end;
-                continue;
-            };
-            out.push_str(&chip.expanded_text());
-            position = span.end;
+            let next = position.saturating_add(segment_width(segment));
+            if next > start {
+                match segment {
+                    Segment::Text(text) => result.extend(
+                        text.chars()
+                            .skip(start.saturating_sub(position))
+                            .take(end.min(next).saturating_sub(start.max(position))),
+                    ),
+                    Segment::Chip(chip) => result.push_str(&chip.expanded_text()),
+                }
+            }
+            position = next;
         }
-        if position < end {
-            out.extend(chars[position..end].iter());
-        }
-        out
+        result
     }
 
     /// The upload parts the message must carry.
@@ -218,9 +209,7 @@ impl Draft {
         push_text_prefix(&mut next, self.segments.get(segment), offset);
         next.push(Segment::Chip(chip));
         push_text_suffix(&mut next, self.segments.get(segment), offset);
-        for part in self.segments.iter().skip(segment + 1) {
-            next.push(part.clone());
-        }
+        self.push_tail(&mut next, segment);
 
         self.segments = merge_text(next);
         self.rebuild();
@@ -230,6 +219,12 @@ impl Draft {
             .map_or(point, |span| span.end)
     }
 
+    fn push_tail(&self, next: &mut Vec<Segment>, at: usize) {
+        // Text at the cut has already been split. A chip at the cut remains whole.
+        let skip = usize::from(matches!(self.segments.get(at), Some(Segment::Text(_))));
+        next.extend(self.segments.iter().skip(at.saturating_add(skip)).cloned());
+    }
+
     fn next_chip_id(&mut self) -> ChipId {
         let id = ChipId::new(self.next_id);
         self.next_id = self.next_id.saturating_add(1);
@@ -237,8 +232,9 @@ impl Draft {
     }
 
     fn expand_range(&self, start: usize, end: usize) -> (usize, usize) {
-        let mut start = start;
-        let mut end = end.max(start);
+        let limit = self.len();
+        let mut start = start.min(limit);
+        let mut end = end.max(start).min(limit);
         for span in &self.spans {
             if span.end > start && span.start < end {
                 start = start.min(span.start);
@@ -249,16 +245,16 @@ impl Draft {
     }
 
     fn locate(&self, index: usize) -> (usize, usize) {
-        let mut position = 0;
+        let mut position = 0usize;
         for (cursor, segment) in self.segments.iter().enumerate() {
-            let width = segment_width(segment);
-            if index < position + width {
-                return (cursor, index - position);
+            let next = position.saturating_add(segment_width(segment));
+            if index < next {
+                return (cursor, index.saturating_sub(position));
             }
-            if index == position + width {
-                return (cursor + 1, 0);
+            if index == next {
+                return (cursor.saturating_add(1), 0);
             }
-            position += width;
+            position = next;
         }
         (self.segments.len(), 0)
     }
@@ -274,22 +270,26 @@ impl Draft {
             }
             let kind = chip.kind();
             let slot = slot_of(kind);
-            counts[slot] += 1;
-            chip.set_label(ChipLabel::uploaded(kind, counts[slot]));
+            if let Some(count) = counts.get_mut(slot) {
+                *count = count.saturating_add(1);
+                chip.set_label(ChipLabel::uploaded(kind, *count));
+            }
         }
 
         let mut display = String::new();
+        let mut end = 0usize;
         let mut spans = Vec::new();
         for segment in &self.segments {
+            let start = end;
+            end = start.saturating_add(segment_width(segment));
             match segment {
                 Segment::Text(text) => display.push_str(text),
                 Segment::Chip(chip) => {
-                    let start = display.chars().count();
                     display.push_str(chip.label().as_str());
                     spans.push(ChipSpan {
                         id: chip.id(),
                         start,
-                        end: display.chars().count(),
+                        end,
                     });
                 }
             }

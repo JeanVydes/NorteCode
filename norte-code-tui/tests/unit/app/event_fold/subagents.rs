@@ -9,7 +9,7 @@ use crate::session_state::SubagentRow;
 use crate::ui;
 use crate::ui_model::UiModel;
 
-fn folded(kind: &ServerEventKind) -> (UiModel, Tree) {
+fn folded(kind: &norte_code_client::ReceivedKind) -> (UiModel, Tree) {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = ui::build_tree(&model);
@@ -17,7 +17,7 @@ fn folded(kind: &ServerEventKind) -> (UiModel, Tree) {
     (model, tree)
 }
 
-fn started(id: &str, task: &str) -> ServerEventKind {
+fn started(id: &str, task: &str) -> norte_code_client::ReceivedKind {
     ServerEventKind::ChildSessionStarted(ChildSessionStarted {
         child_session_id: id.to_owned(),
         agent_id: "explorer".to_owned(),
@@ -27,7 +27,7 @@ fn started(id: &str, task: &str) -> ServerEventKind {
     })
 }
 
-fn updated(id: &str, state: ChildState, summary: Option<&str>) -> ServerEventKind {
+fn updated(id: &str, state: ChildState, summary: Option<&str>) -> norte_code_client::ReceivedKind {
     ServerEventKind::ChildSessionUpdated(ChildSessionUpdated {
         child_session_id: id.to_owned(),
         state,

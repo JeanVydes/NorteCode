@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use norte_code_protocol::config::RaepLimitsConfig;
+use norte_code_config::RaepLimitsConfig;
 
 const DEFAULT_REPLAY_CAPACITY: usize = 2_000;
 const DEFAULT_MAX_CONNECTIONS: usize = 64;
@@ -20,7 +20,10 @@ pub(crate) fn env_limit(name: &str, default: usize) -> usize {
 }
 
 /// Host configuration independent of the HTTP listener.
-#[derive(Clone, Debug)]
+///
+/// Its `Debug` is written by hand because two of its fields are credentials:
+/// the bearer token and every principal's token. Printing a configuration - in
+/// a log, an error or a panic - must never print one.
 pub struct HostConfig {
     /// Agent identifier accepted during attachment.
     pub agent_id: String,
@@ -28,12 +31,10 @@ pub struct HostConfig {
     pub server_version: String,
     /// Broadcast channel capacity for live frames.
     pub replay_capacity: usize,
-    /// Directory holding one replay file per session.
-    pub replay_dir: std::path::PathBuf,
-    /// Maximum bytes retained per session's replay file.
-    pub replay_bytes: u64,
     /// Maximum number of concurrently running jobs per session.
     pub max_concurrent_jobs: usize,
+    /// Optional service-wide cap on active delegated executions across all parents.
+    pub max_concurrent_subagents_global: Option<std::num::NonZeroUsize>,
     /// Duration for which terminal job output remains queryable.
     pub job_output_retention_s: u64,
     /// Maximum number of command results retained for idempotent retries.
@@ -61,6 +62,71 @@ pub struct HostConfig {
     pub max_connections: usize,
     /// Maximum time spent handling one command, in milliseconds.
     pub command_timeout_ms: u64,
+    /// Where exported bundles, imports and replay files are written.
+    ///
+    /// It is the durable data directory the composition root chose, so the
+    /// adapter never decides a storage location of its own.
+    pub data_dir: std::path::PathBuf,
+}
+
+impl std::fmt::Debug for HostConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostConfig")
+            .field("agent_id", &self.agent_id)
+            .field("server_version", &self.server_version)
+            .field("replay_capacity", &self.replay_capacity)
+            .field("max_concurrent_jobs", &self.max_concurrent_jobs)
+            .field(
+                "max_concurrent_subagents_global",
+                &self.max_concurrent_subagents_global,
+            )
+            .field("job_output_retention_s", &self.job_output_retention_s)
+            .field("idempotency_capacity", &self.idempotency_capacity)
+            .field("max_queued_inputs", &self.max_queued_inputs)
+            .field("max_frame_bytes", &self.max_frame_bytes)
+            .field(
+                "auth_token",
+                &self.auth_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "auth_principals",
+                &format!("<{} token(s)>", self.auth_principals.len()),
+            )
+            .field("allowed_origins", &self.allowed_origins)
+            .field("max_artifact_bytes", &self.max_artifact_bytes)
+            .field("max_export_bytes", &self.max_export_bytes)
+            .field("export_ttl_s", &self.export_ttl_s)
+            .field("max_connections", &self.max_connections)
+            .field("command_timeout_ms", &self.command_timeout_ms)
+            .field("data_dir", &self.data_dir)
+            .finish()
+    }
+}
+
+impl Clone for HostConfig {
+    fn clone(&self) -> Self {
+        Self {
+            agent_id: self.agent_id.clone(),
+            server_version: self.server_version.clone(),
+            replay_capacity: self.replay_capacity,
+            max_concurrent_jobs: self.max_concurrent_jobs,
+            max_concurrent_subagents_global: self.max_concurrent_subagents_global,
+            job_output_retention_s: self.job_output_retention_s,
+            idempotency_capacity: self.idempotency_capacity,
+            max_queued_inputs: self.max_queued_inputs,
+            max_frame_bytes: self.max_frame_bytes,
+            auth_token: self.auth_token.clone(),
+            auth_principals: self.auth_principals.clone(),
+            allowed_origins: self.allowed_origins.clone(),
+            max_artifact_bytes: self.max_artifact_bytes,
+            max_export_bytes: self.max_export_bytes,
+            export_ttl_s: self.export_ttl_s,
+            max_connections: self.max_connections,
+            command_timeout_ms: self.command_timeout_ms,
+            data_dir: self.data_dir.clone(),
+        }
+    }
 }
 
 impl Default for HostConfig {
@@ -69,12 +135,8 @@ impl Default for HostConfig {
             agent_id: "norte-code".to_owned(),
             server_version: env!("CARGO_PKG_VERSION").to_owned(),
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", DEFAULT_REPLAY_CAPACITY),
-            // A host embedded without a database (tests, tooling) must not
-            // write into the source tree. The server binary points this at
-            // the database's directory.
-            replay_dir: std::env::temp_dir().join("norte-code-replay"),
-            replay_bytes: 8 * 1024 * 1024,
             max_concurrent_jobs: 8,
+            max_concurrent_subagents_global: None,
             job_output_retention_s: 86_400,
             idempotency_capacity: 4_096,
             max_queued_inputs: 8,
@@ -90,6 +152,9 @@ impl Default for HostConfig {
             export_ttl_s: 3600,
             max_connections: env_limit("NORTE_CODE_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
             command_timeout_ms: 120_000,
+            // An embedded host without a database (tests, tooling) must not
+            // write into the source tree; the server sets its own on startup.
+            data_dir: std::env::temp_dir().join("norte-code"),
         }
     }
 }
@@ -105,8 +170,8 @@ impl HostConfig {
         Self {
             agent_id,
             replay_capacity: env_limit("NORTE_CODE_REPLAY_CAPACITY", limits.replay_capacity),
-            replay_bytes: limits.replay_bytes,
             max_concurrent_jobs: limits.max_concurrent_jobs,
+            max_concurrent_subagents_global: limits.max_concurrent_subagents_global,
             job_output_retention_s: limits.job_output_retention_s,
             idempotency_capacity: limits.idempotency_capacity,
             max_queued_inputs: limits.max_queued_inputs,
@@ -120,3 +185,7 @@ impl HostConfig {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/host/authorization.rs"]
+mod tests;

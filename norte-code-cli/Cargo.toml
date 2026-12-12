@@ -18,12 +18,21 @@ name = "norte-schema"
 path = "src/bin/schema.rs"
 
 [dependencies]
+norte-code-config = { path = "../norte-code-config" }
 norte-code-tui = { path = "../norte-code-tui" }
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
-norte-code-agent = { path = "../norte-code-agent" }
 norte-code-raep = { path = "../norte-code-raep" }
+norte-code-plugin-host = { path = "../norte-code-plugin-host" }
+norte-code-plugin-api = { path = "../norte-code-plugin-api" }
+norte-code-extension-context-compaction = { path = "../extensions/context-compaction" }
+norte-code-extension-session-orchestration = { path = "../extensions/session-orchestration" }
+norte-code-extension-lifecycle-observations = { path = "../extensions/lifecycle-observations" }
+norte-code-extension-inference-policy = { path = "../extensions/inference-policy" }
+norte-code-extension-review-tools = { path = "../extensions/review-tools" }
+norte-code-extension-context-recall = { path = "../extensions/context-recall" }
+norte-code-extension-prompt-guidance = { path = "../extensions/prompt-guidance" }
 clap = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
@@ -33,6 +42,13 @@ tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["termios"] }
+
+[dev-dependencies]
+norte-code-agent = { path = "../norte-code-agent" }
 
 [lints]
 workspace = true

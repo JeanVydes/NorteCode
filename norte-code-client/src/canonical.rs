@@ -27,6 +27,15 @@ impl CanonicalPayload {
         })
     }
 
+    /// Decode a strict body after recognizing and consuming its canonical discriminator.
+    pub(crate) fn into_body<T: serde::de::DeserializeOwned>(mut self) -> Result<T, ClientError> {
+        if let Some(fields) = self.value.as_object_mut() {
+            fields.remove("event");
+        }
+        serde_json::from_value(self.value)
+            .map_err(|error| ClientError::new(format!("invalid RAEP canonical payload: {error}")))
+    }
+
     /// Decodes the whole payload into `T`.
     pub(crate) fn decode<T: serde::de::DeserializeOwned>(&self) -> Result<T, ClientError> {
         serde_json::from_value(self.value.clone())

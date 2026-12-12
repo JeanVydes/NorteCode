@@ -1,5 +1,4 @@
 //! The request: from the session's history to what the model receives.
-//!
 //! The history is reconstructed into the wire-ready message sequence, the
 //! layers get to change it, and the stream that comes back is accumulated into
 //! the assistant message the turn commits.
@@ -31,31 +30,10 @@ use super::{
     stream_delta,
 };
 
-const CONTEXT_SAFETY_MARGIN: u64 = 4096;
-const MIN_CONTEXT_SAFE_OUTPUT: u64 = 512;
-
-fn context_safe_output(
-    requested: Option<u64>,
-    max_context: Option<u64>,
-    messages: &[Message],
-    tools: &[norte::tool::ToolSpec],
-) -> Option<u64> {
-    let requested = requested?;
-    let Some(max_context) = max_context else {
-        return Some(requested);
-    };
-    let prompt_bytes = serde_json::to_vec(&(messages, tools)).unwrap_or_default();
-    let estimated_prompt = (prompt_bytes.len() as u64).div_ceil(4);
-    let available = max_context.saturating_sub(estimated_prompt + CONTEXT_SAFETY_MARGIN);
-    // The prompt estimate is intentionally approximate. Near or beyond the
-    // context limit, do not turn that estimate into a tiny output cap that can
-    // make an otherwise usable continuation fail at the provider.
-    Some(if available < MIN_CONTEXT_SAFE_OUTPUT {
-        requested
-    } else {
-        requested.min(available)
-    })
-}
+mod output_budget;
+#[cfg(test)]
+use output_budget::CONTEXT_SAFETY_MARGIN;
+use output_budget::context_safe_output;
 
 /// The interrupted message every cancellation path commits: an empty
 /// assistant message marked `Interrupted`, with the digest of the request
@@ -86,9 +64,12 @@ impl Harness {
         cancellation: &CancellationToken,
     ) -> Result<(Message, bool)> {
         let mut history = history;
+        let projected = self.project_history(session, &mut history).await?;
+        self.project_prompt(&mut history).await?;
         for message in &mut history {
             crate::plugin_artifact::PluginArtifact::omit_from_request(message);
         }
+        let projected = self.project_guidance(&mut history, projected);
         let model_ref = self.model.reference().clone();
         let capabilities = self.model.capabilities();
         let prepared = tokio::select! {
@@ -132,7 +113,10 @@ impl Harness {
             .flat_map(|message| message.parts.iter().cloned())
             .collect();
         capabilities.check_parts(&model_ref, &sent_parts)?;
-        let tools = self.effective_tools(options)?;
+        let mut tools = self.effective_tools(options)?;
+        if let Some(policy) = &self.authorization {
+            policy.filter(session.id, session.turn, &mut tools);
+        }
         capabilities.check_tools(&model_ref, &tools)?;
         let reasoning = options.reasoning.unwrap_or(self.config.reasoning);
         capabilities.check_reasoning(&model_ref, reasoning)?;
@@ -174,7 +158,13 @@ impl Harness {
         let continuation = Digesting {
             model: &*self.model,
             digest: &wire_digest,
+            projection: projected.as_ref(),
         };
+        if projected.as_ref().is_some_and(|grant| !grant.active()) {
+            return Err(Error::InvalidInput(
+                "request projection was revoked during preparation".into(),
+            ));
+        }
         let stream = tokio::select! {
             biased;
             () = cancellation.cancelled() => {

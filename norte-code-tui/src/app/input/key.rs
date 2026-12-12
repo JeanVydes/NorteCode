@@ -9,13 +9,15 @@ use crate::ui_model::{SessionAttachmentState, Tab, TurnState, UiModel};
 
 use super::super::event_fold::{notice, toast};
 use super::palette::handle_palette_key;
+#[path = "turn_controls.rs"]
+mod turn_controls;
 use super::slash_actions::{
     execute_slash_command, handle_slash_suggestion_key, sync_slash_suggestions,
 };
 use super::{
-    cycle_theme, digit_switches_tab, drain_older_history, scroll_page, settle_input, switch_tab,
-    toggle_list_focus,
+    cycle_theme, digit_switches_tab, scroll_page, settle_input, switch_tab, toggle_list_focus,
 };
+use turn_controls::{cancel_active_turn, detach_active_call};
 
 fn models_page(tree: &terminalui::Tree) -> Option<&ui::ModelsPage> {
     tree.find::<ui::ModelsPage>("models")
@@ -46,13 +48,10 @@ fn warn_about_unremovable_key(tree: &mut terminalui::Tree, model: &UiModel) -> b
     true
 }
 
-fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
+pub(super) fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let prompt_open = tree
         .find::<ui::KeyPrompt>("key_prompt")
         .is_some_and(ui::KeyPrompt::is_open);
-    let plan_open = tree
-        .find::<ui::PlanOverlay>("plan_overlay")
-        .is_some_and(ui::PlanOverlay::is_open);
     let host_open = tree
         .find::<ui::HostOverlay>("host_overlay")
         .is_some_and(ui::HostOverlay::is_open);
@@ -62,19 +61,10 @@ fn overlay_owns_enter(tree: &terminalui::Tree) -> bool {
     let artifacts_open = tree
         .find::<ui::ArtifactsOverlay>("artifacts_overlay")
         .is_some_and(ui::ArtifactsOverlay::is_open);
-    let todos_open = tree
-        .find::<ui::TodoOverlay>("todo_overlay")
-        .is_some_and(ui::TodoOverlay::is_open);
     let mcp_open = tree
         .find::<ui::McpOverlay>("mcp_overlay")
         .is_some_and(ui::McpOverlay::is_open);
-    prompt_open
-        || plan_open
-        || host_open
-        || plugin_list_open
-        || artifacts_open
-        || todos_open
-        || mcp_open
+    prompt_open || host_open || plugin_list_open || artifacts_open || mcp_open
 }
 
 fn keep_chat_focus(
@@ -89,7 +79,7 @@ fn keep_chat_focus(
             (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
         )
     {
-        if model.session().control_mode == raep_types::AttachMode::Observer {
+        if model.session().observer() {
             tree.focus("take_control");
         } else {
             tree.focus("composer");
@@ -116,6 +106,7 @@ fn reconnect(
         let _ = commands.try_send(UiCommand::RetrySessionStream(session));
     } else if let SessionAttachmentState::Failed { .. } = model.session().attachment {
         if let Some(cfg) = config {
+            model.registry.transport_lost();
             let (commands_tx, events_rx) = start(cfg.clone());
             *commands = Some(commands_tx);
             *events = Some(events_rx);
@@ -140,15 +131,8 @@ fn pass_to_tree(
         return false;
     }
     match (key.modifiers, key.code) {
-        (KeyModifiers::ALT, KeyCode::Char('c'))
-            if model.session().control_mode == raep_types::AttachMode::Observer =>
-        {
-            if let (Some(commands), Some(session)) =
-                (commands.as_ref(), model.session().key.clone())
-            {
-                let _ = commands.try_send(UiCommand::TakeControl(session));
-                toast(tree, "requesting session control", ui::Tone::Neutral);
-            }
+        (KeyModifiers::ALT, KeyCode::Char('c')) if model.session().observer() => {
+            crate::app::drain::request_control(tree, commands.as_ref(), model);
             return false;
         }
         (KeyModifiers::NONE, KeyCode::Tab) | (KeyModifiers::SHIFT, KeyCode::BackTab)
@@ -167,10 +151,9 @@ fn pass_to_tree(
             if copied {
                 return false;
             }
-            // Ctrl-C means stop what is running: the turn if there is one,
-            // and otherwise the interface itself.
+            // An empty selection cancels only an active turn. Ctrl-Q quits.
             if !model.session().turn.is_active() {
-                return true;
+                return false;
             }
             let _ = cancel_active_turn(tree, commands, model);
             return false;
@@ -195,6 +178,14 @@ fn pass_to_tree(
             switch_tab(tree, model, model.tab.previous());
             return false;
         }
+        (KeyModifiers::CONTROL, KeyCode::End)
+            if model.tab == Tab::Chat && !overlay_owns_enter(tree) =>
+        {
+            if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+                stream.jump_live();
+            }
+            return false;
+        }
         (KeyModifiers::NONE, KeyCode::PageUp) if !overlay_owns_enter(tree) => {
             scroll_page(tree, model.tab, -6);
             return false;
@@ -215,6 +206,10 @@ fn pass_to_tree(
             // Plain Enter sends from Chat; Shift+Enter is left to the tree
             // and lands as a newline in the composer.
             if !overlay_owns_enter(tree) && model.tab == Tab::Chat {
+                if tree.focused_id() == Some("take_control") {
+                    crate::app::drain::request_control(tree, commands.as_ref(), model);
+                    return false;
+                }
                 send_current_prompt(tree, commands, model);
                 return false;
             }
@@ -257,13 +252,26 @@ pub(in crate::app) fn handle_key(
     if super::handle_clear_key(tree, commands.as_ref(), key) {
         return false;
     }
-    if super::plan_overlay_visible(tree) {
-        let _ = tree.handle_event(&terminalui::InputEvent::Key(key));
-        ui::sync_views(tree, model);
-        return false;
-    }
     if handle_palette_key(tree, key, commands, model) {
         return false;
+    }
+    // The host may have transferred control before this client folds the grant.
+    // Keep printable input locally, never replay Enter or dispatch draft commands.
+    if model.tab == Tab::Chat
+        && model.session().observer()
+        && model.session().takeover_pending
+        && !overlay_owns_enter(tree)
+    {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(ch)) if !ch.is_control() => {
+                if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+                    composer.insert_draft_char(ch);
+                }
+                return false;
+            }
+            (_, KeyCode::Enter) => return false,
+            _ => {}
+        }
     }
     if !overlay_owns_enter(tree) && handle_slash_suggestion_key(tree, key, model) {
         settle_input(tree, commands, model);
@@ -295,8 +303,6 @@ pub(in crate::app) fn handle_key(
     {
         let _ = commands.try_send(UiCommand::RefreshTelemetry(window));
     }
-    // The transcript asks for an older page once the reader nears its top.
-    drain_older_history(tree, commands, model);
     if cancel_on_escape && outcome.is_ignored() && model.session().turn.is_active() {
         let _ = cancel_active_turn(tree, commands, model);
     }
@@ -402,7 +408,38 @@ pub(in crate::app) fn open_key_prompt(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+fn may_submit(tree: &mut terminalui::Tree, model: &UiModel) -> bool {
+    if !matches!(
+        model.session().attachment,
+        SessionAttachmentState::Attached | SessionAttachmentState::Ready
+    ) {
+        notice(
+            tree,
+            "raep not attached; message not sent (Ctrl+R retries)".into(),
+            ui::Tone::Warn,
+        );
+        return false;
+    }
+    if !model.session().can_write() {
+        notice(
+            tree,
+            format!("message not sent · {}", model.session().status()),
+            ui::Tone::Warn,
+        );
+        return false;
+    }
+    if model.session().key.is_some() && !model.active_session_has_model() {
+        notice(
+            tree,
+            "no model selected; message not sent (3 Models, Enter to choose)".into(),
+            ui::Tone::Warn,
+        );
+        return false;
+    }
+    true
+}
+
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn send_current_prompt(
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
@@ -430,31 +467,7 @@ fn send_current_prompt(
     if prompt.is_empty() && parts.is_empty() && attachments.is_empty() {
         return;
     }
-    if !matches!(
-        model.session().attachment,
-        SessionAttachmentState::Attached | SessionAttachmentState::Ready
-    ) {
-        notice(
-            tree,
-            "raep not attached; message not sent (Ctrl+R retries)".into(),
-            ui::Tone::Warn,
-        );
-        return;
-    }
-    if model.session().control_mode == raep_types::AttachMode::Observer {
-        notice(
-            tree,
-            "this session is read-only; use Alt+C to take control".into(),
-            ui::Tone::Warn,
-        );
-        return;
-    }
-    if model.session().key.is_some() && !model.active_session_has_model() {
-        notice(
-            tree,
-            "no model selected; message not sent (3 Models, Enter to choose)".into(),
-            ui::Tone::Warn,
-        );
+    if !may_submit(tree, model) {
         return;
     }
     let display_prompt = if prompt.is_empty() {
@@ -472,7 +485,9 @@ fn send_current_prompt(
     };
     let prompt_history = prompt.clone();
     let queue_mode = model.preferences.send_mode.label();
+    let ticket = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Err(error) = commands.try_send(UiCommand::Send {
+        ticket,
         session: model.session().key.clone(),
         text: prompt,
         parts,
@@ -494,12 +509,9 @@ fn send_current_prompt(
     }
     if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
         stream.push(ui::Item::User {
+            request: Some(ticket),
             text: display_prompt,
-            turn: model
-                .session()
-                .active_turn
-                .as_ref()
-                .and_then(|turn| crate::ui::parse_turn(Some(&turn.id))),
+            turn: None, // A running turn belongs to the previous prompt, never to this optimistic row.
         });
         stream.start_thinking();
     }
@@ -511,66 +523,4 @@ fn send_current_prompt(
     if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
         composer.clear();
     }
-}
-
-/// Ask the host to stop waiting for the running call.
-///
-/// The turn and any child keep running as a job: this is not a cancel, so the
-/// session stays busy and the answer arrives as a job report.
-fn detach_active_call(
-    tree: &mut terminalui::Tree,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
-    model: &mut UiModel,
-) {
-    let Some(session) = model.session().key.clone() else {
-        notice(
-            tree,
-            "there is no session to detach the call from".to_string(),
-            ui::Tone::Warn,
-        );
-        return;
-    };
-    let Some(commands) = commands.as_ref() else {
-        return;
-    };
-    let _ = commands.try_send(UiCommand::DetachTurn { session });
-    toast(
-        tree,
-        "call detached; it keeps running as a job",
-        ui::Tone::Neutral,
-    );
-}
-
-/// Ask the host to cancel the running turn; keeps the TUI up.
-fn cancel_active_turn(
-    tree: &mut terminalui::Tree,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
-    model: &mut UiModel,
-) -> bool {
-    let Some(active) = model.session_mut().active_turn.take() else {
-        notice(
-            tree,
-            "a turn is running but its id is unknown; waiting for the host to report it"
-                .to_string(),
-            ui::Tone::Warn,
-        );
-        return false;
-    };
-    let Some(commands) = commands.as_ref() else {
-        model.session_mut().active_turn = Some(active);
-        return false;
-    };
-    let Some(session) = model.session().key.clone() else {
-        model.session_mut().active_turn = Some(active);
-        return false;
-    };
-    let _ = commands.try_send(UiCommand::CancelTurn {
-        session,
-        turn_id: active.id,
-    });
-    // The host reports the end of the turn (`TurnStopped`), and that is where
-    // the transcript line and the interrupted tools come from: saying it here
-    // as well gave one fact two lines.
-    toast(tree, "cancelling the turn", ui::Tone::Neutral);
-    false
 }

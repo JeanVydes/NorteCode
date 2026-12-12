@@ -1,32 +1,11 @@
-use norte_code_wire::{CanonicalEvent, ClientRequestKind, SessionKey};
+use super::field;
 use raep_types::{FrameType, StandardFrameType};
 
-use super::shared::{accepted, decode_payload, find_event};
-use super::types::{JobListResponse, PlanListResponse};
+use super::shared::{accepted, decode_payload};
+use super::types::JobListResponse;
 use super::{ApiError, Endpoint, RestClient};
 
 impl RestClient {
-    /// The session's plans.
-    ///
-    /// # Errors
-    ///
-    /// Returns the transport error or an answer the shape does not describe.
-    pub async fn plans(
-        &self,
-        session: &str,
-    ) -> Result<Vec<norte_code_wire::PlanSummary>, ApiError> {
-        let response = self
-            .command(
-                Some(session),
-                ClientRequestKind::ListPlans {
-                    session: SessionKey::new(session),
-                },
-            )
-            .await?;
-        let payload = find_event(&response, CanonicalEvent::plan_list())?;
-        Ok(decode_payload::<PlanListResponse>(&payload)?.entries)
-    }
-
     /// One page of a session's history.
     ///
     /// # Errors
@@ -43,8 +22,8 @@ impl RestClient {
 
     /// One page of a session's history, ending before `before_turn_id`.
     ///
-    /// `has_more` says whether an older page remains, and the first item's turn
-    /// is the cursor for it.
+    /// `has_more` says whether an older page remains, and `next` supplies its exclusive
+    /// turn cursor. Older servers may only supply the first numbered item's turn.
     ///
     /// # Errors
     ///
@@ -72,14 +51,31 @@ impl RestClient {
             .ok_or_else(|| {
                 ApiError::InvalidResponse("History page was not returned.".to_owned())
             })?;
-        let items = crate::history_items(&page.payload)
-            .map_err(|error| ApiError::InvalidResponse(error.to_string()))?;
-        let has_more = page
-            .payload
-            .get("has_more")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        Ok(norte_code_wire::HistoryPage { items, has_more })
+        serde_json::from_value::<norte_code_wire::HistoryPagePayload>(page.payload.clone())
+            .map(norte_code_wire::HistoryPagePayload::into_page)
+            .map_err(|error| ApiError::InvalidResponse(error.to_string()))
+    }
+
+    /// Reads one hard-bounded item page; does not silently fall back to a legacy turn page.
+    ///
+    /// # Errors
+    /// Returns an error if the server does not implement v2 or sends an uncorrelated response.
+    pub async fn history_window(
+        &self,
+        session: &str,
+        request: &norte_code_wire::HistoryWindowRequest,
+    ) -> Result<norte_code_wire::HistoryWindowReply, ApiError> {
+        let frame = Self::frame(
+            session,
+            FrameType::Standard(StandardFrameType::HistoryGet),
+            request,
+        )?;
+        let response = self.post_command(session, &frame).await?;
+        let reply = response.events.iter().find(|event| {
+            event.reference.as_ref() == Some(&frame.id) && event.session_id == session &&
+            matches!(&event.kind, FrameType::Extension(name) if name == norte_code_wire::HISTORY_WINDOW_FRAME)
+        }).ok_or_else(|| ApiError::InvalidResponse("No correlated v2 history reply; use history_before for legacy pages.".into()))?;
+        decode_payload(&reply.payload)
     }
 
     /// The session's background jobs.
@@ -127,7 +123,11 @@ impl RestClient {
         response
             .events
             .iter()
-            .find_map(|event| event.payload["export_id"].as_str().map(str::to_owned))
+            .find_map(|event| {
+                field(&event.payload, "export_id")
+                    .as_str()
+                    .map(str::to_owned)
+            })
             .ok_or_else(|| ApiError::InvalidResponse("The export id was not returned.".to_owned()))
     }
 

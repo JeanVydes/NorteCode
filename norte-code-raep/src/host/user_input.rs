@@ -7,11 +7,10 @@ use super::*;
 use super::NorteCodeRaepHost;
 use super::turn_shaping::TurnShaping;
 
-struct ResolvedContent {
-    text: String,
-    attachments: Vec<norte_code_wire::Attachment>,
-    upload_ids: Vec<String>,
-}
+mod content;
+use content::ResolvedContent;
+
+use super::queue::InterruptTarget;
 
 impl NorteCodeRaepHost {
     #[allow(clippy::too_many_lines)]
@@ -21,7 +20,7 @@ impl NorteCodeRaepHost {
         principal: Option<&str>,
         admission: &mut super::turn_admission::TurnAdmission,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let turn_id = frame.turn_id.clone().ok_or_else(|| {
             HostError::InvalidFrame("USER_INPUT requires envelope.turn_id".to_owned())
         })?;
@@ -67,30 +66,23 @@ impl NorteCodeRaepHost {
         };
         let session = SessionKey::new(frame.session_id.clone());
         let service = self.service_for_session(&frame.session_id)?;
-        self.reconcile_turn_book(&frame.session_id, &service, &session)
-            .await;
-        let owner = if let Some(principal) = principal {
-            Some(principal.to_owned())
-        } else {
-            self.state
+        if !service.turn_busy(&session) {
+            service.wait_autonomous_publication(&session).await;
+        }
+        let owner = match principal {
+            Some(principal) => Some(principal.to_owned()),
+            None => self
+                .principals
                 .lock()
                 .await
                 .session_owners
                 .get(&frame.session_id)
-                .cloned()
+                .cloned(),
         };
         let owner = owner.as_deref();
         let session_spec = service.session_spec(&session);
         let supported = supported_input_modalities(&service, &session);
-        let client_capabilities = self
-            .state
-            .lock()
-            .await
-            .attachments
-            .get(&frame.session_id)
-            .and_then(super::attachments::Attachments::current)
-            .map(|attachment| attachment.capabilities.clone())
-            .unwrap_or_default();
+        let client_capabilities = self.leases.capabilities(&frame.session_id);
         let requested_output = input
             .output
             .clone()
@@ -158,6 +150,8 @@ impl NorteCodeRaepHost {
             response_format: shaping.response_format,
             replaces_turn_id: input.replaces_turn_id.clone(),
         };
+        let interrupt_target;
+        let _dispatch;
         let (queued_position, steer_in_flight) = {
             let mut state = self.state.lock().await;
             if let Some(previous_fingerprint) = state.turn_request_fingerprints.get(&turn_key) {
@@ -173,7 +167,21 @@ impl NorteCodeRaepHost {
                     .into_iter()
                     .collect());
             }
-            let occupied = state.turns.is_occupied(&frame.session_id);
+            let occupied =
+                state.turns.reserved(&frame.session_id).is_some() || service.turn_busy(&session);
+            interrupt_target = if occupied && queue_policy == raep_types::QueuePolicy::Interrupt {
+                state
+                    .turns
+                    .reserved(&frame.session_id)
+                    .map(InterruptTarget::Dispatch)
+                    .or_else(|| {
+                        service
+                            .session_active_turn_id(&session)
+                            .map(InterruptTarget::Execution)
+                    })
+            } else {
+                None
+            };
             if occupied && queue_policy == raep_types::QueuePolicy::Reject {
                 return Err(HostError::SessionBusy);
             }
@@ -195,6 +203,7 @@ impl NorteCodeRaepHost {
                 }
             }
             if occupied {
+                _dispatch = None;
                 if steer_in_flight {
                     (None, true)
                 } else {
@@ -208,17 +217,7 @@ impl NorteCodeRaepHost {
                     )
                 }
             } else {
-                state.turns.reserve(&frame.session_id, turn_id.clone());
-                state.turns.pending_push(&frame.session_id, turn_id.clone());
-                if queued_turn
-                    .output
-                    .iter()
-                    .any(|modality| !matches!(modality, raep_types::Modality::Text))
-                {
-                    state
-                        .turns
-                        .set_pending_output(&frame.session_id, queued_turn.output.clone());
-                }
+                _dispatch = state.turns.reserve(&frame.session_id, turn_id.clone());
                 (None, false)
             }
         };
@@ -317,22 +316,8 @@ impl NorteCodeRaepHost {
                     )
                     .await?,
                 );
-                if queue_policy == raep_types::QueuePolicy::Interrupt
-                    && let Err(error) = self
-                        .submit_service(
-                            &frame.session_id,
-                            ClientRequestKind::CancelTurn {
-                                session: SessionKey::new(frame.session_id.clone()),
-                            },
-                        )
-                        .await
-                {
-                    let mut state = self.state.lock().await;
-                    state.turns.remove_queued(&frame.session_id, &turn_id);
-                    drop(state);
-                    self.remove_turn_request(&frame.session_id, &turn_id).await;
-                    return Err(error);
-                }
+                self.interrupt_predecessor(&session, interrupt_target).await;
+                self.wake_queued(&frame.session_id).await;
                 return Ok(output);
             }
             if steer_in_flight {
@@ -353,17 +338,13 @@ impl NorteCodeRaepHost {
                         return Ok(vec![accepted]);
                     }
                     Ok(norte_code_agent::SteerOutcome::Started(events)) => {
-                        // The turn the steer started belongs to this session's
-                        // aliasing too: the pending entry must exist before the
-                        // events are collected, so the TurnStarted aliases the
-                        // turn id the client chose. The book still shows the
-                        // finished turn it replaced; `activate` overwrites it.
-                        {
-                            let mut state = self.state.lock().await;
-                            state.turns.pending_push(&frame.session_id, turn_id.clone());
-                        }
                         let events = self
-                            .collect_service_events(&frame.session_id, events)
+                            .collect_turn_events(
+                                &frame.session_id,
+                                events,
+                                Some(turn_id.clone()),
+                                &queued_turn.output,
+                            )
                             .await?;
                         let mut output = vec![accepted];
                         output.extend(events);
@@ -375,28 +356,40 @@ impl NorteCodeRaepHost {
                     }
                 }
             }
-            let submission = self
-                .submit_service(
-                    &frame.session_id,
-                    ClientRequestKind::SendMessage {
-                        session: Some(SessionKey::new(frame.session_id.clone())),
-                        text: queued_turn.text,
-                        attachments: queued_turn.attachments,
-                        reasoning: queued_turn.reasoning,
-                        output: Vec::new(),
-                        response_format: queued_turn.response_format,
-                        metadata: queued_turn.metadata,
-                        replay: false,
+            let submission = service
+                .submit_named_input(
+                    norte_code_wire::ClientRequest {
+                        request_id: 0,
+                        kind: ClientRequestKind::SendMessage {
+                            session: Some(SessionKey::new(frame.session_id.clone())),
+                            text: queued_turn.text,
+                            attachments: queued_turn.attachments,
+                            reasoning: queued_turn.reasoning,
+                            output: Vec::new(),
+                            response_format: queued_turn.response_format,
+                            metadata: queued_turn.metadata,
+                            replay: false,
+                        },
                     },
+                    turn_id.clone(),
                 )
-                .await;
+                .await
+                .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)));
             let mut output = Vec::new();
             if let Some(rewind_frame) = output_for_rewind {
                 output.push(rewind_frame);
             }
             output.push(accepted);
             match submission {
-                Ok(events) => output.extend(events),
+                Ok(events) => output.extend(
+                    self.collect_turn_events(
+                        &frame.session_id,
+                        events,
+                        Some(turn_id.clone()),
+                        &queued_turn.output,
+                    )
+                    .await?,
+                ),
                 Err(error) => {
                     let mut state = self.state.lock().await;
                     state.turns.release(&frame.session_id, &turn_id);
@@ -409,141 +402,9 @@ impl NorteCodeRaepHost {
         }
         .await;
         if outcome.is_err() {
-            self.release_turn(&frame.session_id, &turn_id).await;
+            self.remove_turn_request(&frame.session_id, &turn_id).await;
+            self.wake_queued(&frame.session_id).await;
         }
         outcome
-    }
-    #[allow(clippy::too_many_lines)]
-    async fn resolve_input_content(
-        &self,
-        session_id: &str,
-        owner: Option<&str>,
-        prompt: Option<String>,
-        content: Option<Vec<AcceptedContentPart>>,
-        session_spec: Option<&norte_code_agent::ModelSpec>,
-        supported: &[norte::Modality],
-    ) -> Result<ResolvedContent, HostError> {
-        let mut upload_ids = Vec::new();
-        let (text, attachments) = match (prompt, content) {
-            (Some(text), None) => (text, Vec::new()),
-            (None, Some(parts)) => {
-                let mut text = String::new();
-                let mut attachments = Vec::new();
-                let mut modality_counts = HashMap::<norte::Modality, u32>::new();
-                for (part_index, part) in parts.into_iter().enumerate() {
-                    if part.kind == AcceptedPartKind::Text {
-                        text.push_str(part.text.as_deref().ok_or_else(|| {
-                            HostError::InvalidFrame("text content part is missing text".to_owned())
-                        })?);
-                        continue;
-                    }
-                    let modality = part.kind;
-                    if !supported.contains(&modality) {
-                        return Err(HostError::InvalidFrame(format!(
-                            "UNSUPPORTED_MODALITY: part {part_index} requires {modality:?}; supported: {supported:?}"
-                        )));
-                    }
-                    let modality_count = modality_counts.entry(modality).or_default();
-                    *modality_count = modality_count.saturating_add(1);
-                    let modality_limits = session_spec
-                        .as_ref()
-                        .and_then(|spec| spec.capabilities.modalities.limits(modality));
-                    if modality_limits
-                        .and_then(|limits| limits.max_count)
-                        .is_some_and(|max| *modality_count > max)
-                    {
-                        return Err(HostError::InvalidFrame(format!(
-                            "UNSUPPORTED_MODALITY: too many {modality:?} parts"
-                        )));
-                    }
-                    let mime = part.mime_type.clone().ok_or_else(|| {
-                        HostError::InvalidFrame("media content requires mime_type".to_owned())
-                    })?;
-                    validate_media_mime(part.kind, &mime).map_err(HostError::InvalidFrame)?;
-                    let mime_type = norte::MimeType::new(mime.clone())
-                        .map_err(|error| HostError::InvalidFrame(error.to_string()))?;
-                    if modality_limits.is_some_and(|limits| !limits.accepts_mime(&mime_type)) {
-                        return Err(HostError::InvalidFrame(format!(
-                            "UNSUPPORTED_MIME_TYPE: part {part_index} does not accept `{mime}`"
-                        )));
-                    }
-                    let (source_kind, asset_id) = match part.source.as_ref() {
-                        Some(AcceptedSource::Upload { upload_id }) => {
-                            (AssetSourceKind::Upload, upload_id.as_str())
-                        }
-                        Some(AcceptedSource::Output { output_id }) => {
-                            (AssetSourceKind::Output, output_id.as_str())
-                        }
-                        None => {
-                            return Err(HostError::InvalidFrame("source is required".to_owned()));
-                        }
-                    };
-                    let upload = self
-                        .resolve_session_asset(
-                            session_id,
-                            asset_id,
-                            owner,
-                            source_kind == AssetSourceKind::Output,
-                        )
-                        .await?;
-                    if modality_limits
-                        .and_then(|limits| limits.max_bytes)
-                        .is_some_and(|max| upload.bytes > max)
-                    {
-                        return Err(HostError::InvalidFrame(format!(
-                            "MEDIA_TOO_LARGE: part {part_index} exceeds the {modality:?} byte limit"
-                        )));
-                    }
-                    if upload.mime_type != mime {
-                        return Err(HostError::InvalidFrame(format!(
-                            "upload MIME type `{}` does not match content MIME type `{mime}`",
-                            upload.mime_type
-                        )));
-                    }
-                    let blob = upload.blob_id.parse().map_err(|_| {
-                        HostError::Artifact(ArtifactError::InvalidId { what: "blob" })
-                    })?;
-                    let name = part
-                        .name
-                        .as_deref()
-                        .or(part.alt.as_deref())
-                        .or_else(|| {
-                            upload
-                                .details
-                                .as_ref()
-                                .and_then(|details| details.name.as_deref())
-                        })
-                        .unwrap_or(asset_id)
-                        .to_owned();
-                    if let Some(alt) = &part.alt {
-                        text.push_str("\n[Media description: ");
-                        text.push_str(alt);
-                        text.push(']');
-                    }
-                    if source_kind == AssetSourceKind::Upload {
-                        upload_ids.push(asset_id.to_owned());
-                    }
-                    attachments.push(norte_code_wire::Attachment {
-                        path: String::new(),
-                        blob: Some(blob),
-                        mime,
-                        name,
-                        duration_ms: part.duration_ms,
-                        transcript: part.transcript,
-                    });
-                }
-                (text, attachments)
-            }
-            _ => {
-                return Err(HostError::InvalidFrame(
-                    "prompt or non-empty content is required".to_owned(),
-                ));
-            }
-        };
-        Ok(ResolvedContent {
-            text,
-            attachments,
-            upload_ids,
-        })
     }
 }

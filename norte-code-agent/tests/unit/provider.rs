@@ -185,6 +185,39 @@ fn every_wire_builds_from_its_endpoint() {
 }
 
 #[test]
+fn every_catalogue_profile_declares_its_real_inference_route() {
+    use norte::http::Endpoint;
+    for (schema, endpoint, path) in [
+        (WireSchema::OpenAI, Endpoint::Inference, "chat/completions"),
+        (WireSchema::Responses, Endpoint::Responses, "responses"),
+        (WireSchema::Anthropic, Endpoint::Inference, "messages"),
+        (
+            WireSchema::Google,
+            Endpoint::Inference,
+            "models/m:streamGenerateContent?alt=sse",
+        ),
+        (
+            WireSchema::Bedrock,
+            Endpoint::Inference,
+            "model/m/converse-stream",
+        ),
+    ] {
+        let mut catalogue = provider("fixture", &[schema]);
+        catalogue.wires.first_mut().expect("one wire").auth = Some(AuthKind::Disabled);
+        let spec =
+            ModelSpec::from_entry(&Config::default(), &catalogue, &model("m", "fixture"), None)
+                .expect("fixture spec");
+        let id = ProviderId::new("fixture").expect("id");
+        let reference = norte::ModelRef::new(id.clone(), norte::ModelId::new("m").expect("model"));
+        let actual = profile(&spec, id, String::new())
+            .expect("profile")
+            .endpoint_for(&reference, endpoint)
+            .expect("declared inference route");
+        assert_eq!(actual, path, "{schema:?}");
+    }
+}
+
+#[test]
 fn a_named_schema_is_honoured_and_an_absent_one_is_refused() {
     // A provider may serve several surfaces; naming one picks it, and
     // naming one it does not serve is an error that says what it has.
@@ -287,6 +320,38 @@ fn the_label_is_the_reference_a_person_writes() {
     let model = model("m", "p");
     let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
     assert_eq!(spec.label(), "p/m");
+}
+
+#[test]
+fn the_credential_a_spec_asks_for_follows_its_scheme() {
+    // The provider names a variable that is not set, so only a wire whose
+    // scheme does not ask for a key may build a spec: Bearer, x-api-key and
+    // x-goog-api-key need one, Bedrock signs with AWS credentials and a
+    // disabled wire needs nothing.
+    const UNSET: &str = "NORTE_PROVIDER_SCHEME_TEST_KEY";
+    for (schema, needs_key) in [
+        (WireSchema::OpenAI, true),
+        (WireSchema::Anthropic, true),
+        (WireSchema::Google, true),
+        (WireSchema::Responses, true),
+        (WireSchema::Bedrock, false),
+    ] {
+        let mut provider = provider("p", &[schema]);
+        provider.environment_keys = vec![UNSET.to_owned()];
+        let model = model("m", "p");
+        let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None);
+        assert_eq!(
+            spec.is_err(),
+            needs_key,
+            "{schema:?}: a key is required only of the header schemes"
+        );
+    }
+    let mut open = provider("open", &[WireSchema::OpenAI]);
+    open.environment_keys = vec![UNSET.to_owned()];
+    open.wires[0].auth = Some(AuthKind::Disabled);
+    let model = model("m", "open");
+    let spec = ModelSpec::from_entry(&Config::default(), &open, &model, None).expect("no key");
+    assert_eq!(spec.api_key.expose(), "", "a disabled wire sends nothing");
 }
 
 #[test]

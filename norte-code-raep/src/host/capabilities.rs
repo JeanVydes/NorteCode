@@ -171,112 +171,15 @@ pub(crate) fn session_agent_summary(
             id: spec.model.clone(),
             version: String::new(),
         }),
-        profile: Some(agent_profile_summary(service)),
+        profile: service.session_profile_summary(session),
     }
 }
 
-/// Exposes the useful parts of one agent's configuration without returning
-/// prompts, filesystem paths, process arguments, credentials or environment
-/// values. This is shared by the agent discovery and session attach payloads.
+/// Safe projection for registered-agent discovery and other host consumers.
 pub(crate) fn agent_profile_summary(
-    service: &norte_code_agent::Service,
+    config: norte_code_config::Agent,
 ) -> norte_code_wire::AgentProfileSummary {
-    let config = service.config();
-    let tools = &config.tools;
-    let shell = tools.shell_limits;
-    let sandbox = &tools.confinement.sandbox;
-    let skills = &config.skills;
-
-    norte_code_wire::AgentProfileSummary {
-        description: config.description,
-        author: config.author,
-        origin_url: config.origin_url,
-        default_subagent_delegation: config.default_subagent_delegation,
-        delegates: config.delegates,
-        reasoning: reasoning_summary(&config.reasoning.default),
-        compaction: norte_code_wire::AgentCompactionSummary {
-            enabled: config.compaction.enabled,
-            threshold: config.compaction.threshold,
-            trigger: config.compaction.trigger,
-            keep_recent: config.compaction.keep_recent,
-        },
-        retry: norte_code_wire::AgentRetrySummary {
-            max_attempts: config.retry.max_attempts,
-            max_delay_ms: config.retry.max_delay_ms,
-            backoff_ms: config.retry.backoff_ms,
-        },
-        delegation: norte_code_wire::AgentDelegationSummary {
-            max_depth: config.delegation.max_depth,
-            max_concurrent: config.delegation.max_concurrent,
-            max_held_messages: config.delegation.max_held_messages,
-        },
-        max_iterations: config.max_iterations,
-        tools: norte_code_wire::AgentToolSummary {
-            auto_turn_on_job_end: tools.auto_turn_on_job_end,
-            workspace_only: tools.confinement.workspace_only,
-            sandbox_enabled: sandbox.enabled,
-            sandbox_network: sandbox.network,
-            allow_indefinite_shell: shell.allow_indefinite,
-            shell_default_timeout_ms: shell.default_timeout_ms,
-            shell_max_timeout_ms: shell.max_timeout_ms,
-            enabled: tools.enabled.clone(),
-            disabled: tools.disabled.clone(),
-        },
-        approvals: norte_code_wire::AgentApprovalSummary {
-            allow: config.approvals.allow,
-            deny: config.approvals.deny,
-        },
-        skills: norte_code_wire::AgentSkillsSummary {
-            enabled: skills.enabled,
-            interop: skills.interop,
-            allow_scripts: skills.allow_scripts,
-            max_skills: skills.max_skills,
-            extra_path_count: skills.paths.len(),
-        },
-        plugins: config
-            .plugins
-            .into_iter()
-            .map(|(id, policy)| norte_code_wire::AgentPluginSummary {
-                id: id.to_string(),
-                allow_user_messages: policy.allow_user_messages,
-            })
-            .collect(),
-        mcp_servers: config
-            .mcp_servers
-            .into_iter()
-            .map(|(name, server)| norte_code_wire::AgentMcpSummary {
-                name,
-                enabled: server.enabled,
-                remote: server.is_remote(),
-                allow_count: server.allow.len(),
-                deny_count: server.deny.len(),
-            })
-            .collect(),
-        custom_system_prompt: config.system_prompt.is_some(),
-    }
-}
-
-fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
-    match value {
-        Value::String(value) if matches!(value.as_str(), "auto" | "automatic") => {
-            norte_code_wire::AgentReasoningSummary::Automatic
-        }
-        Value::String(value) if matches!(value.as_str(), "off" | "disabled") => {
-            norte_code_wire::AgentReasoningSummary::Disabled
-        }
-        Value::String(value) if !value.trim().is_empty() => {
-            norte_code_wire::AgentReasoningSummary::Effort(value.clone())
-        }
-        Value::Object(object) => object
-            .get("budget")
-            .and_then(Value::as_u64)
-            .and_then(|budget| u32::try_from(budget).ok())
-            .map_or(
-                norte_code_wire::AgentReasoningSummary::Custom,
-                norte_code_wire::AgentReasoningSummary::Budget,
-            ),
-        _ => norte_code_wire::AgentReasoningSummary::Custom,
-    }
+    config.into()
 }
 
 /// Reports a configured selection even when its credential is unavailable.
@@ -284,38 +187,26 @@ fn reasoning_summary(value: &Value) -> norte_code_wire::AgentReasoningSummary {
 /// settings before a session exists; opening a session will report the missing
 /// credential through the normal request error.
 pub(crate) fn configured_agent_model_refs(
-    service: &norte_code_agent::Service,
+    profile: &norte_code_config::Agent,
+    spec: Option<&norte_code_agent::ModelSpec>,
 ) -> (
     Option<norte_code_wire::AgentRef>,
     Option<norte_code_wire::AgentRef>,
 ) {
-    if let Some(spec) = service.default_spec() {
-        return (
-            Some(norte_code_wire::AgentRef {
-                id: spec.provider,
-                version: String::new(),
-            }),
-            Some(norte_code_wire::AgentRef {
-                id: spec.model,
-                version: String::new(),
-            }),
-        );
-    }
-
-    let config = service.config();
-    match (config.default_provider, config.default_model) {
-        (Some(provider), Some(model)) => (
-            Some(norte_code_wire::AgentRef {
-                id: provider,
-                version: String::new(),
-            }),
-            Some(norte_code_wire::AgentRef {
-                id: model,
-                version: String::new(),
-            }),
-        ),
-        _ => (None, None),
-    }
+    let selection = spec.map(|spec| (&spec.provider, &spec.model)).or_else(|| {
+        profile
+            .default_provider
+            .as_ref()
+            .zip(profile.default_model.as_ref())
+    });
+    let reference = |id: &String| norte_code_wire::AgentRef {
+        id: id.clone(),
+        version: String::new(),
+    };
+    (
+        selection.map(|(id, _)| reference(id)),
+        selection.map(|(_, id)| reference(id)),
+    )
 }
 
 pub(crate) fn agent_capabilities(

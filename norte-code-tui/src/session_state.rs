@@ -1,8 +1,7 @@
 //! The state that belongs to exactly one session.
 //!
 //! Everything here describes a single conversation: its connection, its turn,
-//! its plan and todo lists, and the model it
-//! runs. Keeping it in one struct is what lets the interface hold more than
+//! and the model it runs. Keeping it in one struct is what lets the interface hold more than
 //! one of them later without hunting for fields scattered across `UiModel`.
 
 use crate::context::ContextUsage;
@@ -30,7 +29,13 @@ pub(crate) struct SessionScopedState {
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
     /// Whether this client can send commands to the attached session.
-    pub(crate) control_mode: raep_types::AttachMode,
+    pub(crate) control_mode: Option<raep_types::AttachMode>,
+    /// The request is in flight, not a locally granted lease.
+    pub(crate) takeover_pending: bool,
+    /// Runtime order is supplied explicitly; the protocol ID is never parsed.
+    pub(crate) active_runtime_turn: Option<u64>,
+    pub(crate) last_finished_id: Option<raep_types::TurnId>,
+    pub(crate) last_finished_turn: Option<u64>,
     /// Identity used by this TUI process for controller notifications.
     pub(crate) client_id: Option<String>,
     /// Where the running turn is.
@@ -41,7 +46,7 @@ pub(crate) struct SessionScopedState {
     pub(crate) active_turn: Option<ActiveTurn>,
     /// Auto-turns started to deliver a detached job result; ending these is
     /// normal job delivery and should not produce a separate turn-finished toast.
-    pub(crate) detached_job_turns: HashSet<u64>,
+    pub(crate) detached_job_turns: HashSet<raep_types::TurnId>,
     /// The session's key, when the host assigned one.
     pub(crate) key: Option<norte_code_wire::SessionKey>,
     /// Whether the session has a parent session.
@@ -56,10 +61,6 @@ pub(crate) struct SessionScopedState {
     pub(crate) reasoning: Option<norte_code_wire::Reasoning>,
     /// A session-local debug toggle; never written to the preferences file.
     pub(crate) debug_override: Option<DebugOverlayMode>,
-    /// The session's plans.
-    pub(crate) plans: Vec<norte_code_wire::PlanSummary>,
-    /// The session's task list.
-    pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
     /// The session's background jobs.
     pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
     /// The children this session spawned, in spawn order.
@@ -78,7 +79,11 @@ impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
             attachment: SessionAttachmentState::Disconnected,
-            control_mode: raep_types::AttachMode::Controller,
+            control_mode: None,
+            takeover_pending: false,
+            active_runtime_turn: None,
+            last_finished_id: None,
+            last_finished_turn: None,
             client_id: None,
             turn: TurnState::Idle,
             session_phase: None,
@@ -91,14 +96,45 @@ impl Default for SessionScopedState {
             pending_reasoning: None,
             reasoning: None,
             debug_override: None,
-            plans: Vec::new(),
-            todos: Vec::new(),
             jobs: Vec::new(),
             subagents: Vec::new(),
             plugin_rail: None,
             model: None,
             provider: None,
             context: ContextUsage::default(),
+        }
+    }
+}
+
+impl SessionScopedState {
+    pub(crate) fn observer(&self) -> bool {
+        self.control_mode == Some(raep_types::AttachMode::Observer)
+    }
+    pub(crate) fn can_write(&self) -> bool {
+        match self.attachment {
+            SessionAttachmentState::Ready => self.key.is_none(),
+            SessionAttachmentState::Attached => {
+                self.control_mode == Some(raep_types::AttachMode::Controller)
+            }
+            _ => false,
+        }
+    }
+    pub(crate) fn status(&self) -> &'static str {
+        if self.takeover_pending {
+            return "requesting control…";
+        }
+        if self.observer() {
+            return "read-only · Alt+C take control";
+        }
+        match (&self.attachment, &self.control_mode) {
+            (SessionAttachmentState::Attached, Some(raep_types::AttachMode::Controller)) => {
+                "● controller"
+            }
+            (SessionAttachmentState::Attached, _) => "checking control…",
+            (SessionAttachmentState::Connecting, _) => "connecting…",
+            (SessionAttachmentState::Failed { .. }, _) => "offline · Ctrl+R retry",
+            (SessionAttachmentState::Disconnected, _) if self.key.is_some() => "disconnected",
+            _ => "● ready",
         }
     }
 }

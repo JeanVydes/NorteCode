@@ -11,7 +11,8 @@ use crate::runtime::Harness;
 use crate::runtime::StreamDelta;
 use norte::ToolStream;
 use norte::{CallId, ProviderErrorKind, SessionId, Usage};
-use norte_code_protocol::config::RetryConfig;
+use norte_code_config::RetryConfig;
+use norte_code_core::store::StoreError;
 
 use norte_code_wire::{Delta, ErrorCode, OutputStream, ServerEvent, ServerEventKind, SessionKey};
 use tokio::sync::mpsc;
@@ -49,7 +50,7 @@ pub(super) struct RequestMetrics {
 }
 
 pub(super) fn request_metrics(
-    record: &norte_code_protocol::request_record::RequestRecord,
+    record: &norte_code_core::request_record::RequestRecord,
 ) -> RequestMetrics {
     RequestMetrics {
         duration_ms: record.duration_ms,
@@ -61,7 +62,7 @@ pub(super) fn request_metrics(
 }
 
 pub(super) fn tokens_per_second(
-    record: &norte_code_protocol::request_record::RequestRecord,
+    record: &norte_code_core::request_record::RequestRecord,
 ) -> Option<f64> {
     token_rate(
         record.output_tokens,
@@ -183,8 +184,15 @@ pub(super) fn to_phase(phase: crate::runtime::Phase) -> norte_code_wire::Phase {
 /// so the client should resume instead of resending its message.
 pub(super) fn error_code(error: &norte::Error) -> ErrorCode {
     match error {
-        norte::Error::Other(message) if message.starts_with("store conflict on session ") => {
-            ErrorCode::Conflict
+        norte::Error::Io(error)
+            if let Some(store) = error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<StoreError>()) =>
+        {
+            match store {
+                StoreError::Conflict { .. } => ErrorCode::Conflict,
+                _ => ErrorCode::Internal,
+            }
         }
         // A capability the model lacks is the request's fault, not the
         // provider's: the wire was never reached, and retrying it would spend

@@ -169,21 +169,6 @@ pub struct CanonicalHistoryMessage {
     pub call_id: Option<String>,
 }
 
-/// A canonical `session_todos` payload.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct CanonicalSessionTodos {
-    /// The `todos` value.
-    pub todos: Vec<crate::TodoInfo>,
-}
-
-/// A canonical `plan_list` payload.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct CanonicalPlanList {
-    #[serde(default)]
-    /// The `plans` value.
-    pub plans: Vec<crate::PlanSummary>,
-}
-
 /// A canonical `tool_call_started` payload.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CanonicalToolCallStarted {

@@ -1,0 +1,15 @@
+[package]
+name = "session-orchestration-native"
+description = "Trusted native packaging for session orchestration"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+norte-code-extension-session-orchestration = { path = ".." }
+norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }

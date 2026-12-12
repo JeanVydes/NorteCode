@@ -6,19 +6,18 @@ mod mock_host;
 mod session;
 mod session_cache;
 mod stream;
+pub use stream::review::{ApprovalReview, SummaryReview};
 mod turns;
-
-use norte_code_wire::{ClientRequest, ServerEvent, SessionTitleSource};
+use norte_code_wire::{ClientRequest, SessionTitleSource};
 use raep_types::{ClientInfo, Envelope, FrameType, SessionAttach, StandardFrameType, TurnId};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use crate::api::CommandResponse;
 use crate::decode::{percent_encode, session_from_request, timestamp_millis};
 use crate::error::ClientError;
-use crate::frame::CommandResponseBody;
-use crate::host_error::HostError;
 
 pub(crate) use session_cache::SessionCache;
 
@@ -426,31 +425,18 @@ impl RemoteClient {
             .send()
             .await
             .map_err(|error| ClientError::new(format!("RAEP command failed: {error}")))?;
-        let status = response.status();
-        let body = response
-            .text()
+        Self::command_response(response)
             .await
-            .map_err(|error| ClientError::new(format!("invalid RAEP command response: {error}")))?;
-        if !status.is_success() {
-            return Err(Self::command_error(&body));
-        }
-        serde_json::from_str::<CommandResponseBody>(&body)
             .map(|body| body.events)
-            .map_err(|error| ClientError::new(format!("invalid RAEP command response: {error}")))
     }
 
-    /// The refusal the host reported, read from a refused command's body.
-    pub(crate) fn command_error(body: &str) -> ClientError {
-        if let Some(refusal) = HostError::parse(body) {
-            return ClientError::from_host(refusal);
+    async fn command_response(response: reqwest::Response) -> Result<CommandResponse, ClientError> {
+        let body: CommandResponse = crate::api::response::decode(response).await?;
+        if body.accepted {
+            Ok(body)
+        } else {
+            Err(ClientError::new(body.error_message()))
         }
-        let message = serde_json::from_str::<CommandResponseBody>(body)
-            .ok()
-            .and_then(|body| body.error)
-            .map(|error| error.message)
-            .filter(|message| !message.trim().is_empty())
-            .unwrap_or_else(|| "RAEP command failed".to_owned());
-        ClientError::new(message)
     }
 
     /// Posts a standard `SESSION_CONFIGURE` frame (RFC 8.1) with an
@@ -460,7 +446,7 @@ impl RemoteClient {
     /// fields onto its service. Operations without an `agent_override`
     /// equivalent (resume, compact, jobs, questions) do not go through
     /// here: they use the extension command or their standard frame.
-    pub(crate) fn remember_sessions(&self, events: &[ServerEvent]) {
+    pub(crate) fn remember_sessions(&self, events: &[crate::DecodedEvent]) {
         let mut cache = self
             .session_info
             .lock()
@@ -601,14 +587,7 @@ impl RemoteClient {
             .send()
             .await
             .map_err(|error| ClientError::new(format!("RAEP attach failed: {error}")))?;
-        let status = response.status();
-        let body: CommandResponseBody = response
-            .json()
-            .await
-            .map_err(|error| ClientError::new(format!("invalid RAEP attach response: {error}")))?;
-        if !status.is_success() {
-            return Err(ClientError::new(body.error_message()));
-        }
+        Self::command_response(response).await?;
         self.attached_sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

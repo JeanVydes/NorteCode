@@ -9,7 +9,7 @@ that never pretends to be attached when it is not.
 
 Highlights:
 
-- Every catalogue view: sessions, models, plans, jobs, telemetry, host,
+- Every catalogue view: sessions, models, jobs, telemetry, host,
   plugins, costs, live status, themes.
 - Chat with honest connection state, Ctrl+R to re-attach, Ctrl+T to switch themes.
 - Models page with provider expansion and key prompts for providers that need one.

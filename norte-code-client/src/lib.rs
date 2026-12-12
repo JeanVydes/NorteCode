@@ -6,11 +6,8 @@
 //! and [`take_sse_events`]; only the transport differs, and that is the one
 //! thing a platform has to supply.
 //!
-//! The implementation is split by what it is made of: the frames a server
-//! sends ([`frame`]), the canonical payloads inside them ([`canonical`]), the
-//! mapping onto wire events ([`decode`]), the SSE reader ([`sse`]), the error
-//! type ([`error`]), the trait every adapter implements ([`agent`]), and the
-//! HTTP adapter itself, compiled only with the `native` feature ([`remote`]).
+//! Implement [`AgentClient`] to supply a transport. Its operations return
+//! [`ClientError`]; the native feature supplies the HTTP implementation.
 
 #![forbid(unsafe_code)]
 
@@ -22,6 +19,7 @@ pub(crate) mod decode;
 pub(crate) mod error;
 pub(crate) mod frame;
 pub(crate) mod host_error;
+mod received;
 #[cfg(feature = "native")]
 pub(crate) mod remote;
 pub(crate) mod sse;
@@ -30,16 +28,17 @@ pub(crate) mod upload;
 pub use agent::{AgentClient, EventStream, SessionSummary, into_session_info};
 pub use api::{
     ApiError, CLIENT_NAME, CatalogDetail, CommandResponse, CostReport, CreateSessionRequest,
-    Endpoint, HealthStatus, Liveness, McpCatalog, PluginChange, PluginSummary, ProtocolInfo,
-    Readiness, RemoteError, RenameSessionRequest, RestClient, ServerInfo, ServerLimits,
-    SkillCatalog, TelemetryQuery, ToolRule, now_millis,
+    Endpoint, HealthStatus, Liveness, McpCatalog, PluginChange, PluginSummary, PromptSubmission,
+    ProtocolInfo, Readiness, RemoteError, RenameSessionRequest, RestClient, ServerInfo,
+    ServerLimits, SkillCatalog, TelemetryQuery, ToolRule, now_millis,
 };
-pub use decode::{DecodedEvent, decode_frame, history_items};
+pub use decode::{decode_frame, history_items};
 pub use error::ClientError;
 pub use host_error::HostError;
-pub use raep_types::TurnId;
+pub use raep_types::{AttachMode, TurnId};
+pub use received::{DecodedEvent, ReceivedEvent, ReceivedKind};
 #[cfg(feature = "native")]
-pub use remote::{RemoteClient, RemoteSessionStats};
+pub use remote::{ApprovalReview, RemoteClient, RemoteSessionStats, SummaryReview};
 pub use sse::take_sse_events;
 pub use upload::{input_part_kind, mime_of_path, modality_of, modality_word, upload_part};
 

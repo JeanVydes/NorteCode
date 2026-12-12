@@ -11,9 +11,9 @@ use crate::types::{
 };
 use crate::wire::SideEffect;
 use crate::{
-    ActiveTurnInfo, CompactionReason, HistoryItem, MediaPart, Modality, OutputStream, PlanSummary,
-    PluginId, PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
-    TelemetryRecord, TodoInfo, ToolInfo, TurnPhaseName, Usage,
+    ActiveTurnInfo, CompactionReason, MediaPart, Modality, OutputStream, PluginId,
+    PluginMessageRejection, ReplayedKind, SessionInfo, SessionKey, TelemetryOverview,
+    TelemetryRecord, ToolInfo, TurnPhaseName, Usage,
 };
 
 /// A session now exists.
@@ -57,9 +57,9 @@ pub struct SessionForkedEvent {
 /// A turn started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TurnStarted {
+pub struct TurnStarted<Ordinal = u64> {
     /// The turn number.
-    pub turn: u64,
+    pub turn: Ordinal,
 }
 
 /// A turn was already running when the client attached.
@@ -97,9 +97,9 @@ pub struct AttachmentStateEvent {
 /// boundaries: `TurnFinished`/`TurnStopped` still end the turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TurnPhase {
+pub struct TurnPhase<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// What it is doing now.
     pub phase: TurnPhaseName,
 }
@@ -118,9 +118,9 @@ pub struct InputAccepted {
 /// A stream delta.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeltaEvent {
+pub struct DeltaEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The delta.
     pub delta: Delta,
 }
@@ -140,9 +140,9 @@ pub struct MediaPartCompleted {
 /// A tool call started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolStartedEvent {
+pub struct ToolStartedEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call.
     pub call_id: String,
     /// The tool.
@@ -170,9 +170,9 @@ pub struct ToolStartedEvent {
 /// view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolOutputEvent {
+pub struct ToolOutputEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call the output belongs to.
     pub call_id: String,
     /// The tool.
@@ -213,9 +213,9 @@ pub struct PluginMessageRejected {
 /// A tool call finished.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolFinishedEvent {
+pub struct ToolFinishedEvent<Ordinal = u64> {
     /// The turn.
-    pub turn: u64,
+    pub turn: Ordinal,
     /// The call.
     pub call_id: String,
     /// The tool.
@@ -332,14 +332,6 @@ pub struct SessionPhaseChanged {
     pub turn: Option<u64>,
     /// The phase now.
     pub phase: Phase,
-}
-
-/// A `SESSION_TODOS` payload.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SessionTodosEvent {
-    /// The session's task list, in the model's order.
-    #[serde(default)]
-    pub todos: Vec<TodoInfo>,
 }
 
 /// Compaction started.
@@ -470,6 +462,9 @@ pub struct PluginCommandCompleted {
     pub command: String,
     /// User-facing result text.
     pub message: String,
+    /// Rich content only for the authenticated requester, absent in legacy replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<crate::plugin_action::ActionPresentation>,
 }
 
 /// A plugin operation reported a step.
@@ -553,6 +548,9 @@ impl std::fmt::Display for PluginChangeOperation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnStopped {
+    /// Numeric execution identity when the sender can attest it. Legacy stops omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
     /// Why the turn ended.
     pub reason: String,
 }
@@ -593,17 +591,15 @@ pub struct JobProgressDelta {
 /// A background job reached a terminal state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JobFinishedEvent {
+pub struct JobFinishedEvent<Reference = u64> {
     /// Its final summary.
     pub job: JobInfo,
     /// Whether this result started a new turn.
     pub triggered_new_turn: bool,
     /// The turn started for this result, when one was started.
-    #[serde(default)]
-    pub new_turn_id: Option<u64>,
+    pub new_turn_id: Option<Reference>,
     /// The active turn that received this result, when one was injected.
-    #[serde(default)]
-    pub injected_into_turn_id: Option<u64>,
+    pub injected_into_turn_id: Option<Reference>,
 }
 
 /// The engine applied a steering message to the request already in flight.
@@ -690,14 +686,6 @@ pub struct CatalogDetail {
     pub models: Vec<CatalogModelInfo>,
 }
 
-/// The plans of a session.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlanList {
-    /// One entry per plan.
-    pub plans: Vec<PlanSummary>,
-}
-
 /// The models the catalogue knows.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -724,21 +712,8 @@ pub struct SkillsUpdated {
     pub skills: usize,
 }
 
-/// The turn ended.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TurnFinished {
-    /// The turn.
-    pub turn: u64,
-    /// The session phase it ended in.
-    pub phase: Phase,
-    /// Whether the turn committed an assistant message.
-    pub committed: bool,
-    /// Whether the final text validated against the turn's
-    /// `response_format`, when one was requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema_valid: Option<bool>,
-}
+mod turn_finished;
+pub use turn_finished::TurnFinished;
 
 /// A transient request failed and the host will retry it.
 ///
@@ -800,15 +775,7 @@ pub struct ImportResult {
     pub id_map: serde_json::Value,
 }
 
-/// One page of a session's history, answering [`ClientRequestKind::HistoryGet`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryPage {
-    /// The page's items, oldest first.
-    pub items: Vec<HistoryItem>,
-    /// Whether an earlier page remains.
-    pub has_more: bool,
-}
+pub use crate::wire::HistoryPage;
 
 /// History was rewound to a turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! Runtime state: plugins, plans, jobs, subagents, stats, and compaction events.
+//! Runtime state: plugins, jobs, subagents, stats, and compaction events.
 
 use norte_code_wire::ServerEventKind;
 
@@ -11,7 +11,7 @@ use super::jobs::{
 };
 
 pub(in crate::app) fn fold_runtime_event(
-    kind: &ServerEventKind,
+    kind: &norte_code_client::ReceivedKind,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
 ) {
@@ -28,10 +28,6 @@ pub(in crate::app) fn fold_runtime_event(
         model.plugin_job = None;
         return;
     }
-    if let ServerEventKind::PlanList(listed) = kind {
-        model.session_mut().plans.clone_from(&listed.plans);
-        return;
-    }
     if let ServerEventKind::JobList(listed) = kind {
         model.session_mut().jobs = listed.jobs.iter().map(job_summary).collect();
         return;
@@ -42,9 +38,9 @@ pub(in crate::app) fn fold_runtime_event(
     }
     if let ServerEventKind::JobFinished(finished) = kind {
         if finished.triggered_new_turn
-            && let Some(turn) = finished.new_turn_id
+            && let Some(turn) = &finished.new_turn_id
         {
-            model.session_mut().detached_job_turns.insert(turn);
+            model.session_mut().detached_job_turns.insert(turn.clone());
         }
         fold_job_finished(&finished.job, tree, model);
         return;

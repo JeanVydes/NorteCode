@@ -21,7 +21,13 @@ pub fn serve(
         .map_err(|e| format!("could not start the runtime: {e}"))?;
     runtime
         .block_on(async {
-            norte_code_raep::run_server_at_with_data(bind, backend, data_dir.as_deref()).await
+            norte_code_raep::run_server_at_with_distribution(
+                bind,
+                backend,
+                data_dir.as_deref(),
+                crate::distribution::register,
+            )
+            .await
         })
         .map_err(|e| format!("{e}"))
 }

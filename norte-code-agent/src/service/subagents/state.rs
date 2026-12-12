@@ -1,6 +1,8 @@
 //! Reading a child's state from the session records.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
+mod committed;
+use committed::assistant_response_for_turn;
 
 use norte::Cancellation;
 use norte::id::SessionId;
@@ -10,14 +12,10 @@ use crate::service::Service;
 use crate::service::subagents::child_state_label;
 use crate::service::subagents::{MAX_CHILD_ID_CHARS, SubagentOutcome};
 use futures_util::StreamExt;
-use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind};
+use norte_code_wire::{ServerEvent, ServerEventKind};
 
 pub(crate) fn parent_key(service: &Service, parent: SessionId) -> Option<SessionKey> {
-    let sessions = service.lock_sessions();
-    sessions
-        .iter()
-        .find(|(_, record)| record.id == parent)
-        .map(|(key, _)| key.clone())
+    service.sessions.key_for(parent)
 }
 
 /// The child `id` as a `SessionKey`, or an error naming the bad id.
@@ -40,7 +38,6 @@ pub(crate) fn child_not_found(id: &SessionKey) -> String {
 
 /// A child a tool is about to act on, resolved from the call's context.
 pub(crate) struct ResolvedChild {
-    pub(crate) service: Arc<Service>,
     pub(crate) parent_key: SessionKey,
     pub(crate) child: SessionKey,
 }
@@ -51,16 +48,16 @@ pub(crate) struct ResolvedChild {
 /// once and the tools differ only in what they do next.
 pub(crate) fn resolve_child(
     context: &norte::ToolContext,
-    slot: &Arc<RwLock<Option<Arc<Service>>>>,
+    service: &Service,
     tool: &str,
     id: &SessionKey,
 ) -> Result<ResolvedChild, norte::ToolOutput> {
-    let (Some(parent), Some(service)) = (context.session, service_of(slot)) else {
+    let Some(parent) = context.session else {
         return Err(norte::ToolOutput::error(format!(
             "{tool} needs a client attached: a child belongs to a parent session"
         )));
     };
-    let Some(parent_key) = parent_key(&service, parent) else {
+    let Some(parent_key) = parent_key(service, parent) else {
         return Err(norte::ToolOutput::error(format!(
             "{tool}: parent session is unknown"
         )));
@@ -73,19 +70,14 @@ pub(crate) fn resolve_child(
             )));
         }
     };
-    Ok(ResolvedChild {
-        service,
-        parent_key,
-        child,
-    })
+    Ok(ResolvedChild { parent_key, child })
 }
 
 /// The phase of a session, for `inspect_agent`'s `status` view.
 pub(crate) fn phase_of(service: &Service, child: &SessionKey) -> Option<norte_code_wire::Phase> {
     service
-        .lock_sessions()
-        .get(child)
-        .map(|record| record.phase)
+        .sessions
+        .read(child, super::super::session_index::SessionRecord::phase)
 }
 
 pub(crate) fn registered_child_state(
@@ -139,21 +131,13 @@ pub(crate) fn child_state_reason(
     phase.map(|phase| format!("alive: phase {phase}"))
 }
 
-/// The service behind a delegating tool, when one is installed.
-pub(crate) fn service_of(slot: &Arc<RwLock<Option<Arc<Service>>>>) -> Option<Arc<Service>> {
-    slot.read().unwrap_or_else(PoisonError::into_inner).clone()
-}
-
 pub(crate) async fn run_session_message(
     service: &Arc<Service>,
     child: &SessionKey,
     text: String,
     cancel: Option<&Cancellation>,
 ) -> SubagentOutcome {
-    let history_len = match service.session_history(child).await {
-        Ok(history) => history.len(),
-        Err(error) => return history_error(child, &error),
-    };
+    let _publication = service.track_autonomous_publication(child);
     let request_id = service.next_auto_request_id();
     let mut stream = match service
         .start_turn(
@@ -176,16 +160,13 @@ pub(crate) async fn run_session_message(
             };
         }
     };
-    if let Some(parent) = service
-        .lock_sessions()
-        .get(child)
-        .and_then(|record| record.parent_client.clone())
-    {
+    if let Some(parent) = service.parent_of(child) {
         service.children.set_running(&parent, child);
     }
     let mut failed = false;
     let mut failure_details = Vec::new();
     let mut cancellation_requested = false;
+    let mut committed_turn = None;
     let cancel_wait: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
         match cancel {
             Some(cancel) => Box::pin(cancel.cancelled()),
@@ -206,14 +187,22 @@ pub(crate) async fn run_session_message(
             () = &mut cancel_wait, if !cancellation_requested => Next::Cancel,
         };
         match next {
-            Next::Event(event) => {
-                let Some(detail) = turn_error_detail(&event.kind) else {
-                    continue;
-                };
-                failed = true;
-                if !failure_details.contains(&detail) {
-                    failure_details.push(detail);
+            Next::Event(mut event) => {
+                if let ServerEventKind::TurnFinished(end) = &event.kind
+                    && end.committed
+                {
+                    committed_turn = Some(end.turn);
                 }
+                if let Some(detail) = turn_error_detail(&event.kind) {
+                    failed = true;
+                    if !failure_details.contains(&detail) {
+                        failure_details.push(detail);
+                    }
+                }
+                // Child work has no client request collecting this stream. Its
+                // transcript belongs to the child, not the parent's status rail.
+                event.session.get_or_insert_with(|| child.clone());
+                service.publish_autonomous(*event).await;
             }
             Next::End => break,
             Next::Cancel => {
@@ -222,16 +211,12 @@ pub(crate) async fn run_session_message(
             }
         }
     }
-    let text = match assistant_response_since(service, child, history_len).await {
-        Ok(text) => text,
-        Err(error) => {
-            return SubagentOutcome {
-                text: format!("could not read child history: {error}"),
-                is_error: true,
-                child: Some(child.clone()),
-                output_schema_valid: None,
-            };
-        }
+    let text = match committed_turn {
+        Some(turn) => match assistant_response_for_turn(service, child, turn).await {
+            Ok(text) => text,
+            Err(error) => return history_error(child, &error),
+        },
+        None => String::new(),
     };
     let no_assistant_response = text.is_empty();
     let text = format_child_turn_result(&text, &failure_details, cancellation_requested);
@@ -241,23 +226,6 @@ pub(crate) async fn run_session_message(
         child: Some(child.clone()),
         output_schema_valid: None,
     }
-}
-
-async fn assistant_response_since(
-    service: &Service,
-    child: &SessionKey,
-    history_len: usize,
-) -> Result<String, crate::ServiceError> {
-    Ok(service
-        .session_history(child)
-        .await?
-        .into_iter()
-        .skip(history_len)
-        .rev()
-        .find_map(|(role, kind, text)| {
-            (role == MessageRole::Assistant && kind == ReplayedKind::Text).then_some(text)
-        })
-        .unwrap_or_default())
 }
 
 fn turn_error_detail(kind: &ServerEventKind) -> Option<String> {

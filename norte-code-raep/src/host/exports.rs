@@ -14,7 +14,7 @@ use payloads::{BundleAgent, ExportReadyPayload, HistoryExportItem, PortableSessi
 
 use super::NorteCodeRaepHost;
 
-pub(super) fn purge_expired_exports(state: &mut super::stores::HostState) {
+pub(super) fn purge_expired_exports(state: &mut super::stores::BundleTransfers) {
     let now = now_millis();
     let expired: Vec<_> = state
         .exports
@@ -34,7 +34,7 @@ impl NorteCodeRaepHost {
         frame: Envelope<Value>,
         principal: Option<&str>,
     ) -> Result<Vec<Envelope<Value>>, HostError> {
-        self.require_attached(&frame.session_id).await?;
+        self.require_attached(&frame.session_id)?;
         let request: ExportRequest = serde_json::from_value(frame.payload)?;
         validate_export_request(&request)?;
         let service = self.service_for_session(&frame.session_id)?;
@@ -70,6 +70,11 @@ impl NorteCodeRaepHost {
             .into_iter()
             .find(|session| session.session.as_str() == session_id)
             .ok_or_else(|| HostError::SessionNotFound)?;
+        if service.has_bound_agent_definition(&key) {
+            return Err(HostError::InvalidFrame(
+                "SESSION_EXPORT cannot preserve a session-bound agent definition in a portable text bundle".to_owned(),
+            ));
+        }
         if session.phase != norte_code_wire::Phase::Idle || service.has_running_jobs(&key) {
             return Err(HostError::InvalidFrame(
                 "SESSION_BUSY: export requires an idle session with no running jobs".to_owned(),
@@ -156,9 +161,9 @@ impl NorteCodeRaepHost {
         let expires_at = now_millis().saturating_add(
             i64::try_from(self.config.export_ttl_s.saturating_mul(1000)).unwrap_or(i64::MAX),
         );
-        let path = bundle_store::write_bytes(&self.config.replay_dir.join("exports"), &bytes)?;
+        let path = bundle_store::write_bytes(&self.config.data_dir.join("exports"), &bytes)?;
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_exports(&mut state);
             if state.exports.len() >= 4 {
                 bundle_store::remove(&path);
@@ -227,7 +232,7 @@ pub(crate) fn serialize_plain_text_history(
         // model reasons, calls tools, and reads their results. Exporting only
         // refused those, so any real session could not be exported at all.
         // Each non-text part is written as the assistant text it already
-        // renders as (`name {json}` for a call), and tool output is dropped
+        // renders as (name only for a call), and tool output is dropped
         // because it is reproducible from the call.
         let role = match (role, kind) {
             (norte_code_wire::MessageRole::User, norte_code_wire::ReplayedKind::Text) => {

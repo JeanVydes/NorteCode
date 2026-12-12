@@ -2,7 +2,34 @@ use super::endpoint::{CreateSessionRequest, RenameSessionRequest};
 use super::types::{ChildSessionListResponse, SessionListResponse};
 use super::{ApiError, Endpoint, RestClient};
 
+use super::client::DEFAULT_REQUEST_TIMEOUT;
+use super::response::{decode, request_error};
+use serde::Serialize;
+
 impl RestClient {
+    /// Create a persistent-capable session bound to a typed full or patched agent,
+    /// without writing to the global catalogue.
+    ///
+    /// # Errors
+    /// Returns authentication, transport, validation or response-decoding errors.
+    pub async fn create_defined_session<S: Serialize>(
+        &self,
+        declaration: &norte_code_wire::overrides::DefinedSessionRequest<S>,
+    ) -> Result<norte_code_wire::SessionSummary, ApiError> {
+        let request = self
+            .http
+            .post(self.url(&Endpoint::Sessions))
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .json(declaration);
+        decode(
+            self.authorized(request)
+                .send()
+                .await
+                .map_err(|e| request_error(&e))?,
+        )
+        .await
+    }
+
     /// The sessions the principal can see.
     ///
     /// # Errors

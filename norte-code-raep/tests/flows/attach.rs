@@ -1,9 +1,19 @@
 //! Attaching a connection to a session, through the host's public interface.
 
 use super::*;
+use crate::runtime::AgentRuntime;
 use norte_code_store_memory::{InMemoryDirectory, InMemoryStore, MemoryReplayJournal};
 use norte_code_store_sqlite::SqliteStore;
 use raep_types::FrameType;
+
+/// A profile with the given id: the default agent carries `norte-code`, so a
+/// map of defaults would be one agent under several names.
+fn named_profile(id: &str) -> norte_code_config::Agent {
+    norte_code_config::Agent {
+        id: id.to_owned(),
+        ..norte_code_config::Agent::default()
+    }
+}
 
 /// A `norte_code.command` extension frame carrying one client request.
 fn command_frame(
@@ -26,12 +36,12 @@ fn command_frame(
 
 #[allow(clippy::too_many_lines)]
 async fn attach_delivers_replay_between_attached_and_state(
-    journal: Arc<dyn norte_code_protocol::replay::ReplayJournal>,
+    journal: Arc<dyn norte_code_core::replay::ReplayJournal>,
 ) {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -40,9 +50,20 @@ async fn attach_delivers_replay_between_attached_and_state(
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default())
-        .expect("host")
-        .with_replay_log(journal);
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        journal,
+    )
+    .expect("host");
     let directory = std::env::temp_dir().join(format!(
         "norte-code-attach-{}",
         raep_types::FrameId::generate()
@@ -115,7 +136,7 @@ async fn attach_delivers_replay_between_attached_and_state(
         .expect("resumed sequence");
     let mut future_ack = Envelope::new(
         standard(StandardFrameType::Ack),
-        json!({"last_seq": current_seq + 1}),
+        json!({"last_seq": current_seq.saturating_add(1)}),
         4,
     );
     future_ack.session_id = session_id.clone();
@@ -149,17 +170,16 @@ fn replay_dir() -> std::path::PathBuf {
 
 #[tokio::test]
 async fn a_file_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(FileReplayJournal::new(
-        replay_dir(),
-        64 * 1024,
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
+        norte_code_store_jsonl::JsonlReplayJournal::open(replay_dir(), 64 * 1024),
     )))
     .await;
 }
 
 #[tokio::test]
 async fn a_memory_journal_replays_between_attached_and_state() {
-    attach_delivers_replay_between_attached_and_state(Arc::new(MemoryReplayJournal::new(
-        64 * 1024,
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
+        MemoryReplayJournal::new(64 * 1024),
     )))
     .await;
 }
@@ -167,15 +187,18 @@ async fn a_memory_journal_replays_between_attached_and_state() {
 #[tokio::test]
 async fn a_sqlite_journal_replays_between_attached_and_state() {
     let store = SqliteStore::in_memory().await.expect("store");
-    attach_delivers_replay_between_attached_and_state(Arc::new(store.replay(64 * 1024))).await;
+    Box::pin(attach_delivers_replay_between_attached_and_state(Arc::new(
+        store.replay(64 * 1024),
+    )))
+    .await;
 }
 
 #[tokio::test]
 async fn attaching_emits_schema_shaped_state_without_replaying_history() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -184,7 +207,20 @@ async fn attaching_emits_schema_shaped_state_without_replaying_history() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let hello = host.hello();
     assert_eq!(hello.payload["limits"]["max_concurrent_jobs"], 8);
     assert_eq!(hello.payload["limits"]["job_output_retention_s"], 86_400);
@@ -214,8 +250,8 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
     let service = || {
         Arc::new(
             Service::new(
-                norte_code_protocol::config::Config::default(),
-                Arc::new(norte_code_protocol::catalog::Catalog::default()),
+                norte_code_config::Config::default(),
+                Arc::new(norte_code_core::catalog::Catalog::default()),
                 None,
                 Arc::new(norte_code_agent::VendorModels),
                 Arc::new(InMemoryStore::new()),
@@ -225,24 +261,56 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
             .expect("service"),
         )
     };
-    let default_service = service();
     let subagent_service = service();
-    let session_id = subagent_service
-        .start_session(None)
+    // One runtime serves every profile, so the session is created under the
+    // profile it belongs to, not by a second service instance.
+    // The runtime installs them, so the service sees the same map the host does.
+    let subagent_service =
+        subagent_service.with_agent_profiles(std::collections::BTreeMap::from([
+            ("norte-code".to_owned(), named_profile("norte-code")),
+            (
+                "norte-code-subagent".to_owned(),
+                named_profile("norte-code-subagent"),
+            ),
+        ]));
+    let session_id = Arc::clone(&subagent_service)
+        .start_session_for("norte-code-subagent".to_owned(), None)
         .await
         .expect("start session")
         .to_string();
-    let host = NorteCodeRaepHost::with_agents(
-        HashMap::from([
-            ("norte-code".to_owned(), default_service),
-            ("norte-code-subagent".to_owned(), subagent_service),
-        ]),
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            subagent_service,
+            std::collections::BTreeMap::from([
+                ("norte-code".to_owned(), named_profile("norte-code")),
+                (
+                    "norte-code-subagent".to_owned(),
+                    named_profile("norte-code-subagent"),
+                ),
+            ]),
+            "norte-code",
+        )
+        .expect("runtime"),
         HostConfig {
             agent_id: "norte-code".to_owned(),
             ..HostConfig::default()
         },
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
     )
     .expect("host");
+    let created = host
+        .handle(Envelope::new(
+            standard(StandardFrameType::SessionAttach),
+            json!({"agent_id":"norte-code-subagent","create_if_missing":true}),
+            3,
+        ))
+        .await
+        .expect("create named attachment");
+    let created_session = &created.first().expect("attached").session_id;
+    assert_eq!(
+        host.agent_for_session(created_session),
+        "norte-code-subagent"
+    );
     let summary = host
         .session_summary(&session_id, "alice")
         .await
@@ -267,8 +335,10 @@ async fn attaching_existing_session_infers_its_agent_from_service() {
     );
 }
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one flow, read top to bottom.
 async fn session_summaries_keep_the_confirmed_model_after_reattach() {
-    use norte_code_protocol::{catalog::Catalog, config::Config};
+    use norte_code_config::Config;
+    use norte_code_core::catalog::Catalog;
 
     use norte_code_wire::catalog::{Models, Providers};
 
@@ -306,24 +376,31 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
             "system",
         )
     };
-    let seed = Arc::new(build("seed".to_owned()).await.expect("seed service"));
-    let mut services = HashMap::from([
-        ("norte-code".to_owned(), seed.clone()),
-        ("alternate".to_owned(), seed),
-    ]);
-    // The old summary used the first copy found. Put the owner last so the
-    // regression fails regardless of the hash map's iteration order.
-    let (stale_name, owner_name) = {
-        let mut keys = services.keys().cloned();
-        (keys.next().unwrap(), keys.next().unwrap())
-    };
-    let owner = Arc::new(build(owner_name.clone()).await.expect("owner"));
-    let key = owner.start_session(None).await.expect("session");
-    let stale = Arc::new(build(stale_name.clone()).await.expect("stale copy"));
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
-    services.insert(stale_name, stale.clone());
-    services.insert(owner_name.clone(), owner);
-    let host = NorteCodeRaepHost::with_agents(services, HostConfig::default()).expect("host");
+    let owner_name = "alternate";
+    let service = Arc::new(build("norte-code".to_owned()).await.expect("service"));
+    let mut alternate = named_profile(owner_name);
+    alternate.default_provider = Some("test".to_owned());
+    alternate.default_model = Some("initial".to_owned());
+    let runtime = AgentRuntime::new(
+        service.clone(),
+        std::collections::BTreeMap::from([
+            ("norte-code".to_owned(), named_profile("norte-code")),
+            (owner_name.to_owned(), alternate),
+        ]),
+        "norte-code",
+    )
+    .expect("runtime");
+    let key = service
+        .start_session_for(owner_name.to_owned(), None)
+        .await
+        .expect("session");
+    assert_eq!(service.session_model(&key).as_deref(), Some("test/initial"));
+    let host = NorteCodeRaepHost::new(
+        runtime,
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attach = |timestamp| {
         let mut frame = Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -345,12 +422,15 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
     ))
     .await
     .expect("switch model");
-    assert_eq!(stale.session_model(&key).as_deref(), Some("test/initial"));
+    assert_eq!(
+        service.session_model(&key).as_deref(),
+        Some("test/selected")
+    );
 
     let attached = host.handle(attach(3)).await.expect("reattach");
     assert_eq!(attached[0].payload["agent"]["model"]["id"], "selected");
     // The agent of the session is the one that answers, not the host's default.
-    assert_eq!(attached[0].payload["agent"]["id"], owner_name.as_str());
+    assert_eq!(attached[0].payload["agent"]["id"], owner_name);
     let summary = host
         .session_summary(key.as_str(), "alice")
         .await
@@ -372,8 +452,8 @@ async fn session_summaries_keep_the_confirmed_model_after_reattach() {
 async fn observer_attach_can_read_history_but_cannot_control_session() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -382,7 +462,20 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),
@@ -410,17 +503,19 @@ async fn observer_attach_can_read_history_but_cannot_control_session() {
         3,
     );
     input.session_id = session_id;
-    assert!(matches!(
-        host.handle(input).await,
-        Err(HostError::InvalidFrame(message)) if message.contains("observer")
-    ));
+    input.turn_id = Some(raep_types::TurnId::new("turn-1").expect("turn id"));
+    let answer = host.handle(input).await;
+    assert!(
+        matches!(answer, Err(HostError::InvalidFrame(ref message)) if message.contains("observer")),
+        "{answer:?}"
+    );
 }
 #[tokio::test]
 async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
     let service = Arc::new(
         Service::new(
-            norte_code_protocol::config::Config::default(),
-            Arc::new(norte_code_protocol::catalog::Catalog::default()),
+            norte_code_config::Config::default(),
+            Arc::new(norte_code_core::catalog::Catalog::default()),
             None,
             Arc::new(norte_code_agent::VendorModels),
             Arc::new(InMemoryStore::new()),
@@ -429,7 +524,20 @@ async fn observer_attach_can_read_a_cost_report_but_not_change_the_session() {
         )
         .expect("service"),
     );
-    let host = NorteCodeRaepHost::new(service, HostConfig::default()).expect("host");
+    let host = NorteCodeRaepHost::new(
+        AgentRuntime::new(
+            service,
+            std::collections::BTreeMap::from([(
+                "norte-code".to_owned(),
+                named_profile("norte-code"),
+            )]),
+            "norte-code",
+        )
+        .expect("runtime"),
+        HostConfig::default(),
+        Arc::new(MemoryReplayJournal::new(64 * 1024)),
+    )
+    .expect("host");
     let attached = host
         .handle(Envelope::new(
             standard(StandardFrameType::SessionAttach),

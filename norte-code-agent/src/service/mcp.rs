@@ -1,24 +1,26 @@
-//! MCP servers: connect at startup and keep their tools for every turn.
-//!
-//! A server is a child process speaking the Model Context Protocol over its
-//! standard streams. It is started once, when the service is built, because a
-//! process is not something to spawn per turn; what it publishes is then
-//! registered in the tool registry the engine reads on every request.
-
+//! Connected MCP instances belong to a profile, exact config and timeout.
+//! A reconcile keeps matching processes; captured handles cannot start new
+//! calls after their generation is deactivated or its config is removed.
+mod lease;
+use super::configuration::ConfigAuthority;
+use lease::{Binding, Lease};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use norte::AnyFunction;
-use norte_code_protocol::config::McpServerConfig;
+use norte_code_config::McpServerConfig;
 use norte_mcp::{
     ClientCapabilities, ClientOptions, Implementation, McpClient, RemoteTool, StdioTransport,
 };
 
 /// One connected server, with the tools it published.
-#[derive(Debug)]
 pub(super) struct McpServer {
+    retired: bool,
+    binding: Arc<Binding>,
+    lease: Arc<Lease>,
+    owned: Vec<Arc<dyn AnyFunction>>,
     /// The name the configuration gave it, which every tool name carries.
     pub(super) name: String,
     /// The program that was started, for the startup line.
@@ -31,10 +33,67 @@ pub(super) struct McpServer {
     pub(super) active: bool,
 }
 
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        self.lease.retire();
+    }
+}
+
 impl McpServer {
+    pub(super) fn connected(
+        authority: &Arc<ConfigAuthority>,
+        profile: &str,
+        name: &str,
+        config: &McpServerConfig,
+        timeout: Duration,
+        tools: Vec<Arc<dyn AnyFunction>>,
+        filtered: Vec<String>,
+    ) -> Self {
+        let binding = Arc::new(Binding::new(authority, profile, name, config, timeout));
+        let lease = Lease::new(Arc::clone(&binding), true);
+        let exposed = tools.iter().map(|tool| lease.expose(tool)).collect();
+        Self {
+            retired: false,
+            binding,
+            lease,
+            owned: tools,
+            name: name.to_owned(),
+            command: config.target(),
+            tools: exposed,
+            filtered,
+            active: true,
+        }
+    }
+
+    pub(super) fn retire(&mut self) {
+        tracing::debug!(server=%self.name,generation=%self.generation(),"retiring MCP instance");
+        self.retired = true;
+        self.lease.retire();
+        self.tools.clear();
+        self.owned.clear();
+    }
+    pub(super) fn generation(&self) -> uuid::Uuid {
+        self.lease.id
+    }
+    pub(super) fn matches(&self, config: &McpServerConfig, timeout: Duration) -> bool {
+        !self.retired && self.binding.matches(config, timeout)
+    }
+    pub(super) fn set_active(&mut self, active: bool) {
+        if self.retired || self.active == active {
+            return;
+        }
+        self.lease.retire();
+        self.lease = Lease::new(Arc::clone(&self.binding), active);
+        self.tools = self
+            .owned
+            .iter()
+            .map(|tool| self.lease.expose(tool))
+            .collect();
+        self.active = active;
+    }
     /// Whether the server is on.
     pub(super) fn is_active(&self) -> bool {
-        self.active
+        self.active && !self.retired
     }
 
     /// The program that was started, as the startup line names it.
@@ -52,7 +111,7 @@ impl McpServer {
 }
 
 /// Every server that connected, and the ones that did not.
-#[derive(Debug)]
+#[derive(Default)]
 pub(super) struct McpServers {
     /// The servers that are up, in configuration order.
     pub(super) servers: Vec<McpServer>,
@@ -61,82 +120,9 @@ pub(super) struct McpServers {
 }
 
 impl McpServers {
-    /// An empty set, for a service built without the asynchronous startup.
-    pub(super) fn none() -> Self {
-        Self {
-            servers: Vec::new(),
-            failures: Vec::new(),
-        }
-    }
-
-    /// Connects every enabled server in `configured`.
-    ///
-    /// A server that fails to start is reported and skipped, never fatal: one
-    /// broken entry must not stop the agent, which is what a person expects
-    /// when they paste a configuration they have not tried yet.
-    pub(super) async fn connect(
-        configured: &BTreeMap<String, McpServerConfig>,
-        root: &Path,
-        request_timeout: Duration,
-    ) -> Self {
-        let mut servers = Vec::new();
-        let mut failures = Vec::new();
-        for (name, config) in configured {
-            if !config.enabled {
-                continue;
-            }
-            match Self::connect_one(name, config, root, request_timeout).await {
-                Ok(server) => servers.push(server),
-                Err(reason) => failures.push((name.clone(), reason)),
-            }
-        }
-        Self { servers, failures }
-    }
-
-    /// The failures worth retrying, with their configuration.
-    ///
-    /// Only the failures are named: a server that is up keeps its process and
-    /// its session, so a retry cannot disturb it.
-    pub(super) fn failed_to_retry(
-        &self,
-        configured: &BTreeMap<String, McpServerConfig>,
-    ) -> Vec<(String, McpServerConfig)> {
-        self.failures
-            .iter()
-            .filter_map(|(name, _)| {
-                configured
-                    .get(name)
-                    .filter(|config| config.enabled)
-                    .map(|config| (name.clone(), config.clone()))
-            })
-            .collect()
-    }
-
-    /// Installs the result of a retry: what came up, and what did not.
-    pub(super) fn install(
-        &mut self,
-        recovered: Vec<McpServer>,
-        still_failed: Vec<(String, String)>,
-    ) {
-        self.servers.extend(recovered);
-        self.failures = still_failed;
-    }
-
-    /// Connects one named server, for a retry that must not hold the set.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reason it could not be reached, as the startup path does.
-    pub(super) async fn connect_configured(
-        name: &str,
-        config: &McpServerConfig,
-        root: &Path,
-        request_timeout: Duration,
-    ) -> Result<McpServer, String> {
-        Self::connect_one(name, config, root, request_timeout).await
-    }
-
-    async fn connect_one(
+    pub(super) async fn connect_one(
+        authority: &Arc<ConfigAuthority>,
+        profile: &str,
         name: &str,
         config: &McpServerConfig,
         root: &Path,
@@ -145,7 +131,7 @@ impl McpServers {
         let transport = transport_for(config, root)?;
         let client = Arc::new(
             McpClient::connect(
-                Arc::new(transport),
+                transport,
                 ClientOptions {
                     client_info: Implementation {
                         name: "norte-code".to_owned(),
@@ -155,6 +141,7 @@ impl McpServers {
                     },
                     capabilities: ClientCapabilities::default(),
                     request_timeout: Some(request_timeout),
+                    ..ClientOptions::default()
                 },
             )
             .await
@@ -185,34 +172,15 @@ impl McpServers {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("could not wrap its tools: {error}"))?;
 
-        Ok(McpServer {
-            name: name.to_owned(),
-            command: config.target(),
+        Ok(McpServer::connected(
+            authority,
+            profile,
+            name,
+            config,
+            request_timeout,
             tools,
             filtered,
-            active: true,
-        })
-    }
-
-    /// Every tool of every server that is on, in order.
-    pub(super) fn tools(&self) -> Vec<Arc<dyn AnyFunction>> {
-        self.servers
-            .iter()
-            .filter(|server| server.active)
-            .flat_map(|server| server.tools.iter().cloned())
-            .collect()
-    }
-
-    /// The on/off state of each connected server, by name.
-    ///
-    /// A reload rebuilds the connections and this is what carries the state a
-    /// person set across it: a server they turned off stays off, and one they
-    /// never touched comes back on.
-    pub(super) fn active_by_name(&self) -> BTreeMap<String, bool> {
-        self.servers
-            .iter()
-            .map(|server| (server.name.clone(), server.active))
-            .collect()
+        ))
     }
 
     /// Turns one server off or on.
@@ -222,8 +190,11 @@ impl McpServers {
     /// `Some` for a server already in the asked state keeps the command
     /// idempotent.
     pub(super) fn set_active(&mut self, name: &str, active: bool) -> Option<bool> {
-        let server = self.servers.iter_mut().find(|server| server.name == name)?;
-        server.active = active;
+        let server = self
+            .servers
+            .iter_mut()
+            .find(|server| !server.retired && server.name == name)?;
+        server.set_active(active);
         Some(active)
     }
 
@@ -234,7 +205,7 @@ impl McpServers {
     pub(super) fn secrets(configured: &BTreeMap<String, McpServerConfig>) -> Vec<String> {
         configured
             .values()
-            .flat_map(|server| server.env.values().cloned())
+            .flat_map(|server| server.env.values().chain(server.headers.values()).cloned())
             .filter(|value| !value.is_empty())
             .collect()
     }
@@ -242,14 +213,14 @@ impl McpServers {
 
 /// The transport an entry names: a remote endpoint, or a program to run.
 ///
-/// A `url` needs the HTTP transport, which lives in a Norte revision that is not
-/// on the remote yet; until the dependency can move, a remote entry is reported
-/// as unreachable rather than silently ignored.
+/// Only configured stdio is supported; do not echo a possibly credentialed URL.
 fn transport_for(config: &McpServerConfig, root: &Path) -> Result<StdioTransport, String> {
-    if let Some(url) = config.url.as_ref().filter(|url| !url.trim().is_empty()) {
-        return Err(format!(
-            "`{url}` is remote, and this build speaks only to a local server"
-        ));
+    if config
+        .url
+        .as_ref()
+        .is_some_and(|url| !url.trim().is_empty())
+    {
+        return Err("remote MCP transport is not supported by this host".to_owned());
     }
     StdioTransport::from_command(command_for(config, root))
         .map_err(|error| format!("could not start `{}`: {error}", config.command))

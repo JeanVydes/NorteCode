@@ -53,7 +53,6 @@ use palette::drain_palette;
 use selectors::{drain_session_tabs, drain_tab_request};
 
 pub(in crate::app) use key::{apply_key_intent, handle_key, open_key_prompt, set_model};
-pub(in crate::app) use modals::drain_plan_requests;
 pub(in crate::app) use navigation::{digit_switches_tab, switch_tab, toggle_list_focus};
 
 /// How input events are folded into the model.
@@ -65,11 +64,23 @@ pub(in crate::app) fn poll_event(
     config: Option<&ClientConfig>,
     timeout: Duration,
 ) -> io::Result<PollOutcome> {
+    // A queued F8/F10 pair cannot authorize spending. Arm only after the
+    // confirmation hint has painted and the terminal input queue was empty.
+    if let Some(page) = model.review.as_mut()
+        && page.awaits_quiet_input()
+        && !event::poll(Duration::ZERO)?
+    {
+        page.observed_quiet_input();
+    }
     if !event::poll(timeout)? {
         return Ok(PollOutcome::Idle);
     }
     let previous = model.preferences.clone();
-    let outcome = match event::read()? {
+    let event = event::read()?;
+    if crate::private_review::handle(model, &event) {
+        return Ok(PollOutcome::Event(InputKind::Other));
+    }
+    let outcome = match event {
         Event::Key(key) => {
             let quit = handle_key(tree, key, commands, events, model, config);
             Ok(if quit {
@@ -85,16 +96,26 @@ pub(in crate::app) fn poll_event(
             handle_clear_action(tree, commands.as_ref(), action);
             Ok(PollOutcome::Event(InputKind::Mouse))
         }
-        Event::Mouse(mouse) if plan_overlay_visible(tree) => {
-            handle_plan_mouse(tree, model, mouse);
-            Ok(PollOutcome::Event(InputKind::Mouse))
-        }
         Event::Mouse(mouse) => {
             if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
                 composer.hover(mouse.column, mouse.row);
             }
             let input = terminalui::InputEvent::from(Event::Mouse(mouse));
-            let _ = tree.handle_event(&input);
+            // Only scope wheel on a verified painted chat surface. Drag/release
+            // retain capture even outside the widget; overlays use their own dispatch.
+            if matches!(
+                mouse.kind,
+                crossterm::event::MouseEventKind::ScrollUp
+                    | crossterm::event::MouseEventKind::ScrollDown
+            ) && !key::overlay_owns_enter(tree)
+                && tree
+                    .hit_test(mouse.column, mouse.row)
+                    .is_some_and(|h| matches!(h.id, "stream" | "rail"))
+            {
+                let _ = tree.handle_event_at(&input);
+            } else {
+                let _ = tree.handle_event(&input);
+            }
             drain_tab_request(tree, model);
             // The strip of open sessions answers clicks, and it sits in the
             // frame rather than in a page, so it is drained here.
@@ -102,17 +123,14 @@ pub(in crate::app) fn poll_event(
             drain_models_actions(tree, commands, model);
             drain_plugins_actions(tree, commands);
             drain_mcp_actions(tree, commands);
-            drain_mcp_actions(tree, commands);
             drain_message_actions(tree, commands, model);
             drain_composer_actions(tree, commands, model);
             drain_control_action(tree, commands.as_ref(), model);
             drain_toasts(tree);
-            drain_plan_requests(tree, model);
             if drain_config_actions(tree, model) {
                 ui::refresh_views(tree, model);
             }
             drain_sessions_actions(tree, commands, model);
-            drain_todo_overlay(tree);
             drain_older_history(tree, commands, model);
             ui::sync_views(tree, model);
             Ok(PollOutcome::Event(InputKind::Mouse))
@@ -142,42 +160,14 @@ pub(in crate::app) fn poll_event(
     outcome
 }
 
-fn plan_overlay_visible(tree: &terminalui::Tree) -> bool {
-    tree.find::<ui::ModalPane>("root")
-        .is_some_and(|root| root.visible() == ui::PLAN_OVERLAY_LAYER)
-}
-
-fn handle_plan_mouse(
-    tree: &mut terminalui::Tree,
-    model: &mut UiModel,
-    mouse: crossterm::event::MouseEvent,
-) {
-    let _ = tree.handle_event(&terminalui::InputEvent::Mouse(mouse));
-    ui::sync_views(tree, model);
-}
-
-pub(in crate::app) fn cycle_theme(tree: &mut terminalui::Tree, model: &mut UiModel) {
-    let choice = model.preferences.theme.clone();
-    model.preferences.theme = model.preferences.catalog.next(&choice);
-    ui::refresh_views(tree, model);
-    ui::sync_theme(tree, model);
-}
-
-pub(in crate::app) fn scroll_page(tree: &mut terminalui::Tree, tab: Tab, delta: isize) {
-    if tab == Tab::Telemetry {
-        if let Some(page) = tree.find_mut::<ui::TelemetryPage>("telemetry") {
-            page.scroll_chart_view(delta);
-        }
-    } else if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
-        stream.scroll(delta);
-    }
-}
+pub(in crate::app) use navigation::{cycle_theme, scroll_page};
 
 pub(in crate::app) fn settle_input(
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &mut UiModel,
 ) {
+    drain_older_history(tree, commands, model);
     drain_palette(tree, commands, model);
     if let Some(prompt) = tree.find_mut::<ui::KeyPrompt>("key_prompt") {
         prompt.drain();
@@ -203,12 +193,10 @@ pub(in crate::app) fn settle_input(
     drain_composer_actions(tree, commands, model);
     drain_control_action(tree, commands.as_ref(), model);
     drain_toasts(tree);
-    drain_plan_requests(tree, model);
     if drain_config_actions(tree, model) {
         ui::refresh_views(tree, model);
     }
     drain_tab_request(tree, model);
-    drain_todo_overlay(tree);
     drain_session_tabs(tree, model, commands.as_ref());
     ui::sync_views(tree, model);
 }
@@ -218,36 +206,31 @@ fn drain_older_history(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     model: &UiModel,
 ) {
-    // The transcript asks for the page before its oldest item once the reader
-    // nears the top, from a key or the wheel alike.
-    if let Some(stream) = tree.find_mut::<ui::Transcript>("stream")
-        && let Some(before_turn_id) = stream.take_requested_before()
-        && let Some(session) = model.session().key.clone()
-        && let Some(commands) = commands.as_ref()
-    {
-        let _ = commands.try_send(UiCommand::FetchOlderHistory {
-            session,
-            before_turn_id,
+    let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
+        return;
+    };
+    let Some(query) = stream.take_history_query() else {
+        return;
+    };
+    let queued = model
+        .session()
+        .key
+        .clone()
+        .zip(commands.as_ref())
+        .is_some_and(|(session, commands)| {
+            commands
+                .try_send(UiCommand::FetchOlderHistory {
+                    session,
+                    query: query.clone(),
+                })
+                .is_ok()
         });
+    if !queued {
+        stream.fail_history_query(&query, "not connected or command queue full");
     }
 }
 
-fn drain_todo_overlay(tree: &mut terminalui::Tree) {
-    let todos = tree
-        .find_mut::<ui::Rail>("rail")
-        .and_then(ui::Rail::take_todos_request);
-    if let Some(todos) = todos
-        && let Some(overlay) = tree.find_mut::<ui::TodoOverlay>("todo_overlay")
-    {
-        overlay.open(todos);
-    }
-}
-
-fn clear_overlay_open(tree: &terminalui::Tree) -> bool {
-    tree.find::<ui::ClearDataOverlay>("clear_data_overlay")
-        .is_some_and(ui::ClearDataOverlay::is_open)
-}
-
+use modals::clear_overlay_open;
 fn handle_clear_action(
     tree: &mut terminalui::Tree,
     commands: Option<&tokio::sync::mpsc::Sender<UiCommand>>,

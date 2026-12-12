@@ -113,12 +113,15 @@ fn queued_messages_run_in_arrival_order_and_only_start_once() {
         Ok(false)
     );
     assert_eq!(
-        registry.take_queued_message(&parent, &child).as_deref(),
+        registry
+            .take_queued_message(&parent, &child)
+            .as_ref()
+            .map(norte_code_core::supervised_work::QueuedMessage::text),
         Some("first")
     );
     assert_eq!(
         registry.finish_and_take_message(&parent, &child, RunEnd::Idle, false),
-        Some("second".to_owned())
+        Some("second".to_owned().into())
     );
     assert!(
         !registry
@@ -190,7 +193,10 @@ fn turn_scoped_children_stop_after_their_first_turn() {
     );
     let finished = registry.get(&parent, &child).expect("registered");
     assert!(finished.is_terminal());
-    assert_eq!(finished.pending_messages.as_slice(), &[] as &[String]);
+    assert_eq!(
+        finished.pending_messages.as_slice(),
+        &[] as &[norte_code_core::supervised_work::QueuedMessage]
+    );
 }
 
 #[test]
@@ -242,14 +248,17 @@ fn an_interrupt_runs_the_queued_message_after_cancelling_the_current_turn() {
 
     assert_eq!(
         registry.finish_and_take_message(&parent, &child, RunEnd::Failed, false),
-        Some("continue with this".to_owned())
+        Some("continue with this".to_owned().into())
     );
     let resumed = registry.get(&parent, &child).expect("registered");
     // The registry keeps running the queued turn, and the failure is kept for
     // the report instead of overwriting the live state.
     assert_eq!(resumed.state, ChildState::Running);
     assert_eq!(resumed.last_end, Some(RunEnd::Failed));
-    assert_eq!(resumed.pending_messages.as_slice(), &[] as &[String]);
+    assert_eq!(
+        resumed.pending_messages.as_slice(),
+        &[] as &[norte_code_core::supervised_work::QueuedMessage]
+    );
 }
 
 #[test]

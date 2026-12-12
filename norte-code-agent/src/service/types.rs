@@ -3,9 +3,8 @@
 use std::pin::Pin;
 
 use futures_core::Stream;
-use norte_code_protocol::config::Config;
+use norte_code_config::Config;
 use norte_code_wire::ServerEvent;
-use tokio_util::sync::CancellationToken;
 
 /// A stream of events answering one request.
 pub type EventStream = Pin<Box<dyn Stream<Item = ServerEvent> + Send>>;
@@ -55,8 +54,7 @@ pub(super) struct Stats {
     /// committed after that; a settle that runs in between keeps the telemetry
     /// here instead of dropping it, so the request that follows is measured
     /// with its own numbers.
-    pub(super) pending:
-        std::collections::VecDeque<norte_code_protocol::request_record::RequestRecord>,
+    pub(super) pending: std::collections::VecDeque<norte_code_core::request_record::RequestRecord>,
 }
 
 /// One MCP server, as the startup block reports it.
@@ -77,15 +75,12 @@ pub struct McpServerStatus {
 /// A configuration that was re-read, with the keys it did not recognise.
 #[derive(Debug)]
 pub struct ReloadedConfig {
+    /// Process-local revision installed by this activation.
+    pub revision: u64,
     /// The configuration now in force.
     pub config: Config,
     /// Unknown keys, as dotted paths, for the caller to report.
     pub warnings: Vec<String>,
-}
-
-pub(super) struct CancelRegistration {
-    pub(super) generation: u64,
-    pub(super) token: CancellationToken,
 }
 
 /// How long a cancelled turn has to close itself before the service closes it.

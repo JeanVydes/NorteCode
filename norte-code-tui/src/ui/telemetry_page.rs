@@ -1,21 +1,4 @@
 //! The telemetry tab: charts, a session pager, and that session's requests.
-
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::time::Duration;
-
-use chrono::Utc;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use serde::Serialize;
-use terminalui::components::candlechart::CandleChart;
-use terminalui::components::linechart::LineChart;
-use terminalui::components::pagination::Pagination;
-use terminalui::components::piechart::PieChart;
-use terminalui::components::presentation::{DotSize, RenderStyle, StyleTuning};
-use terminalui::components::table::{Table, TableCell, TableRow};
-use terminalui::{Node, node};
-
 use super::detail_panel::DetailPanel;
 use super::leaderboard_section::LeaderboardSection;
 use crate::session_stats::SharedUsage;
@@ -24,7 +7,20 @@ use crate::telemetry::ChartInterval;
 use crate::telemetry_series::Series;
 use crate::usage_calendar::UsageCalendar;
 use chart_scroll::ChartScroll;
-
+use chrono::Utc;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+use terminalui::components::candlechart::CandleChart;
+use terminalui::components::linechart::LineChart;
+use terminalui::components::pagination::Pagination;
+use terminalui::components::piechart::PieChart;
+use terminalui::components::presentation::{DotSize, RenderStyle, StyleTuning};
+use terminalui::components::table::{Table, TableCell, TableRow};
+use terminalui::{Node, node};
 #[path = "telemetry_chart_scroll.rs"]
 mod chart_scroll;
 #[path = "telemetry_page_charts.rs"]
@@ -275,7 +271,9 @@ pub(crate) struct TelemetryPage {
 impl TelemetryPage {
     #[cfg(test)]
     pub(crate) fn selected_session_index(&self) -> usize {
-        self.session_page() * SESSION_PAGE + self.selected_session
+        self.session_page()
+            .saturating_mul(SESSION_PAGE)
+            .saturating_add(self.selected_session)
     }
 
     /// A page with empty charts, filled by the host when data arrives.

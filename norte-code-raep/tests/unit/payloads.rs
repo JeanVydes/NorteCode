@@ -2,6 +2,12 @@ use norte_code_wire::ServerEventKind;
 use norte_code_wire::events::*;
 
 use super::*;
+fn standard_event_payload(event: &ServerEventKind) -> Option<Value> {
+    super::standard_event_payload(event, |ordinal| Some(format!("test-alias:{ordinal}")))
+}
+fn canonical_event_payload(event: &ServerEventKind) -> Value {
+    super::canonical_event_payload(event, |ordinal| Some(format!("test-alias:{ordinal}")))
+}
 
 #[test]
 fn tool_output_uses_canonical_job_payload_and_preserves_wire_event() {
@@ -313,6 +319,9 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
     );
 
     let finished = standard_event_payload(&ServerEventKind::TurnFinished(TurnFinished {
+        policy_stop: None,
+        error: None,
+        cancelled: false,
         turn: 2,
         phase: norte_code_wire::Phase::Idle,
         committed: true,
@@ -329,6 +338,7 @@ fn standard_token_and_tool_payloads_match_the_raep_schemas() {
         json!({"state": "STARTED"})
     );
     let failed = standard_event_payload(&ServerEventKind::TurnStopped(TurnStopped {
+        turn: Some(2),
         reason: "provider_failure".to_owned(),
     }))
     .expect("failed turn");
@@ -447,7 +457,7 @@ fn detached_job_lifecycle_payloads_match_the_raep_schemas() {
     assert_eq!(finished["summary"], "make");
     assert_eq!(finished["output_snapshot"], "done\n");
     assert_eq!(finished["triggered_new_turn"], true);
-    assert_eq!(finished["new_turn_id"], "12");
+    assert_eq!(finished["new_turn_id"], "test-alias:12");
     assert!(finished["injected_into_turn_id"].is_null());
 }
 
@@ -483,4 +493,29 @@ impl serde::Serialize for Failing {
 #[test]
 fn an_unserializable_payload_becomes_null() {
     assert_eq!(serialized(Failing), Value::Null);
+}
+
+#[test]
+fn cancelled_publication_never_claims_completion_on_either_wire() {
+    let finished = ServerEventKind::TurnFinished(TurnFinished {
+        policy_stop: None,
+        error: None,
+        turn: 17,
+        phase: norte_code_wire::Phase::Idle,
+        committed: false,
+        cancelled: true,
+        output_schema_valid: None,
+    });
+    let standard = standard_event_payload(&finished).expect("terminal frame");
+    assert_eq!(
+        standard,
+        json!({"state":"CANCELLED","stop_reason":"cancelled"})
+    );
+    let canonical = canonical_event_payload(&finished);
+    assert_eq!(canonical.get("turn"), Some(&json!(17)));
+    assert_eq!(canonical.pointer("/state/state"), Some(&json!("stopped")));
+    assert_eq!(
+        canonical.pointer("/state/reason"),
+        Some(&json!("cancelled"))
+    );
 }

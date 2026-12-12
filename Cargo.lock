@@ -691,6 +691,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "const-random"
 version = "0.1.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -725,6 +731,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
 dependencies = [
  "unicode-segmentation",
+]
+
+[[package]]
+name = "core-foundation"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]
@@ -820,7 +836,7 @@ dependencies = [
  "mio",
  "parking_lot",
  "rustix 0.38.44",
- "signal-hook",
+ "signal-hook 0.3.18",
  "signal-hook-mio",
  "winapi",
 ]
@@ -838,7 +854,7 @@ dependencies = [
  "mio",
  "parking_lot",
  "rustix 1.1.6",
- "signal-hook",
+ "signal-hook 0.3.18",
  "signal-hook-mio",
  "winapi",
 ]
@@ -1021,6 +1037,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer 0.12.1",
+ "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
 ]
@@ -1563,6 +1580,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -1837,6 +1855,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "js-sys",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1918,9 +1973,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libloading"
-version = "0.8.9"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
@@ -2152,7 +2207,7 @@ dependencies = [
 [[package]]
 name = "norte"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "norte-anthropic",
  "norte-bedrock",
@@ -2162,42 +2217,38 @@ dependencies = [
  "norte-macros",
  "norte-mcp",
  "norte-openai",
+ "norte-otel",
  "norte-tools",
 ]
 
 [[package]]
 name = "norte-anthropic"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
- "chrono",
- "futures-core",
  "futures-util",
+ "jiff",
  "norte-core",
  "norte-http",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]
 name = "norte-bedrock"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
- "chrono",
  "futures-core",
  "futures-util",
  "norte-core",
  "norte-http",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -2208,23 +2259,31 @@ dependencies = [
  "chrono",
  "futures-core",
  "futures-util",
+ "globset",
+ "ignore",
  "norte",
+ "norte-code-config",
+ "norte-code-core",
  "norte-code-plugin-api",
  "norte-code-prompts",
- "norte-code-protocol",
+ "norte-code-store-jsonl",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-mcp",
  "norte-testing",
  "norte-tools",
+ "opentelemetry",
+ "regex",
  "schemars",
  "serde",
  "serde_json",
+ "serde_norway",
  "thiserror",
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -2234,17 +2293,29 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "futures-util",
+ "libc",
  "norte-code-agent",
  "norte-code-client",
- "norte-code-protocol",
+ "norte-code-config",
+ "norte-code-core",
+ "norte-code-extension-context-compaction",
+ "norte-code-extension-context-recall",
+ "norte-code-extension-inference-policy",
+ "norte-code-extension-lifecycle-observations",
+ "norte-code-extension-prompt-guidance",
+ "norte-code-extension-review-tools",
+ "norte-code-extension-session-orchestration",
+ "norte-code-plugin-api",
+ "norte-code-plugin-host",
  "norte-code-raep",
  "norte-code-tui",
  "norte-code-wire",
  "reqwest",
+ "rustix 1.1.6",
  "serde",
  "serde_ignored",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
  "tracing-subscriber",
 ]
@@ -2269,12 +2340,108 @@ dependencies = [
 ]
 
 [[package]]
+name = "norte-code-config"
+version = "0.1.0"
+dependencies = [
+ "norte-code-wire",
+ "schemars",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "norte-code-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "norte",
+ "norte-code-wire",
+ "raep-types",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "norte-code-extension-context-compaction"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-context-recall"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-inference-policy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-lifecycle-observations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-prompt-guidance"
+version = "0.1.0"
+dependencies = [
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-review-tools"
+version = "0.1.0"
+dependencies = [
+ "norte-code-plugin-api",
+]
+
+[[package]]
+name = "norte-code-extension-session-orchestration"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-code-plugin-api",
+ "norte-code-wire",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "norte-code-plugin-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "norte",
+ "norte-code-wire",
+ "raep-types",
+ "schemars",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -2284,11 +2451,16 @@ dependencies = [
  "async-trait",
  "libloading",
  "norte",
+ "norte-code-plugin-api",
  "norte-code-wire",
  "schemars",
  "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "thiserror",
+ "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2296,56 +2468,38 @@ name = "norte-code-prompts"
 version = "0.1.0"
 
 [[package]]
-name = "norte-code-protocol"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "globset",
- "ignore",
- "norte",
- "norte-code-prompts",
- "norte-code-wire",
- "raep-types",
- "regex",
- "schemars",
- "serde",
- "serde_ignored",
- "serde_json",
- "serde_norway",
- "thiserror",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "norte-code-raep"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "futures-util",
  "norte",
  "norte-code-agent",
+ "norte-code-config",
+ "norte-code-core",
+ "norte-code-plugin-api",
  "norte-code-plugin-host",
- "norte-code-protocol",
  "norte-code-store-jsonl",
  "norte-code-store-memory",
  "norte-code-store-sqlite",
  "norte-code-wire",
  "norte-testing",
+ "opentelemetry",
  "raep-types",
  "reqwest",
  "serde",
+ "serde_ignored",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror",
  "tokio",
+ "tokio-tungstenite 0.29.0",
+ "tokio-util",
  "tower",
- "tower-http",
+ "tower-http 0.7.1",
  "tracing",
  "uuid",
  "zip",
@@ -2358,12 +2512,13 @@ dependencies = [
  "async-trait",
  "chrono",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "raep-types",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2372,10 +2527,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
  "norte-code-wire",
  "raep-types",
- "serde",
  "serde_json",
  "tokio",
 ]
@@ -2387,7 +2541,9 @@ dependencies = [
  "async-trait",
  "chrono",
  "norte",
- "norte-code-protocol",
+ "norte-code-core",
+ "norte-code-store-jsonl",
+ "norte-code-store-memory",
  "norte-code-wire",
  "norte-testing",
  "raep-types",
@@ -2404,13 +2560,13 @@ name = "norte-code-tui"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "crossterm 0.29.0",
  "futures-util",
  "image",
  "norte-code-client",
- "norte-code-protocol",
+ "norte-code-config",
  "norte-code-wire",
  "png 0.17.16",
  "pulldown-cmark",
@@ -2419,19 +2575,19 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "signal-hook",
+ "signal-hook 0.4.6",
  "terminalui",
  "thiserror",
  "tokio",
  "unicode-width 0.2.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "norte-code-wire"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "norte",
  "norte-types",
@@ -2439,19 +2595,21 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_path_to_error",
 ]
 
 [[package]]
 name = "norte-core"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "chrono",
+ "bytes",
  "futures-core",
  "futures-util",
  "image",
+ "jiff",
  "norte-macros",
  "norte-types",
  "schemars",
@@ -2468,32 +2626,31 @@ dependencies = [
 [[package]]
 name = "norte-gemini"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
- "chrono",
- "futures-core",
  "futures-util",
+ "jiff",
  "norte-core",
  "norte-http",
  "serde",
  "serde_json",
- "tracing",
+ "url",
 ]
 
 [[package]]
 name = "norte-http"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "bytes",
- "chrono",
  "crc32fast",
  "futures-core",
  "futures-util",
  "hmac 0.12.1",
+ "http",
+ "jiff",
  "js-sys",
  "norte-core",
  "norte-types",
@@ -2503,7 +2660,6 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-stream",
- "tokio-util",
  "tracing",
  "url",
  "wasm-bindgen",
@@ -2514,9 +2670,8 @@ dependencies = [
 [[package]]
 name = "norte-macros"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
- "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
@@ -2524,12 +2679,15 @@ dependencies = [
 [[package]]
 name = "norte-mcp"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "bytes",
+ "futures-util",
  "norte-core",
- "reqwest",
+ "norte-http",
+ "norte-types",
  "schemars",
  "serde",
  "serde_json",
@@ -2537,67 +2695,85 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "norte-openai"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "chrono",
- "futures-core",
  "futures-util",
+ "jiff",
  "norte-core",
  "norte-http",
  "serde",
  "serde_json",
- "tracing",
+]
+
+[[package]]
+name = "norte-otel"
+version = "0.0.2"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-core",
+ "futures-util",
+ "norte-core",
+ "norte-http",
+ "norte-types",
+ "opentelemetry",
+ "web-time",
 ]
 
 [[package]]
 name = "norte-testing"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
- "chrono",
  "futures-util",
  "norte-core",
  "serde_json",
  "thiserror",
  "tokio",
- "tracing",
 ]
 
 [[package]]
 name = "norte-tools"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
  "async-trait",
- "chrono",
  "futures-util",
+ "jiff",
  "nix 0.29.0",
  "norte-core",
+ "norte-http",
  "regex",
- "reqwest",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.26.2",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "norte-types"
 version = "0.0.2"
-source = "git+https://github.com/JeanVydes/Norte.git?rev=0b7dad8#0b7dad889f4d2fea3333d81a1a9fefd2ddf2f644"
+source = "git+https://github.com/JeanVydes/Norte.git?rev=a9116c7f624d9888302573c1f7ad265ae3225ba6#a9116c7f624d9888302573c1f7ad265ae3225ba6"
 dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-util",
  "schemars",
  "serde",
+ "thiserror",
 ]
 
 [[package]]
@@ -2758,6 +2934,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openssl-probe"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+
+[[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror",
+]
+
+[[package]]
 name = "ordered-float"
 version = "4.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2907,6 +3102,21 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
 ]
 
 [[package]]
@@ -3281,6 +3491,7 @@ dependencies = [
  "pin-project-lite",
  "quinn",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -3290,7 +3501,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -3387,6 +3598,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustls-native-certs"
+version = "0.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a073f5dc7469f984c52ad2752b63b0807745133b6de880b7b64c1ac4c48aec4"
+dependencies = [
+ "openssl-probe",
+ "rustls-pki-types",
+ "schannel",
+ "security-framework",
+]
+
+[[package]]
 name = "rustls-pki-types"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3427,6 +3650,12 @@ checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
 ]
+
+[[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "schemars"
@@ -3597,6 +3826,29 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "security-framework"
+version = "3.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation",
+ "core-foundation-sys",
+ "libc",
+ "security-framework-sys",
+]
+
+[[package]]
+name = "security-framework-sys"
+version = "2.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]
@@ -3775,6 +4027,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "signal-hook"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
 name = "signal-hook-mio"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3782,7 +4044,7 @@ checksum = "b75a19a7a740b25bc7944bdee6172368f988763b744e3d4dfe753f6b4ece40cc"
 dependencies = [
  "libc",
  "mio",
- "signal-hook",
+ "signal-hook 0.3.18",
 ]
 
 [[package]]
@@ -4128,7 +4390,7 @@ dependencies = [
 [[package]]
 name = "terminalui"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=f9d63bb#f9d63bb841b12c6139627fa655e6bf2efa21eb8f"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=ec688249c4da8db486749e4a13cc6cb4b2702849#ec688249c4da8db486749e4a13cc6cb4b2702849"
 dependencies = [
  "terminalui-animations",
  "terminalui-components",
@@ -4138,7 +4400,7 @@ dependencies = [
 [[package]]
 name = "terminalui-animations"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=f9d63bb#f9d63bb841b12c6139627fa655e6bf2efa21eb8f"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=ec688249c4da8db486749e4a13cc6cb4b2702849#ec688249c4da8db486749e4a13cc6cb4b2702849"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
@@ -4149,7 +4411,7 @@ dependencies = [
 [[package]]
 name = "terminalui-components"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=f9d63bb#f9d63bb841b12c6139627fa655e6bf2efa21eb8f"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=ec688249c4da8db486749e4a13cc6cb4b2702849#ec688249c4da8db486749e4a13cc6cb4b2702849"
 dependencies = [
  "crossterm 0.29.0",
  "ratatui",
@@ -4163,7 +4425,7 @@ dependencies = [
 [[package]]
 name = "terminalui-core"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/terminalui.git?rev=f9d63bb#f9d63bb841b12c6139627fa655e6bf2efa21eb8f"
+source = "git+https://github.com/JeanVydes/terminalui.git?rev=ec688249c4da8db486749e4a13cc6cb4b2702849#ec688249c4da8db486749e4a13cc6cb4b2702849"
 dependencies = [
  "crossterm 0.29.0",
  "inventory",
@@ -4415,14 +4677,30 @@ dependencies = [
  "futures-util",
  "http",
  "http-body",
- "http-body-util",
  "pin-project-lite",
- "tokio",
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "percent-encoding",
+ "pin-project-lite",
+ "tokio",
+ "tower-layer",
+ "tower-service",
+ "tracing",
 ]
 
 [[package]]

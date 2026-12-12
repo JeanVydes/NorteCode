@@ -18,9 +18,6 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
     if let Some(host) = tree.find_mut::<ui::HostOverlay>("host_overlay") {
         host.sync(model);
     }
-    if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-        overlay.sync_plans(&model.session().plans);
-    }
     if let Some(transcript) = tree.find_mut::<ui::Transcript>("stream") {
         transcript.set_sessionless(model.session().key.is_none());
         transcript.set_turn(model.session().turn);
@@ -85,12 +82,6 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if rail.context() != context {
             rail.set_context(context);
         }
-        if rail.plans() != model.session().plans.as_slice() {
-            rail.set_plans(model.session().plans.clone());
-        }
-        if rail.todos() != model.session().todos.as_slice() {
-            rail.set_todos(model.session().todos.clone());
-        }
         if rail.subagents() != model.session().subagents.as_slice() {
             rail.set_subagents(model.session().subagents.clone());
         }
@@ -102,4 +93,17 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
             .map_or(&[][..], |(_, views)| views.as_slice());
         rail.set_plugin_views(views);
     }
+}
+
+pub(super) fn contrast_quarters(value: f32) -> u8 {
+    const CUTS: &[f32] = &[
+        0.375, 0.625, 0.875, 1.125, 1.375, 1.625, 1.875, 2.125, 2.375, 2.625, 2.875, 3.125, 3.375,
+        3.625, 3.875,
+    ];
+    let value = value.clamp(0.25, 4.0);
+    let step = CUTS
+        .iter()
+        .position(|cut| value < *cut)
+        .unwrap_or(CUTS.len());
+    u8::try_from(step.saturating_add(1)).unwrap_or(4)
 }

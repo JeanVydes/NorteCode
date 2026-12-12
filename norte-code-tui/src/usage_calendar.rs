@@ -47,7 +47,8 @@ impl UsageCalendar {
                 if date > end {
                     continue;
                 }
-                let Ok(offset) = usize::try_from((date - start).num_days()) else {
+                let Ok(offset) = usize::try_from(date.signed_duration_since(start).num_days())
+                else {
                     continue;
                 };
                 let Some(cell) = tokens.get_mut(offset) else {
@@ -70,20 +71,27 @@ impl UsageCalendar {
 
     /// Intensity of one day, from 0 for unused to 4 for the busiest tier.
     pub(crate) fn level(&self, week: usize, weekday: usize) -> u8 {
-        let index = week * 7 + weekday;
-        self.levels.get(index).copied().unwrap_or(0)
+        cell_index(week, weekday)
+            .and_then(|index| self.levels.get(index))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Tokens burned on one day.
     #[cfg(test)]
     pub(crate) fn tokens(&self, week: usize, weekday: usize) -> u64 {
-        let index = week * 7 + weekday;
-        self.tokens.get(index).copied().unwrap_or(0)
+        cell_index(week, weekday)
+            .and_then(|index| self.tokens.get(index))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Whether a cell belongs to the current week after today.
     pub(crate) fn is_future(&self, week: usize, weekday: usize) -> bool {
-        let index = i64::try_from(week * 7 + weekday).unwrap_or(i64::MAX);
+        let Some(index) = cell_index(week, weekday).and_then(|index| i64::try_from(index).ok())
+        else {
+            return false;
+        };
         let Some(date) = self.start.checked_add_signed(Duration::days(index)) else {
             return false;
         };
@@ -98,8 +106,15 @@ impl UsageCalendar {
     /// Tokens burned in the whole window.
     #[cfg(test)]
     pub(crate) fn total_tokens(&self) -> u64 {
-        self.tokens.iter().copied().sum()
+        self.tokens.iter().copied().fold(0, u64::saturating_add)
     }
+}
+
+fn cell_index(week: usize, weekday: usize) -> Option<usize> {
+    if week >= CALENDAR_WEEKS || weekday >= 7 {
+        return None;
+    }
+    week.checked_mul(7)?.checked_add(weekday)
 }
 
 fn levels(tokens: &[u64]) -> Vec<u8> {
@@ -123,18 +138,20 @@ fn month_labels(start: NaiveDate, end: NaiveDate) -> Vec<(usize, &'static str)> 
     let mut labels = Vec::new();
     let mut previous = None;
     for week in 0..CALENDAR_WEEKS {
-        let sunday = i64::from(u32::try_from(week).unwrap_or(0)) * 7;
-        let Some(thursday) = start.checked_add_signed(Duration::days(sunday + 3)) else {
+        let Some(offset) = cell_index(week, 3).and_then(|i| i64::try_from(i).ok()) else {
             break;
         };
-        if thursday > end {
+        let Some(midweek) = start.checked_add_signed(Duration::days(offset)) else {
+            break;
+        };
+        if midweek > end {
             break;
         }
-        let Ok(month) = Month::try_from(u8::try_from(thursday.month()).unwrap_or(0)) else {
+        let Ok(month) = Month::try_from(u8::try_from(midweek.month()).unwrap_or(0)) else {
             break;
         };
         if previous != Some(month) {
-            let first_of_month = NaiveDate::from_ymd_opt(thursday.year(), thursday.month(), 1);
+            let first_of_month = NaiveDate::from_ymd_opt(midweek.year(), midweek.month(), 1);
             if first_of_month.is_some_and(|first| first >= start) {
                 labels.push((week, month_name(month)));
             }

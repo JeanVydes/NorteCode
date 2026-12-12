@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use norte::{NodeId, SessionId};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
 use tokio::sync::RwLock;
 
 /// The graph as the store holds it.
@@ -74,6 +74,11 @@ impl Store for InMemoryStore {
                 )));
             }
         }
+        // A parent is an older node, shared by a fork, or one this commit
+        // brings: anything else is an id that never existed.
+        commit
+            .check_parents(|parent| tables.nodes.contains_key(&parent))
+            .map_err(StoreError::from)?;
         for node in &commit.nodes {
             tables.children.entry(node.id).or_default();
             if let Some(parent) = node.parent {

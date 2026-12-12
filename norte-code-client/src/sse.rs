@@ -1,25 +1,18 @@
+mod frame;
+pub(crate) use frame::SseFrame;
+
 use norte_code_wire::{ErrorCode, ServerEvent, SessionKey};
 
-use crate::decode::{DecodedEvent, decode_frame};
+use crate::{DecodedEvent, decode_frame};
 
 /// The largest SSE byte buffer one stream keeps between flushes.
 pub(crate) const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
-/// Drop whole completed blocks before letting a stalled stream grow without end.
-pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) {
-    let overflow = buffer.len().saturating_sub(MAX_SSE_BUFFER_BYTES);
-    if overflow == 0 {
-        return;
-    }
-    let boundary = buffer[..overflow]
-        .windows(2)
-        .rposition(|window| window == b"\n\n")
-        .map_or(overflow, |index| index + 2);
-    buffer.drain(..boundary);
-    if buffer.len() > MAX_SSE_BUFFER_BYTES {
-        let excess = buffer.len() - MAX_SSE_BUFFER_BYTES;
-        buffer.drain(..excess);
-    }
+/// Bounds the trailing, incomplete block, reporting any discarded bytes.
+pub(crate) fn cap_sse_buffer(buffer: &mut Vec<u8>) -> bool {
+    let excess = buffer.len().saturating_sub(MAX_SSE_BUFFER_BYTES);
+    buffer.drain(..excess);
+    excess != 0
 }
 
 #[cfg(feature = "native")]
@@ -41,16 +34,19 @@ pub(crate) fn seq_step(previous: Option<u64>, seq: u64) -> SeqStep {
     }
 }
 
-/// The offset of the next complete SSE block and the length of its delimiter.
-///
-/// Both `\n\n` and `\r\n\r\n` are boundaries; the earliest one wins.
+/// The offset and width of the earliest complete LF or CRLF block delimiter.
 fn next_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
     buffer
         .windows(2)
         .enumerate()
         .find_map(|(index, pair)| match pair {
             b"\n\n" => Some((index, 2)),
-            b"\r\n" if buffer.get(index + 2..index + 4) == Some(b"\r\n") => Some((index, 4)),
+            b"\r\n"
+                if buffer.get(index.saturating_add(2)..index.saturating_add(4))
+                    == Some(b"\r\n") =>
+            {
+                Some((index, 4))
+            }
             _ => None,
         })
 }
@@ -76,7 +72,6 @@ struct FrameIn {
     // The envelope's field is spelled `type` on the wire.
     #[serde(default, rename = "type")]
     kind: Option<raep_types::FrameType>,
-    #[serde(default)]
     payload: serde_json::Value,
     #[serde(default)]
     ext: Option<serde_json::Value>,
@@ -111,36 +106,41 @@ impl FrameIn {
 /// Drains every complete SSE block from `buffer` into decoded events.
 ///
 /// A trailing partial block stays in the buffer for the next chunk. Blocks
-/// that carry no `data:` field (keepalives, comments) and blocks that do not
-/// decode are skipped, so a foreign event never wedges the stream. This is
-/// the one SSE reader: every client feeds it bytes and receives protocol
-/// events, so parsing cannot drift between clients.
+/// without data (keepalives and comments) are ignored. The first unreadable
+/// frame ends this batch with a replay error and no cursor beyond the loss.
 pub fn take_sse_events(buffer: &mut Vec<u8>) -> Vec<DecodedEvent> {
-    take_sse_frames(buffer)
-        .into_iter()
-        .filter_map(|frame| frame.event)
-        .collect()
-}
-
-pub(crate) struct SseFrame {
-    pub(crate) event: Option<DecodedEvent>,
-    #[cfg(feature = "native")]
-    pub(crate) seq: Option<u64>,
-    #[cfg(feature = "native")]
-    pub(crate) attached: bool,
+    let mut events = Vec::new();
+    for frame in take_sse_frames(buffer) {
+        if let Some(reason) = frame.lost {
+            events.push(DecodedEvent::stream_error(
+                None,
+                ErrorCode::ReplayUnavailable,
+                reason,
+            ));
+            break;
+        }
+        events.extend(frame.event);
+    }
+    events
 }
 
 #[allow(clippy::too_many_lines)]
 pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
     let mut events = Vec::new();
     let mut consumed = 0;
-    while let Some((end, delimiter)) = next_boundary(&buffer[consumed..]) {
-        let block = &buffer[consumed..consumed + end];
-        consumed += end + delimiter;
+    while let Some(rest) = buffer.get(consumed..)
+        && let Some((end, delimiter)) = next_boundary(rest)
+    {
+        let block = rest.get(..end).unwrap_or_default();
+        consumed = consumed.saturating_add(end).saturating_add(delimiter);
         if block.len() > MAX_SSE_BUFFER_BYTES {
+            events.push(SseFrame::lost(
+                "the frame is larger than the stream's buffer",
+            ));
             continue;
         }
         let Ok(block) = std::str::from_utf8(block) else {
+            events.push(SseFrame::lost("the frame is not valid UTF-8"));
             continue;
         };
         let data = block
@@ -153,20 +153,28 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
             continue;
         }
         let Ok(frame) = serde_json::from_str::<FrameIn>(&data) else {
+            events.push(SseFrame::lost("the frame is not the JSON envelope"));
             continue;
         };
         let frame = frame.into_envelope();
         let seq = frame.seq;
         let attached = frame.kind
             == raep_types::FrameType::Standard(raep_types::StandardFrameType::SessionAttached);
-        let attached_payload = attached
-            .then(|| {
-                serde_json::from_value::<norte_code_wire::SessionAttachedPayload>(
-                    frame.payload.clone(),
-                )
-                .ok()
-            })
-            .flatten();
+        let attached_payload = if attached {
+            match serde_json::from_value::<norte_code_wire::SessionAttachedPayload>(
+                frame.payload.clone(),
+            ) {
+                Ok(payload) => Some(payload),
+                Err(error) => {
+                    events.push(SseFrame::lost(&format!(
+                        "invalid attachment snapshot: {error}"
+                    )));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         let replay_truncated = attached_payload
             .as_ref()
             .is_some_and(|attached| attached.replay.truncated);
@@ -182,34 +190,26 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                     }),
                 },
                 seq,
-                turn_id: frame.turn_id.as_ref().map(ToString::to_string),
+                turn_id: frame.turn_id.clone(),
                 job_id: frame.job_id.as_ref().map(ToString::to_string),
                 timestamp: frame.timestamp,
             })
         } else {
             match decode_frame(&frame) {
                 Ok(event) => event,
-                Err(error) => Some(DecodedEvent {
-                    event: ServerEvent {
-                        request_id: 0,
-                        session: (!frame.session_id.is_empty())
-                            .then(|| SessionKey::new(frame.session_id.clone())),
-                        kind: norte_code_wire::ServerEventKind::Error(
-                            norte_code_wire::ErrorEvent {
-                                code: ErrorCode::Internal,
-                                message: error.to_string(),
-                            },
-                        ),
-                    },
-                    seq,
-                    turn_id: frame.turn_id.as_ref().map(ToString::to_string),
-                    job_id: frame.job_id.as_ref().map(ToString::to_string),
-                    timestamp: frame.timestamp,
-                }),
+                Err(error) => {
+                    events.push(SseFrame::lost(error.message()));
+                    continue;
+                }
             }
         };
         events.push(SseFrame {
+            #[cfg(feature = "native")]
+            reattach: frame.kind == raep_types::FrameType::Standard(raep_types::StandardFrameType::Error)
+                && event.as_ref().is_some_and(|event| matches!(&event.kind,
+                    norte_code_wire::ServerEventKind::Error(error) if error.code == ErrorCode::ReplayUnavailable)),
             event,
+            lost: None,
             #[cfg(feature = "native")]
             seq,
             #[cfg(feature = "native")]
@@ -217,6 +217,7 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
         });
         if let Some(attached) = attached_payload {
             events.push(SseFrame {
+                lost: None,
                 event: Some(DecodedEvent {
                     event: ServerEvent {
                         request_id: 0,
@@ -243,22 +244,25 @@ pub(crate) fn take_sse_frames(buffer: &mut Vec<u8>) -> Vec<SseFrame> {
                 seq: None,
                 #[cfg(feature = "native")]
                 attached: false,
+                #[cfg(feature = "native")]
+                reattach: false,
             });
         }
     }
     buffer.drain(..consumed);
-    cap_sse_buffer(buffer);
+    if cap_sse_buffer(buffer) {
+        events.push(SseFrame::lost(
+            "the stream outgrew its buffer and a partial frame was dropped",
+        ));
+    }
     events
 }
 
-/// Drains SSE blocks for the HTTP adapter, flagging terminal events.
-///
-/// Events after a terminal in the same flush must still reach the caller, so
-/// the drain never stops at one.
+/// Drains the entire HTTP flush, including events after the first terminal.
 #[cfg(all(test, feature = "native"))]
 pub(crate) fn drain_sse_buffer(
     buffer: &mut Vec<u8>,
-) -> Vec<(Option<ServerEvent>, bool, Option<u64>)> {
+) -> Vec<(Option<crate::ReceivedEvent>, bool, Option<u64>)> {
     take_sse_frames(buffer)
         .into_iter()
         .map(|frame| {

@@ -12,24 +12,11 @@
 use std::collections::BTreeMap;
 
 use norte_types::{Quirks, SupportedParam};
-use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::BTreeSet;
 
-/// Reads a list, dropping null elements and tolerating a null list.
-///
-/// It is generic over the element so the enums use it too: a modality list and
-/// an environment-key list are the same shape, and the difference between them
-/// is the type the elements deserialize into. An element the type does not know
-/// is still an error — which is the whole reason these are enums, and a typo in
-/// a file has to be caught where the file is read.
-fn list_or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    let values = Option::<Vec<Option<T>>>::deserialize(deserializer)?;
-    Ok(values.unwrap_or_default().into_iter().flatten().collect())
-}
+mod fields;
+use fields::{list_or_empty, persisted_params};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The largest catalogue file this build will parse.
 pub const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
@@ -287,7 +274,10 @@ pub struct Model {
     pub status: Option<ModelStatus>,
     /// The request fields the model accepts.
     ///
+    /// The old catalogue spellings `max_tokens` and `stop` are read only here; serialization
+    /// always uses the SDK vocabulary. No file is rewritten when it is read.
     /// A partial list confirms its entries and leaves other parameters unknown.
+    #[serde(deserialize_with = "persisted_params")]
     #[schemars(with = "Vec<SupportedParam>")]
     pub supported_params: Vec<SupportedParam>,
     /// Whether the parameter list is complete.

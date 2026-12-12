@@ -230,17 +230,15 @@ fn queue_service_command(
             select_models(tree, Some(commands), model, selection);
             Ok(())
         }
-        SlashCommand::SetQueueMode(_)
+        SlashCommand::PrivateAction(_)
+        | SlashCommand::SetQueueMode(_)
         | SlashCommand::McpOverlay
         | SlashCommand::ToggleDebug
         | SlashCommand::Artifacts
-        | SlashCommand::Plans
         | SlashCommand::ListPlugins
         | SlashCommand::Host
         | SlashCommand::ClearData
-        | SlashCommand::Preference(_) => {
-            unreachable!("local slash commands are handled before a service command is queued")
-        }
+        | SlashCommand::Preference(_) => return None,
         SlashCommand::Plugin { command, arguments } => {
             let session = active_command_session(tree, model)?;
             commands.try_send(UiCommand::RunCommand {
@@ -288,6 +286,10 @@ fn execute_local_slash_command(
     command: &SlashCommand,
     input: &str,
 ) -> bool {
+    if let SlashCommand::PrivateAction(action) = command {
+        super::plugin_command::invoke(tree, model, action);
+        return true;
+    }
     if matches!(command, SlashCommand::Host) {
         if let Some(overlay) = tree.find_mut::<ui::HostOverlay>("host_overlay") {
             overlay.open(model);
@@ -327,14 +329,6 @@ fn execute_local_slash_command(
         ui::sync_views(tree, model);
         return true;
     }
-    if matches!(command, SlashCommand::Plans) {
-        if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-            overlay.open_list(model.session().plans.clone());
-        }
-        clear_command_draft(tree, input);
-        ui::sync_views(tree, model);
-        return true;
-    }
     if matches!(command, SlashCommand::McpOverlay) {
         open_mcp_overlay(tree, commands, model);
         clear_command_draft(tree, input);
@@ -342,20 +336,7 @@ fn execute_local_slash_command(
         return true;
     }
     if matches!(command, SlashCommand::ListPlugins) {
-        if let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay") {
-            overlay.open(model.plugins.clone());
-            if commands.is_some() {
-                overlay.set_loading(true);
-            } else {
-                overlay.fail("service is not connected".to_owned());
-            }
-        }
-        if let Some(commands) = commands
-            && let Err(error) = commands.try_send(UiCommand::RefreshPlugins)
-            && let Some(overlay) = tree.find_mut::<ui::PluginListOverlay>("plugin_list_overlay")
-        {
-            overlay.fail(format!("could not request plugin list: {error}"));
-        }
+        super::plugin_command::open_list(tree, commands, model);
         clear_command_draft(tree, input);
         ui::sync_views(tree, model);
         return true;

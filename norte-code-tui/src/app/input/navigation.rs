@@ -63,13 +63,37 @@ pub(in crate::app) fn cycle_session(
         .focused()
         .and_then(|focused| open.iter().position(|key| *key == focused));
     let next = match (current, forward) {
-        (Some(index), true) => (index + 1) % open.len(),
-        (Some(index), false) => (index + open.len() - 1) % open.len(),
+        (Some(index), true) => index
+            .checked_add(1)
+            .filter(|n| *n < open.len())
+            .unwrap_or(0),
+        (Some(index), false) => index
+            .checked_sub(1)
+            .unwrap_or_else(|| open.len().saturating_sub(1)),
         (None, _) => 0,
     };
-    let target = open[next].clone();
+    let Some(target) = open.get(next).map(|k| (*k).clone()) else {
+        return;
+    };
     let leaving = model.registry.focused().cloned();
     model.focus_session(&target);
     super::super::swap_session_workspace(tree, model, leaving.as_ref());
     ui::sync_views(tree, model);
+}
+
+pub(in crate::app) fn cycle_theme(tree: &mut terminalui::Tree, model: &mut UiModel) {
+    let choice = model.preferences.theme.clone();
+    model.preferences.theme = model.preferences.catalog.next(&choice);
+    ui::refresh_views(tree, model);
+    ui::sync_theme(tree, model);
+}
+
+pub(in crate::app) fn scroll_page(tree: &mut terminalui::Tree, tab: Tab, delta: isize) {
+    if tab == Tab::Telemetry {
+        if let Some(page) = tree.find_mut::<ui::TelemetryPage>("telemetry") {
+            page.scroll_chart_view(delta);
+        }
+    } else if let Some(stream) = tree.find_mut::<ui::Transcript>("stream") {
+        stream.scroll(delta);
+    }
 }

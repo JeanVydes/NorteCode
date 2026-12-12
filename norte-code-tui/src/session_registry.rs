@@ -60,6 +60,34 @@ impl SessionRegistry {
         self.entries.entry(session.clone()).or_default()
     }
 
+    /// A restarted transport has a fresh client ID. Preserve conversations and
+    /// drafts, but never reuse a previous process's authority in any tab.
+    pub(crate) fn transport_lost(&mut self) -> bool {
+        use crate::ui_model::SessionAttachmentState;
+        let mut changed = false;
+        for state in self
+            .entries
+            .values_mut()
+            .chain(std::iter::once(&mut self.detached))
+        {
+            changed |= state.client_id.take().is_some();
+            changed |= state.control_mode.take().is_some();
+            changed |= std::mem::take(&mut state.takeover_pending);
+            if matches!(
+                state.attachment,
+                SessionAttachmentState::Ready
+                    | SessionAttachmentState::Attached
+                    | SessionAttachmentState::Connecting
+            ) {
+                state.attachment = SessionAttachmentState::Failed {
+                    reason: "connection closed; Ctrl+R reconnects".into(),
+                };
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Every session currently held, in no particular order.
     #[cfg(test)]
     pub(crate) fn keys(&self) -> Vec<&SessionKey> {

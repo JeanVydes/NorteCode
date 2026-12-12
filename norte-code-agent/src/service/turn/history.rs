@@ -1,0 +1,214 @@
+//! Reading a session's history, including the part a compaction replaced.
+
+use norte::domain::part::Part;
+use norte::id::SessionId;
+
+use norte_code_core::directory::SessionDirectory;
+use norte_code_wire::{MessageRole, ReplayedKind, ServerEvent, ServerEventKind, SessionKey};
+
+use crate::provider::ModelSpec;
+
+use super::parts::{replay_text, role_name};
+mod archived;
+mod replay;
+mod window;
+use crate::service::{Service, ServiceError};
+/// The session's accumulated usage, as the event a resuming client reads.
+///
+/// The counters and current context live in the session record. Compaction
+/// replaces the active history and writes its new estimated context there, so
+/// replaying stats from retained message origins would resurrect pre-compaction
+/// usage.
+impl Service {
+    /// Reconstructs persisted session statistics for a client that has just reattached.
+    pub fn resume_session_stats(&self, key: &SessionKey) -> Option<ServerEvent> {
+        let (_, spec, _) = self.require_record(key).ok()?;
+        let spec = spec?;
+        self.resume_stats(0, key, &spec)
+    }
+
+    pub(crate) fn resume_stats(
+        &self,
+        request_id: u64,
+        key: &SessionKey,
+        spec: &ModelSpec,
+    ) -> Option<ServerEvent> {
+        let (
+            input_tokens,
+            output_tokens,
+            cost_usd,
+            requests,
+            cache_read,
+            cache_write,
+            context_used,
+        ) = {
+            self.sessions.read(key, |record| {
+                (
+                    record.durable.accounting.input_tokens,
+                    record.durable.accounting.output_tokens,
+                    record.durable.accounting.cost,
+                    record.durable.accounting.requests,
+                    record.durable.accounting.cache_read_tokens,
+                    record.durable.accounting.cache_write_tokens,
+                    record.durable.accounting.context_used,
+                )
+            })?
+        };
+        Some(ServerEvent::new(
+            request_id,
+            Some(key.clone()),
+            ServerEventKind::SessionStats(norte_code_wire::SessionStatsEvent {
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                requests,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
+                context_used,
+                context_window: spec.capabilities.max_context,
+            }),
+        ))
+    }
+}
+
+/// The Norte sessions this one descends from through compaction, newest first.
+///
+/// A compaction replaces the live session and records only its immediate
+/// parent, so the older links are read back from the stored sessions: each one
+/// knows the parent it came from, and the directory keeps them all.
+pub(crate) async fn compaction_ancestors(
+    directory: &dyn SessionDirectory,
+    current: SessionId,
+) -> Vec<SessionId> {
+    let Ok(stored) = directory.sessions().await else {
+        return Vec::new();
+    };
+    // Map each Norte session to the one it was compacted from.
+    let mut parents: std::collections::HashMap<SessionId, SessionId> =
+        std::collections::HashMap::new();
+    for entry in stored {
+        if let Some(parent) = entry.compacted_from {
+            parents.insert(entry.norte, parent);
+        }
+    }
+    let mut chain = Vec::new();
+    let mut cursor = current;
+    // A guard against a corrupt store that points a session at itself.
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(cursor);
+    while let Some(parent) = parents.get(&cursor).copied() {
+        if !seen.insert(parent) {
+            break;
+        }
+        chain.push(parent);
+        cursor = parent;
+    }
+    chain
+}
+
+impl Service {
+    /// Reads the full replayable history of a session, including history
+    /// retained across compaction boundaries.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is unknown or its history cannot be
+    /// read from the conversation store.
+    pub(crate) async fn session_history(
+        &self,
+        key: &SessionKey,
+    ) -> Result<Vec<(MessageRole, ReplayedKind, String)>, ServiceError> {
+        Ok(self
+            .session_history_with_turns(key)
+            .await?
+            .into_iter()
+            .map(|(_, role, kind, text, _, _)| (role, kind, text))
+            .collect())
+    }
+
+    /// Reads replayable history with the durable turn and timestamp metadata
+    /// needed by RAEP history pages.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session or any persisted conversation node
+    /// cannot be read.
+    pub async fn session_history_with_turns(
+        &self,
+        key: &SessionKey,
+    ) -> Result<
+        Vec<(
+            Option<u64>,
+            MessageRole,
+            ReplayedKind,
+            String,
+            i64,
+            Option<String>,
+        )>,
+        ServiceError,
+    > {
+        Ok(self
+            .session_history_with_provenance(key)
+            .await?
+            .into_iter()
+            .map(|(turn, role, kind, text, timestamp, _, call_id)| {
+                (turn, role, kind, text, timestamp, call_id)
+            })
+            .collect())
+    }
+
+    /// Reads replayable history with imported provenance where it was stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session or any persisted conversation node
+    /// cannot be read.
+    #[allow(clippy::type_complexity)]
+    pub async fn session_history_with_provenance(
+        &self,
+        key: &SessionKey,
+    ) -> Result<
+        Vec<(
+            Option<u64>,
+            MessageRole,
+            ReplayedKind,
+            String,
+            i64,
+            Option<serde_json::Value>,
+            Option<String>,
+        )>,
+        ServiceError,
+    > {
+        let mut replayed = Vec::new();
+        for row in self.transcript_index(key).await? {
+            replayed.extend(self.history_node(row.id, row.turn).await?);
+        }
+        Ok(replayed)
+    }
+
+    /// Whether every persisted history part is plain text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session graph cannot be read.
+    pub async fn session_history_is_plain_text(
+        &self,
+        key: &SessionKey,
+    ) -> Result<bool, ServiceError> {
+        for row in self.transcript_index(key).await? {
+            let node = self.store.node(row.id).await?;
+            if node
+                .message
+                .parts
+                .iter()
+                .any(|p| !matches!(p, Part::Text(_)))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// How many messages to replay to a client resuming with a blank screen.
+const REPLAY_MESSAGES: usize = 100;

@@ -5,13 +5,22 @@ use norte_code_wire::events::{ToolFinishedEvent, ToolStartedEvent};
 use serde_json::json;
 use terminalui::Tree;
 
-use super::{fold_tool_event, fold_turn_event};
+use super::fold_tool_event;
+fn fold_turn_event(
+    kind: &norte_code_client::ReceivedKind,
+    tree: &mut Tree,
+    model: &mut UiModel,
+    commands: &mut Option<tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
+) {
+    let id = raep_types::TurnId::new("opaque-turn").expect("fixture ID");
+    super::fold_turn_event(kind, Some(&id), tree, model, commands);
+}
 use crate::ui;
 use crate::ui_model::UiModel;
 
-fn started(tool: &str, arguments: serde_json::Value) -> ServerEventKind {
+fn started(tool: &str, arguments: serde_json::Value) -> norte_code_client::ReceivedKind {
     ServerEventKind::ToolStarted(ToolStartedEvent {
-        turn: 1,
+        turn: Some(1),
         call_id: "call-1".to_owned(),
         tool: tool.to_owned(),
         arguments: Some(arguments),
@@ -20,12 +29,11 @@ fn started(tool: &str, arguments: serde_json::Value) -> ServerEventKind {
     })
 }
 
-fn folded(kind: &ServerEventKind) -> (UiModel, Tree) {
+fn folded(kind: &norte_code_client::ReceivedKind) -> (UiModel, Tree) {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = ui::build_tree(&model);
-    let mut commands = None;
-    fold_tool_event(kind, &mut tree, &mut model, &mut commands);
+    fold_tool_event(kind, &mut tree, &mut model);
     (model, tree)
 }
 
@@ -114,10 +122,9 @@ fn a_finished_shell_call_keeps_its_console() {
     let (_, mut tree) = folded(&started("shell", json!({"script": "echo hi"})));
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
-    let mut commands = None;
     fold_tool_event(
         &ServerEventKind::ToolFinished(ToolFinishedEvent {
-            turn: 1,
+            turn: Some(1),
             call_id: "call-1".to_owned(),
             tool: "shell".to_owned(),
             is_error: false,
@@ -129,7 +136,6 @@ fn a_finished_shell_call_keeps_its_console() {
         }),
         &mut tree,
         &mut model,
-        &mut commands,
     );
 
     let transcript = tree.find_mut::<ui::Transcript>("stream").expect("stream");
@@ -158,8 +164,7 @@ fn expanding_a_shell_event_reveals_its_full_script_without_output() {
     let mut model = UiModel::detached();
     model.tab = crate::ui_model::Tab::Chat;
     let mut tree = Tree::new(node("stream", ui::Transcript::new()));
-    let mut commands = None;
-    fold_tool_event(&event, &mut tree, &mut model, &mut commands);
+    fold_tool_event(&event, &mut tree, &mut model);
 
     let area = Rect::new(0, 0, 36, 12);
     let theme = Theme::default();
@@ -198,7 +203,6 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
     use norte_code_wire::events::TurnStopped;
     use terminalui::Tree;
 
-    use crate::app::event_fold::stream::fold_turn_event;
     use crate::ui::ToolState;
 
     let mut model = UiModel::detached();
@@ -209,9 +213,9 @@ fn a_stopped_turn_marks_its_running_tools_interrupted_and_says_so() {
         &started("shell", json!({"script": "sleep 5"})),
         &mut tree,
         &mut model,
-        &mut commands,
     );
     let stopped = ServerEventKind::TurnStopped(TurnStopped {
+        turn: None,
         reason: "cancelled".to_owned(),
     });
     fold_turn_event(&stopped, &mut tree, &mut model, &mut commands);
@@ -248,7 +252,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
     let mut commands = None;
 
     fold_turn_event(
-        &ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(1) }),
         &mut tree,
         &mut model,
         &mut commands,
@@ -258,7 +262,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
 
     fold_turn_event(
         &ServerEventKind::TurnPhase(TurnPhase {
-            turn: 1,
+            turn: Some(1),
             phase: TurnPhaseName::Started,
         }),
         &mut tree,
@@ -269,7 +273,7 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
 
     fold_turn_event(
         &ServerEventKind::TurnPhase(TurnPhase {
-            turn: 1,
+            turn: Some(1),
             phase: TurnPhaseName::CallingProvider,
         }),
         &mut tree,
@@ -277,4 +281,121 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
         &mut commands,
     );
     assert_eq!(model.session().turn, TurnState::Thinking);
+}
+
+#[test]
+fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
+    use crate::ui_model::SessionAttachmentState;
+    use norte_code_wire::{AttachmentStateEvent, InputAccepted, TurnStarted, TurnStopped};
+    use raep_types::AttachMode;
+    let mut model = UiModel::detached();
+    model.focus_session(&norte_code_wire::SessionKey::new("s"));
+    model.session_mut().attachment = SessionAttachmentState::Attached;
+    let mut tree = ui::build_tree(&model);
+    let state = |id: &str, mode, revoked| {
+        ServerEventKind::AttachmentState(AttachmentStateEvent {
+            client_id: Some(id.into()),
+            mode,
+            revoked,
+            active_turn: None,
+        })
+    };
+    assert!(!model.session().can_write());
+    fold_turn_event(
+        &state("ours", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().can_write());
+    fold_turn_event(
+        &state("other", AttachMode::Observer, true),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().can_write());
+    fold_turn_event(
+        &state("ours", AttachMode::Observer, true),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(!model.session().can_write());
+    fold_turn_event(
+        &state("other", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().observer());
+    fold_turn_event(
+        &state("ours", AttachMode::Controller, false),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(4) }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::InputAccepted(InputAccepted {
+            turn_id: "turn_5".into(),
+            queued: true,
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStopped(TurnStopped {
+            turn: Some(3),
+            reason: "late".into(),
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert_eq!(
+        model.session().active_turn.as_ref().map(|t| t.id.as_str()),
+        Some("opaque-turn")
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStopped(TurnStopped {
+            turn: Some(4),
+            reason: "cancelled".into(),
+        }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    fold_turn_event(
+        &ServerEventKind::TurnStarted(TurnStarted { turn: Some(4) }),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert!(model.session().active_turn.is_none());
+}
+
+#[test]
+fn metadata_only_call_does_not_invent_target_diff_or_delegated_agent() {
+    for tool in ["spawn_agent", "edit", "shell"] {
+        let kind = ServerEventKind::ToolStarted(ToolStartedEvent {
+            turn: Some(1),
+            call_id: "call-1".into(),
+            tool: tool.into(),
+            arguments: None,
+            source: None,
+            origin: None,
+        });
+        let (_, mut tree) = folded(&kind);
+        assert!(tree.find_mut::<ui::Transcript>("stream").unwrap().items().iter().any(|i| matches!(i,
+            ui::Item::Tool { name, target:None, diff:None, console:None, meta:Some(note),.. }
+            if name==tool && note=="arguments private"
+        )));
+    }
 }

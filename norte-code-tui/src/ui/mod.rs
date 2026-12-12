@@ -35,6 +35,7 @@ mod host_agent_format;
 mod host_agent_info;
 mod host_info;
 mod host_overlay;
+mod inventory_layout;
 mod key_prompt;
 mod key_prompt_action;
 #[cfg(test)]
@@ -52,7 +53,6 @@ mod models_page;
 mod node_lookup;
 mod overlay_frame;
 mod overlay_motion;
-mod plan_overlay;
 mod plugin_list_overlay;
 mod plugin_rail_view;
 mod plugins_page;
@@ -77,7 +77,6 @@ mod toast_host;
 #[cfg(test)]
 #[path = "../../tests/unit/ui/toast_host.rs"]
 mod toast_host_tests;
-mod todo_overlay;
 mod transcript;
 mod view_kinds;
 mod welcome;
@@ -102,7 +101,6 @@ pub(crate) use key_prompt::{KeyIntent, KeyPrompt, KeyPromptAction};
 pub(crate) use key_status::invalidate_key;
 pub(crate) use mcp_overlay::{McpOverlay, McpOverlayAction};
 pub(crate) use models_page::{ModelsAction, ModelsData, ModelsPage, ProviderKeyStatus};
-pub(crate) use plan_overlay::PlanOverlay;
 pub(crate) use plugin_list_overlay::PluginListOverlay;
 pub(crate) use plugins_page::PluginsAction;
 pub(crate) use rail::{Rail, RailPosition};
@@ -111,8 +109,7 @@ pub(crate) use sessions_page::{SessionsAction, SessionsPage};
 pub(crate) use settings_page::SettingsPage;
 pub(crate) use telemetry_page::TelemetryPage;
 pub(crate) use toast_host::ToastHost;
-pub(crate) use todo_overlay::TodoOverlay;
-pub(crate) use transcript::{Item, MessageAction, Tone, ToolState, Transcript, parse_turn};
+pub(crate) use transcript::{Item, MessageAction, Tone, ToolState, Transcript};
 
 use crate::ui_model::{Tab, UiModel};
 
@@ -121,7 +118,7 @@ use terminalui::{Text, TextStyle, Tree, node};
 use terminalui::components::button::{Button, ButtonVariant};
 use terminalui::components::statusbar::StatusBar;
 
-use self::copy::{READY, ShortcutHint};
+use self::copy::ShortcutHint;
 
 /// The chat-only bottom strip: queue mode, hints and connection chip.
 fn status_bar_style(_theme: &terminalui::Theme) -> terminalui::Styles {
@@ -159,31 +156,32 @@ fn composer_styles(_theme: &terminalui::Theme) -> terminalui::Styles {
 }
 
 fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
-    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
-    let state = if observer {
-        "observer · Alt+C take control"
-    } else {
-        READY
-    };
+    let observer = model.session().observer();
+    let state = model.session().status();
     let state_color = if observer {
         theme.warning
     } else {
         theme.success
     };
-    let mut right = vec![
-        node("hint", ShortcutHint::chat(theme)),
-        node(
-            "state",
-            Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
-        ),
-    ];
-    if observer {
-        right.push(node(
-            "take_control",
-            Button::new(ButtonVariant::Primary, "Take control"),
-        ));
-    }
-    let mut bar = node("status", StatusBar::new().right(right));
+    let state = node(
+        "state",
+        Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
+    );
+    let bar = if observer {
+        // Authority is actionable, so it owns space before optional editing hints.
+        StatusBar::new().left(vec![
+            state,
+            node(
+                "take_control",
+                Button::new(ButtonVariant::Primary, "Take control"),
+            ),
+        ])
+    } else {
+        StatusBar::new()
+            .left(vec![state])
+            .right(vec![node("hint", ShortcutHint::chat(theme))])
+    };
+    let mut bar = node("status", bar);
     for style in status_bar_style(theme).0 {
         bar.push_style(style);
     }
@@ -311,7 +309,7 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     if let Some(composer) = tree.find_mut::<Composer>("composer") {
         composer.set_visible(chat);
-        composer.set_enabled(model.session().control_mode != raep_types::AttachMode::Observer);
+        composer.set_enabled(!model.session().observer());
     }
     if let Some(pane) = tree.find_mut::<Pane>("status_pane") {
         pane.set_visible(usize::from(!chat));
@@ -319,12 +317,8 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if let Some(header) = tree.find_mut::<Header>("header") {
         header.tab = model.tab;
     }
-    let observer = model.session().control_mode == raep_types::AttachMode::Observer;
-    let status_text = if observer {
-        "observer · Alt+C take control"
-    } else {
-        READY
-    };
+    let observer = model.session().observer();
+    let status_text = model.session().status();
     let status_color = if observer {
         model
             .preferences
@@ -370,9 +364,6 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     let prompt_open = tree
         .find::<key_prompt::KeyPrompt>("key_prompt")
         .is_some_and(key_prompt::KeyPrompt::is_open);
-    let plan_open = tree
-        .find::<plan_overlay::PlanOverlay>("plan_overlay")
-        .is_some_and(plan_overlay::PlanOverlay::is_open);
     let host_open = tree
         .find::<host_overlay::HostOverlay>("host_overlay")
         .is_some_and(host_overlay::HostOverlay::is_open);
@@ -390,28 +381,22 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
             overlay.sync_session(model.session().key.as_ref());
             overlay.is_open()
         });
-    let todo_open = tree
-        .find::<TodoOverlay>("todo_overlay")
-        .is_some_and(TodoOverlay::is_open);
     let mcp_open = tree
         .find::<McpOverlay>("mcp_overlay")
         .is_some_and(McpOverlay::is_open);
     let visible = if mcp_open {
         MCP_OVERLAY_LAYER
-    } else if todo_open {
-        TODO_OVERLAY_LAYER
     } else if artifacts_open {
         ARTIFACTS_OVERLAY_LAYER
     } else if plugin_list_open {
         PLUGIN_LIST_OVERLAY_LAYER
-    } else if plan_open {
-        PLAN_OVERLAY_LAYER
     } else if host_open {
         HOST_OVERLAY_LAYER
     } else {
         usize::from(prompt_open)
     };
     if let Some(dock) = tree.find_mut::<CommandDock>("command_dock") {
+        dock.controller = model.session().control_mode == Some(raep_types::AttachMode::Controller);
         dock.set_chat_visible(chat && visible == 0);
         dock.set_active_session(
             model
@@ -430,11 +415,9 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     if overlay_changed {
         let focus = match visible {
             MCP_OVERLAY_LAYER => "mcp_overlay",
-            TODO_OVERLAY_LAYER => "todo_overlay",
             ARTIFACTS_OVERLAY_LAYER => "artifacts_overlay",
             PLUGIN_LIST_OVERLAY_LAYER => "plugin_list_overlay",
             HOST_OVERLAY_LAYER => "host_overlay",
-            PLAN_OVERLAY_LAYER => "plan_overlay",
             1 => tree
                 .find::<key_prompt::KeyPrompt>("key_prompt")
                 .and_then(key_prompt::KeyPrompt::focus_id)
@@ -445,15 +428,13 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
 }
 
-pub(crate) const PLAN_OVERLAY_LAYER: usize = 2;
 /// Child indices of `modal_root`, in the order the nodes are added there.
 /// They are named because a number that drifts from the tree hides the
 /// overlay: it is marked invisible, never rendered, and never gets the Esc.
-pub(crate) const HOST_OVERLAY_LAYER: usize = 3;
-pub(crate) const PLUGIN_LIST_OVERLAY_LAYER: usize = 4;
-pub(crate) const MCP_OVERLAY_LAYER: usize = 5;
-pub(crate) const ARTIFACTS_OVERLAY_LAYER: usize = 6;
-pub(crate) const TODO_OVERLAY_LAYER: usize = 7;
+pub(crate) const HOST_OVERLAY_LAYER: usize = 2;
+pub(crate) const PLUGIN_LIST_OVERLAY_LAYER: usize = 3;
+pub(crate) const MCP_OVERLAY_LAYER: usize = 4;
+pub(crate) const ARTIFACTS_OVERLAY_LAYER: usize = 5;
 
 fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats::SharedUsage) {
     let active = model
@@ -554,7 +535,7 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
         }
         "state" => {
             if let Some(text) = node.view.as_any().downcast_mut::<Text>() {
-                let observer = model.session().control_mode == raep_types::AttachMode::Observer;
+                let observer = model.session().observer();
                 text.set_style(
                     TextStyle::default()
                         .fg(if observer {
@@ -564,11 +545,7 @@ pub(crate) fn sync_theme(tree: &mut Tree, model: &UiModel) {
                         })
                         .bold(),
                 );
-                text.set_text(if observer {
-                    "observer · Alt+C take control"
-                } else {
-                    READY
-                });
+                text.set_text(model.session().status());
             }
         }
         _ => {}
@@ -597,12 +574,10 @@ fn modal_root(frame: terminalui::Node) -> terminalui::Node {
         modal_pane::ModalPane::new(vec![
             frame,
             node("key_prompt", key_prompt::KeyPrompt::new()),
-            node("plan_overlay", plan_overlay::PlanOverlay::default()),
             node("host_overlay", host_overlay::HostOverlay::default()),
             node("plugin_list_overlay", PluginListOverlay::default()),
             node("mcp_overlay", McpOverlay::default()),
             node("artifacts_overlay", ArtifactsOverlay::default()),
-            node("todo_overlay", TodoOverlay::default()),
         ]),
     )
 }

@@ -19,6 +19,7 @@ async fn a_refused_send_reports_send_failed() {
         &api,
         &events,
         &SessionKey::new("s1"),
+        1,
         "hello".to_owned(),
         Vec::new(),
         "steer".to_owned(),
@@ -61,11 +62,12 @@ async fn a_stalled_session_does_not_block_events_from_another_session() {
         let mut stream: norte_code_client::EventStream = if key == &stalled {
             Box::pin(stream::pending())
         } else {
-            Box::pin(stream::iter([norte_code_wire::ServerEvent::new(
-                0,
-                Some(key.clone()),
-                norte_code_wire::ServerEventKind::TurnStarted(TurnStarted { turn: 1 }),
-            )]))
+            Box::pin(stream::iter([norte_code_wire::ServerEvent {
+                request_id: 0,
+                session: Some(key.clone()),
+                kind: norte_code_wire::ServerEventKind::TurnStarted(TurnStarted { turn: Some(1) }),
+            }
+            .into()]))
         };
         assert!(
             hub.mount(key, events_tx.clone(), move |target, events, retry, _| {
@@ -77,6 +79,7 @@ async fn a_stalled_session_does_not_block_events_from_another_session() {
                         &api,
                         &mut StreamRecovery::default(),
                         &retry,
+                        &mut None,
                     )
                     .await;
                 })
@@ -105,4 +108,53 @@ async fn mounting_a_session_that_already_streams_keeps_the_open_stream() {
 
     assert!(hub.mount(&key, events_tx.clone(), open));
     assert!(!hub.mount(&key, events_tx, open));
+}
+
+#[test]
+fn a_missing_terminal_reloads_from_an_idle_attachment_without_another_turn() {
+    use norte_code_wire::{ErrorCode, ServerEventKind as Kind, TurnPhaseName};
+    use raep_types::TurnId;
+    let event = |kind, id: &str| {
+        let mut received: norte_code_client::DecodedEvent = norte_code_client::ReceivedEvent {
+            request_id: 0,
+            session: Some(SessionKey::new("s")),
+            kind,
+        }
+        .into();
+        received.turn_id = TurnId::new(id).ok();
+        received
+    };
+    let mut recovery = StreamRecovery::default();
+    assert!(!recovery.observe(&event(
+        Kind::TurnPhase(TurnPhase {
+            turn: None,
+            phase: TurnPhaseName::Started
+        }),
+        "parent"
+    )));
+    assert!(!recovery.observe(&event(
+        Kind::Error(ErrorEvent {
+            code: ErrorCode::ReplayUnavailable,
+            message: "gap".into()
+        }),
+        ""
+    )));
+    assert!(!recovery.observe(&event(
+        Kind::TurnStopped(TurnStopped {
+            turn: None,
+            reason: "cancelled".into()
+        }),
+        "queued-other"
+    )));
+    let snapshot = event(
+        Kind::AttachmentState(AttachmentStateEvent {
+            client_id: None,
+            revoked: false,
+            mode: raep_types::AttachMode::Observer,
+            active_turn: None,
+        }),
+        "",
+    );
+    assert!(recovery.observe(&snapshot));
+    assert!(!recovery.observe(&snapshot));
 }

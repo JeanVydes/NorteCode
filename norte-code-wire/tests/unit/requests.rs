@@ -302,6 +302,7 @@ fn a_history_page_event_round_trips() {
         1,
         Some(SessionKey::new("s")),
         ServerEventKind::HistoryPage(HistoryPage {
+            earlier_history_unavailable: false,
             items: vec![HistoryItem {
                 id: "1".to_owned(),
                 kind: HistoryItemKind::User,
@@ -313,6 +314,7 @@ fn a_history_page_event_round_trips() {
                 call_id: None,
             }],
             has_more: true,
+            next: Some("turn_1".into()),
         }),
     );
     let json = serde_json::to_string(&event).expect("serialize a history page");
@@ -320,7 +322,13 @@ fn a_history_page_event_round_trips() {
     assert!(json.contains(r#""role":"user""#));
     let back: ServerEvent = serde_json::from_str(&json).expect("a history page reads back");
     match back.kind {
-        ServerEventKind::HistoryPage(HistoryPage { items, has_more }) => {
+        ServerEventKind::HistoryPage(HistoryPage {
+            earlier_history_unavailable: false,
+            items,
+            has_more,
+            next,
+        }) => {
+            assert_eq!(next.as_deref(), Some("turn_1"));
             assert!(has_more);
             assert_eq!(items.len(), 1);
             let item = &items[0];
@@ -468,6 +476,7 @@ fn a_plugin_command_completion_round_trips() {
         ServerEventKind::PluginCommandCompleted(PluginCommandCompleted {
             command: "deploy".to_owned(),
             message: "deployed to staging".to_owned(),
+            presentation: None,
         }),
     );
     let json = serde_json::to_string(&event).expect("serialize a plugin command completion");
@@ -475,7 +484,11 @@ fn a_plugin_command_completion_round_trips() {
     let back: ServerEvent =
         serde_json::from_str(&json).expect("a plugin command completion reads back");
     match back.kind {
-        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted { command, message }) => {
+        ServerEventKind::PluginCommandCompleted(PluginCommandCompleted {
+            command,
+            message,
+            ..
+        }) => {
             assert_eq!(command, "deploy");
             assert_eq!(message, "deployed to staging");
         }

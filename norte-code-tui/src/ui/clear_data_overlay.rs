@@ -101,7 +101,7 @@ impl ClearDataOverlay {
         } else {
             "Clear data? CLEAR  ←→ Enter Esc"
         };
-        let y = area.y + area.height / 2;
+        let y = area.y.saturating_add(area.height / 2);
         buf.set_stringn(
             area.x,
             y,
@@ -198,8 +198,9 @@ impl View for ClearDataOverlay {
             return;
         }
         let rect = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
+            area.x.saturating_add(area.width.saturating_sub(width) / 2),
+            area.y
+                .saturating_add(area.height.saturating_sub(height) / 2),
             width,
             height,
         );
@@ -257,7 +258,7 @@ impl View for ClearDataOverlay {
             if row < usize::from(inner.height.saturating_sub(3)) {
                 buf.set_stringn(
                     inner.x,
-                    inner.y + u16::try_from(row).unwrap_or(0),
+                    inner.y.saturating_add(u16::try_from(row).unwrap_or(0)),
                     text,
                     usize::from(inner.width),
                     *style,

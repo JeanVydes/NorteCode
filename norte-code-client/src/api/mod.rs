@@ -16,6 +16,8 @@ mod history;
 mod import;
 mod mcp;
 mod plugins;
+mod prompt_submission;
+pub(crate) mod response;
 mod secrets;
 mod sessions;
 mod shared;
@@ -28,6 +30,7 @@ pub use endpoint::{
     CreateSessionRequest, Endpoint, RenameSessionRequest, SessionEventsRequest, TelemetryQuery,
 };
 pub use import::{ImportPreview, ImportedSession};
+pub use prompt_submission::PromptSubmission;
 pub use types::*;
 
 use raep_types::Envelope;
@@ -51,9 +54,17 @@ pub enum ApiError {
     /// The host refused the request and said why.
     #[error("The host refused the request: {0}")]
     Host(HostError),
-    /// The answer did not match the shape the endpoint declares.
+    /// The answer did not match the shape the endpoint declares, or was
+    /// larger than this client accepts.
     #[error("Invalid response: {0}")]
     InvalidResponse(String),
+    /// The server sent an SSE frame this client could not read.
+    ///
+    /// A dropped frame is not the same as one that never arrived: the stream
+    /// carries sequences, so the caller learns which one was lost and can
+    /// recover by replay instead of showing a silent gap.
+    #[error("Stream frame lost: {0}")]
+    LostFrame(String),
 }
 
 impl ApiError {
@@ -86,7 +97,6 @@ pub struct RemoteError {
 #[derive(Clone, Debug, Deserialize)]
 pub struct CommandResponse {
     /// Whether the host accepted the frame.
-    #[serde(default)]
     pub accepted: bool,
     /// The events the command produced.
     #[serde(default)]
@@ -141,3 +151,11 @@ impl CommandResponse {
 #[cfg(test)]
 #[path = "../../tests/unit/api.rs"]
 mod tests;
+
+/// The value at one key of a JSON object, or `Null` when it is not there.
+///
+/// Indexing a `Value` panics on an array with a string key; this answers the
+/// same question without that possibility.
+pub(crate) fn field<'a>(value: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    value.get(key).unwrap_or(&serde_json::Value::Null)
+}

@@ -1,0 +1,1 @@
+Diagnostic baseline only. Two independent real CLI turns failed before reaching the local provider. This was a pre-existing binary, not one freshly built from the current checkout. Its SHA-256 is in metadata; checkout_head identifies the runner's checkout, **not** a known source revision for this legacy executable. Do not compare these timings with successful throughput.

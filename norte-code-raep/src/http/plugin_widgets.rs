@@ -24,10 +24,5 @@ pub(super) async fn read(
     let Some(plugins) = &host.plugin_host else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let service = request
-        .selection
-        .session
-        .as_ref()
-        .and_then(|session| host.service_for_session(session.as_str()).ok());
-    Json(plugins.widgets(request, service).await).into_response()
+    Json(plugins.widgets(request).await).into_response()
 }

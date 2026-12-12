@@ -258,8 +258,8 @@ impl View for KeyPrompt {
             return;
         }
         let field = cx.area();
-        for y in field.y..field.y + field.height {
-            for x in field.x..field.x + field.width {
+        for y in field.y..field.bottom() {
+            for x in field.x..field.right() {
                 let Some(cell) = buf.cell_mut((x, y)) else {
                     continue;
                 };
@@ -272,8 +272,8 @@ impl View for KeyPrompt {
             .unwrap_or(u16::MAX);
         let x = field.x.saturating_add(1).saturating_add(cursor);
         if field.height > 0
-            && x < field.x + field.width
-            && let Some(cell) = buf.cell_mut((x, field.y + field.height / 2))
+            && x < field.right()
+            && let Some(cell) = buf.cell_mut((x, field.y.saturating_add(field.height / 2)))
         {
             cell.set_symbol("|");
         }

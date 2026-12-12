@@ -198,7 +198,7 @@ fn configured_skill_limits_reach_discovery() {
 
 async fn shell_limits_from_config_reach_the_registered_tool() {
     let mut config = Config::default();
-    config.tools.shell_limits = norte_code_protocol::config::ShellLimitsConfig {
+    config.tools.shell_limits = norte_code_config::ShellLimitsConfig {
         allow_indefinite: false,
         default_timeout_ms: 50,
         max_timeout_ms: 5_000,
@@ -281,7 +281,7 @@ async fn a_withheld_tool_is_not_registered_at_all() {
     // registry a call is looked up in: the model cannot name it, and a call
     // that arrived anyway would find nothing to run.
     let mut config = config();
-    config.tools.disabled = vec!["todo".to_owned(), "read".to_owned()];
+    config.tools.disabled = vec!["manage_jobs".to_owned(), "read".to_owned()];
     let service = service_with(config);
     let registry = service.tools(None).expect("registry");
     let names: Vec<String> = registry
@@ -290,7 +290,9 @@ async fn a_withheld_tool_is_not_registered_at_all() {
         .map(|spec| spec.name.to_string())
         .collect();
     assert!(
-        !names.iter().any(|name| name == "todo" || name == "read"),
+        !names
+            .iter()
+            .any(|name| name == "manage_jobs" || name == "read"),
         "a withheld tool is absent from the registry: {names:?}"
     );
     // And the ones nobody named are still there.

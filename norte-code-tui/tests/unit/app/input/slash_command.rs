@@ -347,3 +347,18 @@ fn the_shared_list_has_every_builtin_command() {
         );
     }
 }
+
+#[test]
+fn removed_task_commands_are_neither_builtins_nor_suggestions() {
+    for label in ["/plan", "/plans", "/todo", "/todos", "/task-set"] {
+        assert_eq!(
+            parse(label, None, &[], &[], &[]),
+            Err(SlashCommandError::UnknownCommand)
+        );
+        assert_eq!(
+            completions(label, None, &[]),
+            Vec::<String>::new(),
+            "{label}"
+        );
+    }
+}

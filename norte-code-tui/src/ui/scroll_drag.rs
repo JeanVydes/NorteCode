@@ -51,12 +51,14 @@ impl Scrollbar {
 
     /// Offset produced by dragging the thumb to a rail-relative row.
     pub(crate) fn offset_for_drag(&self, local: u16, max_offset: u16) -> u16 {
+        u16::try_from(self.history_offset(local, usize::from(max_offset))).unwrap_or(max_offset)
+    }
+
+    /// Virtual transcript positions may be much larger than screen coordinates.
+    pub(crate) fn history_offset(&self, local: u16, max_offset: usize) -> usize {
         let track = self.height.saturating_sub(self.size);
-        if track == 0 {
-            return 0;
-        }
-        let top = u32::from(local.saturating_sub(self.size / 2)).min(u32::from(track));
-        let offset = top * u32::from(max_offset) / u32::from(track);
-        u16::try_from(offset).unwrap_or(u16::MAX).min(max_offset)
+        let top = local.saturating_sub(self.size / 2).min(track);
+        let scaled = u128::from(top).saturating_mul(max_offset as u128);
+        usize::try_from(scaled.checked_div(u128::from(track)).unwrap_or(0)).unwrap_or(max_offset)
     }
 }

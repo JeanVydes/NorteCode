@@ -111,10 +111,36 @@ async fn a_reload_reaches_an_open_sessions_spec() {
     // A reload rebuilds the spec of every session that is already open, because
     // the configuration is the authority on the model and its limits. The pair
     // a session is on does not change under it: the model stays its own.
+    // Reload reads trusted configuration and catalogues from the process environment.
+    // Do not mutate the parallel test runner's environment or consult the user's HOME.
+    const CHILD: &str = "NORTE_TEST_ISOLATED_RELOAD_HOME";
+    if std::env::var_os(CHILD).is_none() {
+        let temp = std::env::temp_dir().join(format!("norte-reload-spec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp).expect("isolated HOME");
+        let thread = std::thread::current();
+        let name = thread.name().expect("test name");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", name, "--nocapture"])
+            .current_dir(&temp)
+            .env(CHILD, &temp)
+            .env("HOME", &temp)
+            .env("XDG_CONFIG_HOME", &temp)
+            .env("XDG_DATA_HOME", &temp)
+            .env("XDG_CACHE_HOME", &temp)
+            .env("XDG_STATE_HOME", &temp)
+            .output()
+            .expect("isolated test process");
+        std::fs::remove_dir_all(temp).expect("remove isolated HOME");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+            "isolated reload failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let (service, _model) = scripted_service(spec("scripted"), &["hello"]);
-    let dir = std::env::temp_dir().join(format!("norte-reload-spec-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    let path = dir.join("config.json");
+    let path = std::env::temp_dir().join(format!("norte-spec-{}.json", uuid::Uuid::new_v4()));
     std::fs::write(
         &path,
         r#"{"default_provider":"test","default_model":"scripted"}"#,
@@ -153,116 +179,7 @@ async fn a_reload_reaches_an_open_sessions_spec() {
     service.reload_config().expect("reload");
     let after = service.session_spec(&key).expect("spec");
     assert_eq!(after.label(), before.label(), "the session keeps its model");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-#[tokio::test]
-
-async fn a_resume_sends_the_task_list_the_session_last_had() {
-    // The list lives in the model's `todo` call, which is committed with the
-    // conversation, so a resumed client can be told what it was. It used to
-    // come back empty: the state behind the widget is in memory, and nothing
-    // read the call back, so a session resuming mid-task drew no tasks and a
-    // compaction before the model wrote them again summarised over the gap.
-    let reference = ModelRef::new(
-        ProviderId::new("test").expect("provider"),
-        ModelId::new("scripted").expect("model"),
-    );
-    let model = Arc::new(ScriptedModel::new(reference).turn_text("done"));
-    let store = Arc::new(SqliteStore::in_memory().await.expect("store"));
-    let build = |store: Arc<SqliteStore>| {
-        let model = Arc::clone(&model) as Arc<dyn Model>;
-        async move {
-            Service::with_directory(
-                config(),
-                catalog(),
-                Some(spec("scripted")),
-                Arc::new(ScriptedFactory { model }),
-                store.clone(),
-                store.clone(),
-                store,
-                "system",
-            )
-            .await
-            .expect("service")
-        }
-    };
-    let service = Arc::new(build(store.clone()).await);
-    let created = drain(
-        &service,
-        ClientRequestKind::CreateSession {
-            title: Some("tasks".to_owned()),
-        },
-    )
-    .await;
-    let key = created[0].session.clone().expect("session");
-    let (nid, _, _) = service.require_record(&key).expect("record");
-
-    // Write a list the way the model does: a committed `todo` call.
-    let call = CallId::new();
-    let engine = service.engine(&spec("scripted"), None).expect("engine");
-    let node = crate::runtime::Node::message(
-        Message::new(
-            Role::Assistant,
-            vec![norte::Part::ToolCall(norte::ToolCallPart {
-                call_id: call,
-                name: ToolName::new("todo").expect("tool name"),
-                arguments: serde_json::json!({
-                    "todos": [
-                        {"content": "first", "status": "completed"},
-                        {"content": "second", "status": "in_progress"},
-                        {"content": "third", "status": "pending"},
-                    ]
-                }),
-                continuity: None,
-            })],
-        ),
-        None,
-    );
-    let session = engine.session(nid).await.expect("session");
-    // The head has to be the node itself: a commit with `head: None` leaves the
-    // session where it was, which for a fresh one is nowhere, and the history
-    // read back below would be empty. `Idle` is what a finished assistant turn
-    // leaves, so the resume reads the history instead of trying to run the call
-    // the model already made.
-    let head = node.id;
-    store
-        .commit(crate::runtime::Commit {
-            session_id: nid,
-            expected_version: Some(session.version),
-            nodes: vec![node],
-            head: Some(head),
-            phase: crate::runtime::Phase::Idle,
-            turn: session.turn,
-            metadata: None,
-        })
-        .await
-        .expect("commit the todo call");
-
-    // A fresh service over the same store is a relaunch; the resume is what
-    // asks for the list back.
-    let reopened = Arc::new(build(store).await);
-    let events = drain(
-        &reopened,
-        ClientRequestKind::Resume {
-            session: key.clone(),
-            replay: true,
-        },
-    )
-    .await;
-    let todos = events.iter().find_map(|event| match &event.kind {
-        ServerEventKind::SessionTodos(SessionTodosEvent { todos }) => Some(todos.clone()),
-        _ => None,
-    });
-    let todos = todos.expect("a resume sends the list the session last had");
-    assert_eq!(todos.len(), 3, "{todos:?}");
-    assert_eq!(todos[0].content, "first");
-    assert_eq!(
-        todos[1].status,
-        norte_code_wire::TodoStatus::InProgress,
-        "the status comes across, not just the text"
-    );
-    assert_eq!(todos[2].content, "third");
+    std::fs::remove_file(path).expect("remove isolated config");
 }
 #[tokio::test]
 
@@ -728,10 +645,9 @@ async fn a_fork_copies_the_history_under_a_new_engine_session() {
     assert_ne!(fork_id, source_id, "the fork needs its own engine session");
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&fork_key)
-            .expect("fork record")
-            .compacted_from,
+            .sessions
+            .read(&fork_key, |record| record.durable.compacted_from)
+            .expect("record"),
         None
     );
     let copied = service
@@ -800,19 +716,25 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
     assert_eq!(included_messages.len(), 3);
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&included_key)
-            .expect("included fork record")
-            .last_turn,
+            .sessions
+            .read(&included_key, |record| record.live.last_turn)
+            .expect("record"),
         1
     );
 
+    assert!(
+        service
+            .fork_session(&source_key, None, Some("1"), true, false)
+            .await
+            .is_err(),
+        "an ordinal is not a second name for a new turn"
+    );
     let excluded = drain(
         &service,
         ClientRequestKind::ForkSession {
             session: source_key,
             title: None,
-            from_turn_id: Some("1".to_owned()),
+            from_turn_id: Some("turn_1".to_owned()),
             inclusive: Some(false),
             carry_usage: Some(false),
             agent_id: None,
@@ -834,10 +756,9 @@ async fn a_fork_can_include_or_exclude_a_named_terminal_turn() {
     assert_eq!(excluded_messages.len(), 1);
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&excluded_key)
-            .expect("excluded fork record")
-            .last_turn,
+            .sessions
+            .read(&excluded_key, |record| record.live.last_turn)
+            .expect("record"),
         0
     );
 }
@@ -1188,15 +1109,18 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     // A switch to a model that does not reason, queued while the session asks
     // for one, cannot be honoured at the boundary.
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&key).expect("record");
-        record.pending_model = Some(norte_code_protocol::pending_model::PendingModel {
-            provider: "test".to_owned(),
-            model: "other".to_owned(),
-        });
-        record.reasoning = Some(ProtocolReasoning::Effort {
-            effort: "high".to_owned(),
-        });
+        service
+            .sessions
+            .edit(&key, |record| {
+                record.durable.pending_model = Some(norte_code_core::pending_model::PendingModel {
+                    provider: "test".to_owned(),
+                    model: "other".to_owned(),
+                });
+                record.durable.reasoning = Some(ProtocolReasoning::Effort {
+                    effort: "high".to_owned(),
+                });
+            })
+            .expect("record");
     }
 
     let events = drain(
@@ -1232,10 +1156,9 @@ async fn a_queued_model_that_cannot_be_honoured_does_not_break_the_session() {
     );
     assert!(
         service
-            .lock_sessions()
-            .get(&key)
+            .sessions
+            .read(&key, |record| record.durable.pending_model.clone())
             .expect("record")
-            .pending_model
             .is_none(),
         "the switch that cannot be honoured is forgotten"
     );
@@ -1642,10 +1565,14 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
         .expect("deny");
     assert!(service.approval_rules.denies(nid, "command"));
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert_eq!(record.denied_tools, ["command"]);
-        assert!(record.allowed_tools.is_empty(), "only the deny is recorded");
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert_eq!(record.durable.denied_tools, ["command"]);
+            assert!(
+                record.durable.allowed_tools.is_empty(),
+                "only the deny is recorded"
+            );
+        });
     }
 
     service
@@ -1655,10 +1582,14 @@ async fn session_rules_persist_and_allow_revokes_a_deny() {
     assert!(!service.approval_rules.denies(nid, "command"));
     assert!(!service.approval_rules.denies(nid, "command"));
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert!(record.denied_tools.is_empty(), "only the allow is recorded");
-        assert_eq!(record.allowed_tools, ["command"]);
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert!(
+                record.durable.denied_tools.is_empty(),
+                "only the allow is recorded"
+            );
+            assert_eq!(record.durable.allowed_tools, ["command"]);
+        });
     }
 
     assert!(
@@ -1713,10 +1644,14 @@ async fn forgetting_a_session_rule_clears_memory_and_the_record() {
         "the live rule is gone"
     );
     {
-        let records = service.lock_sessions();
-        let record = records.get(&key).expect("session");
-        assert!(record.denied_tools.is_empty(), "and the record too");
-        assert!(record.allowed_tools.is_empty(), "and there is no allow");
+        service.sessions.inspect(|records| {
+            let record = records.get(&key).expect("session");
+            assert!(record.durable.denied_tools.is_empty(), "and the record too");
+            assert!(
+                record.durable.allowed_tools.is_empty(),
+                "and there is no allow"
+            );
+        });
     }
 
     assert!(
@@ -1795,6 +1730,7 @@ async fn an_attachment_the_model_cannot_take_never_enters_the_session() {
         refused.iter().any(|event| matches!(
             &event.kind,
             ServerEventKind::TurnFinished(TurnFinished {
+                error: Some(ErrorCode::Capability),
                 committed: false,
                 ..
             })
@@ -2454,13 +2390,8 @@ async fn a_resumed_session_sends_the_effort_it_was_left_on() {
 }
 #[tokio::test]
 
-async fn a_session_keeps_the_tools_it_was_made_with() {
-    // The decision this pins: the tool declarations are part of the prompt
-    // prefix, so a set that changed under a live session would invalidate the
-    // provider's cached prefix and re-bill the whole conversation. A tool
-    // disabled after a session exists does not reach back into it, and a tool
-    // enabled after it does not reach forward into it either. The configuration
-    // decides what the *next* session gets and nothing else.
+async fn an_open_session_recomputes_tools_from_the_current_profile() {
+    // Historic calls are immutable; current declarations come from the active profile.
     let mut config = config();
     config.tools.disabled = vec!["grep".to_owned()];
     let service = service_with(config);
@@ -2482,14 +2413,14 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
         "the tool was withheld when the session was made: {made_without:?}"
     );
 
-    // Re-enabling it does not reach the session that already exists.
+    // Re-enabling a tool affects the next declaration list on the same session.
     let mut next = service.config();
     next.tools.disabled.clear();
-    service.replace_config(next);
-    let still_without = names(Some(&first));
+    service.replace_test_profile(next);
+    let available = names(Some(&first));
     assert!(
-        !still_without.iter().any(|name| name == "grep"),
-        "the session keeps the set it was made with: {still_without:?}"
+        available.iter().any(|name| name == "grep"),
+        "the existing session sees the current tool: {available:?}"
     );
 
     // A session made now does have it: the configuration decides what the next
@@ -2504,13 +2435,9 @@ async fn a_session_keeps_the_tools_it_was_made_with() {
 #[tokio::test]
 
 async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
-    // The rule the configuration promises: the list bites when a session is
-    // *made*, and a session that already exists keeps working. Its history can
-    // hold calls to a tool that no longer exists anywhere: the conversation is
-    // messages the engine replays, not a lookup in the registry: so a turn
-    // after the change runs exactly as it did before it.
+    // A configuration change must not invalidate the committed conversation.
     let mut before = config();
-    before.tools.disabled = vec!["todo".to_owned()];
+    before.tools.disabled = vec!["manage_jobs".to_owned()];
     let service = service_with(before);
     let key = service.start_session(None).await.expect("session");
     assert!(
@@ -2519,14 +2446,14 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
             .expect("registry")
             .specs()
             .iter()
-            .any(|spec| spec.name.as_str() == "todo"),
+            .any(|spec| spec.name.as_str() == "manage_jobs"),
         "the session was made without it"
     );
 
-    // The tool comes back in the configuration: the session keeps what it had.
+    // The tool returns; immutable history is independent of its availability.
     let mut after = service.config();
     after.tools.disabled.clear();
-    service.replace_config(after);
+    service.replace_test_profile(after);
 
     // And a turn in that session still runs to a committed answer.
     let events = drain(
@@ -2559,7 +2486,7 @@ async fn a_session_whose_tools_were_taken_away_still_runs_its_turns() {
     }
     assert_eq!(
         text, "Hello",
-        "the turn ran in a session made without `todo`"
+        "the turn ran in a session made without `list_agents`"
     );
     assert!(committed);
     // The session is still the same one and still in the list.
@@ -2739,10 +2666,9 @@ async fn child_sessions_inherit_the_parent_session_tool_rules() {
     assert!(service.approval_rules.denies(child_id, "shell"));
     assert!(
         service
-            .lock_sessions()
-            .get(&child)
-            .expect("child record")
-            .denied_tools
+            .sessions
+            .read(&child, |record| record.durable.denied_tools.clone())
+            .expect("record")
             .contains(&"shell".to_owned())
     );
 }
@@ -2801,10 +2727,42 @@ async fn a_child_session_never_sees_the_subagent_tool() {
         "allow withholds write: {child_names:?}"
     );
     assert!(
-        !child_names.contains(&"todo"),
-        "deny withholds todo: {child_names:?}"
+        !child_names.contains(&"list_agents"),
+        "deny withholds list_agents: {child_names:?}"
     );
 }
+#[tokio::test]
+async fn removing_delegates_keeps_restored_children_manageable_without_new_spawns() {
+    let (service, parent, child) = service_with_child_session().await;
+    let mut profile = service.config();
+    profile.delegates.clear();
+    service.replace_test_profile(profile);
+    service.restore_child_registry();
+    let unrelated = service.start_session(None).await.expect("unrelated root");
+    let names = |key| {
+        service
+            .tools(Some(key))
+            .expect("registry")
+            .specs()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let parent_tools = names(&parent);
+    assert!(parent_tools.iter().any(|name| name == "message_agent"));
+    assert!(
+        !parent_tools
+            .iter()
+            .any(|name| name == "spawn_agent" || name == "ask_delegator")
+    );
+    assert!(names(&child).iter().any(|name| name == "ask_delegator"));
+    assert!(
+        !names(&unrelated)
+            .iter()
+            .any(|name| name == "message_agent" || name == "ask_delegator")
+    );
+}
+
 #[tokio::test]
 
 async fn a_rewind_that_crosses_a_tool_call_succeeds() {
@@ -2831,16 +2789,22 @@ async fn a_rewind_that_crosses_a_tool_call_succeeds() {
     // Archive a tool call in the removed range, the way a real turn records
     // one, and confirm the rewind is allowed to run over it.
     {
-        let mut sessions = service.lock_sessions();
-        let record = sessions.get_mut(&key).expect("record");
-        record.rewound_history.push((
-            1,
-            norte_code_wire::MessageRole::Tool,
-            norte_code_wire::ReplayedKind::ToolCall,
-            "shell {\"command\":\"echo hi\"}".to_owned(),
-            0,
-            None,
-        ));
+        service
+            .sessions
+            .edit(&key, |record| {
+                record.durable.rewound_history.push(
+                    (
+                        1,
+                        norte_code_wire::MessageRole::Tool,
+                        norte_code_wire::ReplayedKind::ToolCall,
+                        "shell {\"command\":\"echo hi\"}".to_owned(),
+                        0,
+                        None,
+                    )
+                        .into(),
+                );
+            })
+            .expect("record");
     }
 
     let rewound = service

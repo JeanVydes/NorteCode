@@ -37,8 +37,38 @@ async fn a_finished_job_can_start_a_turn_without_a_new_message() {
         ),
     );
 
-    service.auto_turn_on_job_end(session).await;
-
+    let mut live = service.delegation_rx_take().expect("host observer");
+    service.auto_turn_on_job_end(session, None).await;
+    let answer = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut started = None;
+        let mut answer = String::new();
+        loop {
+            let event = live.recv().await.expect("continuation event");
+            if event.session.as_ref() != Some(&key) {
+                continue;
+            }
+            match event.kind {
+                ServerEventKind::TurnStarted(start) => {
+                    assert!(started.replace(start.turn).is_none());
+                }
+                ServerEventKind::Delta(norte_code_wire::DeltaEvent {
+                    turn,
+                    delta: norte_code_wire::Delta::Text { text, .. },
+                }) => {
+                    assert_eq!(Some(turn), started);
+                    answer.push_str(&text);
+                }
+                ServerEventKind::TurnFinished(end) => {
+                    assert_eq!(Some(end.turn), started);
+                    break answer;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("detached continuation reaches the host's stream without a client request");
+    assert_eq!(answer, "second");
     assert_eq!(model.requests().len(), 2);
 }
 #[tokio::test]
@@ -79,7 +109,7 @@ async fn job_turn_reservation_is_reported_for_the_owning_session() {
         service.session_job_triggered_new_turn(&key, &job_id),
         Some(false)
     );
-    assert!(service.reserve_job_auto_turn(session_id, &job).is_some());
+    assert!(service.reserve_job_turn(session_id, &job).is_some());
     assert_eq!(
         service.session_job_triggered_new_turn(&key, &job_id),
         Some(true)
@@ -111,7 +141,8 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         .find_map(|event| event.session.clone())
         .expect("turn has a session");
     let session_id = service.require_record(&key).expect("session").0;
-    service.set_active_turn(key.clone(), 7);
+    let admission = service.turns.admit(&key).await.expect("admission");
+    admission.start(7);
 
     let steered = super::super::super::steering::Steered::new(
         "job:job-1".to_owned(),
@@ -158,7 +189,7 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
         ServerEventKind::JobFinished(JobFinishedEvent {
             triggered_new_turn: false,
             new_turn_id: None,
-            injected_into_turn_id: Some(7),
+            injected_into_turn_id: None, // the synthetic active turn did not consume this report
             ..
         })
     ));
@@ -173,7 +204,11 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
                 .into_iter()
                 .find(|stored| {
                     stored.key == key.as_str()
-                        && stored.stats["pending_steers"][0]["id"] == "job:job-1"
+                        && stored
+                            .stats
+                            .as_ref()
+                            .and_then(|s| s.pending_steers.first())
+                            .is_some_and(|message| message.id == "job:job-1")
                 })
             {
                 break stored;
@@ -183,7 +218,10 @@ async fn job_result_is_persisted_with_the_turn_that_received_it() {
     })
     .await
     .expect("job result is durable before the model applies it");
-    assert_eq!(stored.stats["pending_steers"][0]["id"], "job:job-1");
+    assert_eq!(
+        stored.stats.expect("stats").pending_steers[0].id,
+        "job:job-1"
+    );
 }
 #[tokio::test]
 
@@ -228,7 +266,7 @@ async fn job_auto_turn_event_includes_the_started_turn_id() {
         limits: None,
     };
     let reserved_turn = service
-        .reserve_job_auto_turn(session_id, &job)
+        .reserve_job_turn(session_id, &job)
         .expect("successful job reserves an auto-turn");
     let steered = super::super::super::steering::Steered::new(
         "job:job-auto".to_owned(),
@@ -357,7 +395,7 @@ async fn auto_turn_does_nothing_when_disabled() {
         .expect("turn has a session");
     let session = service.require_record(&key).expect("session record").0;
 
-    service.auto_turn_on_job_end(session).await;
+    service.auto_turn_on_job_end(session, None).await;
 
     assert_eq!(model.requests().len(), 1);
 }
@@ -389,11 +427,10 @@ async fn an_existing_auto_turn_blocks_a_duplicate() {
     let session = service.require_record(&key).expect("session record").0;
     service
         .auto_turns
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key);
+        .reserve(key.clone(), "a-test-job")
+        .expect("the session is idle, so the turn is reserved");
 
-    service.auto_turn_on_job_end(session).await;
+    service.auto_turn_on_job_end(session, None).await;
 
     assert_eq!(model.requests().len(), 1);
 }
@@ -463,7 +500,7 @@ async fn a_zero_bound_is_refused_for_foreground_and_detached_shell_calls() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let session = SessionId::new();
     let context = ToolContext::new()
@@ -529,7 +566,7 @@ async fn a_detached_shell_call_surfaces_the_session_job_limit() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let context = ToolContext::new()
         .with_session(SessionId::new())
@@ -750,18 +787,19 @@ async fn a_detached_call_answers_at_once_and_reports_when_the_process_ends() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let marker = dir.join("done");
     let service = service();
+    service.install_subagent_runner();
     let mut job_events = service
         .delegation_rx_take()
         .expect("job event receiver is available");
     let jobs = Arc::new(JobRegistry::default());
-    let steering = Arc::new(Steering::default());
+    let steering = Arc::clone(&service.steering);
     let declaration = ShellTool::new().into_declaration();
     let background = ShellCalls::declaration(
         declaration,
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(Some(Arc::clone(&service)))),
+        Arc::clone(&service.delegation_ports.jobs),
     );
 
     // The process writes, waits, then writes again and touches its marker: the
@@ -866,7 +904,7 @@ async fn stopping_a_job_through_the_registry_ends_its_process() {
         Arc::clone(&jobs),
         steering,
         Arc::new(DetachRegistry::default()),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
     let script = format!(
         "trap '' TERM; touch {}; while :; do sleep 1; done",
@@ -916,6 +954,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let marker = dir.join("survived");
     let service = service();
+    service.install_subagent_runner();
     let session_key = service.start_session(None).await.expect("session");
     let session_id = service.require_record(&session_key).expect("session").0;
     let background = ShellCalls::declaration(
@@ -923,7 +962,7 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
         Arc::clone(&service.jobs),
         Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(Some(Arc::clone(&service)))),
+        Arc::clone(&service.delegation_ports.jobs),
     );
     let request: ShellRequest = serde_json::from_value(serde_json::json!({
         "script": format!("sleep 3; touch {}", marker.display()),
@@ -985,7 +1024,7 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1076,7 +1115,7 @@ async fn a_ctrl_g_detached_job_reports_its_final_exit_code() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1150,7 +1189,7 @@ async fn a_process_that_ends_after_the_detach_reports_once() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1207,7 +1246,7 @@ async fn a_process_that_ends_before_the_detached_call_returns_reports_once() {
         Arc::clone(&jobs),
         Arc::clone(&steering),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     let session = SessionId::new();
@@ -1282,7 +1321,7 @@ async fn detaching_stops_waiting_and_leaves_the_process_running() {
         Arc::clone(&jobs),
         Arc::new(Steering::default()),
         Arc::clone(&detaches),
-        Arc::new(std::sync::RwLock::new(None)),
+        Arc::default(),
     );
 
     // Detaching only once the first line has reached the pipe, so the assertion
@@ -1407,15 +1446,21 @@ async fn a_detached_subagent_is_a_job_that_reports_and_can_be_stopped() {
         )
         .expect("service"),
     );
-    let parent = SessionId::new();
+    service.install_subagent_runner();
+    let parent_key = service
+        .start_session(None)
+        .await
+        .expect("registered parent");
+    let parent = service
+        .sessions
+        .read(&parent_key, SessionRecord::id)
+        .expect("parent ID");
     let call_id = CallId::new();
     let tool = super::super::super::subagents::SubagentTool::new(
         Arc::new(DelayedSubagentRunner),
         Arc::clone(&service.jobs),
-        Arc::clone(&service.steering),
         Arc::clone(&service.detaches),
-        Arc::new(std::sync::RwLock::new(None)),
-        3,
+        Arc::clone(&service.delegation_ports.spawn),
     );
     let context = ToolContext::new().with_session(parent).with_call(call_id);
     let _result = tool
@@ -1495,4 +1540,39 @@ async fn a_job_names_the_call_it_runs_for() {
         .expect("job");
 
     assert_eq!(info.tool_call_id, call_id.to_string());
+}
+
+#[tokio::test]
+async fn shutdown_refuses_new_jobs_and_waits_for_worker_cleanup() {
+    let service = service();
+    service.install_subagent_runner();
+    let weak = Arc::downgrade(&service);
+    let worker = service.jobs.admit_worker().expect("admit");
+    let cancel = Arc::new(norte::Cancellation::new());
+    let (cancelled, observed) = tokio::sync::oneshot::channel();
+    let (release, cleanup) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        worker
+            .run(&cancel, async {
+                cancel.cancelled().await;
+                let _ = cancelled.send(());
+                let _ = cleanup.await;
+            })
+            .await;
+    });
+    let shutdown = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.shutdown().await })
+    };
+    observed.await.expect("worker saw cancellation");
+    assert!(service.jobs.admit_worker().is_err());
+    assert!(!shutdown.is_finished(), "worker still cleaning up");
+    release.send(()).expect("release worker");
+    task.await.expect("worker joined");
+    shutdown.await.expect("shutdown joined").expect("drained");
+    drop(service);
+    assert!(
+        weak.upgrade().is_none(),
+        "installed delegate must not keep runtime alive"
+    );
 }

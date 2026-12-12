@@ -2,6 +2,47 @@ use super::super::*;
 use super::*;
 
 #[test]
+fn sealed_history_frontier_is_visible_without_stopping_the_active_turn() {
+    let key = SessionKey::new("sealed-history-test");
+    let mut model = UiModel::detached();
+    model.tab = Tab::Chat;
+    model.focus_session(&key);
+    model.session_mut().active_turn = Some(ActiveTurn { id: "live".into() });
+    model.session_mut().turn = TurnState::Streaming;
+    let mut tree = ui::build_tree(&model);
+    fold(
+        &ServerEvent {
+            request_id: 1,
+            session: Some(key),
+            kind: ServerEventKind::HistoryPage(norte_code_wire::HistoryPage {
+                earlier_history_unavailable: true,
+                has_more: false,
+                next: None,
+                items: vec![],
+            }),
+        }
+        .into(),
+        &mut tree,
+        &mut model,
+        &mut None,
+    );
+    assert_eq!(
+        model
+            .session()
+            .active_turn
+            .as_ref()
+            .expect("turn still active")
+            .id,
+        "live"
+    );
+    assert_eq!(model.session().turn, TurnState::Streaming);
+    assert!(
+        painted_text(&mut tree, &model).contains("Earlier history"),
+        "reader should see the frontier"
+    );
+}
+
+#[test]
 
 fn a_session_renamed_event_updates_the_list_and_attached_title() {
     let key = SessionKey::new("session_1");
@@ -22,7 +63,8 @@ fn a_session_renamed_event_updates_the_list_and_attached_title() {
             kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
             }),
-        },
+        }
+        .into(),
         &mut tree,
         &mut model,
         &mut commands,
@@ -50,7 +92,8 @@ fn a_session_renamed_event_reaches_the_rail() {
             kind: ServerEventKind::SessionRenamed(SessionRenamed {
                 title: "Login redirect fix".to_owned(),
             }),
-        },
+        }
+        .into(),
         &mut tree,
         &mut model,
         &mut commands,
@@ -273,6 +316,7 @@ fn attaching_a_new_session_keeps_the_optimistic_first_message() {
     tree.find_mut::<ui::Transcript>("stream")
         .expect("transcript")
         .push(ui::Item::User {
+            request: None,
             text: "first message".to_owned(),
             turn: None,
         });
@@ -330,16 +374,21 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
         })
         .expect("attached event");
     sender
-        .try_send(ClientEvent::History(vec![norte_code_wire::HistoryItem {
-            id: "item-1".to_owned(),
-            kind: norte_code_wire::HistoryItemKind::User,
-            content: "do the task".to_owned(),
-            created_at: 0,
-            turn_id: None,
-            role: norte_code_wire::MessageRole::User,
-            provenance: None,
-            call_id: None,
-        }]))
+        .try_send(ClientEvent::History(norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
+            next: None,
+            items: vec![norte_code_wire::HistoryItem {
+                id: "item-1".to_owned(),
+                kind: norte_code_wire::HistoryItemKind::Assistant,
+                content: "# Release notes\n\nSee `PLAN.md` in the workspace.".to_owned(),
+                created_at: 0,
+                turn_id: None,
+                role: norte_code_wire::MessageRole::Assistant,
+                provenance: None,
+                call_id: None,
+            }],
+            has_more: false,
+        }))
         .expect("history event");
     let mut events = Some(receiver);
     let mut commands = None;
@@ -347,7 +396,9 @@ fn attaching_to_a_subagent_keeps_its_history_and_marks_it() {
     drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
 
     let painted = painted_text(&mut tree, &model);
-    assert!(painted.contains("do the task"), "{painted}");
+    assert!(painted.contains("Release notes"), "{painted}");
+    assert!(painted.contains("PLAN.md"), "{painted}");
+    assert!(!painted.contains("`PLAN.md`"), "{painted}");
     assert!(model.session().is_subagent);
 }
 #[test]
@@ -389,7 +440,7 @@ fn a_started_job_appears_in_the_rail_model() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     assert_eq!(model.session().jobs.len(), 1);
     assert_eq!(model.session().jobs[0].id, "job_1");
@@ -433,7 +484,7 @@ fn a_model_changed_event_refreshes_the_rail_window() {
         }),
     };
 
-    fold(&event, &mut tree, &mut model, &mut commands);
+    fold(&event.into(), &mut tree, &mut model, &mut commands);
 
     assert_eq!(
         model.session().model.as_ref().map(|m| m.id.as_str()),
@@ -441,31 +492,6 @@ fn a_model_changed_event_refreshes_the_rail_window() {
     );
     assert_eq!(model.effective_context().window, Some(4_000_000));
     assert_eq!(model.effective_context().used, 64_000);
-}
-#[test]
-
-fn a_session_todos_event_updates_the_rail_model() {
-    use norte_code_wire::{TodoInfo, TodoStatus};
-
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let mut commands = None;
-    let event = norte_code_wire::ServerEvent {
-        request_id: 1,
-        session: Some(SessionKey::new("session_1")),
-        kind: norte_code_wire::ServerEventKind::SessionTodos(SessionTodosEvent {
-            todos: vec![TodoInfo {
-                content: "write tests".to_owned(),
-                status: TodoStatus::InProgress,
-            }],
-        }),
-    };
-
-    fold(&event, &mut tree, &mut model, &mut commands);
-
-    assert_eq!(model.session().todos.len(), 1);
-    assert_eq!(model.session().todos[0].content, "write tests");
-    assert_eq!(model.session().todos[0].status, TodoStatus::InProgress);
 }
 #[test]
 
@@ -546,42 +572,6 @@ fn background_jobs_are_not_shown_in_the_rail() {
 }
 #[test]
 
-fn a_finished_plan_tool_refreshes_the_rail_immediately() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let session = SessionKey::new("session_1");
-    model.focus_session(&session);
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    fold(
-        &tool_finished("plan", false),
-        &mut tree,
-        &mut model,
-        &mut commands,
-    );
-
-    assert!(matches!(commands_rx.try_recv(), Ok(UiCommand::RefreshRail(key)) if key == session));
-}
-#[test]
-
-fn a_failed_plan_tool_does_not_refresh_the_rail() {
-    let mut tree = ui::build_tree(&UiModel::detached());
-    let mut model = UiModel::detached();
-    let (commands_tx, mut commands_rx) = mpsc::channel(4);
-    let mut commands = Some(commands_tx);
-
-    fold(
-        &tool_finished("plan", true),
-        &mut tree,
-        &mut model,
-        &mut commands,
-    );
-
-    assert!(commands_rx.try_recv().is_err());
-}
-#[test]
-
 fn an_unrelated_finished_tool_does_not_refresh_the_rail() {
     let mut tree = ui::build_tree(&UiModel::detached());
     let mut model = UiModel::detached();
@@ -609,7 +599,7 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
     let (sender, receiver) = mpsc::channel(8);
     let delta = |text: &str| {
         ServerEventKind::Delta(DeltaEvent {
-            turn: 3,
+            turn: Some(3),
             delta: norte_code_wire::Delta::Text {
                 index: 0,
                 text: text.to_owned(),
@@ -620,20 +610,37 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
         (&first, delta("First tab response")),
         (
             &second,
-            ServerEventKind::TurnStarted(TurnStarted { turn: 3 }),
+            ServerEventKind::TurnStarted(TurnStarted { turn: Some(3) }),
         ),
         (&second, delta("Second tab response")),
         (
             &second,
             ServerEventKind::TurnFinished(TurnFinished {
-                turn: 3,
+                policy_stop: None,
+                error: None,
+                cancelled: false,
+                turn: Some(3),
                 phase: norte_code_wire::Phase::Idle,
                 committed: true,
                 output_schema_valid: None,
             }),
         ),
+        (&second, delta("stale after finish")),
+        (
+            &second,
+            ServerEventKind::InputAccepted(norte_code_wire::InputAccepted {
+                turn_id: "turn_3".into(),
+                queued: false,
+            }),
+        ),
     ] {
-        let event = ServerEvent::new(0, Some(key.clone()), kind);
+        let mut event: norte_code_client::DecodedEvent = ServerEvent {
+            request_id: 0,
+            session: Some(key.clone()),
+            kind,
+        }
+        .into();
+        event.turn_id = raep_types::TurnId::new("turn_3").ok();
         sender
             .try_send(ClientEvent::Server(Box::new(event)).for_session(key))
             .expect("queued");
@@ -651,6 +658,7 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
     swap_session_workspace(&mut tree, &mut model, Some(&first));
     let painted = painted_text(&mut tree, &model);
     assert!(painted.contains("Second tab response"), "{painted}");
+    assert!(!painted.contains("stale after finish"));
     assert!(!painted.contains("First tab response"), "{painted}");
     assert_eq!(model.session().turn, TurnState::Idle);
 }

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use futures_core::Stream;
-use norte_code_wire::{ClientRequest, ServerEvent};
+use norte_code_wire::ClientRequest;
 use raep_types::TurnId;
 
 pub use norte_code_wire::SessionSummary;
@@ -9,7 +9,7 @@ use std::pin::Pin;
 use crate::error::ClientError;
 
 /// A stream of events answering one client request.
-pub type EventStream = Pin<Box<dyn Stream<Item = ServerEvent> + Send>>;
+pub type EventStream = Pin<Box<dyn Stream<Item = crate::DecodedEvent> + Send>>;
 
 /// A transport-independent Norte Code client.
 ///

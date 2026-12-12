@@ -1,6 +1,4 @@
-use super::{
-    ChildSessionSummary, ContextUsage, JobState, PlanSummary, SessionStatus, SessionSummary,
-};
+use super::{ChildSessionSummary, ContextUsage, JobState, SessionStatus, SessionSummary};
 use crate::JobStateExt;
 /// The spellings are what the host writes and every client decodes: a
 /// change here is a protocol change, not a refactor.
@@ -52,13 +50,6 @@ fn a_job_list_decodes_the_fields_the_host_lists() {
     assert_eq!(job.state.label(), "completed");
     assert_eq!(job.exit_code, Some(0));
     assert!(!job.state.is_running());
-}
-
-#[test]
-fn a_plan_summary_carries_the_shared_status() {
-    let plan: PlanSummary =
-        serde_json::from_str(r##"{"id":"p1","content":"# Plan","status":"pending"}"##).unwrap();
-    assert_eq!(plan.status.label(), "awaiting approval");
 }
 
 #[test]

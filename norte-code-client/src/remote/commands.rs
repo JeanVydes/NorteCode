@@ -5,9 +5,8 @@ use tokio_stream::iter;
 
 use super::RemoteClient;
 use crate::agent::EventStream;
-use crate::decode::{server_event_from_frame, session_from_request, timestamp_millis};
+use crate::decode::{decode_frame, session_from_request, timestamp_millis};
 use crate::error::ClientError;
-use crate::frame::CommandResponseBody;
 
 /// The `SESSION_CONFIGURE` payload: an override fragment, applied at once.
 #[derive(serde::Serialize)]
@@ -35,7 +34,7 @@ impl RemoteClient {
             .await?;
         let events = frames
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Box::pin(iter(events)))
     }
@@ -93,20 +92,11 @@ impl RemoteClient {
             .send()
             .await
             .map_err(|error| ClientError::new(format!("RAEP request failed: {error}")))?;
-        let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| ClientError::new(format!("invalid RAEP response: {error}")))?;
-        if !status.is_success() {
-            return Err(RemoteClient::command_error(&body));
-        }
-        let response_body: CommandResponseBody = serde_json::from_str(&body)
-            .map_err(|error| ClientError::new(format!("invalid RAEP response: {error}")))?;
+        let response_body = Self::command_response(response).await?;
         let events = response_body
             .events
             .iter()
-            .filter_map(|frame| server_event_from_frame(frame).transpose())
+            .filter_map(|frame| decode_frame(frame).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         self.remember_sessions(&events);
         Ok(Box::pin(iter(events)))

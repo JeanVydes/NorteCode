@@ -1,6 +1,7 @@
 //! One domain of the RAEP host, as `impl NorteCodeRaepHost` blocks.
 
 use norte_code_agent::Service;
+use norte_code_config::config::ApiKey;
 use std::sync::Arc;
 
 #[allow(clippy::wildcard_imports)]
@@ -14,7 +15,7 @@ impl NorteCodeRaepHost {
     /// Returns the server-owned agent service.
     #[must_use]
     pub fn service(&self) -> &Arc<Service> {
-        &self.service
+        &self.runtime.service
     }
     /// Returns the configured agent identifier.
     #[must_use]
@@ -42,9 +43,15 @@ impl NorteCodeRaepHost {
         self.config.max_export_bytes
     }
     /// Returns the configured bearer token, when transport authentication is enabled.
+    ///
+    /// It is a secret: it is handed back only to compare it with one the
+    /// client sent, never to be printed.
     #[must_use]
-    pub fn auth_token(&self) -> Option<&str> {
-        self.config.auth_token.as_deref()
+    pub fn auth_token(&self) -> Option<ApiKey> {
+        self.config
+            .auth_token
+            .as_deref()
+            .map(|token| ApiKey::new(token.to_owned()))
     }
     /// Resolves a bearer token to its configured principal.
     ///
@@ -93,6 +100,7 @@ impl NorteCodeRaepHost {
             .any(|allowed| allowed == origin)
     }
     /// Attempts to reserve one long-lived transport connection.
+    #[must_use]
     pub fn try_connection(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         Arc::clone(&self.connections).try_acquire_owned().ok()
     }

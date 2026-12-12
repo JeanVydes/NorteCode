@@ -3,6 +3,8 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::host::ServiceFailure;
+mod routes;
+use routes::Routes;
 
 pub(super) async fn websocket(
     State(host): State<Arc<NorteCodeRaepHost>>,
@@ -44,14 +46,12 @@ async fn websocket_session(
     if send_frame(&mut socket, host.hello()).await.is_err() {
         return;
     }
-    let mut attached_sessions = std::collections::HashMap::new();
-    let mut heartbeat = tokio::time::interval_at(
-        tokio::time::Instant::now() + std::time::Duration::from_secs(20),
-        std::time::Duration::from_secs(20),
-    );
+    let mut routes = Routes::new(host.clone());
+    let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(20));
+    heartbeat.tick().await; // Consume the immediate tick; HELLO was just sent.
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pong = tokio::time::Instant::now();
-    let mut live = host.subscribe();
+
     'connection: loop {
         tokio::select! {
             message = socket.recv() => {
@@ -70,121 +70,8 @@ async fn websocket_session(
                     close_socket(&mut socket, 4426, "unsupported RAEP wire version").await;
                     break 'connection;
                 }
-                let mut session_hint = frame.session_id.clone();
-                let request_id = frame.id.clone();
-                let is_attach = frame.kind == FrameType::Standard(StandardFrameType::SessionAttach);
-                let is_detach = matches!(
-                    &frame.kind,
-                    FrameType::Standard(
-                        StandardFrameType::SessionDetach | StandardFrameType::SessionClose
-                    )
-                );
-                let future = tokio::time::timeout(
-                    host.command_timeout(),
-                    host.handle_stream(frame, &principal),
-                );
-                tokio::pin!(future);
-                let mut emitted = std::collections::HashSet::new();
-                loop {
-                    tokio::select! {
-                        result = &mut future => {
-                            match result {
-                                Ok(Ok(frames)) => {
-                                    for frame in frames {
-                                        if is_attach
-                                            && frame.kind
-                                                == FrameType::Standard(StandardFrameType::SessionAttached)
-                                        {
-                                            if let Some(previous) = attached_sessions.insert(frame.session_id.clone(), request_id.clone())
-                                                && previous != request_id
-                                            {
-                                                host.detach_stream(&frame.session_id, &previous).await;
-                                            }
-                                            session_hint.clone_from(&frame.session_id);
-                                        }
-                                        if emitted.insert(frame.id.clone())
-                                            && send_frame(&mut socket, frame).await.is_err()
-                                        {
-                                            break 'connection;
-                                        }
-                                    }
-                                    if is_detach {
-                                        attached_sessions.remove(&session_hint);
-                                    }
-                                }
-                                Ok(Err(error)) => {
-                                    if send_frame(
-                                        &mut socket,
-                                        correlated_error_frame(
-                                            &error,
-                                            Some(request_id),
-                                            session_hint.clone(),
-                                        ),
-                                    )
-                                    .await
-                                    .is_err()
-                                    {
-                                        break 'connection;
-                                    }
-                                }
-                                Err(_) => {
-                                    let error = HostError::Service(ServiceFailure::message("command timed out"));
-                                    if send_frame(
-                                        &mut socket,
-                                        correlated_error_frame(
-                                            &error,
-                                            Some(request_id),
-                                            session_hint.clone(),
-                                        ),
-                                    )
-                                    .await
-                                    .is_err()
-                                    {
-                                        break 'connection;
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                        result = live.recv() => {
-                            match result {
-                                Ok(frame)
-                                    if frame.session_id == session_hint
-                                        && emitted.insert(frame.id.clone()) =>
-                                {
-                                    if send_frame(&mut socket, frame).await.is_err() {
-                                        break 'connection;
-                                    }
-                                }
-                                Ok(_) => {}
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
-                                    // The stream fell behind and dropped frames. Closing
-                                    // the socket punished every command that followed;
-                                    // a truncated-replay notice lets the client resume
-                                    // from its cursor instead.
-                                    let mut frame = Envelope::new(
-                                        FrameType::Standard(StandardFrameType::Error),
-                                        payload(raep_types::ErrorPayload {
-                                            code: "REPLAY_TRUNCATED".to_owned(),
-                                            message: format!(
-                                                "the websocket fell behind and dropped {lost} frames; resume from the last sequence number"
-                                            ),
-                                            retryable: Some(true),
-                                            details: None,
-                                        }),
-                                        crate::host::now_millis(),
-                                    );
-                                    frame.session_id.clone_from(&session_hint);
-                                    if send_frame(&mut socket, frame).await.is_err() {
-                                        break 'connection;
-                                    }
-                                }
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                    break 'connection;
-                                }
-                            }
-                        }
-                    }
+                if !Box::pin(process_command(&host, &mut routes, &mut socket, &principal, frame)).await {
+                    break 'connection;
                 }
             }
             Message::Ping(payload) => {
@@ -200,6 +87,9 @@ async fn websocket_session(
             Message::Close(_) => break 'connection,
                 }
             }
+            frame = routes.next() => {
+                if send_frame(&mut socket, frame).await.is_err() { break; }
+            }
             _ = heartbeat.tick() => {
                 if last_pong.elapsed() >= std::time::Duration::from_secs(60) {
                     close_socket(&mut socket, 1001, "websocket heartbeat timed out").await;
@@ -211,8 +101,70 @@ async fn websocket_session(
             }
         }
     }
-    for (session_id, attachment) in attached_sessions {
-        host.detach_stream(&session_id, &attachment).await;
+}
+
+async fn process_command(
+    host: &NorteCodeRaepHost,
+    routes: &mut Routes,
+    socket: &mut WebSocket,
+    principal: &str,
+    frame: Envelope<Value>,
+) -> bool {
+    let session = frame.session_id.clone();
+    let request = frame.id.clone();
+    let attach = frame.kind == FrameType::Standard(StandardFrameType::SessionAttach);
+    let detach = frame.kind == FrameType::Standard(StandardFrameType::SessionDetach);
+    let close = frame.kind == FrameType::Standard(StandardFrameType::SessionClose);
+    let lease = routes.lease(&session);
+    let retry = attach && routes.retry(&request);
+    let room = routes.has_room(&session);
+    let execute = async {
+        if attach && !retry {
+            if !room {
+                return Err(HostError::Busy(
+                    "websocket subscription limit reached".into(),
+                ));
+            }
+            let (frames, live) = host.open_event_stream(frame, principal).await?;
+            Ok((frames, Some(live)))
+        } else {
+            let frames = if detach {
+                host.handle_stream_detach(
+                    frame,
+                    principal,
+                    lease.as_ref().ok_or(HostError::Forbidden)?,
+                )
+                .await?
+            } else {
+                host.handle_stream(frame, principal).await?
+            };
+            Ok((frames, None))
+        }
+    };
+    let future = tokio::time::timeout(host.command_timeout(), execute);
+    tokio::pin!(future);
+    let mut emitted = super::seen_frames::SeenFrames::from_initial(std::iter::empty());
+    loop {
+        tokio::select! {
+            result = &mut future => {
+                let outcome = result.unwrap_or_else(|_| Err(HostError::Service(ServiceFailure::message("command timed out"))));
+                match outcome {
+                    Ok((frames, live)) => {
+                        if let Some(live) = live { routes.attach(live, request, &frames); }
+                        if detach || close { routes.remove(&session); }
+                        for f in frames {
+                            routes.remember_response(&f);
+                            if emitted.insert(f.id.clone()) && send_frame(socket, f).await.is_err() { return false; }
+                        }
+                        return true;
+                    }
+                    Err(error) => return send_frame(socket, correlated_error_frame(&error, Some(request),session)).await.is_ok(),
+                }
+            }
+            live = routes.next() => {
+                if emitted.insert(live.id.clone()) && send_frame(socket, live).await.is_err() { return false; }
+            }
+        }
     }
 }
 

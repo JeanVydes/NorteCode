@@ -21,14 +21,8 @@ pub struct CanonicalPluginList {
     pub plugins: Vec<crate::PluginInfo>,
 }
 
-/// A canonical `plugin_command_completed` payload.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct CanonicalPluginCommandCompleted {
-    /// The `command` value.
-    pub command: String,
-    /// The `message` value.
-    pub message: String,
-}
+/// The canonical payload is the public command-result contract, not a second schema.
+pub type CanonicalPluginCommandCompleted = crate::PluginCommandCompleted;
 
 /// A canonical `plugin_changed` payload.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

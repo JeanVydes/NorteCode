@@ -39,6 +39,7 @@ fn sessionless_welcome_disintegrates_when_the_first_message_arrives() {
 
     let transcript = tree.find_mut::<Transcript>("stream").unwrap();
     transcript.push(Item::User {
+        request: None,
         text: "Hello".to_owned(),
         turn: None,
     });
@@ -76,16 +77,19 @@ fn scrollable_transcript() -> Transcript {
 #[test]
 fn replayed_history_keeps_upload_markers_in_the_user_text() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![HistoryItem {
-        id: "h1".to_owned(),
-        kind: HistoryItemKind::User,
-        content: "see [Image #1] and [File #1]".to_owned(),
-        created_at: 0,
-        turn_id: None,
-        role: MessageRole::User,
-        provenance: None,
-        call_id: None,
-    }]);
+    replace_fixture(
+        &mut transcript,
+        vec![HistoryItem {
+            id: "h1".to_owned(),
+            kind: HistoryItemKind::User,
+            content: "see [Image #1] and [File #1]".to_owned(),
+            created_at: 0,
+            turn_id: None,
+            role: MessageRole::User,
+            provenance: None,
+            call_id: None,
+        }],
+    );
     assert!(matches!(
         transcript.items.as_slice(),
         [Item::User { text, .. }] if text == "see [Image #1] and [File #1]"
@@ -107,7 +111,7 @@ fn clicking_the_scrollbar_track_pages_the_stream() {
     let outcome = transcript.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 39, 8));
     assert_eq!(outcome, Outcome::Consumed);
     assert_eq!(transcript.first_visible, 10);
-    assert!(!transcript.dragging_thumb);
+    assert!(transcript.thumb_grab.is_none());
 }
 
 #[test]
@@ -115,10 +119,10 @@ fn dragging_the_scrollbar_thumb_moves_the_offset() {
     let mut transcript = scrollable_transcript();
     transcript.scrollbar = Some(Scrollbar::new(39, 0, 10, 0, 2));
     let _ = transcript.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 39, 0));
-    assert!(transcript.dragging_thumb);
+    assert!(transcript.thumb_grab.is_some());
     let _ = transcript.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 39, 6));
     let _ = transcript.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 39, 6));
-    assert!(!transcript.dragging_thumb);
+    assert!(transcript.thumb_grab.is_none());
     assert!(transcript.first_visible > 0);
 }
 
@@ -145,7 +149,8 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     let mut transcript = Transcript::new();
     transcript.area = Rect::new(0, 0, 40, 10);
     transcript.push(Item::User {
-        turn: Some(3),
+        request: None,
+        turn: raep_types::TurnId::new("turn_3").ok(),
         text: "hello".to_string(),
     });
     transcript.heights = vec![2];
@@ -160,14 +165,18 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     transcript.activate_menu(0);
     assert_eq!(
         transcript.take_message_actions(),
-        vec![super::MessageAction::Fork { turn: Some(3) }]
+        vec![super::MessageAction::Fork {
+            turn: raep_types::TurnId::new("turn_3").ok()
+        }]
     );
 
     transcript.open_menu(30, 0);
     transcript.activate_menu(2);
     assert_eq!(
         transcript.take_message_actions(),
-        vec![super::MessageAction::Rewind { turn: Some(3) }]
+        vec![super::MessageAction::Rewind {
+            turn: raep_types::TurnId::new("turn_3").ok()
+        }]
     );
 }
 
@@ -349,6 +358,7 @@ fn reasoning_in_a_new_turn_gets_its_own_block() {
     let mut transcript = Transcript::new();
     transcript.push_reasoning_text("first turn");
     transcript.push(Item::User {
+        request: None,
         turn: None,
         text: "next".to_string(),
     });
@@ -420,20 +430,23 @@ fn history_item(id: &str, kind: HistoryItemKind, content: &str) -> norte_code_wi
 #[test]
 fn replayed_plugin_messages_show_their_origin() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![HistoryItem {
-        id: "message-1".to_owned(),
-        kind: HistoryItemKind::User,
-        content: "a screenshot".to_owned(),
-        created_at: 0,
-        turn_id: None,
-        role: MessageRole::User,
-        provenance: Some(serde_json::json!({
-            "origin": "plugin",
-            "plugin_id": "browser",
-            "call_id": "call_1",
-        })),
-        call_id: None,
-    }]);
+    replace_fixture(
+        &mut transcript,
+        vec![HistoryItem {
+            id: "message-1".to_owned(),
+            kind: HistoryItemKind::User,
+            content: "a screenshot".to_owned(),
+            created_at: 0,
+            turn_id: None,
+            role: MessageRole::User,
+            provenance: Some(serde_json::json!({
+                "origin": "plugin",
+                "plugin_id": "browser",
+                "call_id": "call_1",
+            })),
+            call_id: None,
+        }],
+    );
 
     let Some(Item::User { text, .. }) = transcript.items.first() else {
         panic!("user row");
@@ -444,18 +457,21 @@ fn replayed_plugin_messages_show_their_origin() {
 #[test]
 fn replayed_delegation_calls_name_their_agent() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![
-        history_item(
-            "1",
-            HistoryItemKind::ToolCall,
-            "spawn_agent {\n  \"agent_id\": \"explorer\",\n  \"task\": \"find the caller\"\n}",
-        ),
-        history_item(
-            "2",
-            HistoryItemKind::ToolCall,
-            "wait_agent {\n  \"child_session_id\": \"child-1\"\n}",
-        ),
-    ]);
+    replace_fixture(
+        &mut transcript,
+        vec![
+            history_item(
+                "1",
+                HistoryItemKind::ToolCall,
+                "spawn_agent {\n  \"agent_id\": \"explorer\",\n  \"task\": \"find the caller\"\n}",
+            ),
+            history_item(
+                "2",
+                HistoryItemKind::ToolCall,
+                "wait_agent {\n  \"child_session_id\": \"child-1\"\n}",
+            ),
+        ],
+    );
 
     let targets: Vec<Option<&str>> = transcript
         .items
@@ -474,14 +490,17 @@ fn replayed_delegation_calls_name_their_agent() {
 #[test]
 fn replayed_shell_calls_keep_the_command_and_its_result() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![
-        history_item(
-            "1",
-            HistoryItemKind::ToolCall,
-            "shell {\n  \"script\": \"echo hi\"\n}",
-        ),
-        history_item("2", HistoryItemKind::ToolResult, "hi"),
-    ]);
+    replace_fixture(
+        &mut transcript,
+        vec![
+            history_item(
+                "1",
+                HistoryItemKind::ToolCall,
+                "shell {\n  \"script\": \"echo hi\"\n}",
+            ),
+            history_item("2", HistoryItemKind::ToolResult, "hi"),
+        ],
+    );
     let Some(Item::Tool {
         name,
         target,
@@ -653,7 +672,7 @@ fn shell_header_counts_new_output_as_it_arrives() {
 #[test]
 fn replayed_edit_calls_keep_their_diff() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![norte_code_wire::HistoryItem {
+    replace_fixture(&mut transcript, vec![norte_code_wire::HistoryItem {
         id: "call-1".to_string(),
         kind: HistoryItemKind::ToolCall,
         content: "edit {\n  \"path\": \"x.rs\",\n  \"edits\": [{ \"old\": \"old\", \"new\": \"new\" }]\n}"
@@ -711,28 +730,31 @@ fn tool_output_starts_collapsed_and_can_be_toggled() {
 #[test]
 fn replayed_tool_results_attach_to_their_call() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![
-        HistoryItem {
-            id: "call-1".to_owned(),
-            kind: HistoryItemKind::ToolCall,
-            content: "read {\n  \"path\": \"src/main.rs\"\n}".to_owned(),
-            created_at: 0,
-            turn_id: None,
-            role: MessageRole::Tool,
-            provenance: None,
-            call_id: None,
-        },
-        HistoryItem {
-            id: "result-1".to_owned(),
-            kind: HistoryItemKind::ToolResult,
-            content: "file contents".to_owned(),
-            created_at: 1,
-            turn_id: None,
-            role: MessageRole::Tool,
-            provenance: None,
-            call_id: None,
-        },
-    ]);
+    replace_fixture(
+        &mut transcript,
+        vec![
+            HistoryItem {
+                id: "call-1".to_owned(),
+                kind: HistoryItemKind::ToolCall,
+                content: "read {\n  \"path\": \"src/main.rs\"\n}".to_owned(),
+                created_at: 0,
+                turn_id: None,
+                role: MessageRole::Tool,
+                provenance: None,
+                call_id: None,
+            },
+            HistoryItem {
+                id: "result-1".to_owned(),
+                kind: HistoryItemKind::ToolResult,
+                content: "file contents".to_owned(),
+                created_at: 1,
+                turn_id: None,
+                role: MessageRole::Tool,
+                provenance: None,
+                call_id: None,
+            },
+        ],
+    );
 
     assert!(matches!(
         transcript.items.first(),
@@ -952,6 +974,7 @@ fn painted_flags_mark_notice_rows_as_not_copyable() {
 
     let mut transcript = Transcript::new();
     transcript.push(Item::User {
+        request: None,
         turn: None,
         text: "hi".to_string(),
     });
@@ -1010,6 +1033,7 @@ fn the_painted_flags_do_not_accumulate_across_frames() {
 fn clearing_the_stream_drops_the_render_cache() {
     let mut transcript = Transcript::new();
     transcript.push(Item::User {
+        request: None,
         turn: None,
         text: "**hello**".to_owned(),
     });
@@ -1091,12 +1115,12 @@ fn hit_testing_follows_the_rendered_scroll_offset() {
     let mut transcript = Transcript::new();
     for index in 0..20 {
         transcript.push(Item::Assistant {
-            turn: Some(index),
+            turn: raep_types::TurnId::new(format!("turn_{index}")).ok(),
             text: format!("filler {index}"),
         });
     }
     transcript.push(Item::Assistant {
-        turn: Some(99),
+        turn: raep_types::TurnId::new("turn_99").ok(),
         text: "[docs](https://example.com/path)".to_owned(),
     });
 
@@ -1115,7 +1139,10 @@ fn hit_testing_follows_the_rendered_scroll_offset() {
         .expect("the linked message is visible");
     assert_eq!(stream.message_at(local_row), Some(20));
     assert_eq!(
-        stream.link_at_screen(area.y + u16::try_from(local_row).unwrap_or(0), area.x + 1),
+        stream.link_at_screen(
+            area.y.saturating_add(u16::try_from(local_row).unwrap_or(0)),
+            area.x.saturating_add(2)
+        ),
         Some("https://example.com/path")
     );
 }
@@ -1127,7 +1154,7 @@ fn replaying_a_long_history_is_bounded() {
     let items = (0..retention.transcript_max_items + 25)
         .map(|index| history_item(&index.to_string(), HistoryItemKind::User, "hello"))
         .collect();
-    transcript.replace_history(items);
+    replace_fixture(&mut transcript, items);
 
     let count = transcript.items.len();
     assert!(
@@ -1146,11 +1173,12 @@ fn user_and_model_text_use_the_active_theme_foreground() {
 
     let mut transcript = Transcript::new();
     transcript.push(Item::User {
-        turn: Some(1),
+        request: None,
+        turn: raep_types::TurnId::new("turn_1").ok(),
         text: "userword".to_owned(),
     });
     transcript.push(Item::Assistant {
-        turn: Some(1),
+        turn: raep_types::TurnId::new("turn_1").ok(),
         text: "modelword".to_owned(),
     });
 
@@ -1257,7 +1285,7 @@ fn a_scrolled_partial_diff_matches_the_same_rows_in_the_full_render() {
     let offset = 10;
     let stream = tree.find_mut::<Transcript>("stream").expect("stream");
     stream.follow_tail = false;
-    stream.first_visible = offset;
+    stream.first_visible = usize::from(offset);
     let mut partial = Buffer::empty(viewport);
     tree.render(viewport, &mut partial, &theme);
 
@@ -1368,6 +1396,7 @@ fn the_thinking_row_does_not_cover_items_when_scrolled_up() {
 #[test]
 fn an_oversized_block_height_saturates() {
     let item = Item::User {
+        request: None,
         text: String::new(),
         turn: None,
     };
@@ -1413,10 +1442,21 @@ fn expanded_shell_row_keeps_the_command_while_running_and_after() {
 #[test]
 fn an_older_page_is_prepended_and_keeps_the_reading_position() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![history_item("2", HistoryItemKind::User, "newer")]);
+    let mut newest = history_item("2", HistoryItemKind::User, "newer");
+    newest.turn_id = Some("turn_2".into());
+    replace_fixture(&mut transcript, vec![newest]);
     transcript.scroll(-1);
 
-    transcript.prepend_history(vec![history_item("1", HistoryItemKind::User, "older")]);
+    let query = transcript.take_history_query().expect("initial cursor");
+    assert!(transcript.prepend_history(
+        &query,
+        norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
+            next: None,
+            items: vec![history_item("1", HistoryItemKind::User, "older")],
+            has_more: false
+        }
+    ));
 
     let texts: Vec<&str> = transcript
         .items
@@ -1442,24 +1482,33 @@ fn nearing_the_top_asks_for_the_page_before_the_oldest_turn() {
             "line",
         ));
     }
-    transcript.replace_history(items);
+    replace_fixture(&mut transcript, items);
     transcript.view_height = 10;
     transcript.compute_heights(40, terminalui::Theme::default());
 
     // Far from the top: nothing is asked for.
     transcript.first_visible = 5_000;
     assert!(!transcript.scroll(-1));
-    assert_eq!(transcript.take_requested_before(), None);
+    assert_eq!(
+        transcript.take_history_query().map(|query| query.before),
+        None
+    );
 
     // Within one screen of it: the page before the oldest turn is asked once.
     transcript.first_visible = 5;
     assert!(transcript.scroll(-1));
     assert_eq!(
-        transcript.take_requested_before().as_deref(),
+        transcript
+            .take_history_query()
+            .map(|query| query.before)
+            .as_deref(),
         Some("turn_3")
     );
     assert!(transcript.scroll(-1));
-    assert_eq!(transcript.take_requested_before(), None);
+    assert_eq!(
+        transcript.take_history_query().map(|query| query.before),
+        None
+    );
 }
 
 #[test]
@@ -1475,18 +1524,32 @@ fn a_page_that_arrives_lets_the_top_ask_again() {
             "line",
         ));
     }
-    transcript.replace_history(items);
+    replace_fixture(&mut transcript, items);
     transcript.view_height = 10;
     transcript.compute_heights(40, terminalui::Theme::default());
     transcript.first_visible = 5;
     assert!(transcript.scroll(-1));
-    assert!(transcript.take_requested_before().is_some());
-
-    transcript.prepend_history(vec![history_item("0", HistoryItemKind::User, "older")]);
+    let query = transcript.take_history_query().expect("cursor");
+    let mut older = history_item("0", HistoryItemKind::User, "older");
+    older.turn_id = Some("turn_2".into());
+    assert!(transcript.prepend_history(
+        &query,
+        norte_code_wire::HistoryPage {
+            earlier_history_unavailable: false,
+            next: None,
+            items: vec![older],
+            has_more: true
+        }
+    ));
 
     transcript.first_visible = 5;
     assert!(transcript.scroll(-1));
-    assert!(transcript.take_requested_before().is_some());
+    assert!(
+        transcript
+            .take_history_query()
+            .map(|query| query.before)
+            .is_some()
+    );
 }
 
 #[test]
@@ -1617,7 +1680,7 @@ fn the_wheel_near_the_top_asks_for_the_older_page() {
             "line",
         ));
     }
-    transcript.replace_history(items);
+    replace_fixture(&mut transcript, items);
     transcript.view_height = 10;
     transcript.compute_heights(40, terminalui::Theme::default());
     transcript.first_visible = 5;
@@ -1625,7 +1688,10 @@ fn the_wheel_near_the_top_asks_for_the_older_page() {
     transcript.scroll(-1);
 
     assert_eq!(
-        transcript.take_requested_before().as_deref(),
+        transcript
+            .take_history_query()
+            .map(|query| query.before)
+            .as_deref(),
         Some("turn_3")
     );
 }
@@ -1664,11 +1730,14 @@ fn a_tool_result_attaches_to_the_call_of_its_own_turn() {
     };
     // The first turn's call has no result: a blind FIFO would give its
     // answer to the second call.
-    transcript.replace_history(vec![
-        call("call-1", "turn_1"),
-        call("call-2", "turn_2"),
-        result("turn_2", "second answer"),
-    ]);
+    replace_fixture(
+        &mut transcript,
+        vec![
+            call("call-1", "turn_1"),
+            call("call-2", "turn_2"),
+            result("turn_2", "second answer"),
+        ],
+    );
     let outputs: Vec<_> = transcript
         .items()
         .iter()
@@ -1688,16 +1757,19 @@ fn a_tool_result_attaches_to_the_call_of_its_own_turn() {
 #[test]
 fn a_tool_result_without_its_call_is_reported_not_dropped() {
     let mut transcript = Transcript::new();
-    transcript.replace_history(vec![norte_code_wire::HistoryItem {
-        id: "orphan".to_owned(),
-        kind: HistoryItemKind::ToolResult,
-        content: "lost output".to_owned(),
-        created_at: 0,
-        turn_id: Some("turn_9".to_owned()),
-        role: MessageRole::Tool,
-        provenance: None,
-        call_id: None,
-    }]);
+    replace_fixture(
+        &mut transcript,
+        vec![norte_code_wire::HistoryItem {
+            id: "orphan".to_owned(),
+            kind: HistoryItemKind::ToolResult,
+            content: "lost output".to_owned(),
+            created_at: 0,
+            turn_id: Some("turn_9".to_owned()),
+            role: MessageRole::Tool,
+            provenance: None,
+            call_id: None,
+        }],
+    );
     assert!(matches!(
         transcript.items(),
         [Item::Notice { text, tone: Tone::Warn }] if text == "tool result arrived without its call"
@@ -1729,12 +1801,15 @@ fn a_tool_result_matches_its_call_by_id_inside_one_turn() {
     };
     // Same turn, and the first call's result arrives after the second call:
     // only the id can tell which call each result answers.
-    transcript.replace_history(vec![
-        call("first", "call-a"),
-        call("second", "call-b"),
-        result("call-b", "b answer"),
-        result("call-a", "a answer"),
-    ]);
+    replace_fixture(
+        &mut transcript,
+        vec![
+            call("first", "call-a"),
+            call("second", "call-b"),
+            result("call-b", "b answer"),
+            result("call-a", "a answer"),
+        ],
+    );
     let outputs: Vec<_> = transcript
         .items()
         .iter()
@@ -1855,4 +1930,33 @@ fn time_spent_off_screen_still_counts_for_a_parked_session() {
         after >= first + Duration::from_millis(25),
         "{after:?} should have grown by the time spent parked, not just the frame delta"
     );
+}
+
+fn replace_fixture(transcript: &mut Transcript, items: Vec<norte_code_wire::HistoryItem>) {
+    transcript.replace_history(norte_code_wire::HistoryPage {
+        earlier_history_unavailable: false,
+        next: None,
+        items,
+        has_more: true,
+    });
+}
+
+#[path = "transcript/paging.rs"]
+mod paging;
+
+#[test]
+fn metadata_only_history_call_preserves_identity_without_an_argument_preview() {
+    let mut transcript = Transcript::new();
+    replace_fixture(
+        &mut transcript,
+        vec![history_item(
+            "call",
+            HistoryItemKind::ToolCall,
+            "spawn_agent",
+        )],
+    );
+    assert!(transcript.items().iter().any(|i| matches!(i,
+        Item::Tool {name,target:None,diff:None,console:None,meta:Some(note),..}
+        if name=="spawn_agent" && note=="arguments private"
+    )));
 }

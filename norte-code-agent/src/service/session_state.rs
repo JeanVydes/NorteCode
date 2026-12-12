@@ -1,29 +1,19 @@
 //! The reads and writes of one session's state.
 
-use std::sync::PoisonError;
-
 use norte_code_wire::{
     ContextUsage, Phase as ProtocolPhase, Reasoning, ReasoningScope, SessionKey,
 };
 
 use super::EventStream;
-use super::session_record::TurnBoundary;
 use crate::provider::ModelSpec;
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl Service {
-    /// The `provider/model` reference a session is on, if it is known.
-    ///
-    /// A client needs it to change one half of the reference while keeping the
-    /// other: `/provider` swaps the provider and keeps the model, and it cannot
-    /// read that from anywhere of its own while a turn is running.
-    #[must_use]
+    /// The current provider and model so clients can change either independently.
     pub fn session_model(&self, session: &SessionKey) -> Option<String> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.spec.as_ref().map(ModelSpec::label))
+        self.session_spec(session).as_ref().map(ModelSpec::label)
     }
     /// The model a session is on right now, with its capabilities.
     ///
@@ -32,25 +22,24 @@ impl Service {
     /// not the ones the process started with.
     #[must_use]
     pub fn session_spec(&self, session: &SessionKey) -> Option<ModelSpec> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.spec.clone())
+        self.effective_spec_at(session, &self.configuration.active())
+            .ok()
+            .flatten()
     }
     /// The turn currently running for a session, if one has started.
     #[must_use]
     pub fn session_active_turn_id(&self, session: &SessionKey) -> Option<u64> {
-        self.active_turns
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(session)
-            .copied()
+        self.turns.active(session)
     }
     /// The phase the session is in, as the host reports it.
     #[must_use]
     pub fn session_phase(&self, session: &SessionKey) -> norte_code_wire::Phase {
-        self.lock_sessions()
-            .get(session)
-            .map_or(norte_code_wire::Phase::Idle, |record| record.phase)
+        self.sessions.inspect(|records| {
+            records.get(session).map_or(
+                norte_code_wire::Phase::Idle,
+                super::session_index::SessionRecord::phase,
+            )
+        })
     }
     /// How much of its model's context a session is using.
     ///
@@ -60,15 +49,16 @@ impl Service {
     /// has used nothing.
     #[must_use]
     pub fn session_context(&self, session: &SessionKey) -> ContextUsage {
-        self.lock_sessions()
-            .get(session)
-            .map_or_else(ContextUsage::default, |record| ContextUsage {
-                used: record.context_used,
-                window: match &record.spec {
-                    Some(s) => s.capabilities.max_context,
-                    None => None,
-                },
-            })
+        let used = self
+            .sessions
+            .read(session, |r| r.durable.accounting.context_used)
+            .unwrap_or_default();
+        ContextUsage {
+            used,
+            window: self
+                .session_spec(session)
+                .and_then(|s| s.capabilities.max_context),
+        }
     }
     /// The reasoning override a session carries, if it has one.
     ///
@@ -77,18 +67,17 @@ impl Service {
     /// thing, because a model that cannot reason turns `auto` into `off`.
     #[must_use]
     pub fn session_reasoning(&self, session: &SessionKey) -> Option<Reasoning> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.reasoning.clone())
+        self.sessions
+            .read(session, |record| record.durable.reasoning.clone())
+            .flatten()
     }
     /// The agent profile selected when the session was created, when known.
     ///
     /// Every service loads the same session table, so callers asking about a
     /// session get the same answer regardless of which service answers.
     pub fn stored_agent_profile(&self, session: &SessionKey) -> Option<Option<String>> {
-        self.lock_sessions()
-            .get(session)
-            .map(|record| record.agent_profile.clone())
+        self.sessions
+            .read(session, |record| record.durable.agent_profile.clone())
     }
     /// The title a session has, if one was set.
     ///
@@ -96,9 +85,9 @@ impl Service {
     /// reads this so the footer can show the title instead of the key.
     #[must_use]
     pub fn session_title(&self, session: &SessionKey) -> Option<String> {
-        self.lock_sessions()
-            .get(session)
-            .and_then(|record| record.title.clone())
+        self.sessions
+            .read(session, |record| record.durable.title.clone())
+            .flatten()
     }
     /// Whether the session has a background job still running.
     ///
@@ -107,9 +96,9 @@ impl Service {
     /// borrow, so the answer does not hold the sessions lock across a redraw.
     #[must_use]
     pub fn has_running_jobs(&self, session: &SessionKey) -> bool {
-        self.lock_sessions()
-            .get(session)
-            .is_some_and(|record| self.jobs.any_running(record.id))
+        self.sessions
+            .read(session, |record| self.jobs.any_running(record.id()))
+            .unwrap_or(false)
     }
 
     /// Consumes the pending overrides this turn started with, without removing
@@ -121,18 +110,17 @@ impl Service {
         pending_reasoning: Option<&Reasoning>,
         pending_steers: &[Steered],
     ) {
-        let mut sessions = self.lock_sessions();
-        let Some(record) = sessions.get_mut(key) else {
-            return;
-        };
-        if let Some(pending) = pending_reasoning
-            && record.pending_reasoning.as_ref() == Some(pending)
-        {
-            record.pending_reasoning = None;
-        }
-        if !pending_steers.is_empty() && record.pending_steers.starts_with(pending_steers) {
-            record.pending_steers.drain(..pending_steers.len());
-        }
+        self.sessions.edit(key, |record| {
+            if let Some(pending) = pending_reasoning
+                && record.durable.pending_reasoning.as_ref() == Some(pending)
+            {
+                record.durable.pending_reasoning = None;
+            }
+            if !pending_steers.is_empty() && record.live.pending_steers.starts_with(pending_steers)
+            {
+                record.live.pending_steers.drain(..pending_steers.len());
+            }
+        });
     }
 
     /// Drops the durable copy of the steering messages the engine applied.
@@ -144,15 +132,19 @@ impl Service {
             return;
         }
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(key) else {
+            if self
+                .sessions
+                .edit(key, |record| {
+                    record.live.pending_steers.retain(|steered| {
+                        !applied
+                            .iter()
+                            .any(|done| done.id == steered.id && done.text == steered.text)
+                    });
+                })
+                .is_none()
+            {
                 return;
-            };
-            record.pending_steers.retain(|steered| {
-                !applied
-                    .iter()
-                    .any(|done| done.id == steered.id && done.text == steered.text)
-            });
+            }
         }
         if let Err(error) = self.persist(key).await {
             tracing::warn!(%error, "could not store the applied steering messages");
@@ -161,119 +153,108 @@ impl Service {
 
     /// The usage counters of a session.
     pub(super) fn stats(&self, key: &SessionKey, turn: u64) -> Stats {
-        self.lock_sessions().get(key).map_or(
-            Stats {
-                turn,
-                billed: 0,
-                requests: 0,
-                cost: 0.0,
-                unpriced: 0,
-                input_tokens: 0,
-                output_tokens: 0,
-                cache_read_tokens: 0,
-                cache_write_tokens: 0,
-                context_used: 0,
-                pending: std::collections::VecDeque::new(),
-            },
-            |record| Stats {
-                turn,
-                billed: record.billed,
-                requests: record.requests,
-                cost: record.cost,
-                unpriced: record.unpriced,
-                input_tokens: record.input_tokens,
-                output_tokens: record.output_tokens,
-                cache_read_tokens: record.cache_read_tokens,
-                cache_write_tokens: record.cache_write_tokens,
-                context_used: record.context_used,
-                pending: std::collections::VecDeque::new(),
-            },
-        )
+        self.sessions.inspect(|records| {
+            records.get(key).map_or(
+                Stats {
+                    turn,
+                    billed: 0,
+                    requests: 0,
+                    cost: 0.0,
+                    unpriced: 0,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    context_used: 0,
+                    pending: std::collections::VecDeque::new(),
+                },
+                |record| Stats {
+                    turn,
+                    billed: record.durable.accounting.billed,
+                    requests: record.durable.accounting.requests,
+                    cost: record.durable.accounting.cost,
+                    unpriced: record.durable.accounting.unpriced,
+                    input_tokens: record.durable.accounting.input_tokens,
+                    output_tokens: record.durable.accounting.output_tokens,
+                    cache_read_tokens: record.durable.accounting.cache_read_tokens,
+                    cache_write_tokens: record.durable.accounting.cache_write_tokens,
+                    context_used: record.durable.accounting.context_used,
+                    pending: std::collections::VecDeque::new(),
+                },
+            )
+        })
     }
 
     /// Writes the usage counters back.
     pub(super) async fn store_stats(&self, key: &SessionKey, stats: &Stats) {
-        if let Some(record) = self.lock_sessions().get_mut(key) {
-            record.billed = stats.billed;
-            record.requests = stats.requests;
-            record.cost = stats.cost;
-            record.unpriced = stats.unpriced;
-            record.input_tokens = stats.input_tokens;
-            record.output_tokens = stats.output_tokens;
-            // The cache counters are the session's, like the token totals, and
-            // live in the same record. They were the two the record never took
-            // back, so a resumed session reported a cache share over only the
-            // requests it had made since the restart: the footer showed 2.5%
-            // for a session whose prompts had almost all been served cached.
-            record.cache_read_tokens = stats.cache_read_tokens;
-            record.cache_write_tokens = stats.cache_write_tokens;
-            // The context is what the last request carried, not what the
-            // session spent: a long conversation is sent whole every time.
-            record.context_used = stats.context_used;
-        }
+        self.update_turn_counters(key, stats);
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session counters");
         }
     }
 
-    /// Persists the graph head reached by a terminal turn.
-    pub(super) async fn record_turn_boundary(
-        &self,
-        key: &SessionKey,
-        turn: u64,
-    ) -> Result<(), ServiceError> {
-        let session_id = self
-            .lock_sessions()
-            .get(key)
-            .map(|record| record.id)
-            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-        let session = self.store.load(session_id).await?;
-        {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record
-                .turn_boundaries
-                .retain(|boundary| boundary.turn != turn);
-            record.turn_boundaries.push(TurnBoundary {
-                turn,
-                session: session_id,
-                head: session.head,
-            });
-            record.turn_boundaries.sort_by_key(|boundary| boundary.turn);
-            record.last_turn = record.last_turn.max(turn);
-            let now = chrono::Utc::now().timestamp_millis();
-            record.activity_at_ms = Some(now);
-            record.last_interaction_at_ms = Some(now);
-        }
-        self.persist(key).await
+    pub(super) fn update_turn_counters(&self, key: &SessionKey, stats: &Stats) {
+        self.sessions.edit(key, |record| {
+            record.durable.accounting.billed = stats.billed;
+            record.durable.accounting.requests = stats.requests;
+            record.durable.accounting.cost = stats.cost;
+            record.durable.accounting.unpriced = stats.unpriced;
+            record.durable.accounting.input_tokens = stats.input_tokens;
+            record.durable.accounting.output_tokens = stats.output_tokens;
+            // The cache counters are the session's, like the token totals, and
+            // live in the same record. They were the two the record never took
+            // back, so a resumed session reported a cache share over only the
+            // requests it had made since the restart: the footer showed 2.5%
+            // for a session whose prompts had almost all been served cached.
+            record.durable.accounting.cache_read_tokens = stats.cache_read_tokens;
+            record.durable.accounting.cache_write_tokens = stats.cache_write_tokens;
+            // The context is what the last request carried, not what the
+            // session spent: a long conversation is sent whole every time.
+            record.durable.accounting.context_used = stats.context_used;
+        });
     }
 
     /// Records the phase the session is in.
     ///
-    /// A child's phase change is also announced to whoever watches the
-    /// delegation tree: the rail lists the children, and a phase it only learns
-    /// when it polls is a child shown idle while it works.
+    /// The phase is the session's observable state and it changes only through
+    /// this method: a writer that set the field directly would leave the
+    /// persisted copy and the phase event out of step with what it changed.
     pub(super) async fn set_phase(&self, key: &SessionKey, phase: ProtocolPhase) {
         let changed = {
-            let mut sessions = self.lock_sessions();
-            sessions.get_mut(key).and_then(|record| {
-                (record.phase != phase).then(|| {
-                    record.phase = phase;
-                    record.parent_client.clone()
+            self.sessions
+                .edit(key, |record| {
+                    (record.phase() != phase).then(|| {
+                        record.live.phase = phase;
+                        record.durable.delegation.parent_client.clone()
+                    })
                 })
-            })
+                .flatten()
         };
         if let Err(error) = self.persist(key).await {
             tracing::warn!(session = %key, %error, "could not persist session phase");
         }
-        if changed.is_some() {
+        self.notify_phase_change(
+            key,
+            phase,
+            PhaseChange {
+                own: changed.is_some(),
+                parent: changed.flatten(),
+            },
+        );
+    }
+
+    pub(super) fn notify_phase_change(
+        &self,
+        key: &SessionKey,
+        phase: ProtocolPhase,
+        changed: PhaseChange,
+    ) {
+        if changed.own {
             // The session's own phase goes to its own stream, with the turn it
             // belongs to, so a late frame is not painted over a later turn.
             self.emit_session_phase(key, phase);
         }
-        if let Some(Some(parent)) = changed {
+        if let Some(parent) = changed.parent {
             // And a child's phase is also its parent's business: the parent
             // rail lists its children, and a phase it only learns when it
             // polls is a child shown idle while it works.
@@ -336,16 +317,20 @@ impl Service {
             &spec.capabilities.reasoning,
         )?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(&key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            match scope {
-                ReasoningScope::Session => record.reasoning = Some(reasoning),
-                ReasoningScope::Message => record.pending_reasoning = Some(reasoning),
-            }
+            self.sessions.require_mut(&key, |record| match scope {
+                ReasoningScope::Session => record.durable.reasoning = Some(reasoning),
+                ReasoningScope::Message => record.durable.pending_reasoning = Some(reasoning),
+            })?;
         }
         self.persist(&key).await?;
         Ok(Box::pin(futures_util::stream::empty()))
     }
+}
+
+/// What a phase write changed: the session's own phase and, when it is a
+/// child, the parent key its rail has to learn about.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PhaseChange {
+    pub(super) own: bool,
+    pub(super) parent: Option<SessionKey>,
 }

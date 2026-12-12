@@ -1,0 +1,22 @@
+{
+  "binary_sha256": "038578ecb97c9c9269502ef875e6e5e421ecec4033eba226ac27a28f75fe5dbc",
+  "backend": "memory",
+  "foreground": {
+    "first_ns": 641925929,
+    "terminal_ns": 778037630,
+    "bytes": 13,
+    "deltas": 1,
+    "terminal_seq": 11
+  },
+  "busy": {
+    "first_ns": 490583068,
+    "terminal_ns": 4366111535,
+    "bytes": 6291456,
+    "deltas": 768,
+    "terminal_seq": 783
+  },
+  "slow_lost": 482,
+  "slow_last_seq": 285,
+  "receive_buffer_bytes": 16384,
+  "passed": true
+}

@@ -9,6 +9,8 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 mod config;
+mod distribution;
+mod headless;
 mod mcps;
 mod output;
 mod plugins;
@@ -20,6 +22,7 @@ mod telemetry;
 mod tui;
 
 use clap::{Parser, Subcommand};
+use config::ConfigCommand;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -29,7 +32,7 @@ use std::process::ExitCode;
     about = "The single entry point for Norte Code"
 )]
 struct Cli {
-    /// One prompt, printed and exit: no interface.
+    /// Run one prompt without the TUI; use -p - to read it from stdin.
     #[arg(short = 'p', long = "prompt", value_name = "PROMPT")]
     prompt: Option<String>,
     /// With `--prompt`, print the transcript as JSON when the turn ends.
@@ -56,8 +59,10 @@ struct Cli {
     timeout: Option<u64>,
     /// With `--prompt`, run as this agent: it picks the agent of a new session
     /// and must match the agent of an existing one.
-    #[arg(long, value_name = "AGENT", requires = "prompt")]
+    #[arg(short = 'a', long, value_name = "AGENT", requires = "prompt")]
     agent: Option<String>,
+    #[command(flatten)]
+    agent_source: headless::AgentSource,
     /// With `--prompt`, the reasoning setting: `auto`, `off`, an effort name,
     /// or `budget:<tokens>`.
     #[arg(long, value_name = "SETTING", requires = "prompt")]
@@ -80,6 +85,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List agent IDs available to -a/--agent, without starting a session.
+    Agents {
+        /// Emit a JSON array of IDs instead of one ID per line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run only the terminal interface.
     Tui,
     /// Manage the background service.
@@ -118,10 +129,7 @@ enum ServiceCommand {
     /// Check paths, files and the service.
     Doctor,
     /// Manage plugins.
-    Plugins {
-        #[command(subcommand)]
-        command: Option<plugins::Command>,
-    },
+    Plugins(plugins::Options),
     /// Manage providers.
     Providers {
         #[command(subcommand)]
@@ -152,32 +160,8 @@ enum ServiceCommand {
     },
 }
 
-/// Read, change and check `service.json`.
-#[derive(Subcommand)]
-enum ConfigCommand {
-    /// Print one value by path, such as `agents.0.tools.disabled`.
-    Get {
-        /// The path to read.
-        path: String,
-    },
-    /// Set values by path; the file is written only when it still loads.
-    ///
-    /// Each argument is `PATH=VALUE`, so a pair that is only valid together
-    /// can be set in one call.
-    Set {
-        /// One or more `PATH=VALUE` assignments.
-        #[arg(value_name = "PATH=VALUE", num_args = 1..)]
-        assignments: Vec<String>,
-    },
-    /// Check that a file loads, without changing anything.
-    Validate {
-        /// The file to check; the user `service.json` when omitted.
-        file: Option<std::path::PathBuf>,
-    },
-}
-
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e)
             if e.kind() == clap::error::ErrorKind::DisplayHelp
@@ -192,38 +176,27 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Err(error) = skill_install::sync() {
+    if let Some(prompt) = cli.prompt.take() {
+        return headless::invoke(prompt, cli);
+    }
+    if !matches!(
+        &cli.command,
+        Some(
+            Command::Agents { .. }
+                | Command::Service {
+                    command: ServiceCommand::Config {
+                        command: Some(ConfigCommand::Validate { .. })
+                    }
+                }
+        )
+    ) && let Err(error) = skill_install::sync()
+    {
         eprintln!("norte: could not update the built-in skill: {error}");
         return ExitCode::FAILURE;
     }
 
-    if let Some(prompt) = cli.prompt {
-        let mode = if cli.raw {
-            prompt::Mode::Raw
-        } else if cli.transcript {
-            prompt::Mode::Transcript
-        } else {
-            prompt::Mode::Answer
-        };
-        let options = prompt::Options {
-            persists: cli.persists,
-            session_id: cli.session_id,
-            stream: cli.stream,
-            timeout_s: cli.timeout,
-            agent: cli.agent,
-            thinking: cli.thinking,
-            provider: cli.provider,
-            model: cli.model,
-        };
-        return match prompt::run(&prompt, mode, &options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(failure) => {
-                eprintln!("{}", failure.to_json());
-                ExitCode::FAILURE
-            }
-        };
-    }
     match cli.command {
+        Some(Command::Agents { json }) => headless::list(json),
         None => {
             if let Err(error) = norte_code_tui::lifecycle::run_with_lifecycle(
                 |active| service::prepare_for_tui(active, cli.force).map_err(std::io::Error::other),
@@ -285,8 +258,8 @@ fn main() -> ExitCode {
                     None => service::config(),
                     Some(ConfigCommand::Get { path }) => config::get(&path),
                     Some(ConfigCommand::Set { assignments }) => config::set(&assignments),
-                    Some(ConfigCommand::Validate { file }) => {
-                        config::validate_file(file.as_deref())
+                    Some(ConfigCommand::Validate { file, workspace }) => {
+                        config::validate_file(file.as_deref(), workspace.as_deref())
                     }
                 };
                 match result {
@@ -317,13 +290,7 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Plugins { command } => match plugins::run(command) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Plugins(options) => plugins::dispatch(options),
             ServiceCommand::Providers { command } => match providers::run(command) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
