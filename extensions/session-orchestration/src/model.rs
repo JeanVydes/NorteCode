@@ -14,6 +14,11 @@ enum Request {
     SubmitNext { candidates: Vec<Candidate> },
     /// List this session's own work keys in lexical order, continuing after an optional key.
     List { after: Option<String> },
+    /// Inspect 1–16 distinct owned keys once, in order. Unknown keys are not terminal.
+    GroupStatus {
+        keys: Vec<String>,
+        condition: super::group::Condition,
+    },
     /// Send a durable follow-up to this work item; retry with the identical message ID and text.
     Message {
         key: String,
@@ -102,6 +107,9 @@ impl TypedSessionTool<Request> for ChildTool {
                         .collect::<Vec<_>>()
                         .join("\n")
                 }
+            }
+            Request::GroupStatus { keys, condition } => {
+                super::group::inspect(jobs, keys, condition).await?
             }
             Request::Message {
                 key,

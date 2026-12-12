@@ -6,6 +6,7 @@ use norte_code_plugin_api::{
 };
 use norte_code_wire::plugin_manifest::ContributionKind;
 use std::sync::Arc;
+mod group;
 mod model;
 mod order;
 
