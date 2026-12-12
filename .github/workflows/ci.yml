@@ -90,7 +90,7 @@ jobs:
           python3 -B benchmarks/extensions/budgeted_summary.py --binary target/debug/norte
           python3 -B norte-code-tui/tests/summary_review_pty.py --daemon target/debug/norte --tui target/debug/norte
           cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --example alternate_context --target-dir target
-          python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so
+          python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so --compose-guidance
           python3 -B benchmarks/extensions/inference.py --binary target/debug/norte
           python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
           python3 -B benchmarks/extensions/orphan_work.py --binary target/debug/norte
@@ -101,6 +101,10 @@ jobs:
           done
           python3 -B benchmarks/replay-latency/sqlite_steps.py --binary target/debug/norte
           python3 -B benchmarks/replay-latency/sqlite_node_limit.py --binary target/debug/norte
+
+      - name: Detached orchestration and terminal takeover
+        run: |
+          python3 -B benchmarks/replay-latency/autonomous.py --binary target/debug/norte --mode detached --orchestration --takeover
 
       - name: Streaming milestones with SDK telemetry
         run: |

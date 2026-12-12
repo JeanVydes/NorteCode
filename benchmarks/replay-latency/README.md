@@ -35,6 +35,17 @@ Run the same fixture and options on binaries built from the pre-change revision 
 
 To reproduce an autonomous continuation, run `python3 -B benchmarks/replay-latency/autonomous.py --binary /path/to/verified/norte --mode live`, then run the same command with `--mode detached`. Both start a fresh SQLite service and a private tmux TUI. A local provider requests one real child via `spawn_agent` and holds its reply until the first parent turn completes on screen. The detached case closes both clients before releasing the child, verifies the continuation in storage, resumes SSE and opens the exact session in a fresh TUI to check **both parent replies**. An observer attachment is sufficient to read. Add `--takeover` in detached mode to hold the controller seat with a fixture peer **after** the autonomous turn finishes. The TUI must reopen as an observer, recover both replies, take control explicitly with Alt+C and complete a harmless extra turn. JSON lines on stdout record the binary hash, sequence, turn identity, role and gates reached. A failure returns nonzero; these are correctness checks, not latency or capacity measurements.
 
+The Linux CI gate uses `--mode detached --orchestration --takeover` to
+exercise the bundled `session-orchestration` plugin rather than the legacy
+`spawn_agent` tool. The fixture holds the real child before it replies and
+disconnects the terminal and SSE reader before release. It compares the
+durable parent continuation with the resumed event stream, checks both
+replies in a reopened observer terminal, then requires explicit takeover
+and checks the exact next prompt at the loopback model. The local binary
+`58e0c677b8ef9e76c465429d576880ddcc871d7518573050121f011a83663342`
+passed this gate and the same plugin's live control. This covers an already
+admitted child, not a waiting queue, fairness, or host restart.
+
 `python3 -B benchmarks/replay-latency/mixed_sessions.py --binary /path/to/norte --backend sqlite --iterations 3` checks cross-session progress. The local model fixture holds one accepted inference until a separate real session receives its exact answer and terminal event. Each sample uses a fresh service: there are always two real controllers, plus no other client or one paused SSE reader on either session. Results distinguish command-to-observed-delta from fixture-before-socket-write to client-observed-delta. There is no proof here that a kernel socket buffer filled, that a disk writer was blocked, or that the server did or did not broadcast internally to every subscriber. Use server-side counters or controlled writer tests for those questions.
 
 For actual JSONL rotation costs run `cargo test --locked -p norte-code-store-jsonl --test replay_rotation_cost -- --ignored --nocapture`. Each raw row contains one synced append at a 4/16/64 KiB retention cap. The oracle examines the file length before/after, identifies which appends compacted it, and checks the retained sequence on each rotation; serialization for the fixture and metadata/readback are outside the timed interval. Compare rotating with adjacent non-rotating appends. The observed threshold and duration do not establish a complexity bound or simulate power loss.

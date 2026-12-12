@@ -60,7 +60,11 @@ def history(rt, sid):
     return page['items']
 
 
-def run(binary, library):
+def run(binary, library, compose_guidance=False):
+    from prompt_guidance import GUIDANCE
+    from turn_guidance import INITIAL, LATER, TOOL
+    guidance_markers = (GUIDANCE, INITIAL, LATER, TOOL)
+    host_prefix = None
     sha = digest(binary), digest(library), digest(Path(__file__))
     with TemporaryDirectory(prefix='norte-strategy-swap-') as temp, ExitStack() as stack:
         root = Path(temp)
@@ -87,6 +91,13 @@ def run(binary, library):
             cfg['plugin_composition'] = {'bundled':[OFFICIAL], 'strategies':{'context.automatic':owner}}
             agent['plugins'] = {OFFICIAL:{'capabilities':GRANTS},
                                 ALTERNATE:{'capabilities':GRANTS if grant else GRANTS[:-1]}}
+            want = None
+            if compose_guidance:
+                # Explicit selections, not a claim about every default in the stock bundle.
+                want = 'prompt-guidance' if owner == OFFICIAL else 'turn-guidance'
+                cfg['plugin_composition']['bundled'].append(want)
+                rights = ['contribute_prompt' if owner == OFFICIAL else 'compose_turn_prompt']
+                agent['plugins'][want] = {'capabilities': rights if grant else []}
             save(path,cfg)
             assert digest(dest) == sha[1]
             rt.start()
@@ -115,6 +126,15 @@ def run(binary, library):
                                               session_status=session.get('status')))
             requests = wire.messages[start:]
             assert len(requests) == 6, ('extra calls, missing tool or retry',len(requests))
+            if compose_guidance:
+                for req in requests:
+                    privileged = [r for r in req if r['role'] in ('system','developer')]
+                    if host_prefix is None: host_prefix = privileged
+                    assert privileged and privileged == host_prefix, 'privileged prefix changed'
+                    seen = {m for m in guidance_markers if any(m in json.dumps(r) for r in req)}
+                    assert all(r['role']=='user' for r in req if any(m in json.dumps(r) for m in guidance_markers))
+                    expected_marks = {GUIDANCE} if owner==OFFICIAL else ({INITIAL,LATER,TOOL} if grant else set())
+                    assert seen == expected_marks, (n,seen,expected_marks)
             key = f'source-{n}'
             original_wire = tool_row(requests[1],key)
             assert marker in original_wire and MARKER not in original_wire and not COUNT.search(original_wire)
@@ -125,6 +145,8 @@ def run(binary, library):
                 if expected=='original':
                     assert text == original_wire, 'missing grant still transformed source bytes'
             last_history = history(rt,sid)
+            if compose_guidance:
+                assert all(mark not in json.dumps(last_history) for mark in guidance_markers), 'guidance leaked to canonical history'
             hits = [item for item in last_history if marker in json.dumps(item)]
             assert len(hits)==1 and hits[0].get('id'), 'expected one canonical source item'
             originals.extend(hits)
@@ -133,6 +155,7 @@ def run(binary, library):
             print(json.dumps({'phase':n,'selected':owner,'alternative_transform_granted':grant,
                               'observed':expected,'requests':len(requests),'native_summary_calls':len(wire.legacy_summary_requests),
                               'unchanged_sources':len(originals),
+                              **({'prompt_owner':want,'prompt_granted':grant,'stable_host_prefix':True} if compose_guidance else {}),
                               'cli_sha256':sha[0],'native_sha256':sha[1],'driver_sha256':sha[2]}),flush=True)
             rt.stop()
         assert sha == (digest(binary),digest(library),digest(Path(__file__)))
@@ -142,5 +165,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary',required=True,type=Path)
     parser.add_argument('--fixture',required=True,type=Path)
+    parser.add_argument('--compose-guidance',action='store_true')
     args = parser.parse_args()
-    run(args.binary.resolve(strict=True),args.fixture.resolve(strict=True))
+    run(args.binary.resolve(strict=True),args.fixture.resolve(strict=True),args.compose_guidance)

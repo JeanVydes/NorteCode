@@ -237,3 +237,13 @@ Each phase used six loopback provider requests (24 total; zero native summary
 calls). All four canonical source rows retained their original bytes and IDs;
 the public history matched across restarts. These are configuration changes
 at daemon restart, **not** a test of hot replacement or in-flight revocation.
+
+The Linux CI variation adds `--compose-guidance` to the same command. It
+also selects static prompt guidance with the official mask, then conditional
+turn guidance with the independent count strategy. With both effective grants
+withheld it expects the original tool result, no guidance, and no native
+summary. All four phases preserve the protected system/developer prefix and
+canonical source rows; authorized guidance appears only on the user-data
+side of the request, never in canonical history. This compares two explicitly
+configured compositions in one restored SQLite session, not every default or
+a joint swap of inference, context and orchestration.
