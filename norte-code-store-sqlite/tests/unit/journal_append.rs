@@ -16,12 +16,7 @@ async fn setup<F: Fn() -> i64 + Sync>(
     store: &SqliteStore,
     clock: F,
 ) -> Result<(Journal<F>, u64, StreamId), Error> {
-    let journal = test_journal(store, clock).await?;
-    journal
-        .db
-        .execute_unprepared(include_str!("journal_append.sql"))
-        .await
-        .map_err(backend)?;
+    let journal = Journal::open(store, clock).await?;
     let token = journal.acquire(SESSION, "first", 50).await?.fencing_token;
     let (stream, high_water) = journal.head(SESSION, token).await?;
     assert_eq!(high_water, 0);
@@ -298,3 +293,6 @@ async fn synchronous_extension_receipt_needs_no_synthetic_execution() -> Result<
     assert_eq!(work.executions, [] as [raep_ports::PendingExecution; 0]);
     Ok(())
 }
+
+#[path = "journal_recovery.rs"]
+mod recovery_cases;

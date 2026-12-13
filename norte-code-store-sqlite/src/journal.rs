@@ -69,9 +69,13 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             now_millis,
         };
         let tx = journal.writer().await?;
-        tx.execute_unprepared(include_str!("journal/schema.sql"))
-            .await
-            .map_err(backend)?;
+        for schema in [
+            include_str!("journal/schema.sql"),
+            include_str!("../tests/unit/journal_operations.sql"),
+            include_str!("../tests/unit/journal_append.sql"),
+        ] {
+            tx.execute_unprepared(schema).await.map_err(backend)?;
+        }
         tx.commit().await.map_err(backend)?;
         Ok(journal)
     }
@@ -181,25 +185,14 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
 
     async fn head(&self, resource: &str, token: u64) -> Result<(StreamId, u64), Error> {
         let tx = self.fenced(resource, token).await?;
-        let head = if let Some(head) = read_head(&tx, resource).await? {
-            head
-        } else {
-            let stream = StreamId::generate();
-            tx.execute_raw(sql(
-                "INSERT INTO raep_journal_heads (resource, stream, high_water)
-                     VALUES (?, ?, ?)",
-                [resource.into(), stream.as_str().into(), encoded(0)],
-            ))
-            .await
-            .map_err(backend)?;
-            (stream, 0)
-        };
+        let head = ensure_head(&tx, resource).await?;
         tx.commit().await.map_err(backend)?;
         Ok(head)
     }
 
     async fn remove(&self, resource: &str, token: u64) -> Result<(), Error> {
         let tx = self.fenced(resource, token).await?;
+        operations::retire(&tx, resource).await?;
         tx.execute_raw(sql(
             "DELETE FROM raep_journal_heads WHERE resource = ?",
             [resource.into()],
@@ -208,6 +201,20 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)
     }
+}
+
+async fn ensure_head(tx: &DatabaseTransaction, resource: &str) -> Result<(StreamId, u64), Error> {
+    if let Some(head) = read_head(tx, resource).await? {
+        return Ok(head);
+    }
+    let stream = StreamId::generate();
+    tx.execute_raw(sql(
+        "INSERT INTO raep_journal_heads (resource, stream, high_water) VALUES (?, ?, ?)",
+        [resource.into(), stream.as_str().into(), encoded(0)],
+    ))
+    .await
+    .map_err(backend)?;
+    Ok((stream, 0))
 }
 
 async fn read_head(

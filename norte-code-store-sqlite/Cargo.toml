@@ -21,6 +21,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+raep-conformance = { workspace = true }
 raep-core = { workspace = true }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }

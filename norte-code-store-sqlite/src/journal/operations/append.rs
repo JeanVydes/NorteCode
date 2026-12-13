@@ -11,7 +11,7 @@ use raep_types_v2::{Event, InvocationOutcome, Response};
 
 // The fixture retains four bounded envelopes. Reading a shorter tail must not
 // change this physical limit, the high-water mark, or pending checkpoints.
-const RETAINED_ENTRIES: u64 = 4;
+pub(super) const RETAINED_ENTRIES: u64 = 4;
 
 struct Settlement<'a> {
     key: &'a OperationKey,

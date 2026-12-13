@@ -14,18 +14,10 @@ use raep_types_v2::{
 #[path = "journal_append.rs"]
 mod append_cases;
 
-async fn test_journal<F: Fn() -> i64 + Sync>(
-    store: &SqliteStore,
-    clock: F,
-) -> Result<Journal<F>, Error> {
-    let journal = Journal::open(store, clock).await?;
-    let tx = journal.writer().await?;
-    tx.execute_unprepared(include_str!("journal_operations.sql"))
-        .await
-        .map_err(backend)?;
-    tx.commit().await.map_err(backend)?;
-    Ok(journal)
-}
+#[path = "journal_conformance.rs"]
+mod conformance;
+#[path = "journal_crash.rs"]
+mod crash;
 
 fn key(resource: ResourceRef, tenant: Option<TenantId>) -> OperationKey {
     OperationKey::new(
@@ -74,7 +66,7 @@ fn session_key(request: &OperationReservation, id: &str) -> OperationKey {
 #[tokio::test]
 async fn global_conflicts_retry_and_expiry_respect_fences_and_capacity() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = test_journal(&store, || 10).await?;
+    let journal = Journal::open(&store, || 10).await?;
     let token = journal.acquire("session", "a", 100).await?.fencing_token;
     let admit = async |op: &OperationReservation| journal.reserve_operation(op, token).await;
     let other = journal.acquire("other", "b", 100).await?.fencing_token;
@@ -171,13 +163,61 @@ async fn global_conflicts_retry_and_expiry_respect_fences_and_capacity() -> Resu
 }
 
 #[tokio::test]
+async fn pending_limits_precede_payload_reads_and_preserve_admission() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.expect("open");
+    let journal = Journal::open(&store, || 10).await?;
+    let token = journal.acquire("session", "a", 100).await?.fencing_token;
+    let pending = async |max| journal.pending_work("session", max, token).await;
+    assert_eq!(pending(0).await?, raep_ports::PendingWork::default());
+    let r = submission("pending");
+    assert_eq!(
+        journal.reserve_operation(&r, token).await?,
+        Admission::Reserved
+    );
+    assert_eq!(pending(0).await, Err(Error::RecoveryLimit { max: 0 }));
+    let before = pending(1).await?;
+    let OperationIntent::Submission { negotiated, input } = &r.intent else {
+        panic!("submission");
+    };
+    let oversized = i64::try_from(codec::MAX_ROW_BYTES + 1).map_err(backend)?;
+    let changed = store
+        .execute(
+            "UPDATE raep_journal_operations SET prepared = zeroblob(?) WHERE phase = 'flight'",
+            vec![oversized.into()],
+        )
+        .await
+        .map_err(backend)?;
+    assert_eq!(changed, 1);
+    assert_eq!(
+        pending(1).await,
+        Err(Error::Integrity("oversized pending journal value".into()))
+    );
+    // Only undo the fixture if the failed read left both phase and payload intact.
+    let restored = store
+        .execute(
+            "UPDATE raep_journal_operations SET prepared = ?
+             WHERE phase = 'flight' AND prepared = zeroblob(?)",
+            vec![encode(&(negotiated, input))?.into(), oversized.into()],
+        )
+        .await
+        .map_err(backend)?;
+    assert_eq!(restored, 1);
+    assert_eq!(pending(1).await?, before);
+    assert_eq!(
+        journal.reserve_operation(&r, token).await?,
+        Admission::InFlight
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn prepared_reopen_staged_rollback_and_standalone_acceptance() -> Result<(), Error> {
     let directory = std::env::temp_dir().join(format!("norte-admission-{}", uuid::Uuid::new_v4()));
     let file = directory.join("sessions.db");
     let mut r = submission("first");
     let token = {
         let store = SqliteStore::open(&file).await.expect("open");
-        let journal = test_journal(&store, || 1).await?;
+        let journal = Journal::open(&store, || 1).await?;
         let token = journal.acquire("session", "a", 10).await?.fencing_token;
         assert_eq!(
             journal.reserve_operation(&r, token).await?,
@@ -189,7 +229,7 @@ async fn prepared_reopen_staged_rollback_and_standalone_acceptance() -> Result<(
         token
     };
     let store = SqliteStore::open(&file).await.expect("reopen");
-    let journal = test_journal(&store, || 2).await?;
+    let journal = Journal::open(&store, || 2).await?;
     let head = journal.head("session", token).await?;
     let admit = async |op: &OperationReservation| journal.reserve_operation(op, token).await;
     let before = journal.pending_work("session", 1, token).await?;
@@ -253,7 +293,7 @@ async fn prepared_reopen_staged_rollback_and_standalone_acceptance() -> Result<(
 #[tokio::test]
 async fn invocation_keeps_its_contract_and_interactions_cannot_be_reclaimed() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = test_journal(&store, || 10).await?;
+    let journal = Journal::open(&store, || 10).await?;
     let token = journal.acquire("session", "a", 100).await?.fencing_token;
     let admit = async |op: &OperationReservation| journal.reserve_operation(op, token).await;
     let contract = OperationContractId {

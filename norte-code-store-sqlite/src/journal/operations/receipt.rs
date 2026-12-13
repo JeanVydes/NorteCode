@@ -3,8 +3,9 @@
 
 use super::{
     Binding, ConnectionTrait, DatabaseTransaction, Error, Journal, MAX_OPERATIONS, QueryResult,
-    backend, challenges, codec::parse_key, decode, encode, key_bytes, mismatch, save_challenges,
-    sql,
+    backend, challenges,
+    codec::{MAX_ROW_BYTES, parse_key},
+    decode, encode, key_bytes, mismatch, save_challenges, sql,
 };
 use raep_core::{Fingerprint, OperationKey};
 use raep_ports::{PendingExecution, PendingSubmission, PendingWork};
@@ -144,20 +145,23 @@ fn pending(
     }))
 }
 
-async fn snapshot(
+pub(super) async fn snapshot(
     tx: &DatabaseTransaction,
     session: &str,
     max: usize,
 ) -> Result<PendingWork, Error> {
-    if max == 0 {
-        return Err(Error::RecoveryLimit { max });
-    }
-    // Either list overflowing invalidates the entire snapshot. Check counts
-    // before loading payloads, even when only one submission is requested.
+    // Count the lists independently. Unlike recovery, a pending snapshot
+    // excludes completed work, and an empty snapshot fits a zero budget.
     let counts = tx
         .query_one_raw(sql(
-            "SELECT COUNT(prepared) AS submissions, COUNT(execution) AS executions
-         FROM raep_journal_operations WHERE resource = ?",
+            "SELECT COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE prepared IS NOT NULL) AS submissions,
+                COUNT(*) FILTER (WHERE execution IS NOT NULL) AS executions,
+                MAX(max(length(operation), length(fingerprint),
+                    ifnull(length(prepared), 0), ifnull(length(checkpoint), 0),
+                    ifnull(length(CAST(execution AS BLOB)), 0))) AS largest
+         FROM raep_journal_operations WHERE resource = ?
+         AND (prepared IS NOT NULL OR execution IS NOT NULL)",
             [session.into()],
         ))
         .await
@@ -169,22 +173,30 @@ async fn snapshot(
             return Err(Error::RecoveryLimit { max });
         }
     }
+    let total: i64 = counts.try_get("", "total").map_err(backend)?;
+    if total == 0 {
+        return Ok(PendingWork::default());
+    }
+    if usize::try_from(total).map_err(backend)? > MAX_OPERATIONS {
+        return Err(Error::RecoveryLimit {
+            max: MAX_OPERATIONS,
+        });
+    }
+    let largest: i64 = counts.try_get("", "largest").map_err(backend)?;
+    if usize::try_from(largest).map_err(backend)? > MAX_ROW_BYTES {
+        return Err(Error::Integrity("oversized pending journal value".into()));
+    }
     let rows = tx
         .query_all_raw(sql(
             "SELECT operation, fingerprint, prepared, execution, checkpoint
          FROM raep_journal_operations WHERE resource = ?
          AND (prepared IS NOT NULL OR execution IS NOT NULL) LIMIT ?",
-            [
-                session.into(),
-                i64::try_from(MAX_OPERATIONS + 1).map_err(backend)?.into(),
-            ],
+            [session.into(), total.into()],
         ))
         .await
         .map_err(backend)?;
-    if rows.len() > MAX_OPERATIONS {
-        return Err(Error::RecoveryLimit {
-            max: MAX_OPERATIONS,
-        });
+    if i64::try_from(rows.len()).map_err(backend)? != total {
+        return Err(Error::Integrity("incomplete pending snapshot".into()));
     }
     let mut work = PendingWork::default();
     for row in rows {

@@ -10,7 +10,10 @@ use raep_types_v2::SessionId;
 
 mod append;
 mod codec;
+mod port;
 mod receipt;
+#[path = "../../tests/unit/journal_recover_impl.rs"]
+mod recovery;
 use codec::{decode, encode, key_bytes};
 
 // Backend policy for this isolated fixture, not a protocol limit.
