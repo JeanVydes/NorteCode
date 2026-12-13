@@ -31,6 +31,10 @@ impl UploadIndex for MemoryUploadIndex {
         }
     }
 
+    async fn session_owner(&self, session: &str) -> Result<Option<String>, UploadError> {
+        Ok(self.state.lock().await.owners.get(session).cloned())
+    }
+
     async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
         Ok(self.state.lock().await.owners.clone())
     }

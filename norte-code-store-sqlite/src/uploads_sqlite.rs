@@ -100,6 +100,19 @@ impl UploadIndex for SqliteUploadIndex {
         }
     }
 
+    async fn session_owner(&self, session: &str) -> Result<Option<String>, UploadError> {
+        self.db
+            .query_one_raw(Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                "SELECT owner FROM raep_session_owners WHERE session_id = ?1",
+                [session.to_owned().into()],
+            ))
+            .await
+            .map_err(index)?
+            .map(|row| row.try_get_by_index(0).map_err(index))
+            .transpose()
+    }
+
     async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
         let rows = self
             .db

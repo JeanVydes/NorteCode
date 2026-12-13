@@ -1,7 +1,7 @@
 //! The JSON Lines upload index: what it keeps, and what it keeps across a reopen.
 
 use super::JsonlUploadIndex;
-use norte_code_core::uploads::{UploadIndex, UploadRecord};
+use norte_code_core::uploads::{UploadError, UploadIndex, UploadRecord};
 
 fn record(id: &str, session: &str) -> UploadRecord {
     UploadRecord {
@@ -105,5 +105,44 @@ async fn global_uploads_keep_the_bytes_and_each_uploading_owner_after_reopen() {
     assert!(!index.owns_global(&id.to_string(), "other").await.unwrap());
     let blobs = crate::JsonlBlobStore::open(path.with_extension("blobs")).unwrap();
     assert_eq!(blobs.get(id).await.unwrap(), b"shared content");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn session_owner_checks_only_the_matching_claim_and_replayed_binding() {
+    let path = path("uploads.jsonl");
+    let claims = path.with_extension("owners");
+    let index = open(&path);
+    assert_eq!(index.session_owner("s").await.unwrap(), None);
+    assert!(!claims.exists());
+    index.claim_session("s", "first").await.unwrap();
+    let claim = std::fs::read_dir(&claims)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(&path, r#"{"kind":"owner","session":"s","owner":"second"}"#).unwrap();
+    let reopened = open(&path);
+    assert!(matches!(
+        reopened.session_owner("s").await,
+        Err(UploadError::ClaimRejected)
+    ));
+    std::fs::write(&claim, r#"{"session":"other","owner":"second"}"#).unwrap();
+    assert!(matches!(
+        reopened.session_owner("s").await,
+        Err(UploadError::ClaimRejected)
+    ));
+    std::fs::write(&claim, b"{").unwrap();
+    assert!(matches!(
+        reopened.session_owner("s").await,
+        Err(UploadError::Index(_))
+    ));
+    assert_eq!(reopened.session_owner("other").await.unwrap(), None);
+    std::fs::remove_file(claim).unwrap();
+    assert_eq!(
+        reopened.session_owner("s").await.unwrap().as_deref(),
+        Some("second")
+    );
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

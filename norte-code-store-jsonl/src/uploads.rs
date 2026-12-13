@@ -136,6 +136,14 @@ impl UploadIndex for JsonlUploadIndex {
         .await
     }
 
+    async fn session_owner(&self, session: &str) -> Result<Option<String>, UploadError> {
+        let session = session.to_owned();
+        self.locked(move |store, index| {
+            owners::lookup(&store.path, &session, index.owners.get(&session))
+        })
+        .await
+    }
+
     async fn session_owners(&self) -> Result<HashMap<String, String>, UploadError> {
         self.locked(|store, index| owners::list(&store.path, index.owners.clone()))
             .await

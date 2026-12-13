@@ -130,6 +130,14 @@ pub trait UploadIndex: Send + Sync {
     /// Returns [`UploadError`] when the ownership cannot be stored.
     async fn claim_session(&self, session: &str, owner: &str) -> Result<(), UploadError>;
 
+    /// Looks up one exact session key without claiming it or listing other sessions.
+    /// Returns `None` when the key has no owner, not as evidence of session existence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UploadError`] for unreadable or conflicting ownership records.
+    async fn session_owner(&self, session: &str) -> Result<Option<String>, UploadError>;
+
     /// The principals already bound to sessions, for a restart.
     ///
     /// # Errors

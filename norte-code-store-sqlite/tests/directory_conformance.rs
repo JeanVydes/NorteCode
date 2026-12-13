@@ -160,7 +160,7 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
     let db = norte_code_store_sqlite::SqliteStore::in_memory()
         .await
         .unwrap();
-    db.save_session(&StoredSession {
+    let session = StoredSession {
         key: "s".into(),
         norte: norte::SessionId::new(),
         title: None,
@@ -174,6 +174,12 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
         allowed_tools: vec![],
         compacted_from: None,
         workdir: None,
+    };
+    db.save_session(&session).await.unwrap();
+    db.save_session(&StoredSession {
+        key: "s-2".into(),
+        norte: norte::SessionId::new(),
+        ..session
     })
     .await
     .unwrap();
@@ -188,6 +194,8 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
         (Arc::new(db.uploads()), Arc::new(db.uploads())),
     ];
     for (one, two) in pairs {
+        assert_eq!(one.session_owner("s").await.unwrap(), None);
+        two.claim_session("s-2", "other").await.unwrap();
         let (a, b) = tokio::join!(one.claim_session("s", "a"), two.claim_session("s", "b"));
         let winner = match (a, b) {
             (Ok(()), Err(UploadError::ClaimRejected)) => "a",
@@ -195,6 +203,9 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
             other => panic!("unexpected claim outcomes: {other:?}"),
         };
         for index in [one, two] {
+            for (key, expected) in [("s", Some(winner)), ("s-2", Some("other")), ("S", None)] {
+                assert_eq!(index.session_owner(key).await.unwrap().as_deref(), expected);
+            }
             index.claim_session("s", winner).await.unwrap();
             assert_eq!(
                 index

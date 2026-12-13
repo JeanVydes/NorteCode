@@ -29,8 +29,24 @@ fn path_for(root: &Path, session: &str) -> PathBuf {
     ))
 }
 
-fn read(path: &Path) -> Result<Claim, UploadError> {
-    serde_json::from_reader(fs::File::open(path).map_err(index_error)?).map_err(index_error)
+fn read(path: &Path) -> std::io::Result<Claim> {
+    serde_json::from_reader(fs::File::open(path)?).map_err(std::io::Error::other)
+}
+
+pub(super) fn lookup(
+    index: &Path,
+    session: &str,
+    recorded: Option<&String>,
+) -> Result<Option<String>, UploadError> {
+    let path = path_for(&index.with_extension("owners"), session);
+    match read(&path) {
+        Ok(row) if row.session == session && recorded.is_none_or(|old| old == &row.owner) => {
+            Ok(Some(row.owner))
+        }
+        Ok(_) => Err(UploadError::ClaimRejected),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(recorded.cloned()),
+        Err(e) => Err(index_error(e)),
+    }
 }
 
 pub(super) fn claim(index: &Path, session: &str, owner: &str) -> Result<(), UploadError> {
@@ -51,7 +67,7 @@ pub(super) fn claim(index: &Path, session: &str, owner: &str) -> Result<(), Uplo
         match fs::hard_link(&temp, &target) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let old = read(&target)?;
+                let old = read(&target).map_err(index_error)?;
                 if old.session == session && old.owner == owner {
                     Ok(())
                 } else {
@@ -80,7 +96,7 @@ pub(super) fn list(
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let row = read(&path)?;
+        let row = read(&path).map_err(index_error)?;
         if path != path_for(&root, &row.session)
             || owners
                 .get(&row.session)
@@ -111,7 +127,7 @@ pub(super) fn clear(index: &Path) -> Result<(), UploadError> {
     for entry in entries {
         let path = entry.map_err(index_error)?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
-            let row = read(&path)?;
+            let row = read(&path).map_err(index_error)?;
             if path != path_for(&root, &row.session) {
                 return Err(UploadError::ClaimRejected);
             }
