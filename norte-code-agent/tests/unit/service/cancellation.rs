@@ -214,3 +214,40 @@ async fn retirement_blocks_preflight_and_reopens_after_an_abandoned_delete() {
     lease.finish();
     assert!(!service.turns.busy(&key));
 }
+
+#[tokio::test]
+async fn delayed_child_cancellation_only_signals_its_own_admission() {
+    let (service, store) = persistent_service_with_config(config(), scripted_model()).await;
+    let key = service.start_session(None).await.expect("session");
+    let (receipt, events) = service
+        .admit_turn(
+            1_u64.into(),
+            Some(key.clone()),
+            Some("first".into()),
+            Vec::new(),
+            None,
+            false,
+        )
+        .await
+        .expect("start");
+    let receipt = receipt.expect("a submitted input starts a turn");
+    // Delay the consumer until another runner owns the gate, as with a slow child drain.
+    let next = tokio::time::timeout(std::time::Duration::from_secs(5), service.turns.admit(&key))
+        .await
+        .expect("unread stream must not retain admission")
+        .expect("successor");
+    let rows = store.sessions().await.expect("terminal directory");
+    let stats = rows
+        .iter()
+        .find(|row| row.key == key.as_str())
+        .and_then(|row| row.stats.as_ref())
+        .expect("committed stats");
+    assert_eq!(stats.pending_terminal_turn, None);
+    assert_eq!(stats.turn_boundaries.len(), 1);
+    let live = next.start(2);
+    assert!(!receipt.cancel());
+    assert!(!next.cancellation().is_cancelled());
+    drop(events);
+    assert!(live.cancel());
+    assert!(next.cancellation().is_cancelled());
+}

@@ -9,6 +9,7 @@ use norte_code_wire::{
 };
 
 use crate::service::mapping::to_phase;
+use crate::service::turn_coordinator::TurnReceipt;
 use crate::service::{EventStream, Service, ServiceError};
 
 use super::media::unsupported_attachment;
@@ -16,7 +17,6 @@ use super::media::unsupported_attachment;
 impl Service {
     /// The outer option distinguishes a new message (which replaces the
     /// message budget) from a resume (which keeps the one already in force).
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) async fn start_turn(
         self: &Arc<Self>,
         origin: impl Into<crate::service::turn_names::TurnOrigin>,
@@ -26,11 +26,28 @@ impl Service {
         reasoning: Option<ProtocolReasoning>,
         replay: bool,
     ) -> Result<EventStream, ServiceError> {
+        let origin = origin.into();
+        let (_, events) = self
+            .admit_turn(origin, session, input, attachments, reasoning, replay)
+            .await?;
+        Ok(events)
+    }
+
+    /// An already-consumed job report yields an empty stream and no admission.
+    pub(in crate::service) async fn admit_turn(
+        self: &Arc<Self>,
+        origin: crate::service::turn_names::TurnOrigin,
+        session: Option<SessionKey>,
+        input: Option<String>,
+        attachments: Vec<Attachment>,
+        reasoning: Option<ProtocolReasoning>,
+        replay: bool,
+    ) -> Result<(Option<TurnReceipt>, EventStream), ServiceError> {
         let deadline = self.turns.deadline();
         tokio::select! {
             biased;
             () = deadline.cancelled() => Err(ServiceError::TurnGateClosed),
-            stream = self.prepare_turn(origin.into(), session, input, attachments, reasoning, replay) => stream,
+            stream = self.prepare_turn(origin, session, input, attachments, reasoning, replay) => stream,
         }
     }
 
@@ -43,7 +60,7 @@ impl Service {
         attachments: Vec<Attachment>,
         reasoning: Option<ProtocolReasoning>,
         replay: bool,
-    ) -> Result<EventStream, ServiceError> {
+    ) -> Result<(Option<TurnReceipt>, EventStream), ServiceError> {
         let request_id = origin.request;
         let key = match session {
             Some(key) => {
@@ -56,7 +73,7 @@ impl Service {
         // resolve the conversation and model used for the next execution.
         let admission = self.turns.admit(&key).await?;
         if !origin.needed(self, &key) {
-            return Ok(Box::pin(futures_util::stream::empty()));
+            return Ok((None, Box::pin(futures_util::stream::empty())));
         }
         if self.sessions.read(&key, |r| r.live.fixed_text) == Some(true) {
             self.check_fixed_ports(
@@ -148,11 +165,7 @@ impl Service {
             self.clear_pending(&key, pending_reasoning.as_ref(), &[]);
             self.persist(&key).await?;
         }
-        // A client that starts blank cannot tell what the session holds, so it
-        // asks for the transcript. It asks explicitly because the request's own
-        // shape cannot answer it: a resume has no message and a message has one,
-        // but `run --session KEY` sends a message to a session with a history
-        // and wants both.
+        // A resumed client may request history alongside a new message.
         let replay = if replay {
             let mut events = Vec::new();
             if let Some(stats) = self.resume_stats(request_id, &key, &spec) {
@@ -166,13 +179,15 @@ impl Service {
         // Refuse unsupported input before committing it; otherwise every later
         // request would replay a part the model cannot consume.
         self.begin_terminal_turn(&key, turn, origin.name).await?;
+        let receipt = admission.start(turn);
+        let started = ServerEvent::new(
+            request_id,
+            Some(key.clone()),
+            ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
+        );
         if let Some((code, message)) = unsupported_attachment(&spec.capabilities, &attachments) {
-            // The session's own phase, not a made-up `Idle`: nothing was
-            // committed, so whatever it was before the turn it still is, and a
-            // session parked on an approval has to stay parked for the client
-            // that is looking at the approval it owes.
+            // A session parked on an approval must keep its own phase.
             let phase = to_phase(state.phase);
-            admission.start(turn);
             let publication = self
                 .turns
                 .publish(&key, turn)
@@ -194,30 +209,24 @@ impl Service {
                 )
                 .await;
             let mut rejected = vec![
-                ServerEvent::new(
-                    request_id,
-                    Some(key.clone()),
-                    ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
-                ),
+                started,
                 ServerEvent::error(request_id, Some(key), code, message),
             ];
             rejected.extend(failure);
             rejected.push(terminal);
-            return Ok(Box::pin(futures_util::stream::iter(rejected)));
+            return Ok((
+                Some(receipt),
+                Box::pin(futures_util::stream::iter(rejected)),
+            ));
         }
         // Publish the start before replaying the transcript; the runner emits later.
-        leading.push(ServerEvent::new(
-            request_id,
-            Some(key.clone()),
-            ServerEventKind::TurnStarted(norte_code_wire::TurnStarted { turn }),
-        ));
+        leading.push(started);
         leading.extend(replay);
         let (tx, rx) = mpsc::channel::<ServerEvent>(256);
         let task_cancellation = cancellation;
 
         let this = Arc::clone(self);
         let task_key = key.clone();
-        admission.start(turn);
         let deadline = self.turns.deadline();
         let run = async move {
             let _admission = admission;
@@ -278,10 +287,10 @@ impl Service {
             }
         });
 
-        Ok(Box::pin(futures_util::stream::iter(leading).chain(
-            futures_util::stream::unfold(rx, |mut rx| async move {
+        let events = futures_util::stream::iter(leading)
+            .chain(futures_util::stream::unfold(rx, |mut rx| async move {
                 rx.recv().await.map(|event| (event, rx))
-            }),
-        )))
+            }));
+        Ok((Some(receipt), Box::pin(events)))
     }
 }

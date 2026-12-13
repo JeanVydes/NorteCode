@@ -14,6 +14,7 @@ use crate::ServiceError;
 
 mod publication;
 mod retirement;
+pub(super) use publication::Publication;
 use publication::Release;
 use retirement::Retirement;
 
@@ -43,8 +44,7 @@ impl Default for Slot {
     }
 }
 
-/// Every path out of preflight and execution drops the same ownership token.
-/// The slot references it weakly, so cancelling the caller's future releases it.
+/// The runner owns this gate through preflight, execution and terminal handoff.
 pub(super) struct Admission {
     release: Release,
     _tracked: TaskTrackerToken,
@@ -59,13 +59,25 @@ enum Execution {
     Finished,
 }
 
+/// A delayed consumer can signal only its own runner, without retaining the gate.
+pub(super) struct TurnReceipt(Weak<Admission>);
+
+impl TurnReceipt {
+    pub(super) fn cancel(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|owner| TurnCoordinator::signal(&owner, None).is_some())
+    }
+}
+
 impl Admission {
     pub(super) fn cancellation(&self) -> CancellationToken {
         self.cancel.clone()
     }
 
-    pub(super) fn start(&self, turn: u64) {
+    pub(super) fn start(self: &Arc<Self>, turn: u64) -> TurnReceipt {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Execution::Running(turn);
+        TurnReceipt(Arc::downgrade(self))
     }
 
     pub(super) fn is_running(&self, turn: u64) -> bool {
@@ -95,21 +107,17 @@ impl Admission {
     }
 }
 
-pub(super) use publication::Publication;
-
 impl TurnCoordinator {
     fn gate(&self, session: &SessionKey) -> Result<Arc<Semaphore>, ServiceError> {
-        {
-            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.drain.is_closed() {
-                return Err(ServiceError::TurnGateClosed);
-            }
-            let slot = slots.entry(session.clone()).or_default();
-            if slot.retiring {
-                return Err(ServiceError::TurnGateClosed);
-            }
-            Ok(Arc::clone(&slot.gate))
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.drain.is_closed() {
+            return Err(ServiceError::TurnGateClosed);
         }
+        let slot = slots.entry(session.clone()).or_default();
+        if slot.retiring {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        Ok(Arc::clone(&slot.gate))
     }
 
     pub(super) async fn wait_slot(&self, session: &SessionKey) -> Result<(), ServiceError> {
@@ -237,15 +245,14 @@ impl TurnCoordinator {
     /// Both signalling and any later watchdog refer to this exact admission,
     /// including cancellation before the engine has assigned a turn number.
     pub(super) fn cancel(&self, session: &SessionKey) -> Option<Cancelled> {
-        self.signal(session, None)
+        Self::signal(&self.owner(session)?, None)
     }
 
     pub(super) fn cancel_active(&self, session: &SessionKey, turn: u64) -> Option<Cancelled> {
-        self.signal(session, Some(turn))
+        Self::signal(&self.owner(session)?, Some(turn))
     }
 
-    fn signal(&self, session: &SessionKey, target: Option<u64>) -> Option<Cancelled> {
-        let owner = self.owner(session)?;
+    fn signal(owner: &Arc<Admission>, target: Option<u64>) -> Option<Cancelled> {
         let state = owner.state.lock().unwrap_or_else(PoisonError::into_inner);
         let cancellable = match *state {
             Execution::Preparing => target.is_none(),
@@ -256,7 +263,7 @@ impl TurnCoordinator {
             return None;
         }
         owner.cancel.cancel();
-        Some(Cancelled(Arc::downgrade(&owner)))
+        Some(Cancelled(Arc::downgrade(owner)))
     }
 
     pub(super) fn preparing_or_running_lease(

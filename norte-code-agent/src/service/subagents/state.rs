@@ -139,9 +139,9 @@ pub(crate) async fn run_session_message(
 ) -> SubagentOutcome {
     let _publication = service.track_autonomous_publication(child);
     let request_id = service.next_auto_request_id();
-    let mut stream = match service
-        .start_turn(
-            request_id,
+    let (receipt, mut stream) = match service
+        .admit_turn(
+            request_id.into(),
             Some(child.clone()),
             Some(text),
             Vec::new(),
@@ -207,7 +207,9 @@ pub(crate) async fn run_session_message(
             Next::End => break,
             Next::Cancel => {
                 cancellation_requested = true;
-                service.cancel_turn(child);
+                if let Some(receipt) = &receipt {
+                    receipt.cancel();
+                }
             }
         }
     }
