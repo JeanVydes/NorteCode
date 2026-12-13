@@ -16,7 +16,8 @@ authors.workspace = true
 # only, so it pins the same revision with no features and keeps the wasm build
 # free of the HTTP stack.
 norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d", default-features = false }
-norte-types = { workspace = true }
+# Catalog schemas derive JsonSchema for the SDK-owned types without native adapters.
+norte-types = { workspace = true, features = ["schema"] }
 raep-types = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
