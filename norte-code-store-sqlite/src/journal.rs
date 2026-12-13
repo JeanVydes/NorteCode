@@ -167,6 +167,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         Ok(tx)
     }
 
+    #[cfg(test)]
     async fn head(&self, resource: &str, token: u64) -> Result<(StreamId, u64), Error> {
         let tx = self.fenced(resource, token).await?;
         let head = ensure_head(&tx, resource).await?;
@@ -251,14 +252,48 @@ async fn save_lease(tx: &DatabaseTransaction, lease: &OwnershipLease) -> Result<
     Ok(())
 }
 
+#[cfg(test)]
 #[path = "../tests/unit/journal.rs"]
 mod tests;
 
-#[path = "../tests/unit/journal_bootstrap.rs"]
 mod bootstrap;
 
-#[path = "../tests/unit/journal_policy.rs"]
 mod policy;
 use policy::Policy;
 
 mod operations;
+
+// Expose only the journal trait, not the concrete writer or its connection.
+#[cfg(feature = "journal-fixture")]
+/// Explicit fixture factory for cross-process RAEP integration tests.
+pub mod fixture {
+    use std::sync::Arc;
+
+    use raep_ports::{DurableSessionJournal, DurableStorageError};
+
+    use super::{Journal, SqliteStore};
+
+    fn now_millis() -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+
+    /// Initialize a virgin journal namespace in a disposable test database.
+    ///
+    /// # Errors
+    /// Returns a storage error if initialization fails or the namespace exists.
+    pub async fn create(
+        store: &SqliteStore,
+    ) -> Result<Arc<dyn DurableSessionJournal>, DurableStorageError> {
+        Ok(Arc::new(Journal::create(store, now_millis).await?))
+    }
+
+    /// Validate and reopen an existing disposable journal, without repairing it.
+    ///
+    /// # Errors
+    /// Returns a storage error if the journal is unavailable or incompatible.
+    pub async fn open(
+        store: &SqliteStore,
+    ) -> Result<Arc<dyn DurableSessionJournal>, DurableStorageError> {
+        Ok(Arc::new(Journal::open(store, now_millis).await?))
+    }
+}

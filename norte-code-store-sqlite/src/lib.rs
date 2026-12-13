@@ -12,9 +12,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::ops::AsyncFnOnce;
-use std::path::Path;
-
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
@@ -25,6 +22,8 @@ use norte_code_core::directory::{
 use norte_code_core::request_query::RequestQuerySql;
 use norte_code_core::request_record::{RequestRecord, RequestStatus};
 use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use std::ops::AsyncFnOnce;
+use std::path::Path;
 
 use thiserror::Error;
 
@@ -46,18 +45,19 @@ mod directory;
 mod effects;
 pub mod entity;
 mod graph;
-#[cfg(test)]
+#[cfg(any(test, feature = "journal-fixture"))]
 mod journal;
+/// Internal fixture for exercising RAEP recovery across processes.
+#[doc(hidden)]
+#[cfg(feature = "journal-fixture")]
+pub use journal::fixture as journal_fixture;
 mod replay;
+pub mod schema;
 mod telemetry;
 mod uploads_entity;
 mod uploads_sqlite;
-
-pub mod schema;
-
-use schema as assets;
-
 pub use replay::SqliteReplayJournal;
+use schema as assets;
 pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 
 /// A `SQLite` store: Norte's graph and blobs, plus host tables.

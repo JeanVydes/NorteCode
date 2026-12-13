@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# Opt-in only for cross-process integration tests. Never opens a journal implicitly.
+journal-fixture = ["dep:raep-core", "dep:raep-ports", "dep:raep-types-v2"]
+
 [dependencies]
 norte = { workspace = true }
 norte-code-core = { path = "../norte-code-core" }
@@ -19,6 +23,10 @@ sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+raep-core = { workspace = true, optional = true }
+raep-ports = { workspace = true, optional = true }
+raep-types-v2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 raep-conformance = { workspace = true }

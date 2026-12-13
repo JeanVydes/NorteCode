@@ -12,12 +12,11 @@ mod append;
 mod codec;
 mod port;
 mod receipt;
-#[path = "../../tests/unit/journal_recover_impl.rs"]
 mod recovery;
 use codec::{decode, encode, key_bytes};
 
-#[path = "../../tests/unit/journal_retention.rs"]
 mod retention;
+#[cfg(test)]
 use super::policy::MAX_OPERATIONS;
 
 #[derive(Clone, Copy)]
@@ -284,5 +283,6 @@ pub(super) async fn retire(tx: &DatabaseTransaction, session: &str) -> Result<()
     Ok(())
 }
 
+#[cfg(test)]
 #[path = "../../tests/unit/journal_operations.rs"]
 mod tests;

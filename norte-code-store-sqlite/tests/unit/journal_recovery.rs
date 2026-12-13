@@ -89,6 +89,67 @@ async fn reopen_preserves_pending_work_and_reading_a_short_tail_never_trims() ->
 }
 
 #[tokio::test]
+async fn standalone_acceptance_can_precede_the_first_stream() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.map_err(backend)?;
+    let journal = Journal::create(&store, || 10).await?;
+    let token = journal.acquire(SESSION, "owner", 50).await?.fencing_token;
+    let (_, id) = accepted(&journal, token).await?;
+    let snapshot = journal.recover(SESSION, 4, BUDGET, 1, token).await?;
+    assert_eq!(snapshot.high_water, 0);
+    assert_eq!(snapshot.entries, [] as [raep_ports::JournalEntry; 0]);
+    assert!(matches!(snapshot.pending_executions.as_slice(),
+        [run] if run.execution_id == id && run.cursor.is_none()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_head_cannot_reset_a_checkpointed_execution() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.map_err(backend)?;
+    let (journal, token, stream) = setup(&store, || 10).await?;
+    let (request, id) = accepted(&journal, token).await?;
+    let active = entry(&request, &stream, 1, phase(&id, Phase::Active));
+    journal.append(&active, token).await?;
+    let waiting = submission("waiting");
+    reserve(&journal, &waiting, token).await?;
+    let before = journal.pending_work(SESSION, 2, token).await?;
+    assert!(matches!(before.executions.as_slice(), [run] if run.cursor.is_some()));
+
+    // Losing the head also removes the suffix and its retention metadata.
+    let deleted = store
+        .execute(
+            "DELETE FROM raep_journal_heads WHERE resource = ?",
+            vec![SESSION.into()],
+        )
+        .await
+        .map_err(backend)?;
+    assert_eq!(deleted, 1);
+    assert!(!stored(&store, &active).await?);
+    assert_eq!(
+        store
+            .query_text("SELECT resource FROM raep_journal_retention")
+            .await,
+        Vec::<Vec<String>>::new()
+    );
+    assert!(matches!(
+        journal.recover(SESSION, 4, BUDGET, 2, token).await,
+        Err(Error::Integrity(_))
+    ));
+    // Inspect directly: journal.head() would itself initialize the stream.
+    assert_eq!(
+        store
+            .query_text("SELECT resource FROM raep_journal_heads")
+            .await,
+        Vec::<Vec<String>>::new()
+    );
+    assert_eq!(journal.pending_work(SESSION, 2, token).await?, before);
+    assert_eq!(
+        journal.reserve_operation(&waiting, token).await?,
+        Admission::InFlight
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn limits_and_corruption_leave_flight_untouched() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
     let (journal, token, stream) = setup(&store, || 10).await?;

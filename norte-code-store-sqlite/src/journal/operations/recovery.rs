@@ -45,7 +45,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             return Err(Error::RecoveryLimit { max });
         }
         let work = receipt::snapshot(&tx, session, index.pending(max)?).await?;
-        validate_work(&work, session)?;
+        validate_work(&work, session, high_water)?;
         let entries = load_tail(&tx, session, &stream, &tail).await?;
 
         let changed = tx
@@ -70,7 +70,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
     }
 }
 
-fn validate_work(work: &PendingWork, session: &str) -> Result<(), Error> {
+fn validate_work(work: &PendingWork, session: &str, high_water: u64) -> Result<(), Error> {
     // A prepared submission must be resumable by the reference server.
     // Other operations may address a different resource within this session.
     for prepared in &work.submissions {
@@ -79,6 +79,11 @@ fn validate_work(work: &PendingWork, session: &str) -> Result<(), Error> {
         }
     }
     for run in &work.executions {
+        // Acceptance alone publishes nothing. A cursor, however, is committed
+        // with an event and cannot belong to a fresh, zero-water stream.
+        if high_water == 0 && run.cursor.is_some() {
+            return Err(invalid());
+        }
         if run
             .last_lifecycle
             .as_ref()
