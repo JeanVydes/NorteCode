@@ -254,3 +254,47 @@ async fn delayed_child_cancellation_only_signals_its_own_admission() {
     assert!(live.cancel());
     assert!(next.cancellation().is_cancelled());
 }
+
+#[tokio::test]
+async fn observed_cancel_tracks_one_owner_not_a_session_or_an_ordinal() {
+    use futures_util::FutureExt;
+
+    let service = service();
+    let key = SessionKey::new("observed");
+    let window = || ObservedTurn(service.turns.windows.reserve().expect("window"));
+    let first = service.turns.try_admit(&key).expect("first owner");
+    let original = window();
+    first.observe(original.0.clone());
+    assert!(!service.request_observed_cancel(&key, &original));
+    first.start(1);
+    let next = window();
+    assert!(!service.request_observed_cancel(&key, &next));
+    assert!(!first.cancellation().is_cancelled());
+
+    let mut queued = Box::pin(service.turns.admit(&key));
+    assert!(queued.as_mut().now_or_never().is_none());
+    assert!(service.request_observed_cancel(&key, &original));
+    assert!(service.request_observed_cancel(&key, &original));
+    assert!(first.cancellation().is_cancelled());
+    assert!(
+        !service
+            .turns
+            .cancel_observed(&key, &original.0)
+            .expect("still running")
+            .arm_watch()
+    );
+    assert!(original.next(None).now_or_never().is_none());
+    let publisher = service.turns.publish(&key, 1).expect("publisher");
+    assert!(publisher.cancelled);
+    assert!(!service.request_observed_cancel(&key, &original));
+    drop(first);
+    assert!(queued.as_mut().now_or_never().is_none());
+    drop(publisher);
+    let successor = queued.await.expect("successor");
+    successor.observe(next.0.clone());
+    successor.start(1); // Deliberately reuse the ordinal, not the admission.
+    assert!(!service.request_observed_cancel(&key, &original));
+    assert!(!successor.cancellation().is_cancelled());
+    assert!(service.request_observed_cancel(&key, &next));
+    assert!(successor.cancellation().is_cancelled());
+}

@@ -263,7 +263,9 @@ impl TurnCoordinator {
         if !cancellable {
             return None;
         }
-        owner.cancel.cancel();
+        if !owner.cancel.is_cancelled() {
+            owner.cancel.cancel();
+        }
         Some(Cancelled(Arc::downgrade(owner)))
     }
 
@@ -290,11 +292,3 @@ impl TurnCoordinator {
 
 /// Sleeping watchdogs do not hold an admission permit.
 pub(super) struct Cancelled(Weak<Admission>);
-
-impl Cancelled {
-    pub(super) fn claim(&self) -> Option<(u64, Publication)> {
-        let owner = self.0.upgrade()?;
-        let turn = owner.active()?;
-        Some((turn, owner.claim(turn)?))
-    }
-}

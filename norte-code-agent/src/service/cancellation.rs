@@ -32,6 +32,25 @@ impl Service {
         true
     }
 
+    /// Request cancellation only for the running owner of this exact window.
+    ///
+    /// The trusted caller must authorize the action and the session separately.
+    /// A reader is not a grant. A true result acknowledges a signal, including
+    /// an already pending one; only the runner's checkpoint proves settlement.
+    /// A stale window never redirects cancellation to another admission.
+    #[must_use]
+    pub fn request_observed_cancel(
+        self: &Arc<Self>,
+        session: &SessionKey,
+        reader: &ObservedTurn,
+    ) -> bool {
+        let Some(cancelled) = self.turns.cancel_observed(session, &reader.0) else {
+            return false;
+        };
+        self.watch_cancellation(session, cancelled);
+        true
+    }
+
     /// Whether a turn owns admission, including preflight and terminal publication.
     #[must_use]
     pub fn turn_busy(&self, session: &SessionKey) -> bool {
@@ -57,6 +76,9 @@ impl Service {
         session: &SessionKey,
         cancelled: turn_coordinator::Cancelled,
     ) {
+        if !cancelled.arm_watch() {
+            return;
+        }
         let service = Arc::downgrade(self);
         let key = session.clone();
         tokio::spawn(async move {

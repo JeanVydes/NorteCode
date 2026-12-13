@@ -1,5 +1,8 @@
 //! Terminal notification belongs to the same permit as the old runner's final writes.
-use super::{Admission, Arc, Execution, Mutex, OwnedSemaphorePermit, PoisonError};
+use super::{
+    Admission, Arc, Cancelled, Execution, Mutex, OwnedSemaphorePermit, PoisonError, SessionKey,
+    TurnCoordinator,
+};
 use crate::service::turn::observations::Window;
 use norte_code_wire::ServerEvent;
 use std::sync::OnceLock;
@@ -12,6 +15,7 @@ pub(super) struct Release {
     handoff: Arc<Mutex<()>>,
     notice: Mutex<Option<Notice>>,
     observed: OnceLock<Arc<Window>>,
+    observed_watch: OnceLock<()>,
 }
 
 impl Release {
@@ -21,6 +25,7 @@ impl Release {
             handoff,
             notice: Mutex::default(),
             observed: OnceLock::new(),
+            observed_watch: OnceLock::new(),
         }
     }
 }
@@ -28,6 +33,45 @@ impl Release {
 impl Admission {
     pub(in crate::service) fn observe(&self, window: Arc<Window>) {
         self.release.observed.get_or_init(|| window);
+    }
+}
+
+impl TurnCoordinator {
+    pub(in crate::service) fn cancel_observed(
+        &self,
+        session: &SessionKey,
+        window: &Arc<Window>,
+    ) -> Option<Cancelled> {
+        // Hold this owner across the comparison and signal. The ordinal alone
+        // cannot prove identity, and Preparing has no cancellable observation.
+        let owner = self.owner(session)?;
+        if !Arc::ptr_eq(owner.release.observed.get()?, window) {
+            return None;
+        }
+        Self::signal(&owner, Some(owner.active()?))
+    }
+}
+
+impl Cancelled {
+    // A bare signal need not have installed a watchdog. Only coalesce watches
+    // for installed observations; a preflight watch may expire before Running.
+    pub(in crate::service) fn arm_watch(&self) -> bool {
+        self.0.upgrade().is_some_and(|owner| {
+            if owner.release.observed.get().is_none() {
+                return true;
+            }
+            match *owner.state.lock().unwrap_or_else(PoisonError::into_inner) {
+                Execution::Preparing => true,
+                Execution::Running(_) => owner.release.observed_watch.set(()).is_ok(),
+                Execution::Publishing(_) | Execution::Finished => false,
+            }
+        })
+    }
+
+    pub(in crate::service) fn claim(&self) -> Option<(u64, Publication)> {
+        let owner = self.0.upgrade()?;
+        let turn = owner.active()?;
+        Some((turn, owner.claim(turn)?))
     }
 }
 
