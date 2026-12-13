@@ -1,5 +1,6 @@
 //! Wire-only witness: a single owner uses the public RAEP client, not host internals.
-use std::num::NonZeroUsize;
+mod exchange;
+pub(super) use exchange::restart_exchange;
 
 use chrono::Utc;
 use raep_client::{Client, Correlated, Delivery, MessageAssembler, Processed};
@@ -40,14 +41,18 @@ pub(super) async fn round_trip(
     binding: Binding,
     session: &SessionId,
 ) -> Result<MessageId> {
+    let mut client = connect(endpoint, binding).await?;
+    let result = exchange::converse(&mut client, endpoint, binding, session).await;
+    client.shutdown().await?;
+    result
+}
+
+async fn connect(endpoint: &Endpoint, binding: Binding) -> Result<Connection> {
     let offer = Negotiate {
         client: ClientId::generate(),
         capabilities: vec![],
     };
-    let mut client = Client::connect(binding.open(endpoint).await?, offer, 32).await?;
-    let result = converse(&mut client, endpoint, binding, session).await;
-    client.shutdown().await?;
-    result
+    Ok(Client::connect(binding.open(endpoint).await?, offer, 32).await?)
 }
 
 fn request(message: Request) -> Envelope<Request> {
@@ -182,8 +187,13 @@ async fn until_terminal(
                 if event.message.is_terminal() {
                     terminal = Some(item.frame);
                 } else {
+                    assert!(
+                        replied.is_none(),
+                        "unexpected event between Closed and terminal"
+                    );
                     if let Some(message) = output.apply(&item)? {
-                        assert!(replied.is_none(), "duplicate completed message");
+                        assert!(matches!(&event.message, Event::Message(observed)
+                            if matches!(&observed.value, raep_types::MessageEvent::Closed(id) if id == &message.value.id)));
                         assert_eq!(
                             message.value.content.as_slice(),
                             &[ContentPart::Text(REPLY.into())]
@@ -205,87 +215,4 @@ async fn until_terminal(
             ));
         }
     }
-}
-
-async fn converse(
-    client: &mut Connection,
-    endpoint: &Endpoint,
-    binding: Binding,
-    session: &SessionId,
-) -> Result<MessageId> {
-    let initial = attach_existing(client, session).await?;
-    let mut output = MessageAssembler::new(
-        &initial,
-        None,
-        NonZeroUsize::new(8).ok_or("zero identities")?,
-        NonZeroUsize::new(16_384).ok_or("zero bytes")?,
-    );
-    let submit = SubmitRequest {
-        attachment: initial.attachment.clone(),
-        invocation: InvocationId::generate(),
-        message: Message {
-            id: MessageId::generate(),
-            content: Content::new(vec![ContentPart::Text(PROMPT.into())])?,
-        },
-    };
-    let (commands, mut inbox) = mpsc::channel(1);
-    commands.try_send(Request::Submit(submit))?;
-    let id = send_queued(client, &mut inbox).await?;
-    let (terminal, assistant_message) = until_terminal(client, &id, &mut output).await?;
-    let prefix = client.cursor().ok_or("no applied prefix")?;
-    let attach = AttachRequest {
-        target: SessionTarget::Existing(initial.session.clone()),
-        access: AttachAccess::Observe,
-        invocation: InvocationId::generate(),
-        after: None,
-    };
-    let id = client
-        .reconnect(
-            binding.open(endpoint).await?,
-            attach,
-            Utc::now().timestamp_millis(),
-        )
-        .await?;
-    let Response::Attached(resumed) = answer(receive(client).await?, &id)? else {
-        return Err("did not reattach".into());
-    };
-    assert_eq!(resumed.mode, AttachMode::Observer);
-    assert_eq!(resumed.session, initial.session);
-    assert_eq!(resumed.stream, initial.stream);
-    assert_ne!(resumed.attachment, initial.attachment);
-    assert_eq!(client.cursor(), Some(prefix));
-
-    let replay = receive(client).await?;
-    assert_eq!(replay.frame, terminal);
-    assert!(matches!(replay.delivery, Delivery::Deliver { .. }));
-    let Frame::Event(event) = &replay.frame else {
-        return Err("terminal not replayed".into());
-    };
-    assert_eq!(
-        resumed.high_water,
-        Some(event.header.metadata.position.sequence)
-    );
-    assert!(matches!(
-        &event.message,
-        Event::Execution(ExecutionObservationPayload {
-            observation: ExecutionObservation::Lifecycle(ExecutionLifecycle::Settled {
-                outcome: ExecutionOutcome::Completed { .. },
-            }),
-            ..
-        })
-    ));
-    assert_unapplied(client, &event.header.metadata.position).await?;
-    assert!(output.apply(&replay)?.is_none());
-    confirm(client, &replay).await?;
-    // Force a subsequent correlated response before shutdown so an earlier
-    // rejection is not silently abandoned in the carrier's receive queue.
-    commands.try_send(Request::Detach(DetachRequest {
-        attachment: resumed.attachment.clone(),
-    }))?;
-    let id = send_queued(client, &mut inbox).await?;
-    assert_eq!(
-        answer(receive(client).await?, &id)?,
-        Response::Detached(resumed.attachment)
-    );
-    Ok(assistant_message)
 }

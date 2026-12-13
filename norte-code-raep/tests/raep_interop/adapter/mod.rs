@@ -20,6 +20,17 @@ pub(super) fn loopback_router(
     config: Arc<HostConfig>,
     uploads: Arc<dyn UploadIndex>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
+    router(runtime, config, uploads, None)
+}
+
+pub(super) const LEASE: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(super) fn router(
+    runtime: &AgentRuntime,
+    config: Arc<HostConfig>,
+    uploads: Arc<dyn UploadIndex>,
+    journal: Option<Arc<dyn raep_ports::DurableSessionJournal>>,
+) -> Result<axum::Router, Box<dyn std::error::Error>> {
     // The maximum visible text leaves room for worst-case JSON escaping and
     // the bounded envelope. RAEP still enforces its actual encoded frame size.
     const FRAME_BYTES: NonZeroU64 = match NonZeroU64::new(64 * 1024) {
@@ -41,7 +52,7 @@ pub(super) fn loopback_router(
         executions,
         OperationRegistry::new(1, 4096, 4096),
     );
-    let limits = ServerConfig {
+    let mut limits = ServerConfig {
         allowed_capabilities: Some(CapabilitySet::default()),
         connection: ConnectionLimits {
             frame_bytes: FRAME_BYTES,
@@ -49,7 +60,17 @@ pub(super) fn loopback_router(
         },
         ..ServerConfig::default()
     };
-    let server = ProtocolServer::with_runtime(limits, binding)?;
+    if journal.is_some() {
+        limits.replay.events = std::num::NonZeroUsize::new(4).ok_or("zero replay")?;
+        limits.admission.receipts_per_session =
+            std::num::NonZeroUsize::new(32).ok_or("zero receipts")?;
+        limits.admission.executions_per_session = limits.admission.receipts_per_session;
+        limits.admission.ownership_lease = LEASE;
+    }
+    let mut server = ProtocolServer::with_runtime(limits, binding)?;
+    if let Some(journal) = journal {
+        server = server.with_durable_journal(journal);
+    }
     let shared = raep_http::shared_state(server, authorizer, policy, 8)?;
     Ok(raep_http::router(shared))
 }
