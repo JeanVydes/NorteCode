@@ -30,6 +30,9 @@ use super::steering::{Steered, Steering};
 use super::turn::parts::clip_report;
 use norte_code_wire::{JobLimits, JobStateExt};
 
+mod foreground;
+use foreground::Foreground;
+
 /// What a call hands back when it is detached before it has anything to show.
 ///
 /// It is a normal tool result, which is the point: the conversation stays
@@ -196,8 +199,7 @@ impl FnExecutor<ShellRequest, ToolOutput> for ShellCalls {
             reported: AtomicBool::new(false),
             terminal_result: Mutex::new(None),
             detach_error: Mutex::new(None),
-            foreground_stdout: Mutex::new(String::new()),
-            foreground_stderr: Mutex::new(String::new()),
+            foreground: Foreground::default(),
             job: Mutex::new(id.clone()),
         });
         if let Some(id) = id.as_deref() {
@@ -288,7 +290,7 @@ async fn await_or_detach(
                 ))?;
                 let _ = detached_tx.send(());
                 detaches.release(session, &token);
-                Ok(name_job(ToolOutput::text(sink.foreground_output()), &id))
+                Ok(name_job(ToolOutput::text(sink.foreground.take()), &id))
             }
     }
 }
@@ -408,8 +410,7 @@ struct ShellProgress {
     /// Why a foreground call could not be adopted as a job.
     detach_error: Mutex<Option<String>>,
     /// Output written before a foreground call is detached by its caller.
-    foreground_stdout: Mutex<String>,
-    foreground_stderr: Mutex<String>,
+    foreground: Foreground,
     /// The job, once there is one.
     job: Mutex<Option<String>>,
 }
@@ -502,50 +503,21 @@ impl ShellProgress {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(terminal);
     }
-
-    fn record_foreground(&self, stream: norte::ToolStream, text: &str) {
-        let output = if matches!(stream, norte::ToolStream::Stderr) {
-            &self.foreground_stderr
-        } else {
-            &self.foreground_stdout
-        };
-        output
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_str(text);
-    }
-
-    fn foreground_output(&self) -> String {
-        let stdout = self
-            .foreground_stdout
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let stderr = self
-            .foreground_stderr
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if stderr.is_empty() {
-            stdout
-        } else if stdout.is_empty() {
-            format!("[stderr]\n{stderr}")
-        } else {
-            format!("{stdout}\n[stderr]\n{stderr}")
-        }
-    }
 }
 
 impl ProgressSink for ShellProgress {
     fn send(&self, progress: ToolProgress) {
         // The call was let go of: it is a job now, and what it writes belongs to
         // whoever reads it later rather than to a turn that has moved on.
-        let is_job = self.eager || self.detach.is_cancelled();
+        let text = String::from_utf8_lossy(&progress.bytes);
+        let is_job = self.eager
+            || !self
+                .foreground
+                .record(progress.stream, &text, || !self.detach.is_cancelled());
         if is_job {
             let _ = self.adopt();
         }
         if !progress.bytes.is_empty() {
-            let text = String::from_utf8_lossy(&progress.bytes).into_owned();
             if is_job {
                 if let Some(index) = self.jobs.write(self.call_id, &text)
                     && let Some(job_id) = self.job_id()
@@ -556,16 +528,13 @@ impl ProgressSink for ShellProgress {
                         norte_code_wire::JobProgressDelta {
                             job_id,
                             stream: super::mapping::stream_label(progress.stream),
-                            delta: text,
+                            delta: text.into_owned(),
                             index,
                         },
                     );
                 }
-            } else {
-                self.record_foreground(progress.stream, &text);
-                if let Some(engine) = &self.engine {
-                    engine.send(progress.clone());
-                }
+            } else if let Some(engine) = &self.engine {
+                engine.send(progress.clone());
             }
         }
         // A stream's closing chunk is its pipe closing. The job is over once

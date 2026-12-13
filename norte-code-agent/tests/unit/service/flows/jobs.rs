@@ -1004,6 +1004,20 @@ async fn stopping_a_session_job_returns_only_after_its_runner_settles() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+// Observe the host's actual receipt, not a filesystem marker written by
+// the shell: the pipe reader need not have run when such a marker appears.
+#[derive(Default)]
+struct ForegroundReceipt(std::sync::Mutex<Vec<u8>>, tokio::sync::Notify);
+impl norte::ProgressSink for ForegroundReceipt {
+    fn send(&self, progress: norte::ToolProgress) {
+        let mut bytes = self.0.lock().unwrap();
+        bytes.extend_from_slice(&progress.bytes);
+        if bytes.starts_with(b"before\n") {
+            self.1.notify_one();
+        }
+    }
+}
+
 #[tokio::test]
 
 async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
@@ -1014,7 +1028,6 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
     // result's own `detached`, whoever asked for it.
     let dir = std::env::temp_dir().join(format!("norte-detach-user-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let first = dir.join("first");
     let later = dir.join("later");
     let jobs = Arc::new(JobRegistry::default());
     let steering = Arc::new(Steering::default());
@@ -1028,28 +1041,20 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
     );
 
     let session = SessionId::new();
-    let watched = first.clone();
+    let received = Arc::new(ForegroundReceipt::default());
+    let watched = received.clone();
     let registry = Arc::clone(&detaches);
-    tokio::spawn(async move {
-        for _ in 0..200 {
-            if watched.exists() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+    let detach = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(5), watched.1.notified())
+            .await
+            .expect("the host received the foreground bytes");
         assert!(registry.detach(session), "there is a call to detach");
     });
-
-    // `echo` puts one line on the pipe and then the process says nothing more
-    // until it touches its marker: no chunk follows the detach.
-    let script = format!(
-        "echo before; touch {}; sleep 2; touch {}",
-        first.display(),
-        later.display()
-    );
+    let script = format!("echo before; sleep 2; touch {}", later.display());
     let request: ShellRequest =
         serde_json::from_value(serde_json::json!({ "script": script })).expect("request");
     let context = ToolContext::new()
+        .with_progress(received)
         .with_session(session)
         .with_call(CallId::new());
     let answer = declaration
@@ -1057,6 +1062,7 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
         .call_with_context(&context, request)
         .await
         .expect("the call answers");
+    detach.await.expect("detach observer");
 
     // The model is told which job owns the rest, because the text it has is only
     // what arrived before the call went.
@@ -1074,6 +1080,10 @@ async fn a_call_detached_from_outside_leaves_a_job_the_model_can_read() {
         "the detached answer retains output produced before Ctrl-G: {text}"
     );
     let job = jobs.get("job-1").expect("a job was registered");
+    assert!(
+        !job.output.contains("before"),
+        "foreground bytes must not be duplicated into the job"
+    );
     assert_eq!(job.state, JobState::Running, "the process is still running");
 
     // And it can be read and stopped, which is what a job is for.
