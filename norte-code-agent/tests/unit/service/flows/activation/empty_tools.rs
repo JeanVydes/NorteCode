@@ -27,8 +27,8 @@ impl norte::AnyFunction for Probe {
         "Metadata probe"
     }
 
-    fn parameters_schema(&self) -> &schemars::Schema {
-        &self.schema
+    fn parameters_schema(&self) -> &serde_json::Value {
+        self.schema.as_value()
     }
 
     async fn execute(

@@ -81,7 +81,7 @@ impl norte::Model for CheckedModel {
     fn reference(&self) -> &norte::ModelRef {
         self.0.reference()
     }
-    fn capabilities(&self) -> &norte::Capabilities {
+    fn capabilities(&self) -> &norte::GenerationCapabilities {
         self.0.capabilities()
     }
     fn continuity(&self) -> &dyn norte::ContinuityAdapter {

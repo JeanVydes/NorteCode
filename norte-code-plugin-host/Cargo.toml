@@ -22,9 +22,9 @@ norte-code-wire = { path = "../norte-code-wire" }
 
 sha2 = { workspace = true }
 async-trait = { workspace = true }
-schemars = { workspace = true }
 
 [dev-dependencies]
+schemars = { workspace = true }
 serde = { workspace = true }
 
 [lints]

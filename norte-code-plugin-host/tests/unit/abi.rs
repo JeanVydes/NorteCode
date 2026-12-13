@@ -6,8 +6,8 @@ fn accepts_plugins_built_for_the_current_interface() {
 }
 
 #[test]
-fn rejects_plugins_built_for_an_older_interface_before_loading_them() {
-    let older = PLUGIN_ABI_VERSION - 1;
+fn rejects_the_native_tool_interface_with_schemars_schema() {
+    let older = 15;
     let error = validate_abi(older).expect_err("older ABI must be rejected");
     assert!(error.contains(&format!("plugin interface {older}")));
     assert!(error.contains(&format!("host speaks {PLUGIN_ABI_VERSION}")));

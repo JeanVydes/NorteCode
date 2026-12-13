@@ -44,9 +44,9 @@ impl NorteCodeRaepHost {
                     *modality_count = modality_count.saturating_add(1);
                     let modality_limits = session_spec
                         .as_ref()
-                        .and_then(|spec| spec.capabilities.modalities.limits(modality));
+                        .and_then(|spec| spec.capabilities.modalities().limits(modality));
                     if modality_limits
-                        .and_then(|limits| limits.max_count)
+                        .and_then(norte::ModalityLimits::max_count)
                         .is_some_and(|max| *modality_count > max)
                     {
                         return Err(HostError::InvalidFrame(format!(
@@ -84,7 +84,7 @@ impl NorteCodeRaepHost {
                         )
                         .await?;
                     if modality_limits
-                        .and_then(|limits| limits.max_bytes)
+                        .and_then(norte::ModalityLimits::max_bytes)
                         .is_some_and(|max| upload.bytes > max)
                     {
                         return Err(HostError::InvalidFrame(format!(

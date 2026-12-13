@@ -105,12 +105,12 @@ pub(crate) fn kind_of_mime(mime: &str) -> MediaKind {
 /// way out: declare it under the provider's `models` block or use an
 /// image-capable model: is in the message for the same reason.
 pub(crate) fn unsupported_attachment(
-    capabilities: &norte::Capabilities,
+    capabilities: &norte::GenerationCapabilities,
     attachments: &[Attachment],
 ) -> Option<(ErrorCode, String)> {
     for attachment in attachments {
         let modality = norte::Modality::from(kind_of_mime(&attachment.mime));
-        if capabilities.modalities.supports_input(modality) {
+        if capabilities.modalities().supports_input(modality) {
             continue;
         }
         return Some((

@@ -137,7 +137,7 @@ impl norte::Model for GatedChildModel {
     fn reference(&self) -> &norte::ModelRef {
         self.parent.reference()
     }
-    fn capabilities(&self) -> &norte::Capabilities {
+    fn capabilities(&self) -> &norte::GenerationCapabilities {
         self.parent.capabilities()
     }
     fn continuity(&self) -> &dyn norte::ContinuityAdapter {

@@ -6,13 +6,67 @@ use super::{
 };
 use crate::{ModelSpec, runtime::Harness};
 use norte::{
-    Error,
+    Error, GenerationCapabilities, ParameterSupport, SupportedParam,
     id::{VendorExtensionKey, WireFamily},
     model::TurnOptions,
 };
 use norte_code_wire::{Reasoning, SessionKey};
 use std::sync::Arc;
 mod policy;
+
+#[cfg(test)]
+#[path = "../../tests/unit/service/inference.rs"]
+mod tests;
+
+#[derive(Debug, thiserror::Error)]
+#[error("selected model cannot enforce the original route's output limit")]
+struct OutputLimitUnavailable;
+
+/// A model ceiling does not imply that the request can control output length.
+/// An alternative must still respect the original route's ceiling, either by
+/// construction or through an explicitly supported request parameter.
+fn routed_output_limit(
+    original: Option<u64>,
+    selected: &GenerationCapabilities,
+) -> Result<Option<u64>, OutputLimitUnavailable> {
+    let ceiling = selected.max_output();
+    match selected
+        .generation()
+        .support(SupportedParam::MaxOutputTokens)
+    {
+        ParameterSupport::Supported => Ok(match (original, ceiling) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }),
+        ParameterSupport::Unknown | ParameterSupport::Unsupported => {
+            if let Some(limit) = original
+                && ceiling.is_none_or(|max| max > limit)
+            {
+                return Err(OutputLimitUnavailable);
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// Parses profile-owned wire extension keys before the provider is called.
+fn apply_wire_extensions(
+    options: &mut TurnOptions,
+    profile: &norte_code_config::Config,
+) -> norte::Result<()> {
+    for (key, value) in &profile.extensions {
+        let (family, path) = key.split_once(':').ok_or_else(|| {
+            Error::InvalidInput(
+                "invalid vendor extension key; expected <wire-family>:<path>".to_owned(),
+            )
+        })?;
+        options.extensions.insert(
+            VendorExtensionKey::new(WireFamily::new(family.to_owned())?, path.to_owned())?,
+            value.clone(),
+        );
+    }
+    Ok(())
+}
 
 impl Service {
     pub(super) fn effective_spec_at(
@@ -73,7 +127,7 @@ impl Service {
             .ok_or_else(|| self.missing_model_error_for_session(key))?;
         let profile = self.profile_for_session_in(key, &state)?;
         self.check_fixed_ports(Some(key), &profile, gate.is_some())?;
-        let original_cap = spec.capabilities.max_output;
+        let original_cap = spec.capabilities.max_output();
         if let Some(host) = self.plugin_configuration.get()
             && state.routes_validated
         {
@@ -92,26 +146,21 @@ impl Service {
             return Ok(None);
         }
         let mut options = TurnOptions::default();
-        options.params.max_output_tokens = match (original_cap, spec.capabilities.max_output) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        options.params.max_output_tokens =
+            match routed_output_limit(original_cap, &spec.capabilities) {
+                Ok(limit) => limit,
+                Err(error) if previous.is_some() => {
+                    tracing::warn!(%error, "declined fallback; retrying the admitted route");
+                    return Ok(None);
+                }
+                Err(error) => return Err(Error::InvalidInput(error.to_string()).into()),
+            };
         options.reasoning = Some(super::models::resolve_reasoning(
             requested.as_ref(),
             &profile.reasoning.default,
-            &spec.capabilities.reasoning,
+            spec.capabilities.reasoning(),
         )?);
-        for (key, value) in &profile.extensions {
-            let (family, path) = key.split_once(':').ok_or_else(|| {
-                Error::InvalidInput(
-                    "invalid vendor extension key; expected <wire-family>:<path>".to_owned(),
-                )
-            })?;
-            options.extensions.insert(
-                VendorExtensionKey::new(WireFamily::new(family.to_owned())?, path.to_owned())?,
-                value.clone(),
-            );
-        }
+        apply_wire_extensions(&mut options, &profile)?;
         let engine = self
             .engine_with_layers(&spec, Some(key), gate.clone(), None)?
             .with_prompt_override(self.bound_prompt(key))
@@ -133,7 +182,7 @@ impl Service {
         let automatic = self.automatic_projection(
             key,
             &profile,
-            spec.capabilities.max_context,
+            spec.capabilities.max_context(),
             state.revision(),
         );
         let revision = state.revision();

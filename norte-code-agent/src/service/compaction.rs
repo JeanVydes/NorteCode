@@ -47,7 +47,7 @@ impl Service {
         {
             return Ok(false);
         }
-        let Some(max_context) = spec.capabilities.max_context else {
+        let Some(max_context) = spec.capabilities.max_context() else {
             return Ok(false);
         };
         let engine = self.engine(spec, Some(key))?;
@@ -214,7 +214,7 @@ impl Service {
                 .read(key, |r| r.durable.compaction_baseline)
                 .ok_or(ServiceError::TurnGateClosed)?;
             plan.nominate(&*retention.policy, baseline)?;
-            retention::check_seed(&plan.seed(""), spec.capabilities.max_context)?;
+            retention::check_seed(&plan.seed(""), spec.capabilities.max_context())?;
         }
         if !plan.has_conversation() {
             return Err(ServiceError::Compaction(
@@ -235,7 +235,7 @@ impl Service {
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
             &settings.reasoning.default,
-            &spec.capabilities.reasoning,
+            spec.capabilities.reasoning(),
         )?;
         // The reservation spans dispatch and publication of the resulting graph.
         // It holds no lock across model/store I/O. Every early exit drops it.
@@ -280,7 +280,7 @@ impl Service {
         }
         let seed = plan.seed(&summary);
         if inputs.retention.is_some() {
-            retention::check_seed(&seed, spec.capabilities.max_context)?;
+            retention::check_seed(&seed, spec.capabilities.max_context())?;
         }
         let fresh = engine.create().await?;
         let anchor = self.compaction_anchor(key, &state, fresh.id)?;

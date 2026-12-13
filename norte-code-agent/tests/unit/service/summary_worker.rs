@@ -1,6 +1,6 @@
 //! Real host supervisor + selected Anthropic adapter over isolated loopback.
 use super::*;
-use norte::{Modality, StreamingGranularity, SupportedParam};
+use norte::{GenerationSupport, Modality, StreamingGranularity, SupportedParam};
 use norte_code_wire::catalog::AuthKind;
 use norte_testing::files_server::{Answer, Server};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,17 +36,18 @@ async fn fixture(base: &str) -> Result<Prepared, ErrBox> {
     m.schema = WireSchema::Anthropic;
     m.auth = Some(AuthKind::Disabled);
     m.api_key = ApiKey::new("");
-    m.capabilities = Capabilities::builder()
+    m.capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)
         .max_output(8)
         .max_context(12)
-        .build();
-    m.capabilities
-        .generation
-        .supported
-        .insert(SupportedParam::MaxOutputTokens);
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::MaxOutputTokens)
+                .build(),
+        )
+        .build()?;
     let owner = PluginId::new("context-compaction");
     let epoch = Uuid::new_v4();
     let mut cfg = config();

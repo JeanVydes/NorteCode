@@ -194,7 +194,7 @@ async fn two_sessions_run_turns_concurrently() {
         fn build(
             &self,
             _spec: &ModelSpec,
-            _capabilities: &Capabilities,
+            _capabilities: &GenerationCapabilities,
         ) -> Result<Arc<dyn Model>, ServiceError> {
             Ok(
                 Arc::new(ScriptedModel::new(self.reference.clone()).turn_text("ok"))

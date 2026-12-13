@@ -95,8 +95,8 @@ impl BudgetedSummaryModel {
             .params
             .max_output_tokens
             .ok_or(SummaryRefusal::Shape)?;
-        let window = caps.max_context.ok_or(SummaryRefusal::Shape)?;
-        let cap = caps.max_output.ok_or(SummaryRefusal::Shape)?;
+        let window = caps.max_context().ok_or(SummaryRefusal::Shape)?;
+        let cap = caps.max_output().ok_or(SummaryRefusal::Shape)?;
         if output == 0 || output > max_output || output > cap || output > window {
             return Err(SummaryRefusal::Budget);
         }
@@ -109,12 +109,12 @@ impl BudgetedSummaryModel {
             || !request.tools.is_empty()
             || !request.extensions.is_empty()
             || !request.cache_boundaries.is_empty()
-            || !caps.modalities.input.contains_key(&Modality::Text)
-            || !caps.modalities.output.contains(&Modality::Text)
-            || caps.streaming.is_none()
+            || !caps.modalities().input().contains_key(&Modality::Text)
+            || !caps.modalities().output().contains(&Modality::Text)
+            || caps.streaming().is_none()
             || !caps
-                .generation
-                .supported
+                .generation()
+                .supported()
                 .contains(&SupportedParam::MaxOutputTokens)
             || caps.check_generation(m, &request.params).is_err()
             || !matches!(request.messages.as_slice(), [msg] if msg.role==Role::User && msg.origin.is_none() && msg.cache.is_critical()

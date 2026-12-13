@@ -274,10 +274,14 @@ fn audio_service() -> Arc<Service> {
     let mut spec = scripted_spec();
     // Keep the scripted model's function tools: the real host offers them
     // even when this particular prompt only asks for audio.
-    spec.capabilities = norte_testing::text_capabilities();
-    spec.capabilities
-        .modalities
-        .allow_output(norte::Modality::Audio);
+    let baseline = norte_testing::text_capabilities();
+    spec.capabilities = scripted_capabilities()
+        .generation(baseline.generation().clone())
+        .reasoning(baseline.reasoning().clone())
+        .tool_kinds(baseline.tool_kinds().iter().copied())
+        .output(norte::Modality::Audio)
+        .build()
+        .expect("valid audio capabilities");
     let reference = norte::ModelRef::new(
         norte::ProviderId::new("test").expect("provider"),
         norte::ModelId::new("scripted").expect("model"),
@@ -926,7 +930,7 @@ impl norte_code_agent::ModelFactory for SingleModel {
     fn build(
         &self,
         _spec: &norte_code_agent::ModelSpec,
-        _capabilities: &norte::Capabilities,
+        _capabilities: &norte::GenerationCapabilities,
     ) -> Result<Arc<dyn norte::Model>, norte_code_agent::ServiceError> {
         Ok(Arc::clone(&self.0))
     }
@@ -979,6 +983,13 @@ async fn scripted_plugin_host(
     (host, service, session_id)
 }
 
+fn scripted_capabilities() -> norte::GenerationCapabilitiesBuilder {
+    norte::GenerationCapabilities::builder()
+        .streaming(norte::StreamingGranularity::Delta)
+        .input(norte::Modality::Text)
+        .output(norte::Modality::Text)
+}
+
 /// The spec a scripted host session runs with.
 fn scripted_spec() -> norte_code_agent::ModelSpec {
     norte_code_agent::ModelSpec {
@@ -989,11 +1000,9 @@ fn scripted_spec() -> norte_code_agent::ModelSpec {
         api_key: norte_code_config::ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        capabilities: norte::Capabilities::builder()
-            .streaming(norte::StreamingGranularity::Delta)
-            .input(norte::Modality::Text)
-            .output(norte::Modality::Text)
-            .build(),
+        capabilities: scripted_capabilities()
+            .build()
+            .expect("valid scripted capabilities"),
         headers: std::collections::BTreeMap::new(),
         http: norte_code_config::ProviderHttpConfig::default(),
     }

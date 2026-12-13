@@ -167,8 +167,8 @@ impl AnyFunction for BoundFunction {
     fn description(&self) -> &str {
         &self.binding.contribution.description
     }
-    fn parameters_schema(&self) -> &schemars::Schema {
-        &self.binding.contribution.parameters
+    fn parameters_schema(&self) -> &serde_json::Value {
+        self.binding.contribution.parameters.as_value()
     }
     async fn execute(
         &self,

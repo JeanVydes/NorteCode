@@ -49,19 +49,28 @@ fn a_quirk_is_supported_by_the_adapter_of_its_wire() {
 
 #[test]
 fn only_anthropic_caches_explicitly() {
-    assert_eq!(WireSchema::Anthropic.cache_mode(), CacheMode::Explicit);
-    assert_eq!(WireSchema::OpenAI.cache_mode(), CacheMode::Automatic);
-    assert_eq!(WireSchema::Google.cache_mode(), CacheMode::Automatic);
+    assert_eq!(
+        WireSchema::Anthropic.cache_mechanism(),
+        CacheMechanism::Explicit
+    );
+    assert_eq!(
+        WireSchema::OpenAI.cache_mechanism(),
+        CacheMechanism::Automatic
+    );
+    assert_eq!(
+        WireSchema::Google.cache_mechanism(),
+        CacheMechanism::Automatic
+    );
 }
 
 #[test]
 fn a_model_that_takes_tools_declares_the_function_tool_kind() {
-    let declared = capabilities(&model(), WireSchema::OpenAI);
-    assert!(declared.tool_kinds.contains(&ToolKind::Function));
-    assert_eq!(declared.max_context, Some(128_000));
-    assert_eq!(declared.max_output, Some(8_192));
-    assert!(declared.modalities.supports_input(Modality::Image));
-    assert!(declared.modalities.supports_output(Modality::Text));
+    let declared = capabilities(&model(), WireSchema::OpenAI).expect("valid capabilities");
+    assert!(declared.tool_kinds().contains(&ToolKind::Function));
+    assert_eq!(declared.max_context(), Some(128_000));
+    assert_eq!(declared.max_output(), Some(8_192));
+    assert!(declared.modalities().supports_input(Modality::Image));
+    assert!(declared.modalities().supports_output(Modality::Text));
 }
 
 #[test]
@@ -71,8 +80,8 @@ fn a_model_with_no_parameter_list_takes_no_tools() {
     // what the provider declared.
     let mut bare = model();
     bare.supported_params.clear();
-    let declared = capabilities(&bare, WireSchema::OpenAI);
-    assert!(!declared.tool_kinds.contains(&ToolKind::Function));
+    let declared = capabilities(&bare, WireSchema::OpenAI).expect("valid capabilities");
+    assert!(!declared.tool_kinds().contains(&ToolKind::Function));
 }
 
 #[test]
@@ -80,7 +89,8 @@ fn structured_output_follows_the_parameter_list() {
     let mut sample = model();
     assert!(
         capabilities(&sample, WireSchema::OpenAI)
-            .structured_output
+            .expect("valid capabilities")
+            .structured_output()
             .is_empty()
     );
     sample
@@ -88,7 +98,8 @@ fn structured_output_follows_the_parameter_list() {
         .push(SupportedParam::StructuredOutput);
     assert!(
         capabilities(&sample, WireSchema::OpenAI)
-            .structured_output
+            .expect("valid capabilities")
+            .structured_output()
             .contains(&StructuredOutputMode::JsonSchema)
     );
 }
@@ -98,9 +109,9 @@ fn an_empty_modality_list_is_text_and_not_nothing() {
     let mut bare = model();
     bare.modalities.input.clear();
     bare.modalities.output.clear();
-    let declared = capabilities(&bare, WireSchema::OpenAI);
-    assert!(declared.modalities.supports_input(Modality::Text));
-    assert!(declared.modalities.supports_output(Modality::Text));
+    let declared = capabilities(&bare, WireSchema::OpenAI).expect("valid capabilities");
+    assert!(declared.modalities().supports_input(Modality::Text));
+    assert!(declared.modalities().supports_output(Modality::Text));
 }
 
 #[test]
@@ -114,10 +125,10 @@ fn a_mandatory_model_cannot_be_turned_off() {
         supported_efforts: vec![SupportedEffort::Low, SupportedEffort::High],
         ..Declared::default()
     };
-    let declared = reasoning(&sample);
-    assert!(declared.supported);
-    assert!(!declared.can_disable, "mandatory means it cannot be off");
-    assert!(declared.efforts.contains(&ReasoningEffort::High));
+    let declared = reasoning(&sample).expect("valid reasoning");
+    assert!(declared.supported());
+    assert!(!declared.can_disable(), "mandatory means it cannot be off");
+    assert!(declared.efforts().contains(&ReasoningEffort::High));
 }
 
 #[test]
@@ -134,24 +145,24 @@ fn efforts_and_the_default_are_both_offered() {
         budget_supported: true,
         ..Declared::default()
     };
-    let declared = reasoning(&sample);
-    assert!(declared.supported);
-    assert!(declared.can_disable);
-    assert!(declared.efforts.contains(&ReasoningEffort::Low));
-    assert!(declared.efforts.contains(&ReasoningEffort::XHigh));
+    let declared = reasoning(&sample).expect("valid reasoning");
+    assert!(declared.supported());
+    assert!(declared.can_disable());
+    assert!(declared.efforts().contains(&ReasoningEffort::Low));
+    assert!(declared.efforts().contains(&ReasoningEffort::XHigh));
     assert!(
-        declared.efforts.contains(&ReasoningEffort::Medium),
+        declared.efforts().contains(&ReasoningEffort::Medium),
         "the default is offered whether or not the list repeats it"
     );
-    assert!(declared.supports_budget);
+    assert!(declared.supports_budget());
 }
 
 #[test]
 fn a_model_that_does_not_reason_declares_nothing() {
-    let declared = reasoning(&model());
-    assert!(!declared.supported);
-    assert!(declared.efforts.is_empty());
-    assert!(!declared.can_disable);
+    let declared = reasoning(&model()).expect("valid reasoning");
+    assert!(!declared.supported());
+    assert!(declared.efforts().is_empty());
+    assert!(!declared.can_disable());
 }
 
 #[test]
@@ -159,9 +170,9 @@ fn a_parameter_that_is_a_feature_becomes_one() {
     let mut sample = model();
     sample.supported_params.push(SupportedParam::ToolChoice);
     sample.supported_params.push(SupportedParam::Logprobs);
-    let declared = capabilities(&sample, WireSchema::OpenAI);
-    assert!(declared.features.contains(&Feature::ForcedToolChoice));
-    assert!(declared.features.contains(&Feature::Logprobs));
+    let declared = capabilities(&sample, WireSchema::OpenAI).expect("valid capabilities");
+    assert!(declared.features().contains(&Feature::ForcedToolChoice));
+    assert!(declared.features().contains(&Feature::Logprobs));
 }
 
 #[test]
@@ -191,15 +202,15 @@ fn every_documented_parameter_is_accepted() {
         SupportedParam::TopK,
         SupportedParam::Verbosity,
     ];
-    let declared = capabilities(&sample, WireSchema::OpenAI);
-    assert!(declared.tool_kinds.contains(&ToolKind::Function));
+    let declared = capabilities(&sample, WireSchema::OpenAI).expect("valid capabilities");
+    assert!(declared.tool_kinds().contains(&ToolKind::Function));
     assert!(
         declared
-            .structured_output
+            .structured_output()
             .contains(&StructuredOutputMode::JsonSchema)
     );
-    assert!(declared.features.contains(&Feature::ForcedToolChoice));
-    assert!(declared.features.contains(&Feature::Logprobs));
+    assert!(declared.features().contains(&Feature::ForcedToolChoice));
+    assert!(declared.features().contains(&Feature::Logprobs));
 }
 
 #[test]
@@ -207,19 +218,43 @@ fn catalogue_completeness_controls_missing_parameter_support() {
     use norte::ParameterSupport;
 
     let mut entry = model();
-    let caps = capabilities(&entry, WireSchema::OpenAI);
+    let caps = capabilities(&entry, WireSchema::OpenAI).expect("valid capabilities");
     assert_eq!(
-        caps.generation.support(SupportedParam::Temperature),
+        caps.generation().support(SupportedParam::Temperature),
         ParameterSupport::Supported
     );
     assert_eq!(
-        caps.generation.support(SupportedParam::Seed),
+        caps.generation().support(SupportedParam::Seed),
         ParameterSupport::Unknown
     );
     entry.supported_params_complete = true;
-    let caps = capabilities(&entry, WireSchema::OpenAI);
+    let caps = capabilities(&entry, WireSchema::OpenAI).expect("valid capabilities");
     assert_eq!(
-        caps.generation.support(SupportedParam::Seed),
+        caps.generation().support(SupportedParam::Seed),
         ParameterSupport::Unsupported
     );
+}
+
+#[test]
+fn default_effort_without_an_effort_list_is_still_supported() {
+    let mut entry = model();
+    entry.reasoning.default_effort = Some(SupportedEffort::Medium);
+    let caps = capabilities(&entry, WireSchema::OpenAI).expect("valid default effort");
+    assert!(caps.reasoning().supported());
+    assert!(
+        caps.reasoning()
+            .efforts()
+            .contains(&ReasoningEffort::Medium)
+    );
+    assert!(!caps.reasoning().can_disable());
+}
+
+#[test]
+fn invalid_generation_limits_propagate_to_the_caller() {
+    let mut entry = model();
+    entry.limit.output = Some(0);
+    assert!(matches!(
+        capabilities(&entry, WireSchema::OpenAI),
+        Err(norte::Error::InvalidInput(_))
+    ));
 }

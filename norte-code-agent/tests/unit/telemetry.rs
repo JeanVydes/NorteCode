@@ -46,7 +46,7 @@ async fn an_exhausted_stream_records_an_ok_row() {
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
         api_key: norte_code_config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };
@@ -125,7 +125,7 @@ async fn records_first_output_and_first_visible_text_separately() {
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
         api_key: norte_code_config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };
@@ -162,6 +162,7 @@ async fn records_first_output_and_first_visible_text_separately() {
             resolved_model: Some("test-served".to_owned()),
             provider_request_id: None,
             provider_response_id: None,
+            provider_conversation_id: None,
         },
         StreamEvent::Finish(norte::FinishReason::Stop),
     ];
@@ -197,7 +198,7 @@ async fn cancelled_row(
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
         api_key: norte_code_config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };

@@ -54,7 +54,11 @@ struct Routes {
     next: Arc<ScriptedModel>,
 }
 impl ModelFactory for Routes {
-    fn build(&self, spec: &ModelSpec, _: &Capabilities) -> Result<Arc<dyn Model>, ServiceError> {
+    fn build(
+        &self,
+        spec: &ModelSpec,
+        _: &GenerationCapabilities,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
         if spec.model == "other" {
             Ok(self.next.clone())
         } else {

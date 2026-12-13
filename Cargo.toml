@@ -36,12 +36,12 @@ authors = ["Jean Vides <j@vyde.dev>"]
 # Norte Code is a host that sits on top of Norte; it never forks it. Norte is
 # pulled over git at a reviewed revision, which this application commits.
 [workspace.dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
-norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
+norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
+norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "462d687c65903face0507422eddbdce8c58a92ec", package = "raep-types" }
-norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
-norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
-norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "a9116c7f624d9888302573c1f7ad265ae3225ba6" }
+norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
+norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
+norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
 
 async-trait = "0.1.89"
 axum = { version = "0.8", features = ["ws"] }

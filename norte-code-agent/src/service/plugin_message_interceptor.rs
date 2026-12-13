@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use norte::domain::part::Part;
 use norte::{
-    BlobStore, CallId, Capabilities, MediaKind, MediaSource, Message, Modality, Result, Role,
+    BlobStore, CallId, GenerationCapabilities, MediaSource, Message, Modality, Result, Role,
 };
 use norte_code_wire::{PluginId, PluginMessageRejection};
 
@@ -19,20 +19,14 @@ use super::plugin_messages::{PendingPluginMessage, PendingToolMessage, PluginMes
 struct SupportedModalities(BTreeSet<Modality>);
 
 impl SupportedModalities {
-    fn new(capabilities: &Capabilities) -> Self {
-        Self(capabilities.modalities.input.keys().copied().collect())
+    fn new(capabilities: &GenerationCapabilities) -> Self {
+        Self(capabilities.modalities().input().keys().copied().collect())
     }
 
     fn accepts(&self, part: &Part) -> bool {
         let modality = match part {
             Part::Text(_) => Modality::Text,
-            Part::Media(media) => match media.kind {
-                MediaKind::Image => Modality::Image,
-                MediaKind::Audio => Modality::Audio,
-                MediaKind::Video => Modality::Video,
-                MediaKind::Document => Modality::Document,
-                _ => return false,
-            },
+            Part::Media(media) => Modality::from(media.kind),
             _ => return false,
         };
         self.0.contains(&modality)
@@ -52,7 +46,7 @@ impl PluginMessageInterceptor {
         messages: Arc<PluginMessages>,
         blobs: Arc<dyn BlobStore>,
         config: &norte_code_config::PluginMessagesConfig,
-        capabilities: &Capabilities,
+        capabilities: &GenerationCapabilities,
     ) -> Self {
         Self {
             messages,

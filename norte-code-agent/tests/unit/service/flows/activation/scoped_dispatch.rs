@@ -35,7 +35,11 @@ impl ModelFactory for Factory {
     fn fixed_text_model(&self, s: &ModelSpec) -> Result<Arc<dyn Model>, ServiceError> {
         self.build(s, &s.capabilities)
     }
-    fn build(&self, s: &ModelSpec, _: &Capabilities) -> Result<Arc<dyn Model>, ServiceError> {
+    fn build(
+        &self,
+        s: &ModelSpec,
+        _: &GenerationCapabilities,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
         if (s.provider.as_str(), s.model.as_str(), s.endpoint.as_str())
             != ("test", "scripted", self.0.endpoint.as_str())
         {

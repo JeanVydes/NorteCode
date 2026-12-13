@@ -37,37 +37,26 @@ use crate::runtime::{Harness, HarnessConfig, Store};
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
+/// use std::sync::Arc;
+/// use norte::{InMemoryBlobStore, Message};
+/// use norte_code_agent::runtime::HarnessBuilder;
+/// use norte_code_store_memory::InMemoryStore;
+/// use norte_testing::ScriptedModel;
 ///
-/// use norte::{Capabilities, Message, Modality, ToolRegistry};
-/// /// use norte_openai::presets::openai;
-///
-/// let capabilities = Capabilities::builder()
-///     .input(Modality::Text)
-///     .output(Modality::Text)
-///     .build();
-///
-/// // Built once, at the edge of the program; nothing above the `Model` port
-/// // learns which vendor answered.
-/// let key = std::env::var("OPENAI_API_KEY").expect("key");
-/// let model = Arc::new(openai("gpt-5", key, capabilities).expect("model"));
-///
-/// let engine = HarnessBuilder::new()
-///     .store(Arc::new(InMemoryStore::new()))
-///     .blobs(Arc::new(InMemoryBlobStore::new()))
-///     .model(model)
-///     .tools(ToolRegistry::new())
-///     .build()
-///     .expect("engine");
-///
-/// let session = engine.create().await.expect("session");
-///
-/// // The outcome carries the turn's parts, its usage and why it stopped.
-/// let outcome = engine
-///     .send(session.id, Message::user("Hello!"))
-///     .finish()
-///     .await
-///     .expect("turn");
+/// #[tokio::main]
+/// async fn main() -> norte::Result<()> {
+///     let reference = norte_testing::model("test/scripted");
+///     let model = ScriptedModel::new(reference).turn_text("Hello!");
+///     let engine = HarnessBuilder::new()
+///         .store(Arc::new(InMemoryStore::new()))
+///         .blobs(Arc::new(InMemoryBlobStore::new()))
+///         .model(Arc::new(model))
+///         .build()?;
+///     let session = engine.create().await?;
+///     engine.send(session.id, Message::user("Hello!")).finish().await?;
+///     Ok(())
+/// }
 /// ```
 #[derive(Default)]
 pub struct HarnessBuilder {

@@ -1,6 +1,6 @@
 //! Mapping a catalogue model to Norte's capability declaration.
 //!
-//! This is the one place where a provider fact becomes [`norte::Capabilities`].
+//! This is the one place where a provider fact becomes [`norte::GenerationCapabilities`].
 //! Every mapping here is total and from an enum to an enum: a name the
 //! catalogue does not carry is a name that was never in the file, because the
 //! file's enums refused it at parse time. Nothing is guessed and nothing is
@@ -8,11 +8,9 @@
 //! is the authority on what a model can do, and the configuration no longer
 //! holds a second opinion.
 
-use std::collections::BTreeSet;
-
 use norte::{
-    CacheMode, Capabilities, Feature, GenerationSupport, Modality, Reasoning, ReasoningEffort,
-    StreamingGranularity, StructuredOutputMode, SupportedParam, ToolKind,
+    CacheMechanism, Feature, GenerationCapabilities, GenerationSupport, Modality, Reasoning,
+    ReasoningEffort, StreamingGranularity, StructuredOutputMode, SupportedParam, ToolKind,
 };
 
 use norte_code_wire::catalog::{Model, SupportedEffort, WireSchema};
@@ -42,7 +40,7 @@ pub trait WireSchemaExt {
     /// Anthropic's cache is explicit — the request marks the blocks it wants
     /// cached — and the other two do it themselves from the prefix.
     #[must_use]
-    fn cache_mode(self) -> CacheMode;
+    fn cache_mechanism(self) -> CacheMechanism;
 }
 impl WireSchemaExt for WireSchema {
     fn family(self) -> &'static str {
@@ -56,39 +54,22 @@ impl WireSchemaExt for WireSchema {
     }
 
     fn supports_quirk(self, quirk: &norte::http::Quirk) -> bool {
-        use norte::http::WireAdapter as _;
         match self {
-            Self::OpenAI => norte::OpenAiChat::supports(quirk),
-            Self::Responses => norte::OpenAiResponses::supports(quirk),
-            Self::Anthropic => norte::AnthropicMessages::supports(quirk),
-            Self::Google => norte::GeminiGenerate::supports(quirk),
+            Self::OpenAI => norte::openai::OpenAiChat::supports(quirk),
+            Self::Responses => norte::openai::OpenAiResponses::supports(quirk),
+            Self::Anthropic => norte::anthropic::AnthropicMessages::supports(quirk),
+            Self::Google => norte::gemini::GeminiGenerate::supports(quirk),
             Self::Bedrock => norte::bedrock::BedrockConverse::supports(quirk),
         }
     }
 
-    fn cache_mode(self) -> CacheMode {
+    fn cache_mechanism(self) -> CacheMechanism {
         match self {
-            Self::Anthropic => CacheMode::Explicit,
-            Self::OpenAI | Self::Google | Self::Responses | Self::Bedrock => CacheMode::Automatic,
+            Self::Anthropic => CacheMechanism::Explicit,
+            Self::OpenAI | Self::Google | Self::Responses | Self::Bedrock => {
+                CacheMechanism::Automatic
+            }
         }
-    }
-}
-
-/// A catalogue modality as the engine's own.
-///
-/// The catalogue carries the same set the engine names, so the mapping is
-/// total and the compiler flags a variant added on either side.
-#[must_use]
-fn convert_modality(modality: norte_code_wire::Modality) -> Modality {
-    match modality {
-        norte_code_wire::Modality::Image => Modality::Image,
-        norte_code_wire::Modality::Audio => Modality::Audio,
-        norte_code_wire::Modality::Video => Modality::Video,
-        norte_code_wire::Modality::Document => Modality::Document,
-        // Text, and any modality a newer Norte adds that this build cannot
-        // name: the catalogue said nothing about it, and text is the one
-        // every model can hold.
-        _ => Modality::Text,
     }
 }
 
@@ -96,16 +77,21 @@ fn convert_modality(modality: norte_code_wire::Modality) -> Modality {
 ///
 /// A missing limit stays absent, which makes compaction refuse for that model
 /// with a visible warning instead of guessing at a window it does not know.
-#[must_use]
-pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
-    let mut builder = Capabilities::builder()
+///
+/// # Errors
+///
+/// Returns the SDK validation error for inconsistent reasoning or token limits.
+pub fn capabilities(model: &Model, schema: WireSchema) -> norte::Result<GenerationCapabilities> {
+    let mut builder = GenerationCapabilities::builder()
         .streaming(StreamingGranularity::Delta)
-        .cache(schema.cache_mode())
-        .reasoning(reasoning(model))
-        .generation(GenerationSupport {
-            supported: model.supported_params.iter().copied().collect(),
-            complete: model.supported_params_complete,
-        });
+        .cache_mechanism(schema.cache_mechanism())
+        .reasoning(reasoning(model)?)
+        .generation(
+            GenerationSupport::builder()
+                .supported_parameters(model.supported_params.iter().copied())
+                .complete(model.supported_params_complete)
+                .build(),
+        );
 
     // An empty input list means the file said nothing, and an entry that says
     // nothing is not an entry that refuses everything: a model that accepted no
@@ -114,13 +100,13 @@ pub fn capabilities(model: &Model, schema: WireSchema) -> Capabilities {
         builder = builder.input(Modality::Text);
     }
     for modality in &model.modalities.input {
-        builder = builder.input(convert_modality(*modality));
+        builder = builder.input(*modality);
     }
     if model.modalities.output.is_empty() {
         builder = builder.output(Modality::Text);
     }
     for modality in &model.modalities.output {
-        builder = builder.output(convert_modality(*modality));
+        builder = builder.output(*modality);
     }
 
     for feature in features(model) {
@@ -169,41 +155,33 @@ fn features(model: &Model) -> Vec<Feature> {
 /// `mandatory` is what makes `can_disable` false: a model that always reasons
 /// cannot be asked not to, which is a fact about the model and not a default a
 /// person may change.
-#[must_use]
-pub fn reasoning(model: &Model) -> Reasoning {
+///
+/// # Errors
+///
+/// Returns the SDK validation error for inconsistent reasoning declarations.
+pub fn reasoning(model: &Model) -> norte::Result<Reasoning> {
     let declared = &model.reasoning;
-    let mut efforts: BTreeSet<ReasoningEffort> = declared
-        .supported_efforts
-        .iter()
-        .filter_map(|effort| effort_of(*effort))
-        .collect();
-    if let Some(default) = declared.default_effort.and_then(effort_of) {
-        efforts.insert(default);
-    }
-    // A model that reasons but declares no effort at all still reasons: the
-    // declaration says so, and refusing every setting would leave a control the
-    // provider offers unusable. The effort set stays empty in that case, which
-    // is what leaves the neutral request as the only choice.
+    let default = declared.default_effort.and_then(effort_of);
     let supported = declared.mandatory
         || declared.default_enabled
         || declared.budget_supported
+        || default.is_some()
         || !declared.supported_efforts.is_empty();
-    Reasoning {
-        supported,
-        // A model that does not reason has nothing to turn off, and one that
-        // always reasons cannot be asked to stop. The file says the rest: an
-        // effort list that names `none` is a provider that accepts off, and a
-        // provider that accepts it without listing it is a provider whose
-        // dialect this host does not guess at.
-        can_disable: supported
-            && !declared.mandatory
-            && declared.supported_efforts.contains(&SupportedEffort::None),
-        efforts,
-        supports_budget: declared.budget_supported,
-        // The catalogue carries no ceiling, only whether a budget is taken: a
-        // number invented here would be a limit the provider never agreed to.
-        max_budget: None,
-    }
+    let can_disable = supported
+        && !declared.mandatory
+        && declared.supported_efforts.contains(&SupportedEffort::None);
+    let efforts = declared
+        .supported_efforts
+        .iter()
+        .copied()
+        .filter_map(effort_of)
+        .chain(default);
+    Reasoning::builder()
+        .supported(supported)
+        .can_disable(can_disable)
+        .efforts(efforts)
+        .supports_budget(declared.budget_supported)
+        .build()
 }
 
 /// Norte's effort for a catalogue one, when the two name the same thing.

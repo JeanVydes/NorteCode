@@ -122,7 +122,7 @@ counter, ambiguous or stale sources, sessions with pins, incomplete output
 and revoked controllers or plugin generations fail closed. No approval or
 prepared summary can be recovered as a fresh grant after restart.
 
-The summary contract first appeared in ABI 14. Current hosts use ABI 15;
-plugins built for earlier ABIs must be rebuilt and the daemon restarted.
+Native plugins must match the host’s `norte_code_plugin_host::PLUGIN_ABI_VERSION`.
+Rebuild mismatched plugins and restart the daemon before loading them.
 Use the host's compiler, dependencies and features. ABI equality does not
 make code trusted or sandboxed.

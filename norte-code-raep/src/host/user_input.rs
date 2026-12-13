@@ -103,7 +103,7 @@ impl NorteCodeRaepHost {
             }
             let supported_by_model = session_spec.as_ref().is_some_and(|spec| {
                 spec.capabilities
-                    .modalities
+                    .modalities()
                     .supports_output(to_norte_modality(modality))
             });
             if !supported_by_model {

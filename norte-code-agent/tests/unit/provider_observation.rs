@@ -2,7 +2,6 @@
 use super::{ObservedModels, VendorModels};
 use norte::http::{HttpMethod, HttpRequest, HttpTransport, VendorProfile, port::TransportFuture};
 use norte::otel::{OtelConfig, Telemetry};
-use norte::{ProviderId, WireFamily};
 use opentelemetry::trace::{SpanContext, TraceContextExt as _, TraceState, noop::NoopTracer};
 use opentelemetry::{
     Context,
@@ -52,12 +51,13 @@ async fn host_telemetry_observes_an_http_failure_once_without_propagation() {
     let telemetry = Telemetry::new(tracer, &meter, OtelConfig::default());
     let _factory = VendorModels.with_telemetry(telemetry.clone());
     assert_eq!(spans.load(Ordering::Relaxed), 0);
-    let profile = VendorProfile::new(
-        ProviderId::new("test").unwrap(),
-        WireFamily::new("test").unwrap(),
-        "https://invalid.example",
-    )
-    .unwrap();
+    let profile = VendorProfile::builder()
+        .provider("test")
+        .wire("test")
+        .base_url("https://invalid.example")
+        .auth(norte::http::AuthScheme::None)
+        .build()
+        .expect("observation fixture");
     let request = HttpRequest::on(&profile, HttpMethod::Get, "models").unwrap();
     let fail = ObservedModels(telemetry)
         .wrap(Arc::new(ClosedTransport))

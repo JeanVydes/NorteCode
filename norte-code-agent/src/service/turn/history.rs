@@ -65,7 +65,7 @@ impl Service {
                 cache_read_tokens: cache_read,
                 cache_write_tokens: cache_write,
                 context_used,
-                context_window: spec.capabilities.max_context,
+                context_window: spec.capabilities.max_context(),
             }),
         ))
     }

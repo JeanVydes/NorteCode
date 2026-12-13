@@ -3,33 +3,28 @@ use super::super::*;
 #[test]
 
 fn the_implicit_default_prefers_medium() {
-    let capabilities = ReasoningCapability {
-        supported: true,
-        can_disable: false,
-        efforts: BTreeSet::from([ReasoningEffort::Low, ReasoningEffort::Medium]),
-        supports_budget: false,
-        max_budget: None,
-    };
+    let low = ReasoningCapability::builder()
+        .supported(true)
+        .effort(ReasoningEffort::Low);
+    let capabilities = low
+        .clone()
+        .effort(ReasoningEffort::Medium)
+        .build()
+        .expect("low and medium efforts");
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &capabilities)
             .expect("medium is declared"),
         ReasoningRequest::Effort(ReasoningEffort::Medium)
     );
 
-    let without_medium = ReasoningCapability {
-        efforts: BTreeSet::from([ReasoningEffort::Low]),
-        ..capabilities
-    };
+    let without_medium = low.build().expect("only low effort");
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &without_medium)
             .expect("fall back to the closest lower effort"),
         ReasoningRequest::Effort(ReasoningEffort::Low)
     );
 
-    let unsupported = ReasoningCapability {
-        supported: false,
-        ..without_medium
-    };
+    let unsupported = ReasoningCapability::default();
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &unsupported)
             .expect("a non-reasoning model stays automatic"),

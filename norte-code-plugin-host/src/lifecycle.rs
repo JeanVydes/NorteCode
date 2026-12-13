@@ -35,7 +35,7 @@ impl AnyFunction for Function {
     fn description(&self) -> &str {
         self.inner.description()
     }
-    fn parameters_schema(&self) -> &schemars::Schema {
+    fn parameters_schema(&self) -> &serde_json::Value {
         self.inner.parameters_schema()
     }
     fn kind(&self) -> norte::ToolKind {

@@ -68,7 +68,7 @@ impl Service {
             super::models::effective_reasoning(
                 None,
                 &config.reasoning.default,
-                &spec.capabilities.reasoning,
+                spec.capabilities.reasoning(),
             )?;
         }
         let selection = super::ToolSelection::default();

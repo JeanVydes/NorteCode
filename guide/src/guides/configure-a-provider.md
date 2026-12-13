@@ -49,7 +49,7 @@ bundled: a missing file is written empty and the next error names it.
       "name": "GPT-5",
       "limit": { "context": 400000, "output": 128000 },
       "modalities": { "input": ["text", "image"], "output": ["text"] },
-      "supported_params": ["tools", "temperature", "structured_output"],
+      "supported_params": ["tools", "temperature", "structured_output", "max_output_tokens"],
       "reasoning": {
         "default_enabled": true,
         "default_effort": "medium",
@@ -60,6 +60,12 @@ bundled: a missing file is written empty and the next error names it.
   ]
 }
 ```
+
+`limit.output` describes the model's ceiling. Declare `max_output_tokens` in
+`supported_params` only if the model accepts that control. Without it, a
+normal turn leaves the output length to the wire's default. A fallback with
+a higher or unknown ceiling must support the control to honor the original
+route's limit. Operations that require an explicit budget still need it.
 
 The wire schemas are `openai` (chat completions, the shape every compatible
 vendor speaks), `responses` (OpenAI Responses), `anthropic` and `google`.

@@ -88,19 +88,21 @@ async fn models_are_listed_with_their_catalogue_limits() {
 #[test]
 
 fn reasoning_settings_are_checked_against_the_model() {
-    let capabilities = ReasoningCapability {
-        supported: true,
-        can_disable: true,
-        efforts: BTreeSet::from([
+    let standard = ReasoningCapability::builder()
+        .supported(true)
+        .can_disable(true)
+        .efforts([
             ReasoningEffort::Low,
             ReasoningEffort::Medium,
             ReasoningEffort::High,
-            ReasoningEffort::XHigh,
-            ReasoningEffort::Max,
-        ]),
-        supports_budget: true,
-        max_budget: Some(4096),
-    };
+        ])
+        .supports_budget(true)
+        .max_budget(4096);
+    let capabilities = standard
+        .clone()
+        .efforts([ReasoningEffort::XHigh, ReasoningEffort::Max])
+        .build()
+        .expect("reasoning with extended efforts");
     let automatic = serde_json::json!("auto");
 
     assert_eq!(
@@ -136,14 +138,7 @@ fn reasoning_settings_are_checked_against_the_model() {
         .expect("max is declared"),
         ReasoningRequest::Effort(ReasoningEffort::Max)
     );
-    let without_top = ReasoningCapability {
-        efforts: BTreeSet::from([
-            ReasoningEffort::Low,
-            ReasoningEffort::Medium,
-            ReasoningEffort::High,
-        ]),
-        ..capabilities.clone()
-    };
+    let without_top = standard.build().expect("reasoning with standard efforts");
     assert!(
         resolve_reasoning(
             Some(&ProtocolReasoning::Effort {

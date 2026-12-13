@@ -57,7 +57,7 @@ impl Service {
             used,
             window: self
                 .session_spec(session)
-                .and_then(|s| s.capabilities.max_context),
+                .and_then(|s| s.capabilities.max_context()),
         }
     }
     /// The reasoning override a session carries, if it has one.
@@ -314,7 +314,7 @@ impl Service {
         super::resolve_reasoning(
             Some(&reasoning),
             &self.config().reasoning.default,
-            &spec.capabilities.reasoning,
+            spec.capabilities.reasoning(),
         )?;
         {
             self.sessions.require_mut(&key, |record| match scope {

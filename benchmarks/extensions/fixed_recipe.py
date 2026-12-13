@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real private RUN_COMMAND; the only provider is our local fixed two-text witness."""
 import json
+import re
 import secrets
 import shutil
 import sys
@@ -99,7 +100,7 @@ def run(binary, plugin, cancel):
         assert witness.effects == ([HOLD] if cancel else [HOLD,NEXT]), witness.effects
         return {'disconnected':cancel,'provider_requests':len(witness.effects)}
 
-def reject_v14(binary, library):
+def reject_stale(binary, markers):
     with TemporaryDirectory(prefix='nc-fixed-abi-') as d, ExitStack() as cleanup:
         root = Path(d)
         witness = Witness()
@@ -109,18 +110,30 @@ def reject_v14(binary, library):
         rt.env['NORTE_CODE_AUTH_TOKEN'] = secrets.token_urlsafe(32)
         directory = root/'plugins'
         directory.mkdir()
-        shutil.copyfile(library,directory/('old'+library.suffix))
-        rt.env['NORTE_CODE_PLUGINS'] = str(directory)
+        for version, library in markers.items():
+            shutil.copyfile(library, directory/f"old{version}{library.suffix}")
+        rt.env["NORTE_CODE_PLUGINS"] = str(directory)
         cleanup.callback(rt.stop)
-        try:
-            rt.start()
-        except RuntimeError:
-            pass
-        diagnostic = (root/'service.log').read_text()
-        assert 'was built against plugin interface 14, host speaks 15' in diagnostic, diagnostic[-650:]
+        rt.start()
+        # Each marker exports a version but no factory. Looking up the factory first
+        # would produce a missing-symbol error instead of this precise rejection.
+        rows = rt.cli("service", "plugins", "--live", "list").splitlines()
+        hosts = set()
+        for version in markers:
+            row, = [line for line in rows if line.startswith(f"old{version}:")]
+            match = re.fullmatch(
+                rf"old{version}: enabled \(was built against plugin interface {version}, host speaks ([0-9]+)\)",
+                row,
+            )
+            assert match, row
+            hosts.add(int(match[1]))
+        host, = hosts
+        assert host > max(markers), host
         assert not witness.effects
-        return '14 rejected by 15 before registration'
+        return {"host": host, "rejected_before_factory": sorted(markers)}
 
-if __name__=='__main__':
-    binary,plugin,old = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
-    print(json.dumps({'daemon':digest(binary),'plugin':digest(plugin),'abi':reject_v14(binary,old),'runs':[run(binary,plugin,b) for b in [False,True]]}))
+if __name__=="__main__":
+    binary, plugin, v14, v15 = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
+    print(json.dumps({"daemon": digest(binary), "plugin": digest(plugin),
+                      "abi": reject_stale(binary, {14: v14, 15: v15}),
+                      "runs": [run(binary, plugin, disconnect) for disconnect in (False, True)]}))

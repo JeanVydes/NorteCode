@@ -179,9 +179,10 @@ async fn a_policy_stop_after_checkpoint_has_one_correlated_non_error_terminal() 
 async fn unresolved_input_media_has_one_typed_failed_receipt_before_inference() {
     use futures_util::StreamExt as _;
     let mut spec = scripted_spec();
-    spec.capabilities
-        .modalities
-        .allow_input(norte::Modality::Image, norte::ModalityLimits::default());
+    spec.capabilities = scripted_capabilities()
+        .input(norte::Modality::Image)
+        .build()
+        .expect("valid image input capabilities");
     let model = Arc::new(
         norte_testing::ScriptedModel::new(norte::ModelRef::new(
             norte::ProviderId::new("test").expect("provider"),

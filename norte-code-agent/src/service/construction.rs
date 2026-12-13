@@ -440,7 +440,7 @@ impl Service {
         {
             return None;
         }
-        let max_context = spec.capabilities.max_context?;
+        let max_context = spec.capabilities.max_context()?;
         Some(Arc::new(CompactionGate::new(
             max_context,
             profile.compaction.threshold,

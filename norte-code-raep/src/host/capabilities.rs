@@ -223,7 +223,7 @@ pub(crate) fn agent_capabilities(
     ]
     .into_iter()
     .filter(|modality| {
-        spec.capabilities.modalities.supports_input(*modality)
+        spec.capabilities.modalities().supports_input(*modality)
             && (media_storage || *modality == norte::Modality::Text)
     })
     .collect::<Vec<_>>();
@@ -236,7 +236,7 @@ pub(crate) fn agent_capabilities(
     ]
     .into_iter()
     .filter(|modality| {
-        spec.capabilities.modalities.supports_output(*modality)
+        spec.capabilities.modalities().supports_output(*modality)
             && (media_storage || *modality == norte::Modality::Text)
     })
     .collect::<Vec<_>>();
@@ -250,21 +250,21 @@ pub(crate) fn agent_capabilities(
     ]
     .into_iter()
     .filter(|modality| {
-        spec.capabilities.modalities.supports_input(*modality)
+        spec.capabilities.modalities().supports_input(*modality)
             && (media_storage || *modality == norte::Modality::Text)
     }) {
-        let configured = spec.capabilities.modalities.limits(modality);
+        let configured = spec.capabilities.modalities().limits(modality);
         let mut modality_limits = norte_code_wire::AgentModalityLimits::default();
         if let Some(configured) = configured {
-            if !configured.mime_types.is_empty() {
+            if !configured.mime_types().is_empty() {
                 modality_limits.mime_types = configured
-                    .mime_types
+                    .mime_types()
                     .iter()
                     .map(ToString::to_string)
                     .collect();
             }
-            modality_limits.max_bytes = configured.max_bytes;
-            modality_limits.max_items = configured.max_count;
+            modality_limits.max_bytes = configured.max_bytes();
+            modality_limits.max_items = configured.max_count();
         }
         if matches!(modality, norte::Modality::Audio | norte::Modality::Video) {
             modality_limits.max_duration_ms = Some(MAX_MEDIA_DURATION_MS);

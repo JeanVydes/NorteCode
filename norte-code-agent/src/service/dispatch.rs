@@ -351,7 +351,7 @@ impl Service {
             Kind::ConfigureAgent { agent_id, change } => {
                 self.configure_agent(request_id, &agent_id, &change).await
             }
-            Kind::ListModels => Ok(self.list_models_event(request_id)),
+            Kind::ListModels => self.list_models_event(request_id),
             Kind::ListCatalog => Ok(self.catalog_detail_event(request_id)),
             Kind::ListSkills => Ok(self.skill_list_event(request_id)),
             Kind::RefreshSkills => Ok(self.refresh_skills_event(request_id)),

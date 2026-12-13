@@ -148,6 +148,7 @@ is occupied; it cannot retract a request already passed to the transport.
 A persisted receipt does not restore authority or replay work when the daemon
 restarts. This is not a priority-aging or fairness guarantee.
 
-The native boundary is ABI 15. Rebuild trusted older plugins for this host
-and restart to load them. The loader refuses an incompatible interface before
-calling its factory; this does not sandbox a native shared library.
+The native plugin interface is identified by `norte_code_plugin_host::PLUGIN_ABI_VERSION`.
+Rebuild trusted plugins against the same host dependencies and restart the daemon.
+The loader checks the version before looking up the plugin factory. Opening a
+shared library can run native initialization; this check is not a sandbox.

@@ -24,8 +24,8 @@ use crate::runtime::{Interception, InterceptionContext, TurnInterceptor};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use norte::{
-    CallId, Capabilities, FnExecutor, Message, ModelId, ModelRef, ModelRequest, ModelStream,
-    ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
+    CallId, FnExecutor, GenerationCapabilities, Message, ModelId, ModelRef, ModelRequest,
+    ModelStream, ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
     ReasoningRequest, SessionId, ToolContext, ToolName, Usage, VendorExtensionKey,
 };
 use norte_code_config::{ApiKey, ProviderHttpConfig, RetryConfig};
@@ -50,7 +50,7 @@ impl ModelFactory for ScriptedFactory {
     fn build(
         &self,
         _spec: &ModelSpec,
-        _capabilities: &Capabilities,
+        _capabilities: &GenerationCapabilities,
     ) -> Result<Arc<dyn Model>, ServiceError> {
         Ok(Arc::clone(&self.model) as Arc<dyn Model>)
     }
@@ -116,7 +116,7 @@ impl Model for FlakyModel {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -188,7 +188,7 @@ impl Model for FailsPerRequest {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -226,7 +226,7 @@ impl Model for StallingModel {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -268,7 +268,7 @@ fn catalog() -> Arc<Catalog> {
                         "supported_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
                         "budget_supported": true
                     },
-                    "supported_params": ["tools", "temperature"],
+                    "supported_params": ["tools", "temperature", "max_output_tokens"],
                     "modalities": {"input": ["text"], "output": ["text"]},
                     "limit": {"context": 1000, "output": 100}
                 },
@@ -276,7 +276,7 @@ fn catalog() -> Arc<Catalog> {
                     "id": "other",
                     "provider_id": "test",
                     "name": "Other",
-                    "supported_params": ["tools"],
+                    "supported_params": ["tools", "max_output_tokens"],
                     "modalities": {"input": ["text"], "output": ["text"]},
                     "limit": {"context": 2000, "output": 200}
                 }
@@ -298,14 +298,15 @@ fn spec(model: &str) -> ModelSpec {
     let catalog = catalog();
     let entry = catalog.find("test", model).expect("model");
     ModelSpec {
-        quirks: std::collections::BTreeSet::new(),
+        quirks: BTreeSet::new(),
         provider: "test".to_owned(),
         model: model.to_owned(),
         endpoint: "https://example.invalid/v1".to_owned(),
         api_key: ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        capabilities: norte_code_core::catalog::capabilities(entry, WireSchema::OpenAI),
+        capabilities: norte_code_core::catalog::capabilities(entry, WireSchema::OpenAI)
+            .expect("valid catalogue capabilities"),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     }
@@ -502,7 +503,7 @@ mod streaming_regressions {
             self.inner.reference()
         }
 
-        fn capabilities(&self) -> &Capabilities {
+        fn capabilities(&self) -> &GenerationCapabilities {
             self.inner.capabilities()
         }
 

@@ -107,20 +107,11 @@ impl Harness {
             return Ok((message, true));
         };
 
-        let sent_parts: Vec<Part> = reconstructed
-            .messages
-            .iter()
-            .flat_map(|message| message.parts.iter().cloned())
-            .collect();
-        capabilities.check_parts(&model_ref, &sent_parts)?;
         let mut tools = self.effective_tools(options)?;
         if let Some(policy) = &self.authorization {
             policy.filter(session.id, session.turn, &mut tools);
         }
-        capabilities.check_tools(&model_ref, &tools)?;
         let reasoning = options.reasoning.unwrap_or(self.config.reasoning);
-        capabilities.check_reasoning(&model_ref, reasoning)?;
-        capabilities.check_generation(&model_ref, &options.params)?;
         let tool_names: Vec<ToolName> = tools.iter().map(|spec| spec.name.clone()).collect();
 
         let cache_boundaries = reconstructed.cache_boundaries.clone();
@@ -139,9 +130,10 @@ impl Harness {
             cache_boundaries: reconstructed.cache_boundaries,
             extensions,
         };
+        capabilities.check_request(&model_ref, &request)?;
         request.params.max_output_tokens = context_safe_output(
             request.params.max_output_tokens,
-            capabilities.max_context,
+            capabilities.max_context(),
             &request.messages,
             &request.tools,
         );

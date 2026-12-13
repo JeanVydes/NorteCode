@@ -1,5 +1,14 @@
 use super::super::*;
 
+fn image_spec() -> ModelSpec {
+    let mut spec = spec("scripted");
+    let mut entry = catalog().find("test", "scripted").expect("model").clone();
+    entry.modalities.input.push(norte::Modality::Image);
+    spec.capabilities =
+        norte_code_core::catalog::capabilities(&entry, spec.schema).expect("valid image model");
+    spec
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 
@@ -131,22 +140,12 @@ async fn a_steer_with_an_attachment_reaches_the_turn_in_flight_with_its_media() 
         ModelId::new("scripted").expect("model"),
     );
     let call = CallId::new();
-    let mut media = norte_testing::text_capabilities();
-    media.modalities = norte::ModalityCapabilities::new(
-        [norte::Modality::Text, norte::Modality::Image],
-        [norte::Modality::Text],
-    );
+    let happy = image_spec();
     let model = Arc::new(
         ScriptedModel::new(reference)
-            .with_capabilities(media)
+            .with_capabilities(happy.capabilities.clone())
             .turn_tool_call(call, "manage_jobs", &serde_json::json!({}))
             .turn_text("done."),
-    );
-    // Text and image in, text out: the steer may carry a picture.
-    let mut happy = spec("scripted");
-    happy.capabilities.modalities = norte::ModalityCapabilities::new(
-        [norte::Modality::Text, norte::Modality::Image],
-        [norte::Modality::Text],
     );
     let (service, key, gate, stream) = parked_before_a_tool(happy, Arc::clone(&model)).await;
     let outcome = service
@@ -217,11 +216,7 @@ async fn a_steer_with_a_blob_the_store_does_not_hold_is_refused() {
             .turn_tool_call(call, "manage_jobs", &serde_json::json!({}))
             .turn_text("done."),
     );
-    let mut happy = spec("scripted");
-    happy.capabilities.modalities = norte::ModalityCapabilities::new(
-        [norte::Modality::Text, norte::Modality::Image],
-        [norte::Modality::Text],
-    );
+    let happy = image_spec();
     let (service, key, gate, stream) = parked_before_a_tool(happy, Arc::clone(&model)).await;
     let outcome = service
         .steer_input(

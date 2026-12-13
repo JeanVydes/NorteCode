@@ -148,7 +148,7 @@ impl Service {
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
             &self.config().reasoning.default,
-            &spec.capabilities.reasoning,
+            spec.capabilities.reasoning(),
         )?;
         let outcome = engine
             .turn(scratch.id)

@@ -134,7 +134,7 @@ pub fn resolve_reasoning(
 /// lower effort avoids the top end; high is used only when it is the sole
 /// declared effort.
 fn implicit_effort(capabilities: &ReasoningCapability) -> Option<ReasoningEffort> {
-    if !capabilities.supported {
+    if !capabilities.supported() {
         return None;
     }
     [
@@ -144,7 +144,7 @@ fn implicit_effort(capabilities: &ReasoningCapability) -> Option<ReasoningEffort
         ReasoningEffort::High,
     ]
     .into_iter()
-    .find(|effort| capabilities.efforts.contains(effort))
+    .find(|effort| capabilities.efforts().contains(effort))
 }
 
 /// Checks one setting against the model's declared reasoning capabilities.
@@ -155,13 +155,13 @@ fn validate_reasoning(
     match setting {
         ProtocolReasoning::Automatic => Ok(ReasoningRequest::Automatic),
         ProtocolReasoning::Disabled => {
-            if capabilities.supported && !capabilities.can_disable {
+            if capabilities.supported() && !capabilities.can_disable() {
                 return Err(ReasoningError::CannotDisable.into_service_error());
             }
             Ok(ReasoningRequest::Disabled)
         }
         ProtocolReasoning::Effort { effort } => {
-            if !capabilities.supported {
+            if !capabilities.supported() {
                 return Err(ReasoningError::Unsupported.into_service_error());
             }
             let Some(effort) = parse_reasoning_effort(effort) else {
@@ -171,7 +171,7 @@ fn validate_reasoning(
                 }
                 .into_service_error());
             };
-            if !capabilities.efforts.contains(&effort) {
+            if !capabilities.efforts().contains(&effort) {
                 return Err(ReasoningError::UnavailableEffort {
                     effort: effort_name(effort),
                     supported: effort_choices(capabilities),
@@ -181,13 +181,13 @@ fn validate_reasoning(
             Ok(ReasoningRequest::Effort(effort))
         }
         ProtocolReasoning::Budget { tokens } => {
-            if !capabilities.supported || !capabilities.supports_budget {
+            if !capabilities.supported() || !capabilities.supports_budget() {
                 return Err(ReasoningError::UnsupportedBudget.into_service_error());
             }
             if *tokens == 0 {
                 return Err(ReasoningError::EmptyBudget.into_service_error());
             }
-            if let Some(max) = capabilities.max_budget
+            if let Some(max) = capabilities.max_budget()
                 && *tokens > max
             {
                 return Err(ReasoningError::BudgetTooLarge { max }.into_service_error());
@@ -199,11 +199,11 @@ fn validate_reasoning(
 
 /// The effort names a model accepts, for an error message.
 fn effort_choices(capabilities: &ReasoningCapability) -> String {
-    if capabilities.efforts.is_empty() {
+    if capabilities.efforts().is_empty() {
         return "no explicit efforts (use `auto`)".to_owned();
     }
     capabilities
-        .efforts
+        .efforts()
         .iter()
         .map(|effort| format!("`{}`", effort_name(*effort)))
         .collect::<Vec<_>>()

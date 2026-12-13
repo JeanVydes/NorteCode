@@ -2,5 +2,5 @@
 #include <stdint.h>
 
 uint32_t norte_plugin_abi_version(void) {
-    return 14u;
+    return STALE_ABI;
 }

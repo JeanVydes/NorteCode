@@ -80,8 +80,8 @@ impl AnyFunction for Echo {
     fn description(&self) -> &'static str {
         "benign fixture"
     }
-    fn parameters_schema(&self) -> &schemars::Schema {
-        &self.0
+    fn parameters_schema(&self) -> &serde_json::Value {
+        self.0.as_value()
     }
     async fn execute(&self, _: &ToolContext, _: &serde_json::Value) -> norte::Result<ToolOutput> {
         Ok(ToolOutput::text("ok"))

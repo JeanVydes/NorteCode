@@ -18,7 +18,7 @@ pub(crate) fn supported_input_modalities(
         norte::Modality::Video,
     ]
     .into_iter()
-    .filter(|modality| spec.capabilities.modalities.supports_input(*modality))
+    .filter(|modality| spec.capabilities.modalities().supports_input(*modality))
     .collect()
 }
 

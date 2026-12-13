@@ -26,8 +26,11 @@ use super::{EventStream, Service};
 /// The capabilities come from the provider's preferred wire: the one a session
 /// opens on when nobody named another: because the list is what a person picks
 /// from and the entry has to describe what picking it will get.
-#[must_use]
-pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
+///
+/// # Errors
+///
+/// Returns the SDK validation error if an entry cannot describe a usable model.
+pub fn model_list(catalog: &Catalog) -> Result<Vec<ModelInfo>, ServiceError> {
     let mut models = Vec::new();
     for entry in catalog.models() {
         let Some(wire) = entry.provider.preferred_wire() else {
@@ -35,10 +38,10 @@ pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
             // models would be offering a choice that fails when taken.
             continue;
         };
-        let capabilities = norte_code_core::catalog::capabilities(entry.model, wire.schema);
-        let mut efforts: Vec<String> = capabilities
-            .reasoning
-            .efforts
+        let capabilities = norte_code_core::catalog::capabilities(entry.model, wire.schema)?;
+        let reasoning = capabilities.reasoning();
+        let mut efforts: Vec<String> = reasoning
+            .efforts()
             .iter()
             .map(|effort| effort_name(*effort).to_owned())
             .collect();
@@ -48,23 +51,23 @@ pub fn model_list(catalog: &Catalog) -> Vec<ModelInfo> {
             model: entry.model.id.clone(),
             name: entry.model.name.clone(),
             description: entry.model.description.clone(),
-            max_context: capabilities.max_context,
-            max_output: capabilities.max_output,
-            tools: capabilities.tool_kinds.contains(&ToolKind::Function),
+            max_context: capabilities.max_context(),
+            max_output: capabilities.max_output(),
+            tools: capabilities.supports(ToolKind::Function),
             input: entry.model.modalities.input.clone(),
             output: entry.model.modalities.output.clone(),
             reasoning: ReasoningInfo {
-                supported: capabilities.reasoning.supported,
-                can_disable: capabilities.reasoning.can_disable,
+                supported: reasoning.supported(),
+                can_disable: reasoning.can_disable(),
                 efforts,
-                supports_budget: capabilities.reasoning.supports_budget,
-                max_budget: capabilities.reasoning.max_budget,
+                supports_budget: reasoning.supports_budget(),
+                max_budget: reasoning.max_budget(),
             },
             deprecated: entry.model.status
                 == Some(norte_code_wire::catalog::ModelStatus::Deprecated),
         });
     }
-    models
+    Ok(models)
 }
 
 /// Resolves the effective reasoning setting without turning it into a Norte
@@ -102,14 +105,14 @@ pub(super) fn resolve_reasoning(
 
 impl Service {
     /// The models the picker shows, as an event.
-    pub(super) fn list_models_event(&self, request_id: u64) -> EventStream {
-        single(
+    pub(super) fn list_models_event(&self, request_id: u64) -> Result<EventStream, ServiceError> {
+        Ok(single(
             request_id,
             None,
             ServerEventKind::ModelList(norte_code_wire::ModelList {
-                models: self.list_models(),
+                models: model_list(&self.catalog())?,
             }),
-        )
+        ))
     }
 
     /// The catalogue with its origin, for the editor.
@@ -158,11 +161,6 @@ impl Service {
             None,
             ServerEventKind::CatalogDetail(norte_code_wire::CatalogDetail { providers, models }),
         )
-    }
-
-    /// Flattens the catalogue for a picker, applying the config overrides.
-    pub(super) fn list_models(&self) -> Vec<ModelInfo> {
-        model_list(&self.catalog())
     }
 
     /// Adds or replaces a provider in `providers.json`.
@@ -385,7 +383,7 @@ impl Service {
             resolve_reasoning(
                 Some(setting),
                 &self.profile_for_session(key)?.reasoning.default,
-                &spec.capabilities.reasoning,
+                spec.capabilities.reasoning(),
             )?;
         }
         Ok(())

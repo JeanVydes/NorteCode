@@ -67,8 +67,9 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(b'data: [DONE]\n\n')
 
 
-def check(binary, can_route, *, partial=False, narrow=True):
-    assert not partial or can_route, 'partial usage requires an authorized fallback'
+def check(binary, can_route, *, partial=False, narrow=True, backup_control=True):
+    use_backup = can_route and backup_control
+    assert not partial or use_backup, 'partial usage requires an authorized fallback'
     cap=500 if can_route and narrow else 1000
     with TemporaryDirectory(prefix='norte-inference-policy-') as folder, ExitStack() as stack:
         provider = ThreadingHTTPServer(('127.0.0.1',0),Provider)
@@ -81,7 +82,11 @@ def check(binary, can_route, *, partial=False, narrow=True):
         rt.env['NORTE_CODE_AUTH_TOKEN'] = secrets.token_urlsafe(32)
         models = rt.config/'models.json'
         doc=json.loads(models.read_text())
-        doc['models'].append(dict(doc['models'][0],id='backup',name='Backup',limit={'context':32000,'output':2000}))
+        doc['models'][0]['supported_params'].append('max_output_tokens')
+        backup=dict(doc['models'][0],id='backup',name='Backup',limit={'context':32000,'output':2000})
+        if not backup_control:
+            backup['supported_params']=['tools']
+        doc['models'].append(backup)
         save(models,doc)
         service=rt.config/'service.json'
         cfg=json.loads(service.read_text())
@@ -100,7 +105,7 @@ def check(binary, can_route, *, partial=False, narrow=True):
         try:
             actual=rt.cli('--session-id',sid,'--timeout','9','-p','fixture-turn')
         except RuntimeError:
-            if can_route: raise
+            if use_backup: raise
             actual=None
         if partial:
             db=Path(folder)/'store'/'norte-code'/'sessions.db'
@@ -108,14 +113,15 @@ def check(binary, can_route, *, partial=False, narrow=True):
             stack.callback(connection.close)
             check_usage(connection,sid)
         seen=[name for name,_ in provider.requests]
-        expected=['replayed','backup' if can_route else 'replayed']
-        if seen != expected or ((actual=='alternate-ok') != can_route):
+        expected=['replayed','backup' if use_backup else 'replayed']
+        if seen != expected or ((actual=='alternate-ok') != use_backup):
             raise AssertionError(f'expected {expected}, saw {seen}, accepted={actual=="alternate-ok"}')
         if can_route:
             assert [limit for _,limit in provider.requests] == [cap,cap], provider.requests
+        if use_backup:
             summary=rt.cli('service','plugins','--live','run','--session',sid,'lifecycle-sample')
             assert 'Observed completions: 1;' in summary and 'fixture-turn' not in summary,summary
-        print(json.dumps(dict(route_granted=can_route, observed_requests=provider.requests, completed=can_route)),flush=True)
+        print(json.dumps(dict(route_granted=can_route, observed_requests=provider.requests, completed=use_backup)),flush=True)
         if partial:
             check_interruption(rt, provider, connection, cap)
 
@@ -209,7 +215,8 @@ def check_evaluation(binary, enabled, policy="require-public-text", answer="", v
         stack.callback(connection.close)
         rows=[json.loads(raw) for raw, in connection.execute('select frame from replay_frames where session_id=? order by seq',(sid,))]
         terminal=[frame for frame in rows if frame['type']=='TURN_STATE_CHANGED' and frame['payload']['state'] in ('FAILED','CANCELLED','COMPLETED')]
-        assert len(terminal)==1 and len(provider.requests)==1,(terminal,provider.requests)
+        # This independent model declares only its ceiling, not a request control.
+        assert len(terminal)==1 and provider.requests==[('backup',None)],(terminal,provider.requests)
         expected='CANCELLED' if enabled and not valid else 'COMPLETED'
         assert terminal[0]['payload']['state']==expected,terminal
         if expected=='CANCELLED':
@@ -223,6 +230,8 @@ if __name__=='__main__':
     binary=parser.parse_args().binary.resolve()
     check(binary,False)
     check(binary,True)
+    # The wider fallback lacks the control needed to preserve the inherited cap.
+    check(binary,True,backup_control=False)
     for narrow in (False,True):
         check(binary,True,partial=True,narrow=narrow)
     check_evaluation(binary,False)

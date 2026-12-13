@@ -2,25 +2,32 @@
 use super::super::{ModelFactory as _, ModelSpec, SummaryRefusal, VendorModels};
 use futures_util::TryStreamExt as _;
 use norte::{
-    Capabilities, Message, Modality, ModelRef, ModelRequest, StreamingGranularity, SupportedParam,
+    GenerationCapabilities, GenerationSupport, Message, Modality, ModelRef, ModelRequest,
+    StreamingGranularity, SupportedParam,
 };
 use norte_code_config::{ApiKey, ProviderHttpConfig};
 use norte_code_wire::catalog::{AuthKind, WireSchema};
 use norte_testing::files_server::{Answer, Recorded, Server};
 use std::sync::Arc;
 
-fn fixture(server: &Server) -> Result<(ModelSpec, ModelRequest), norte::Error> {
-    let model = ModelRef::new("fixture".parse()?, "receipt".parse()?);
-    let mut caps = Capabilities::builder()
+/// The test service accepts plain text and an explicit output ceiling.
+pub(super) fn summary_capabilities() -> norte::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)
         .max_output(8)
         .max_context(12)
-        .build();
-    caps.generation
-        .supported
-        .insert(SupportedParam::MaxOutputTokens);
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::MaxOutputTokens)
+                .build(),
+        )
+        .build()
+}
+
+fn fixture(server: &Server) -> Result<(ModelSpec, ModelRequest), norte::Error> {
+    let model = ModelRef::new("fixture".parse()?, "receipt".parse()?);
     let spec = ModelSpec {
         provider: "fixture".into(),
         model: "receipt".into(),
@@ -28,7 +35,7 @@ fn fixture(server: &Server) -> Result<(ModelSpec, ModelRequest), norte::Error> {
         api_key: ApiKey::new(String::new()),
         auth: Some(AuthKind::Disabled),
         schema: WireSchema::Anthropic,
-        capabilities: caps,
+        capabilities: summary_capabilities()?,
         quirks: norte::http::Quirks::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig {
@@ -109,11 +116,6 @@ async fn vendor_summary_fails_closed_on_denial_wire_shape_and_native_limits()
         VendorModels.budgeted_summary(&spec),
         Err(SummaryRefusal::NoCounter)
     ));
-    spec.schema = WireSchema::Responses;
-    assert!(matches!(
-        VendorModels.budgeted_summary(&spec),
-        Err(SummaryRefusal::NoCounter)
-    ));
     spec.schema = WireSchema::Anthropic;
     let port = || VendorModels.budgeted_summary(&spec);
     let mut wrong = r.clone();
@@ -156,6 +158,29 @@ async fn vendor_summary_fails_closed_on_denial_wire_shape_and_native_limits()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn responses_count_uses_only_the_admitted_wire_route()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(vec![Answer::json(r#"{"input_tokens":3}"#)]);
+    let (mut spec, request) = fixture(&server)?;
+    spec.schema = WireSchema::Responses;
+    let prepare = |r| VendorModels.budgeted_summary(&spec)?.prepare(r, 4, 8);
+    assert!(matches!(
+        prepare(request.clone())?.count(|| None::<()>).await,
+        Err(SummaryRefusal::Denied)
+    ));
+    assert!(server.recorded().is_empty());
+    let counted = prepare(request)?.count(|| Some(())).await?;
+    assert_eq!(counted.input_tokens(), 3);
+    let seen = server.recorded();
+    assert_eq!(
+        seen.iter().map(Recorded::path).collect::<Vec<_>>(),
+        ["/responses/input_tokens"]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn vendor_summary_never_retries_count_or_generation() -> Result<(), Box<dyn std::error::Error>>
 {

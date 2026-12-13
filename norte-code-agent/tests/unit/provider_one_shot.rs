@@ -1,26 +1,35 @@
 //! Local HTTP observations, not a claim about an LLM generating a summary.
-use super::transport;
-use norte::http::{Endpoint, WireAdapter};
-use norte::openai::{OpenAiResponses, openai_responses_profile};
+use super::{budget_tests::summary_capabilities, transport};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
+use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
 use norte::token_count::TokenCounter;
-use norte::{Capabilities, Message, Model, ModelRef, ModelRequest};
+use norte::{Message, Model, ModelRequest};
 use norte_code_config::ProviderHttpConfig;
 use norte_testing::files_server::{Answer, Recorded, Server};
 use serde_json::Value;
 
 fn fixture(server: &Server) -> Result<(OpenAiResponses, ModelRequest), Box<dyn std::error::Error>> {
-    let mut profile = openai_responses_profile("fixture-only")?
-        .with_endpoint(Endpoint::CountTokens, "fixture/count")
-        .with_endpoint(Endpoint::Responses, "fixture/stream");
-    profile.base_url = server.base.parse()?;
-    let model = ModelRef::new(profile.provider.clone(), "configured-fixture".parse()?);
+    let profile = VendorProfile::builder()
+        .provider("fixture")
+        .wire(WIRE_RESPONSES)
+        .base_url(&server.base)
+        .auth(AuthScheme::bearer("fixture-only"))
+        .endpoint(Endpoint::CountTokens, "fixture/count")
+        .endpoint(Endpoint::Responses, "fixture/stream")
+        .build()?;
     let policy = ProviderHttpConfig {
         connect_max_retries: 0,
         ..ProviderHttpConfig::default()
     };
-    let port = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?
-        .with_transport(transport(&policy)?);
-    let mut r = ModelRequest::new(model, vec![Message::user("observed final request")]);
+    let binding = ServiceBinding::builder(profile)
+        .transport(transport(&policy)?)
+        .build()?
+        .bind_model("configured-fixture")?;
+    let port = OpenAiResponses::new(binding, summary_capabilities()?)?;
+    let mut r = ModelRequest::new(
+        port.reference().clone(),
+        vec![Message::user("observed final request")],
+    );
     r.params.max_output_tokens = Some(8);
     Ok((port, r))
 }

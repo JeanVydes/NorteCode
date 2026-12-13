@@ -88,7 +88,7 @@ impl Model for AlwaysDone {
     fn reference(&self) -> &ModelRef {
         self.0.reference()
     }
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.0.capabilities()
     }
     fn continuity(&self) -> &dyn norte::ContinuityAdapter {

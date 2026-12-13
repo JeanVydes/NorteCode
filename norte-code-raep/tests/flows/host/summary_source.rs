@@ -14,7 +14,7 @@ impl ModelFactory for FixtureModel {
     fn build(
         &self,
         _: &ModelSpec,
-        _: &norte::Capabilities,
+        _: &norte::GenerationCapabilities,
     ) -> Result<Arc<dyn norte::Model>, norte_code_agent::ServiceError> {
         Ok(self.0.clone())
     }
@@ -62,17 +62,16 @@ pub(super) async fn fixture(
     spec.schema = norte_code_wire::catalog::WireSchema::Anthropic;
     spec.auth = Some(norte_code_wire::catalog::AuthKind::Disabled);
     spec.endpoint = server.base.clone();
-    spec.capabilities = norte::Capabilities::builder()
-        .input(norte::Modality::Text)
-        .output(norte::Modality::Text)
-        .streaming(norte::StreamingGranularity::Delta)
+    spec.capabilities = scripted_capabilities()
+        .generation(
+            norte::GenerationSupport::builder()
+                .supported(norte::SupportedParam::MaxOutputTokens)
+                .build(),
+        )
         .max_output(4096)
         .max_context(65536)
-        .build();
-    spec.capabilities
-        .generation
-        .supported
-        .insert(norte::SupportedParam::MaxOutputTokens);
+        .build()
+        .expect("valid summary capabilities");
     let reference = norte::ModelRef::new("test".parse().unwrap(), "scripted".parse().unwrap());
     let model = Arc::new(
         norte_testing::ScriptedModel::new(reference)

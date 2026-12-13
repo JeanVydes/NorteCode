@@ -79,7 +79,8 @@ struct Function {
     target: Weak<dyn AnyFunction>,
     name: String,
     description: String,
-    schema: schemars::Schema,
+    // RemoteTool exposes the normalized, open MCP input schema at this SDK boundary.
+    schema: serde_json::Value,
 }
 impl fmt::Debug for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -96,7 +97,7 @@ impl AnyFunction for Function {
     fn description(&self) -> &str {
         &self.description
     }
-    fn parameters_schema(&self) -> &schemars::Schema {
+    fn parameters_schema(&self) -> &serde_json::Value {
         &self.schema
     }
     async fn execute(

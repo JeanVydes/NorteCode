@@ -1,33 +1,39 @@
 use std::sync::Arc;
 
 use norte::{
-    AnyFunction as _, BlobStore, CallId, Capabilities, InMemoryBlobStore, Modality, SessionId,
-    ToolContext, ToolOutput,
+    AnyFunction as _, BlobStore, CallId, GenerationCapabilities, InMemoryBlobStore, Modality,
+    SessionId, ToolContext, ToolDeclaration, ToolOutput,
 };
-use norte_tools::ReadLimits;
 use norte_tools::files::LocalFileSystem;
+use norte_tools::{ReadLimits, ReadRequest};
 
 use super::{ImageReadTool, image_format};
 use crate::service::plugin_messages::PluginMessages;
 
-fn tool(capabilities: Capabilities, messages: Arc<PluginMessages>) -> ImageReadTool {
+const FILE_LIMIT: usize = 1024;
+
+fn tool(
+    capabilities: GenerationCapabilities,
+    messages: Arc<PluginMessages>,
+) -> ToolDeclaration<ReadRequest> {
     tool_with_secrets(capabilities, messages, Vec::new())
 }
 
 fn tool_with_secrets(
-    capabilities: Capabilities,
+    capabilities: GenerationCapabilities,
     messages: Arc<PluginMessages>,
     secrets: Vec<String>,
-) -> ImageReadTool {
+) -> ToolDeclaration<ReadRequest> {
     ImageReadTool::new(
         &ReadLimits::default(),
         Arc::new(LocalFileSystem),
         Arc::new(InMemoryBlobStore::new()) as Arc<dyn BlobStore>,
         messages,
         capabilities,
-        1024 * 1024,
+        FILE_LIMIT as u64,
         secrets,
     )
+    .into_declaration()
 }
 
 fn context(session: SessionId, call: CallId) -> ToolContext {
@@ -68,15 +74,23 @@ fn the_bytes_decide_whether_a_file_is_an_image() {
 async fn an_image_becomes_a_tool_message_when_the_model_sees_images() {
     let messages = Arc::new(PluginMessages::default());
     let tool = tool(
-        Capabilities::builder()
+        GenerationCapabilities::builder()
             .input(Modality::Text)
             .input(Modality::Image)
-            .build(),
+            .build()
+            .expect("image input"),
         Arc::clone(&messages),
     );
     let session = SessionId::new();
     let call = CallId::new();
-    let path = scratch("ok.png", b"\x89PNG\r\n\x1a\npayload");
+    // A 1x1 GIF with a comment extending past the short probe threshold.
+    let mut image = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xfe".to_vec();
+    for _ in 0..2 {
+        image.push(255);
+        image.extend([b'x'; 255]);
+    }
+    image.extend_from_slice(b"\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;");
+    let path = scratch("ok.gif", &image);
     let output = tool
         .execute(
             &context(session, call),
@@ -90,16 +104,44 @@ async fn an_image_becomes_a_tool_message_when_the_model_sees_images() {
     let pending = &waiting.tool_messages[0];
     assert_eq!(pending.tool, "read");
     assert_eq!(pending.call_id, call);
-    assert!(matches!(pending.parts[0], norte::Part::Media(_)));
+    assert!(matches!(&pending.parts[0], norte::Part::Media(media)
+        if matches!(media.source, norte::MediaSource::Blob(id) if id == norte::BlobId::of(&image))));
+}
+
+#[tokio::test]
+async fn cancellation_and_size_limits_reject_a_read_before_attachment() {
+    let messages = Arc::new(PluginMessages::default());
+    let tool = tool(
+        GenerationCapabilities::builder()
+            .input(Modality::Image)
+            .build()
+            .expect("image input"),
+        Arc::clone(&messages),
+    );
+    let session = SessionId::new();
+    let mut bytes = b"GIF89a".to_vec();
+    bytes.resize(FILE_LIMIT + 1, b'x');
+    let args = serde_json::json!({ "path": scratch("oversized.gif", &bytes) });
+    let cancelled = context(session, CallId::new());
+    cancelled.cancellation().cancel();
+    assert!(matches!(
+        tool.execute(&cancelled, &args).await,
+        Err(norte::Error::Cancelled)
+    ));
+    assert!(matches!(
+        tool.execute(&context(session, CallId::new()), &args).await,
+        Err(norte::Error::LimitExceeded {
+            limit: FILE_LIMIT,
+            ..
+        })
+    ));
+    assert!(messages.take(session).tool_messages.is_empty());
 }
 
 #[tokio::test]
 async fn an_image_fails_when_the_model_cannot_see_it() {
     let messages = Arc::new(PluginMessages::default());
-    let tool = tool(
-        Capabilities::builder().input(Modality::Text).build(),
-        Arc::clone(&messages),
-    );
+    let tool = tool(norte_testing::text_capabilities(), Arc::clone(&messages));
     let session = SessionId::new();
     let path = scratch("blind.png", b"\x89PNG\r\n\x1a\npayload");
     let output: ToolOutput = tool
@@ -116,10 +158,7 @@ async fn an_image_fails_when_the_model_cannot_see_it() {
 #[tokio::test]
 async fn a_text_file_still_reads_as_text() {
     let messages = Arc::new(PluginMessages::default());
-    let tool = tool(
-        Capabilities::builder().input(Modality::Text).build(),
-        messages,
-    );
+    let tool = tool(norte_testing::text_capabilities(), messages);
     let path = scratch("notes.txt", b"line one\nline two\n");
     let output = tool
         .execute(&ToolContext::new(), &serde_json::json!({ "path": path }))
@@ -139,7 +178,7 @@ async fn a_text_file_still_reads_as_text() {
 async fn a_key_in_a_file_comes_back_redacted() {
     let messages = Arc::new(PluginMessages::default());
     let tool = tool_with_secrets(
-        Capabilities::builder().input(Modality::Text).build(),
+        norte_testing::text_capabilities(),
         messages,
         vec!["sk-live-123".to_owned()],
     );

@@ -14,10 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use norte::GenerationCapabilities;
 use norte::http::{AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Quirks, VendorProfile};
-use norte::{Capabilities, ProviderId, WireFamily};
 
-use norte_code_core::catalog::{Catalog, CatalogError};
+use norte_code_core::catalog::{Catalog, CatalogError, map::WireSchemaExt as _};
 /// A `providers.json` entry's wire: a base URL and the schema it speaks.
 pub use norte_code_wire::catalog::Wire as CatalogWire;
 use norte_code_wire::catalog::{
@@ -55,7 +55,7 @@ pub struct ModelSpec {
     /// case: the header follows from the schema.
     pub auth: Option<AuthKind>,
     /// The capability declaration the catalogue entry and config produce.
-    pub capabilities: Capabilities,
+    pub capabilities: GenerationCapabilities,
     /// Endpoint and model wire deviations applied by the adapter.
     pub quirks: Quirks,
     /// The headers sent with every request to this provider.
@@ -75,7 +75,7 @@ impl ModelSpec {
     /// # Errors
     ///
     /// Returns [`ServiceError`] when the provider serves no wire of the named
-    /// schema, when it serves none at all, or when no key can be resolved.
+    /// schema, when no key can be resolved or when the declaration is invalid.
     pub fn from_entry(
         config: &Config,
         provider: &CatalogProvider,
@@ -122,7 +122,7 @@ impl ModelSpec {
             api_key,
             schema: wire.schema,
             auth: wire.auth,
-            capabilities: norte_code_core::catalog::capabilities(model, wire.schema),
+            capabilities: norte_code_core::catalog::capabilities(model, wire.schema)?,
             quirks,
             headers: wire.headers.clone(),
             http: config.provider_http,
@@ -284,65 +284,50 @@ fn aws_region(endpoint: &str) -> Result<String, ServiceError> {
     Ok(region.to_owned())
 }
 
-/// Adds the headers a spec carries to a vendor profile.
-fn with_headers(profile: VendorProfile, headers: &BTreeMap<String, String>) -> VendorProfile {
-    let mut profile = profile;
-    for (name, value) in headers {
-        profile = profile.with_header(name.clone(), value.clone());
-    }
-    profile
+/// The host selects credentials independently of the wire, including on gateways.
+fn authentication(spec: &ModelSpec) -> Result<AuthScheme, ServiceError> {
+    let key = spec.api_key.expose();
+    Ok(
+        match spec
+            .auth
+            .unwrap_or_else(|| AuthKind::for_schema(spec.schema))
+        {
+            AuthKind::Bearer => AuthScheme::bearer(key),
+            AuthKind::XApiKey => AuthScheme::header("x-api-key", key),
+            AuthKind::XGoogApiKey => AuthScheme::header("x-goog-api-key", key),
+            AuthKind::AwsSigV4 => AuthScheme::AwsSigV4(AwsSigV4::new(
+                aws_credentials(&|name| std::env::var(name).ok())?,
+                AwsSigningConfig::new(aws_region(&spec.endpoint)?, "bedrock"),
+            )),
+            AuthKind::Disabled => AuthScheme::None,
+        },
+    )
 }
 
-/// Builds the vendor profile for a catalogue entry: wire family, base URL and
-/// the credential header the wire expects.
-///
-/// The header follows from the schema, which is what a vendor that speaks its
-/// own shape expects; a wire that named one of its own overrides it, because a
-/// gateway may serve another vendor's body over its own credential. The wire is
-/// the only place that may say so: the configuration cannot, and a value it
-/// could set would only make the request wrong.
-fn profile(
-    spec: &ModelSpec,
-    provider: ProviderId,
-    key: String,
-) -> Result<VendorProfile, ServiceError> {
-    let schema = spec.schema;
-    let mut profile = VendorProfile::new(
-        provider,
-        WireFamily::new(norte_code_core::catalog::map::WireSchemaExt::family(schema))?,
-        &spec.endpoint,
-    )?
-    .with_endpoints(match schema {
-        WireSchema::OpenAI | WireSchema::Responses => norte::openai::presets::openai_endpoints(),
-        WireSchema::Anthropic => norte::anthropic::presets::anthropic_endpoints(),
-        WireSchema::Google => norte::gemini::presets::gemini_endpoints(),
-        WireSchema::Bedrock => norte::bedrock::presets::bedrock_endpoints(),
-    });
-    profile.quirks.clone_from(&spec.quirks);
-    let profile = match spec.auth.unwrap_or_else(|| AuthKind::for_schema(schema)) {
-        AuthKind::Bearer => profile.with_auth(AuthScheme::bearer(key)),
-        AuthKind::XApiKey => profile.with_auth(AuthScheme::header("x-api-key", key)),
-        AuthKind::XGoogApiKey => profile.with_auth(AuthScheme::header("x-goog-api-key", key)),
-        // The signature covers the whole request, so it is the profile's
-        // scheme, not a header: the host resolves the credentials and Norte
-        // signs. A Bedrock endpoint reached with a plain key is a gateway's
-        // `Bearer`, which the wire names explicitly.
-        AuthKind::AwsSigV4 => {
-            let credentials = aws_credentials(&|name| std::env::var(name).ok())?;
-            let region = aws_region(&spec.endpoint)?;
-            profile.with_auth(AuthScheme::AwsSigV4(AwsSigV4::new(
-                credentials,
-                AwsSigningConfig::new(region, "bedrock"),
-            )))
+/// Only relative routes and public protocol headers come from the wire descriptor.
+/// The catalogue owns the deployment, identity, quirks and credential scheme.
+fn profile(spec: &ModelSpec) -> Result<VendorProfile, ServiceError> {
+    let surface = match spec.schema {
+        WireSchema::OpenAI => norte::openai::presets::chat(),
+        WireSchema::Responses => norte::openai::presets::responses(),
+        WireSchema::Anthropic => norte::anthropic::presets::messages(),
+        WireSchema::Google => norte::gemini::presets::generate_content(),
+        // Converse routes are region-independent. Only the configured endpoint
+        // determines the signing region; a gateway need not use SigV4 at all.
+        WireSchema::Bedrock => {
+            norte::bedrock::presets::converse(norte::bedrock::presets::DEFAULT_REGION)
         }
-        AuthKind::Disabled => profile,
-    };
-    let profile = if schema == WireSchema::Anthropic {
-        profile.with_header("anthropic-version", "2023-06-01")
-    } else {
-        profile
-    };
-    Ok(with_headers(profile, &spec.headers))
+    }?;
+    Ok(VendorProfile::builder()
+        .provider(spec.provider.as_str())
+        .wire(spec.schema.family())
+        .base_url(&spec.endpoint)
+        .endpoints(surface.endpoints())
+        .headers(surface.default_headers())
+        .headers(&spec.headers)
+        .quirks(spec.quirks.iter().cloned())
+        .auth(authentication(spec)?)
+        .build()?)
 }
 
 #[cfg(test)]
