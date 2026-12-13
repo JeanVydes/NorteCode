@@ -7,7 +7,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use ratatui::style::Style;
 
 use crate::client::{ClientEvent, UiCommand, start};

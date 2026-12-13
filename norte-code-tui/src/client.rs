@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use norte_code_client::config::ReconnectConfig;
 use norte_code_client::{AgentClient, EventStream, RemoteClient, RestClient};
+use norte_code_config::cli_runtime::ReconnectConfig;
 use norte_code_wire::UserInputPart;
 use norte_code_wire::{SessionKey, SessionSummary, UploadReceipt};
 use tokio::sync::mpsc::{self, Receiver, Sender};

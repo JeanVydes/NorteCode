@@ -81,7 +81,7 @@ mod transcript;
 mod view_kinds;
 mod welcome;
 
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use terminalui::{Pane, Spacer};
 
 pub(crate) use artifacts_overlay::ArtifactsOverlay;

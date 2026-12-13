@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use norte_code_client::config::{CliRuntimeConfig, ReconnectConfig, RetentionConfig};
+use norte_code_config::cli_runtime::{CliRuntimeConfig, ReconnectConfig, RetentionConfig};
 use serde::Deserialize;
 use terminalui::components::presentation::DotSize;
 use thiserror::Error;
@@ -47,7 +47,7 @@ pub(crate) enum ConfigError {
         path: PathBuf,
         /// What failed validation.
         #[source]
-        source: norte_code_client::config::CliConfigError,
+        source: norte_code_config::cli_runtime::CliConfigError,
     },
 }
 

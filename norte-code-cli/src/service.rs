@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use norte_code_client::config::CliRuntimeConfig;
+use norte_code_config::cli_runtime::CliRuntimeConfig;
 
 mod config_page;
 mod diagnostics;

@@ -71,7 +71,7 @@ fn overlapping_boundary_is_not_duplicated_and_last_page_stops_requests() {
 
 #[test]
 fn bounded_reader_pages_both_ways_while_the_live_turn_continues() {
-    let mut reader = Transcript::with_retention(norte_code_client::config::RetentionConfig {
+    let mut reader = Transcript::with_retention(norte_code_config::cli_runtime::RetentionConfig {
         transcript_max_items: 5,
         transcript_keep_items: 4,
         ..Default::default()

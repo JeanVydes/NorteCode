@@ -1,7 +1,7 @@
 //! Shared fixtures and helpers for the TUI tests.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
-use norte_code_client::config::ReconnectConfig;
+use norte_code_config::cli_runtime::ReconnectConfig;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use terminalui::{InputEvent, Theme, Tree};

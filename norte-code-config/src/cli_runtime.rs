@@ -273,5 +273,5 @@ impl RetentionConfig {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/config.rs"]
+#[path = "../tests/unit/cli_runtime.rs"]
 mod tests;

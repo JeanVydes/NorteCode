@@ -1,6 +1,6 @@
 //! Service startup settings stay bounded and predictable.
 
-use norte_code_client::config::ServiceLifecycleConfig;
+use norte_code_config::cli_runtime::ServiceLifecycleConfig;
 
 use super::{cmdline_is_service, process_state_is_alive, restart_local, worker_count_from};
 

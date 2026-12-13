@@ -1,6 +1,6 @@
 //! Shell output stays bounded without losing the command or its tail.
 
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use terminalui::components::console::{Console, ConsoleStatus};
 
 use super::{push_chunk, push_line};

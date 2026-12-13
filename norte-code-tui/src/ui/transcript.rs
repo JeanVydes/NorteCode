@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEventKind};
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};

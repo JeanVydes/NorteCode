@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use norte_code_wire::{HistoryItem, HistoryItemKind, MessageRole};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

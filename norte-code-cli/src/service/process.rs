@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use norte_code_client::config::ServiceLifecycleConfig;
+use norte_code_config::cli_runtime::ServiceLifecycleConfig;
 
 /// Environment the daemon needs before glibc creates its per-thread arenas.
 #[cfg(target_os = "linux")]

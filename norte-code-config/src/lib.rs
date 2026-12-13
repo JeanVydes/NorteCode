@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cli_runtime;
 pub mod config;
 pub mod keys;
 

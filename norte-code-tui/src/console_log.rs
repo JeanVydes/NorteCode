@@ -1,6 +1,6 @@
 //! Bounded shell output for tool consoles.
 
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use terminalui::components::console::Console;
 
 /// Append a line, dropping the oldest output when a command floods the stream.
