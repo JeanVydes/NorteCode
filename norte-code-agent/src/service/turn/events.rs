@@ -12,16 +12,15 @@ use super::context::TurnContext;
 use super::parts::{is_detached, session_phase, turn_phase};
 use crate::service::compaction_mechanism::used_context;
 use crate::service::mapping::{
-    ToolResultText, call_arguments, emit, request_metrics, shorten_tool_output, stream_label,
-    to_delta, to_usage, tool_result_index,
+    ToolResultText, call_arguments, request_metrics, shorten_tool_output, stream_label, to_delta,
+    to_usage, tool_result_index,
 };
 use crate::service::tooling::output_text;
 
 use crate::service::Service;
 
 impl Service {
-    /// Maps one engine event and answers whether to keep going (the client is
-    /// still reading).
+    /// Map a runner event; only a closed direct stream can stop the producer.
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle(
         &self,
@@ -37,10 +36,8 @@ impl Service {
             ctx.tx,
             ctx.gate,
         );
-        // The provider's phase is reported from the event that proves it: a
-        // delta says what is being produced, a tool event says the provider is
-        // done or back. A phase that has not changed is not emitted again.
-        // Reported before the stats are borrowed for the rest of the event.
+        tx.check_part(event);
+        // Only the event that proves a change can advance the visible phase.
         if let Some(phase) = turn_phase(event) {
             let turn = self.active_turn(ctx.key);
             let session_phase = session_phase(phase);
@@ -59,7 +56,6 @@ impl Service {
                         ServerEventKind::TurnPhase(norte_code_wire::TurnPhase { turn, phase }),
                     ))
                     .await
-                    .is_ok()
             {
                 self.set_phase(ctx.key, session_phase).await;
             }
@@ -252,7 +248,9 @@ impl Service {
             _ => None,
         };
         if let Some(kind) = kind {
-            return emit(tx, ServerEvent::new(request_id, Some(key.clone()), kind)).await;
+            return tx
+                .send(ServerEvent::new(request_id, Some(key.clone()), kind))
+                .await;
         }
         true
     }
@@ -337,7 +335,7 @@ impl Service {
                     model: (!telemetry.model.is_empty()).then(|| telemetry.model.clone()),
                 }),
             );
-            if !emit(tx, event).await {
+            if !tx.send(event).await {
                 stats.billed = history.len();
                 return false;
             }

@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "turn_observations.rs"]
+mod turn_observations;
+
 /// The turn a watchdog was armed for is gone and another one owns the session:
 /// closing the old one must leave the new one's turn and phase alone.
 #[tokio::test]

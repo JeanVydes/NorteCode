@@ -1,6 +1,8 @@
 //! Terminal notification belongs to the same permit as the old runner's final writes.
 use super::{Admission, Arc, Execution, Mutex, OwnedSemaphorePermit, PoisonError};
+use crate::service::turn::observations::Window;
 use norte_code_wire::ServerEvent;
+use std::sync::OnceLock;
 use tokio::sync::mpsc;
 
 type Notice = (mpsc::OwnedPermit<ServerEvent>, ServerEvent);
@@ -9,6 +11,7 @@ pub(super) struct Release {
     permit: Option<OwnedSemaphorePermit>,
     handoff: Arc<Mutex<()>>,
     notice: Mutex<Option<Notice>>,
+    observed: OnceLock<Arc<Window>>,
 }
 
 impl Release {
@@ -17,7 +20,14 @@ impl Release {
             permit: Some(permit),
             handoff,
             notice: Mutex::default(),
+            observed: OnceLock::new(),
         }
+    }
+}
+
+impl Admission {
+    pub(in crate::service) fn observe(&self, window: Arc<Window>) {
+        self.release.observed.get_or_init(|| window);
     }
 }
 
@@ -28,7 +38,9 @@ impl Drop for Release {
         // install a new runner before the old terminal is enqueued.
         let _handoff = self.handoff.lock().unwrap_or_else(PoisonError::into_inner);
         drop(self.permit.take());
-        if let Some((slot, event)) = self
+        if let Some(window) = self.observed.get() {
+            window.release();
+        } else if let Some((slot, event)) = self
             .notice
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
@@ -57,6 +69,15 @@ impl Drop for Publication {
 }
 
 impl Publication {
+    /// A watchdog may report uncertainty, never a terminal result or an early release.
+    pub(in crate::service) fn interrupt_observation(&self) -> bool {
+        let Some(window) = self.owner.release.observed.get() else {
+            return false;
+        };
+        window.interrupt();
+        true
+    }
+
     pub(in crate::service) async fn after_release(
         &self,
         tx: &mpsc::Sender<ServerEvent>,

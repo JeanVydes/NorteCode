@@ -20,6 +20,7 @@ use retirement::Retirement;
 
 #[derive(Default)]
 pub(super) struct TurnCoordinator {
+    pub(super) windows: super::turn::observations::Windows,
     slots: Mutex<BTreeMap<SessionKey, Slot>>,
     drain: TaskTracker,
     stopping: CancellationToken,

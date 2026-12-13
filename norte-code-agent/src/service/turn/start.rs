@@ -1,8 +1,7 @@
 //! Starting a turn: its boundary and its replay.
 
-use futures_util::StreamExt;
+use super::context::TurnOutput;
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 use norte_code_wire::{
     Attachment, ErrorCode, Reasoning as ProtocolReasoning, ServerEvent, ServerEventKind, SessionKey,
@@ -179,6 +178,9 @@ impl Service {
         // Refuse unsupported input before committing it; otherwise every later
         // request would replay a part the model cannot consume.
         self.begin_terminal_turn(&key, turn, origin.name).await?;
+        if let Some(window) = &origin.window {
+            admission.observe(Arc::clone(window));
+        }
         let receipt = admission.start(turn);
         let started = ServerEvent::new(
             request_id,
@@ -222,7 +224,7 @@ impl Service {
         // Publish the start before replaying the transcript; the runner emits later.
         leading.push(started);
         leading.extend(replay);
-        let (tx, rx) = mpsc::channel::<ServerEvent>(256);
+        let (tx, events) = TurnOutput::open(origin.window, leading);
         let task_cancellation = cancellation;
 
         let this = Arc::clone(self);
@@ -287,10 +289,6 @@ impl Service {
             }
         });
 
-        let events = futures_util::stream::iter(leading)
-            .chain(futures_util::stream::unfold(rx, |mut rx| async move {
-                rx.recv().await.map(|event| (event, rx))
-            }));
-        Ok((Some(receipt), Box::pin(events)))
+        Ok((Some(receipt), events))
     }
 }

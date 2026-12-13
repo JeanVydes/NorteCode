@@ -78,6 +78,9 @@ impl Service {
         // A watchdog can cancel delivery, but it cannot certify that a stalled
         // runner has stopped writing. Keep the journal intent for recovery under
         // the next exclusive admission (or on restart); do not publish a fake head.
+        if publication.interrupt_observation() {
+            return;
+        }
         self.publish_autonomous(ServerEvent::new(
             0,
             Some(key.clone()),

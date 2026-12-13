@@ -9,6 +9,7 @@ pub(crate) struct TurnOrigin {
     pub(in crate::service) request: u64,
     pub(in crate::service) name: Option<PublicTurnId>,
     pub(in crate::service) pending_report: Option<String>,
+    pub(in crate::service) window: Option<Arc<super::turn::observations::Window>>,
 }
 
 impl From<u64> for TurnOrigin {
@@ -17,6 +18,7 @@ impl From<u64> for TurnOrigin {
             request,
             name: None,
             pending_report: None,
+            window: None,
         }
     }
 }
@@ -27,6 +29,7 @@ impl From<(u64, Option<PublicTurnId>)> for TurnOrigin {
             request,
             name,
             pending_report: None,
+            window: None,
         }
     }
 }
@@ -37,6 +40,7 @@ impl TurnOrigin {
             request,
             name: None,
             pending_report: report,
+            window: None,
         }
     }
 

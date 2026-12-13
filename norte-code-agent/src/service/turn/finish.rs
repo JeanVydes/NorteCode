@@ -1,8 +1,7 @@
 //! Terminal publication owns the single transition from execution to a client-visible result.
-use super::context::TurnContext;
-use crate::service::{Service, mapping::emit, turn_coordinator::Publication};
+use super::context::{TurnContext, TurnOutput};
+use crate::service::{Service, turn_coordinator::Publication};
 use norte_code_wire::{ErrorCode, ServerEvent, ServerEventKind, SessionKey, TurnFinished};
-use tokio::sync::mpsc;
 
 /// Only a checkpointed execution may turn a decision into a public terminal.
 pub(super) struct Completion {
@@ -78,7 +77,7 @@ impl Service {
         &self,
         request: u64,
         key: &SessionKey,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: &TurnOutput,
         publication: Publication,
         terminal: TurnFinished,
     ) -> bool {
@@ -86,11 +85,11 @@ impl Service {
             .checkpoint_report(request, key, &publication, terminal)
             .await;
         if let Some(error) = failure {
-            let _ = emit(tx, error).await;
-            let _ = emit(tx, event).await;
+            let _ = tx.send(error).await;
+            let _ = tx.send(event).await;
             return false;
         }
-        publication.after_release(tx, event).await
+        tx.stage(&publication, event).await
     }
     pub(super) async fn checkpoint_report(
         &self,

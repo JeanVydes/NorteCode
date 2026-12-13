@@ -76,7 +76,7 @@ impl Service {
         event: &EngineEvent,
         request_id: u64,
         key: &SessionKey,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: Option<&mpsc::Sender<ServerEvent>>,
         cancellation: &CancellationToken,
     ) {
         if !matches!(event, EngineEvent::CommitSucceeded { .. }) {
@@ -94,7 +94,7 @@ impl Service {
         }
         let service = Arc::clone(self);
         let key = key.clone();
-        let tx = tx.clone();
+        let tx = tx.cloned();
         let cancellation = cancellation.clone();
         tokio::spawn(async move {
             match service
@@ -103,7 +103,7 @@ impl Service {
             {
                 Ok(title) => {
                     service
-                        .apply_generated_title(&key, title, request_id, &tx)
+                        .apply_generated_title(&key, title, request_id, tx.as_ref())
                         .await;
                 }
                 Err(error) => {
@@ -178,7 +178,7 @@ impl Service {
         key: &SessionKey,
         title: SessionTitle,
         request_id: u64,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: Option<&mpsc::Sender<ServerEvent>>,
     ) {
         {
             if !self
@@ -206,6 +206,9 @@ impl Service {
             tracing::warn!(session = %key, %error, "could not persist the session title");
             return;
         }
+        let Some(tx) = tx else {
+            return;
+        };
         let _ = emit(
             tx,
             ServerEvent::new(

@@ -11,6 +11,7 @@ pub(crate) mod events;
 mod finish;
 pub(crate) mod history;
 pub(crate) mod media;
+pub(super) mod observations;
 pub(crate) mod parts;
 mod run;
 mod start;

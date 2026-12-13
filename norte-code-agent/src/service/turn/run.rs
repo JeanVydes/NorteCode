@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::{EngineEvent, Harness};
@@ -12,11 +11,11 @@ use norte::MessageStatus;
 use norte::id::SessionId;
 use norte_code_wire::{Attachment, ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 
-use super::context::TurnContext;
+use super::context::{TurnContext, TurnOutput};
 use crate::service::compaction_mechanism::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
-use crate::service::mapping::{ToolResultText, emit, error_code, to_phase};
+use crate::service::mapping::{ToolResultText, error_code, to_phase};
 use crate::service::{Service, ServiceError, Stats};
 
 impl Service {
@@ -33,7 +32,7 @@ impl Service {
         attachments: Vec<Attachment>,
         reasoning: Option<norte_code_wire::Reasoning>,
         retry: &norte_code_config::RetryConfig,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: &TurnOutput,
         cancellation: &CancellationToken,
     ) -> Result<(), ServiceError> {
         let mut current_nid = nid;
@@ -89,7 +88,7 @@ impl Service {
                     &event,
                     request_id,
                     key,
-                    tx,
+                    tx.direct(),
                     cancellation,
                 );
                 if let EngineEvent::TurnStopped { reason, .. } = &event {
@@ -297,15 +296,12 @@ impl Service {
                         return Ok(());
                     }
                     Err(error) => {
-                        emit(
-                            tx,
-                            ServerEvent::error(
-                                request_id,
-                                Some(key.clone()),
-                                ErrorCode::Internal,
-                                error.to_string(),
-                            ),
-                        )
+                        tx.send(ServerEvent::error(
+                            request_id,
+                            Some(key.clone()),
+                            ErrorCode::Internal,
+                            error.to_string(),
+                        ))
                         .await;
                         self.finish_turn(
                             &mut TurnContext {
@@ -343,9 +339,8 @@ impl Service {
                     self.set_phase(key, to_phase(session.phase)).await;
                 }
                 let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
-                if !emit(
-                    tx,
-                    ServerEvent::new(
+                if !tx
+                    .send(ServerEvent::new(
                         request_id,
                         Some(key.clone()),
                         ServerEventKind::RetryScheduled(norte_code_wire::RetryScheduled {
@@ -354,9 +349,8 @@ impl Service {
                             delay_ms,
                             reason,
                         }),
-                    ),
-                )
-                .await
+                    ))
+                    .await
                 {
                     return Ok(());
                 }
@@ -412,18 +406,16 @@ impl Service {
                 // What the agent actually waited, hint or fallback, so the row
                 // can be audited against the provider's Retry-After.
                 self.telemetry.record_retry_wait(current_nid, delay);
-                if !emit(
-                    tx,
-                    ServerEvent::new(
+                if !tx
+                    .send(ServerEvent::new(
                         request_id,
                         Some(key.clone()),
                         ServerEventKind::RetryStarted(norte_code_wire::RetryStarted {
                             turn,
                             attempt: retries,
                         }),
-                    ),
-                )
-                .await
+                    ))
+                    .await
                 {
                     return Ok(());
                 }
@@ -499,16 +491,14 @@ impl Service {
                         {
                             Ok(_) => {}
                             Err(error) => {
-                                let _ = emit(
-                                    tx,
-                                    ServerEvent::error(
+                                let _ = tx
+                                    .send(ServerEvent::error(
                                         request_id,
                                         Some(key.clone()),
                                         ErrorCode::Internal,
                                         error.to_string(),
-                                    ),
-                                )
-                                .await;
+                                    ))
+                                    .await;
                             }
                         }
                     }
@@ -537,10 +527,12 @@ impl Service {
                         .session(current_nid)
                         .await
                         .map_or(norte_code_wire::Phase::Idle, |s| to_phase(s.phase));
-                    emit(
-                        tx,
-                        ServerEvent::error(request_id, Some(key.clone()), code, message),
-                    )
+                    tx.send(ServerEvent::error(
+                        request_id,
+                        Some(key.clone()),
+                        code,
+                        message,
+                    ))
                     .await;
                     if code == ErrorCode::Conflict {
                         // The failed turn may have raced with another writer.
@@ -548,7 +540,7 @@ impl Service {
                         // a client can reconcile its view without resending the
                         // user's message or requiring a manual resume.
                         for replay in self.recent_replay_events(request_id, key).await {
-                            if !emit(tx, replay).await {
+                            if !tx.send(replay).await {
                                 break;
                             }
                         }
@@ -597,20 +589,20 @@ impl Service {
         key: &SessionKey,
         current_nid: SessionId,
         stats: &mut Stats,
-        tx: Option<&mpsc::Sender<ServerEvent>>,
+        tx: Option<&TurnOutput>,
     ) -> Result<Option<SessionId>, ServiceError> {
         let events = self
             .perform_compaction(
                 request_id,
                 key,
                 norte_code_wire::CompactionReason::Threshold,
-                tx,
+                tx.and_then(TurnOutput::direct),
             )
             .await
             .map_err(|error| ServiceError::Compaction(format!("compaction failed: {error}")))?;
         if let Some(tx) = tx {
             for event in events {
-                if !emit(tx, event).await {
+                if !tx.send(event).await {
                     return Ok(None);
                 }
             }
