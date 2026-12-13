@@ -5,12 +5,15 @@ import json
 import secrets
 import sqlite3
 import threading
+import time
+import uuid
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from bookmark import SignedRuntime, save
+from budgeted_summary import live_controller
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -23,6 +26,25 @@ class Provider(BaseHTTPRequestHandler):
         model = body['model']
         cap = body.get('max_completion_tokens', body.get('max_tokens'))
         self.server.requests.append((model, cap))
+        if getattr(self.server, 'partial', False) and model == 'replayed':
+            partial = dict(choices=[], usage=dict(prompt_tokens=40, completion_tokens=6, cost=0.125,
+                                                  prompt_tokens_details=dict(cached_tokens=10)))
+            data = ('data: '+json.dumps(partial)+'\n\n').encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            release = getattr(self.server, 'release', None)
+            if release is None:
+                # A complete usage frame followed by a truncated HTTP body is a transport failure.
+                self.send_header('Content-Length', str(len(data)+1))
+            self.end_headers()
+            self.wfile.write(data)
+            if release is not None:
+                # Only cancel after the client sees a delta downstream of Usage.
+                self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"ready"}}]}\n\n')
+                self.wfile.flush()
+                release.wait(10)
+            self.close_connection = True
+            return
         if model == 'replayed':
             msg = b'{"error":{"message":"transient model overload","type":"server_error"}}'
             self.send_response(503)
@@ -39,17 +61,23 @@ class Provider(BaseHTTPRequestHandler):
             event = dict(id='test',object='chat.completion.chunk',created=1,model=model,
                          choices=[dict(index=0,delta=delta,finish_reason=reason)])
             self.wfile.write(('data: '+json.dumps(event)+'\n\n').encode())
+        if getattr(self.server, 'partial', False):
+            usage = dict(prompt_tokens=80, completion_tokens=12, prompt_tokens_details=dict(cached_tokens=50))
+            self.wfile.write(('data: '+json.dumps(dict(choices=[],usage=usage))+'\n\n').encode())
         self.wfile.write(b'data: [DONE]\n\n')
 
 
-def check(binary, can_route):
+def check(binary, can_route, *, partial=False, narrow=True):
+    assert not partial or can_route, 'partial usage requires an authorized fallback'
+    cap=500 if can_route and narrow else 1000
     with TemporaryDirectory(prefix='norte-inference-policy-') as folder, ExitStack() as stack:
         provider = ThreadingHTTPServer(('127.0.0.1',0),Provider)
         provider.requests = []
+        provider.partial = partial
         threading.Thread(target=provider.serve_forever,daemon=True).start()
         stack.callback(provider.server_close)
         stack.callback(provider.shutdown)
-        rt = SignedRuntime(str(binary),Path(folder),'memory',provider,'unused.txt','fixture')
+        rt = SignedRuntime(str(binary),Path(folder),'sqlite' if partial else 'memory',provider,'unused.txt','fixture')
         rt.env['NORTE_CODE_AUTH_TOKEN'] = secrets.token_urlsafe(32)
         models = rt.config/'models.json'
         doc=json.loads(models.read_text())
@@ -62,7 +90,7 @@ def check(binary, can_route):
            'fallback_models':{'norte-code':{'fixture':['backup']}}}
         profile=cfg['agents'][0]
         profile['plugins']={'inference-policy':{'capabilities':options},
-                            'conserve-output':{'capabilities':['apply_inference_layer'] if can_route else []},
+                            'conserve-output':{'capabilities':['apply_inference_layer'] if can_route and narrow else []},
                             'lifecycle-observations':{'capabilities':['observe_session','read_state','write_state']}}
         profile['retry']={'max_attempts':1,'backoff_ms':1,'max_delay_ms':10}
         save(service,cfg)
@@ -74,15 +102,79 @@ def check(binary, can_route):
         except RuntimeError:
             if can_route: raise
             actual=None
+        if partial:
+            db=Path(folder)/'store'/'norte-code'/'sessions.db'
+            connection=sqlite3.connect(f'{db.as_uri()}?mode=ro',uri=True)
+            stack.callback(connection.close)
+            check_usage(connection,sid)
         seen=[name for name,_ in provider.requests]
         expected=['replayed','backup' if can_route else 'replayed']
         if seen != expected or ((actual=='alternate-ok') != can_route):
             raise AssertionError(f'expected {expected}, saw {seen}, accepted={actual=="alternate-ok"}')
         if can_route:
-            assert [cap for _,cap in provider.requests] == [500,500], provider.requests
+            assert [limit for _,limit in provider.requests] == [cap,cap], provider.requests
             summary=rt.cli('service','plugins','--live','run','--session',sid,'lifecycle-sample')
             assert 'Observed completions: 1;' in summary and 'fixture-turn' not in summary,summary
         print(json.dumps(dict(route_granted=can_route, observed_requests=provider.requests, completed=can_route)),flush=True)
+        if partial:
+            check_interruption(rt, provider, connection, cap)
+
+
+def check_usage(db, sid, *, interrupted=False):
+    attempts = db.execute(
+        'select model,status,input_tokens,output_tokens,cost_usd from requests where session=? order by started_at',
+        (sid,)).fetchall()
+    costs = db.execute(
+        'select request_index,model,input_tokens,output_tokens,cache_read_tokens,cost_usd '
+        'from costs where session=? order by request_index',(sid,)).fetchall()
+    expected_attempts = [('replayed','cancelled' if interrupted else 'error',40,6,0.125)]
+    expected_costs = [(1,'fixture/replayed',40,6,10,0.125)]
+    expected = dict(requests=1,input_tokens=40,output_tokens=6,cache_read_tokens=10,
+                    context_used=40,cost=0.125,unpriced=0)
+    if not interrupted:
+        expected_attempts.append(('backup','ok',80,12,None))
+        expected_costs.append((2,'fixture/backup',80,12,50,None))
+        expected.update(requests=2,input_tokens=120,output_tokens=18,cache_read_tokens=60,context_used=80,unpriced=1)
+    assert attempts==expected_attempts,attempts
+    assert costs==expected_costs,costs
+    stats = json.loads(db.execute('select stats from logical_sessions where key=?',(sid,)).fetchone()[0])
+    actual = {name:stats[name] for name in expected}
+    assert actual==expected,actual
+    print(json.dumps(dict(interrupted=interrupted, attempts=attempts, totals=actual)),flush=True)
+
+
+def check_interruption(rt, provider, connection, cap):
+    sid=rt.api('sessions',{'agent_id':'norte-code','title':'interrupted stream'})['session_id']
+    turn=str(uuid.uuid4())
+    provider.release=threading.Event()
+    provider.requests.clear()
+    try:
+        with live_controller(rt,sid) as (client,stream):
+            ack=rt.command(sid,'USER_INPUT',{'prompt':'probe','queue_policy':'reject'},client.client,turn)
+            assert ack.get('accepted')
+            cancelled=False
+            deadline=time.monotonic()+12
+            for line in stream:
+                assert time.monotonic()<deadline, 'no terminal for interrupted turn'
+                if not line.startswith(b'data:'):
+                    continue
+                event=json.loads(line[5:])
+                if event.get('turn_id')!=turn:
+                    continue
+                payload=event['payload']
+                if event['type']=='TOKEN_DELTA' and payload.get('delta')=='ready':
+                    ack=rt.command(sid,'CANCEL_TURN',{},client.client,turn)
+                    assert ack.get('accepted')
+                    cancelled=True
+                if event['type']=='TURN_STATE_CHANGED' and payload.get('state') in ('CANCELLED','COMPLETED','FAILED'):
+                    assert cancelled and payload['state']=='CANCELLED',payload
+                    break
+            else:
+                raise AssertionError('no terminal for interrupted turn')
+    finally:
+        provider.release.set()
+    assert provider.requests==[('replayed',cap)],provider.requests
+    check_usage(connection,sid,interrupted=True)
 
 
 def check_evaluation(binary, enabled, policy="require-public-text", answer="", valid=False):
@@ -131,6 +223,8 @@ if __name__=='__main__':
     binary=parser.parse_args().binary.resolve()
     check(binary,False)
     check(binary,True)
+    for narrow in (False,True):
+        check(binary,True,partial=True,narrow=narrow)
     check_evaluation(binary,False)
     check_evaluation(binary,True)
     # The selected evaluator only receives a boolean check result. A valid JSON

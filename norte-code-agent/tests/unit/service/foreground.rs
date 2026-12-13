@@ -30,5 +30,5 @@ fn a_chunk_decided_before_detach_is_present_once_in_the_foreground_receipt() {
         assert!(reader.join().unwrap());
     });
     assert!(!output.record(ToolStream::Stdout, "later;", || !token.is_cancelled()));
-    assert!(output.take().is_empty());
+    assert_eq!(output.take(), "");
 }

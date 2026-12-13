@@ -198,7 +198,7 @@ fn detach_splits_observed_chunks_once_in_order_between_answer_and_job() {
             stream: norte::ToolStream::Stdout,
             bytes: chunk.to_vec(),
             last: false,
-        })
+        });
     };
     send(b"first;");
     send(b"second;");

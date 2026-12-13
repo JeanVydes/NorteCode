@@ -246,18 +246,17 @@ impl Service {
                 return Ok(());
             }
 
-            let _ = self
-                .settle(&mut TurnContext {
-                    engine: &engine,
-                    request_id,
-                    key,
-                    nid: current_nid,
-                    stats: &mut stats,
-                    tx,
-                    gate: gate.as_deref(),
-                    output_schema_valid: None,
-                })
-                .await;
+            self.settle_attempt(&mut TurnContext {
+                engine: &engine,
+                request_id,
+                key,
+                nid: current_nid,
+                stats: &mut stats,
+                tx,
+                gate: gate.as_deref(),
+                output_schema_valid: None,
+            })
+            .await;
             self.store_stats(key, &stats).await;
 
             let compaction_abort = failure.as_deref().is_some_and(is_compaction_message)

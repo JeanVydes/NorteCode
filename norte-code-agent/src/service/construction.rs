@@ -408,12 +408,6 @@ impl Service {
         if let Some(gate) = compaction.filter(|_| self.legacy_automatic_context_available()) {
             layers.push(Arc::new(CompactionLayer { gate }));
         }
-        layers.push(Arc::new(TelemetryLayer::new(
-            Arc::clone(&self.telemetry),
-            spec.clone(),
-            profile.tools.confinement.sandbox.enabled,
-            profile.tools.confinement.sandbox.network,
-        )));
         if key.is_some()
             && let Some(host) = self.plugin_configuration.get()
         {
@@ -423,6 +417,12 @@ impl Service {
                 Arc::new(move || config.active().revision() == registered_revision),
             ));
         }
+        layers.push(Arc::new(TelemetryLayer::new(
+            Arc::clone(&self.telemetry),
+            spec.clone(),
+            profile.tools.confinement.sandbox.enabled,
+            profile.tools.confinement.sandbox.network,
+        )));
         builder = builder.layers(LayerStack::new(layers));
         Ok(builder.build()?)
     }

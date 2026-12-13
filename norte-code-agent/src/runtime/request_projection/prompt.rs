@@ -58,10 +58,13 @@ fn anchors(history: &[Message]) -> std::collections::BTreeMap<PromptAnchor, usiz
         {
             tool_since_input = true;
         } else if m.role == Role::User {
-            let tool_work = std::mem::take(&mut tool_since_input);
             if m.origin.is_some() || m.parts.is_empty() || !m.parts.iter().all(
                 |p| matches!(p, Part::Text(t) if t.continuity.is_none() && t.citations.is_empty())
-            ) { continue; }
+            ) || !m.parts.iter().any(|p| matches!(p, Part::Text(t) if !t.text.trim().is_empty())) {
+                continue;
+            }
+            // Only an eligible task can consume the preceding tool milestone.
+            let tool_work = std::mem::take(&mut tool_since_input);
             if let std::collections::btree_map::Entry::Vacant(first) =
                 found.entry(PromptAnchor::InitialTask)
             {

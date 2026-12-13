@@ -85,6 +85,7 @@ struct FlakyModel {
     failures: std::sync::atomic::AtomicUsize,
     retry_after: Option<Duration>,
     kind: ProviderErrorKind,
+    failure_usage: Option<Usage>,
 }
 
 impl FlakyModel {
@@ -99,6 +100,7 @@ impl FlakyModel {
             failures: std::sync::atomic::AtomicUsize::new(failures),
             retry_after,
             kind,
+            failure_usage: None,
         }
     }
 }
@@ -131,7 +133,14 @@ impl Model for FlakyModel {
             if let Some(after) = self.retry_after {
                 error = error.with_retry_after(after);
             }
-            return Err(norte::Error::provider(error));
+            let error = norte::Error::provider(error);
+            if let Some(usage) = &self.failure_usage {
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(norte::StreamEvent::Usage(usage.clone())),
+                    Err(error),
+                ])));
+            }
+            return Err(error);
         }
         self.inner.stream(request).await
     }
@@ -596,10 +605,13 @@ mod streaming_regressions {
                 std::future::pending::<Option<(norte::Result<StreamEvent>, DropProbe)>>().await
             }
         });
-        let provider = futures_util::stream::iter([Ok(StreamEvent::TextDelta {
-            index: 0,
-            text: "first".to_owned(),
-        })])
+        let provider = futures_util::stream::iter([
+            Ok(StreamEvent::Usage(cached_usage(40, 6, 10, Some(0.125)))),
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "first".to_owned(),
+            }),
+        ])
         .chain(pending);
         (
             OneShotStreamModel::model(Box::pin(provider)),
@@ -611,7 +623,7 @@ mod streaming_regressions {
     #[tokio::test]
     async fn service_delivers_the_first_delta_while_the_provider_is_pending_and_cancels() {
         let (model, parked, dropped) = pending_text_model();
-        let service = streaming_service(model);
+        let (service, store) = persistent_service_with_config(config(), model).await;
 
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut events = service
@@ -690,6 +702,22 @@ mod streaming_regressions {
             assert_eq!(
                 answer.origin.as_ref().expect("origin").finish_reason,
                 FinishReason::Cancelled
+            );
+            let rows = store.requests(Some(key.as_str())).await.expect("requests");
+            assert_eq!(
+                rows.len(),
+                1,
+                "an interrupted origin is not a second request"
+            );
+            assert_eq!(rows[0].status, RequestStatus::Cancelled);
+            assert_eq!(rows[0].input_tokens, Some(40));
+            let costs = store.costs(Some(key.as_str())).await.expect("costs");
+            assert_eq!(costs.len(), 1);
+            assert_eq!(costs[0].cost_usd, Some(0.125));
+            let stats = service.stats(&key, 1);
+            assert_eq!(
+                (stats.requests, stats.input_tokens, stats.output_tokens),
+                (1, 40, 6)
             );
         })
         .await

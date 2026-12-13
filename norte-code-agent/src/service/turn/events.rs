@@ -1,12 +1,10 @@
 //! Mapping one engine event onto the wire and settling what it cost.
 
-use chrono::Utc;
-use norte::FinishReason;
 use norte::domain::part::Part;
+use norte::{FinishReason, MessageStatus};
 use std::collections::HashMap;
 
 use crate::runtime::EngineEvent;
-use norte_code_core::costs::CostRecord;
 use norte_code_core::request_record::RequestStatus;
 use norte_code_wire::{ServerEvent, ServerEventKind};
 
@@ -14,12 +12,12 @@ use super::context::TurnContext;
 use super::parts::{is_detached, session_phase, turn_phase};
 use crate::service::compaction_mechanism::used_context;
 use crate::service::mapping::{
-    ToolResultText, call_arguments, emit, reported_cost, request_metrics, shorten_tool_output,
-    stream_label, to_delta, to_usage, tool_result_index,
+    ToolResultText, call_arguments, emit, request_metrics, shorten_tool_output, stream_label,
+    to_delta, to_usage, tool_result_index,
 };
 use crate::service::tooling::output_text;
 
-use crate::service::{Service, Stats};
+use crate::service::Service;
 
 impl Service {
     /// Maps one engine event and answers whether to keep going (the client is
@@ -278,49 +276,29 @@ impl Service {
             gate.update(used_context(&history));
         }
         for record in self.telemetry_for(key, nid) {
-            if record.status == RequestStatus::Ok {
-                // The telemetry waits for the message it belongs to: the
-                // provider answered before the message was committed.
+            if matches!(record.status, RequestStatus::Ok | RequestStatus::Cancelled) {
+                // A dropped stream can still commit an interrupted origin.
                 stats.pending.push_back(record);
             } else {
-                self.record_request(key, &record).await;
+                self.record_uncommitted(key, stats, &record).await;
             }
         }
         for message in history.iter().skip(stats.billed) {
             let Some(origin) = &message.origin else {
                 continue;
             };
-            accumulate_usage(stats, &origin.usage);
-            let cost = reported_cost(&origin.usage);
-            if let Some(cost) = cost {
-                stats.cost += cost;
-            } else {
-                stats.unpriced = stats.unpriced.saturating_add(1);
-            }
+            let usage = to_usage(&origin.usage);
+            self.record_turn_usage(key, stats, origin.model.to_string(), &usage)
+                .await;
             // The last request's input tokens are the context: the whole
             // conversation goes again every time, so what it carried is what
             // the session holds.
             if let Some(input) = origin.usage.input_tokens {
                 stats.context_used = input;
             }
-            let record = CostRecord {
-                session: key.to_string(),
-                turn: stats.turn,
-                index: stats.requests,
-                model: origin.model.to_string(),
-                input_tokens: origin.usage.input_tokens,
-                output_tokens: origin.usage.output_tokens,
-                reasoning_tokens: origin.usage.reasoning_tokens,
-                cache_read_tokens: origin.usage.cache_read_tokens,
-                cache_write_tokens: origin.usage.cache_write_tokens,
-                cost_usd: cost,
-                recorded_at: Utc::now(),
-            };
-            if let Err(error) = self.ledger.record_cost(&record).await {
-                tracing::warn!(session = %key, %error, "could not record request cost");
-            }
-            let telemetry = take_for_message(&mut stats.pending, origin.request_digest)
-                .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, origin));
+            let telemetry =
+                take_for_message(&mut stats.pending, origin.request_digest, origin.status)
+                    .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, origin));
             let metrics = request_metrics(&telemetry);
             let mut record = telemetry.clone();
             // The waits the agent scheduled for this request, kept beside the
@@ -347,8 +325,8 @@ impl Service {
                 ServerEventKind::RequestReconstructed(norte_code_wire::RequestReconstructed {
                     turn: stats.turn,
                     index: stats.requests,
-                    usage: to_usage(&origin.usage),
-                    cost_usd: cost,
+                    cost_usd: usage.cost_usd,
+                    usage,
                     truncated: matches!(origin.finish_reason, FinishReason::Length),
                     duration_ms: metrics.duration_ms,
                     first_token_ms: metrics.first_token_ms,
@@ -373,32 +351,18 @@ impl Service {
 fn take_for_message(
     pending: &mut std::collections::VecDeque<norte_code_core::request_record::RequestRecord>,
     request_digest: Option<norte::id::Digest>,
+    status: MessageStatus,
 ) -> Option<norte_code_core::request_record::RequestRecord> {
     let digest = request_digest?.to_string();
     let position = pending.iter().position(|record| {
-        record
-            .metadata
-            .get("request_digest")
-            .and_then(serde_json::Value::as_str)
-            == Some(digest.as_str())
+        (record.status != RequestStatus::Cancelled || status == MessageStatus::Interrupted)
+            && record
+                .metadata
+                .get("request_digest")
+                .and_then(serde_json::Value::as_str)
+                == Some(digest.as_str())
     })?;
     pending.remove(position)
-}
-
-fn accumulate_usage(stats: &mut Stats, usage: &norte::Usage) {
-    stats.requests = stats.requests.saturating_add(1);
-    stats.input_tokens = stats
-        .input_tokens
-        .saturating_add(usage.input_tokens.unwrap_or(0));
-    stats.output_tokens = stats
-        .output_tokens
-        .saturating_add(usage.output_tokens.unwrap_or(0));
-    stats.cache_read_tokens = stats
-        .cache_read_tokens
-        .saturating_add(usage.cache_read_tokens.unwrap_or(0));
-    stats.cache_write_tokens = stats
-        .cache_write_tokens
-        .saturating_add(usage.cache_write_tokens.unwrap_or(0));
 }
 
 #[cfg(test)]

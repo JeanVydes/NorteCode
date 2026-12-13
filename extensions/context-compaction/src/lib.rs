@@ -178,7 +178,13 @@ fn plan(
         edits: Vec::new(),
     };
     for (i, row) in rows.iter().enumerate() {
-        if budget.is_some_and(|budget| candidate.after <= budget) {
+        // Automatic pruning is best-effort: select one representable oldest-first batch.
+        // An explicit byte budget, in contrast, must never report partial success.
+        if budget.is_none()
+            && candidate.edits.len()
+                == norte_code_plugin_api::context_projection::ProjectionEdits::MAX_EDITS
+            || budget.is_some_and(|budget| candidate.after <= budget)
+        {
             break;
         }
         let (

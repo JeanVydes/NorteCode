@@ -52,7 +52,7 @@ impl Service {
         };
         // Accounting is auxiliary: even a detached reader must not skip the
         // durable terminal write. The response graph was committed by the engine.
-        let _ = self.settle(ctx).await;
+        self.settle_attempt(ctx).await;
         self.update_turn_counters(ctx.key, ctx.stats);
         self.publish_terminal(
             ctx.request_id,
