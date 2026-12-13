@@ -8,9 +8,11 @@ use raep_types::{
     AttachAccess, AttachMode, AttachRequest, Attachment, ClientId, Content, ContentPart,
     DetachRequest, DiscoverRequest, Envelope, Event, ExecutionLifecycle, ExecutionObservation,
     ExecutionObservationPayload, ExecutionOutcome, Frame, FrameId, InvocationId, Message,
-    MessageId, Negotiate, Request, Response, SessionId, SessionTarget, SubmitRequest,
+    MessageId, Negotiate, Request, Response, SessionId, SessionTarget, StreamPosition,
+    SubmitRequest,
 };
 use raep_types_v2 as raep_types;
+use tokio::sync::mpsc;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Connection = Client<NetworkCarrier>;
@@ -58,7 +60,10 @@ fn request(message: Request) -> Envelope<Request> {
 }
 
 async fn receive(client: &mut Connection) -> Result<Processed> {
-    let item = client.receive().await?.ok_or("premature end of stream")?;
+    let item = client
+        .receive_selectable()
+        .await?
+        .ok_or("premature end of stream")?;
     if let Frame::Response(answer) = &item.frame
         && let Response::Rejected(error) = &answer.message
     {
@@ -102,8 +107,45 @@ async fn attach_existing(client: &mut Connection, session: &SessionId) -> Result
     Ok(initial)
 }
 
+// The stream is idle before submission and after settlement. Poll the read
+// first so a queued command actually cancels a pending read on each carrier.
+async fn send_queued(
+    client: &mut Connection,
+    commands: &mut mpsc::Receiver<Request>,
+) -> Result<FrameId> {
+    let command = tokio::select! {
+        biased;
+        incoming = receive(client) => {
+            let item = incoming?;
+            return Err(format!("unexpected idle delivery: {:?}", item.delivery).into());
+        },
+        command = commands.recv() => command.ok_or("command channel closed")?,
+    };
+    // Only reads are cancel safe. The same owner finishes every write.
+    Ok(client.send(request(command)).await?)
+}
+
+async fn assert_unapplied(client: &mut Connection, position: &StreamPosition) -> Result<()> {
+    assert_ne!(client.cursor().as_ref(), Some(position));
+    assert!(
+        client
+            .acknowledge_confirmed(Utc::now().timestamp_millis())
+            .await?
+            .is_none(),
+        "delivery alone must not advance the cumulative ACK"
+    );
+    Ok(())
+}
+
 async fn confirm(client: &mut Connection, item: &Processed) -> Result<()> {
+    let Frame::Event(event) = &item.frame else {
+        return Err("expected an applied event".into());
+    };
     client.confirm_processed(item)?;
+    assert_eq!(
+        client.cursor().as_ref(),
+        Some(&event.header.metadata.position)
+    );
     client
         .acknowledge_confirmed(Utc::now().timestamp_millis())
         .await?
@@ -136,6 +178,7 @@ async fn until_terminal(
             {
                 let execution = event.message.execution().ok_or("unscoped observation")?;
                 assert_eq!(observed.get_or_insert_with(|| execution.clone()), execution);
+                assert_unapplied(client, &event.header.metadata.position).await?;
                 if event.message.is_terminal() {
                     terminal = Some(item.frame);
                 } else {
@@ -185,7 +228,9 @@ async fn converse(
             content: Content::new(vec![ContentPart::Text(PROMPT.into())])?,
         },
     };
-    let id = client.send(request(Request::Submit(submit))).await?;
+    let (commands, mut inbox) = mpsc::channel(1);
+    commands.try_send(Request::Submit(submit))?;
+    let id = send_queued(client, &mut inbox).await?;
     let (terminal, assistant_message) = until_terminal(client, &id, &mut output).await?;
     let prefix = client.cursor().ok_or("no applied prefix")?;
     let attach = AttachRequest {
@@ -229,19 +274,15 @@ async fn converse(
             ..
         })
     ));
+    assert_unapplied(client, &event.header.metadata.position).await?;
     assert!(output.apply(&replay)?.is_none());
     confirm(client, &replay).await?;
-    assert_eq!(
-        client.cursor().as_ref(),
-        Some(&event.header.metadata.position)
-    );
     // Force a subsequent correlated response before shutdown so an earlier
     // rejection is not silently abandoned in the carrier's receive queue.
-    let id = client
-        .send(request(Request::Detach(DetachRequest {
-            attachment: resumed.attachment.clone(),
-        })))
-        .await?;
+    commands.try_send(Request::Detach(DetachRequest {
+        attachment: resumed.attachment.clone(),
+    }))?;
+    let id = send_queued(client, &mut inbox).await?;
     assert_eq!(
         answer(receive(client).await?, &id)?,
         Response::Detached(resumed.attachment)
