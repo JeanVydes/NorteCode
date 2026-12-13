@@ -205,9 +205,8 @@ impl Service {
             .with_prompt_override(self.bound_prompt(key))
             .project_prompt(&mut history)
             .await?;
-        let pinned_indices = self
-            .compaction_pins(key, old, history.len(), inputs.retention.is_some())
-            .await?;
+        let pin_epoch = self.pin_epoch(key).ok_or(ServiceError::TurnGateClosed)?;
+        let pinned_indices = self.compaction_pins(key, old, history.len()).await?;
         let mut plan = seed::Plan::new(&history, &pinned_indices, settings.compaction.keep_recent);
         if let Some(retention) = &inputs.retention {
             let baseline = self
@@ -297,7 +296,7 @@ impl Service {
                 "the summary request was cancelled; the original session is unchanged".to_owned(),
             ));
         }
-        self.commit_compaction(key, &state, fresh.id, seeded, context_used)
+        self.commit_compaction(key, &state, fresh.id, seeded, context_used, pin_epoch)
             .await?;
         drop(native);
         {
@@ -319,7 +318,6 @@ impl Service {
 /// The instruction that turns the old transcript into a handoff summary.
 pub(super) use norte_code_prompts::COMPACTION_SUMMARY as SUMMARY_PROMPT;
 
-/// The marker the compaction layer puts on the error that stops a request.
 /// What a compaction produced.
 ///
 /// The summary is carried, not dropped: it is what the fresh session was seeded

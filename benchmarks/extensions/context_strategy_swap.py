@@ -83,11 +83,14 @@ def run(binary, library, compose_guidance=False):
         cfg = json.loads(path.read_text())
         agent = cfg['agents'][0]
         agent['approvals']['allow'].append('grep')
-        agent['compaction'] = {'enabled':True,'threshold':0.75,'trigger':'eager','keep_recent':1}
+        agent['compaction'] = {'enabled':True,'threshold':0.75,'trigger':'eager'}
         sid, last_history, originals = None, [], []
-        phases = [(OFFICIAL,True,'official'),(ALTERNATE,True,'alternate'),
-                  (ALTERNATE,False,'original'),(OFFICIAL,True,'official')]
-        for n,(owner,grant,expected) in enumerate(phases,1):
+        # The independent owner ignores keep_recent. The host must still protect the tail.
+        phases = [(OFFICIAL,True,'official',1),(ALTERNATE,True,'alternate',1),
+                  (ALTERNATE,True,'original',64),(ALTERNATE,False,'original',1),
+                  (OFFICIAL,True,'official',1)]
+        for n,(owner,grant,expected,keep_recent) in enumerate(phases,1):
+            agent['compaction']['keep_recent'] = keep_recent
             cfg['plugin_composition'] = {'bundled':[OFFICIAL], 'strategies':{'context.automatic':owner}}
             agent['plugins'] = {OFFICIAL:{'capabilities':GRANTS},
                                 ALTERNATE:{'capabilities':GRANTS if grant else GRANTS[:-1]}}
@@ -105,6 +108,11 @@ def run(binary, library, compose_guidance=False):
                 sid = rt.api('sessions', {'agent_id':'norte-code','title':'strategy interchange'})['session_id']
             else:
                 assert history(rt,sid) == last_history, 'canonical rows changed across a policy restart'
+            if n == 2:
+                with sequential_controller(rt, sid) as client:
+                    reply = rt.command(sid, 'CONTEXT_PIN', {'turn_ids':[originals[0]['turn_id']]}, client.client)
+                assert any(e['type']=='CONTEXT_UPDATED' and e['payload']['pinned_turn_ids']==[originals[0]['turn_id']]
+                           for e in reply['events'])
             marker = f'SWAP_PAYLOAD_{n}_only'
             (rt.workspace / 'fixture.txt').write_text('\n'.join(f'{marker} observation-{i:02} '+('x'*48)
                                                                for i in range(20))+'\n')
@@ -143,7 +151,11 @@ def run(binary, library, compose_guidance=False):
                 flags = (MARKER in text, bool(COUNT.search(text)), marker in text)
                 assert flags == (expected=='official',expected=='alternate',expected=='original'), (n,flags,expected)
                 if expected=='original':
-                    assert text == original_wire, 'missing grant still transformed source bytes'
+                    assert text == original_wire, 'protected source bytes were transformed'
+                if n >= 2:
+                    assert tool_row(outgoing,'source-1') == first_wire, 'pinned result changed'
+            if n == 1:
+                first_wire = original_wire
             last_history = history(rt,sid)
             if compose_guidance:
                 assert all(mark not in json.dumps(last_history) for mark in guidance_markers), 'guidance leaked to canonical history'
@@ -153,7 +165,7 @@ def run(binary, library, compose_guidance=False):
             by_id = {item['id']:item for item in last_history if item.get('id')}
             assert all(by_id.get(item['id'])==item for item in originals), 'source item or ID was rewritten'
             print(json.dumps({'phase':n,'selected':owner,'alternative_transform_granted':grant,
-                              'observed':expected,'requests':len(requests),'native_summary_calls':len(wire.legacy_summary_requests),
+                              'observed':expected,'keep_recent':keep_recent,'requests':len(requests),'native_summary_calls':len(wire.legacy_summary_requests),
                               'unchanged_sources':len(originals),
                               **({'prompt_owner':want,'prompt_granted':grant,'stable_host_prefix':True} if compose_guidance else {}),
                               'cli_sha256':sha[0],'native_sha256':sha[1],'driver_sha256':sha[2]}),flush=True)

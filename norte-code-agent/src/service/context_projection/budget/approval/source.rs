@@ -40,18 +40,7 @@ impl Binding {
     async fn unchanged(&self) -> Result<(), E> {
         let s = self.readable()?;
         let source = self.source.as_ref().ok_or(E::Denied)?;
-        let (graph, a) = s
-            .sessions
-            .read(&self.key, |r| {
-                (
-                    r.id(),
-                    r.durable
-                        .active_projection
-                        .as_ref()
-                        .map_or(0, |p| p.revision),
-                )
-            })
-            .ok_or(E::Revoked)?;
+        let (graph, a, pins) = s.projection_state(&self.key).ok_or(E::Revoked)?;
         let graph = s.store.load(graph).await.map_err(|_| E::Unavailable)?;
         if graph.phase != crate::runtime::Phase::Idle
             || a != source.active
@@ -62,6 +51,7 @@ impl Binding {
                 self.revision,
                 graph.id,
                 graph.head.ok_or(E::Revoked)?,
+                pins,
             )? != source.revision
         {
             return Err(E::Revoked);

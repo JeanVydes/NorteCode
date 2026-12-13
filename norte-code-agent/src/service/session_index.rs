@@ -38,8 +38,8 @@ impl SessionRecord {
     }
 }
 
-#[derive(Default)]
-pub(super) struct SessionRegistry(Mutex<Index>);
+#[derive(Clone, Default)]
+pub(super) struct SessionRegistry(Arc<Mutex<Index>>);
 
 #[derive(Default)]
 struct Index {

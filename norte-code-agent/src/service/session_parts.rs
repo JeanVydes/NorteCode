@@ -109,6 +109,8 @@ pub(super) struct EphemeralSession {
     /// No production producer: experimental per-session execution ceiling, never a grant.
     pub(super) fixed_text: bool,
     pub(super) fixed_grant: Option<crate::provider::NativeGrant>,
+    /// A pin/unpin cycle must not restore a previous request projection.
+    pub(super) pin_epoch: uuid::Uuid,
     pub(super) summary_route_epoch: uuid::Uuid,
     pub(super) summary_budget: super::context_projection::SessionBudget,
     pub(super) candidate: Option<super::context_projection::CandidateSlot>,
@@ -141,6 +143,7 @@ impl EphemeralSession {
 impl Default for EphemeralSession {
     fn default() -> Self {
         Self {
+            pin_epoch: uuid::Uuid::new_v4(),
             summary_route_epoch: uuid::Uuid::new_v4(),
             fixed_text: false,
             fixed_grant: None,

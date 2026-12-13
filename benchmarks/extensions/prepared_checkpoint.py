@@ -43,8 +43,13 @@ def run(binary, expiry):
             with sequential_controller(rt, sid) as c:
                 result = rt.command(sid, "HISTORY_GET", {"limit": 64}, c.client)
             return next(e["payload"]["items"] for e in result["events"] if e["type"] == "HISTORY_PAGE")
-        def prepare():
-            receipt = action("prepare", "1800")
+        def pin(value):
+            with sequential_controller(rt, sid) as c:
+                reply = rt.command(sid, "CONTEXT_PIN", {"turn_ids": [immutable["turn_id"]], "pinned": value}, c.client)
+            updated, = [f["payload"] for f in reply["events"] if f["type"] == "CONTEXT_UPDATED"]
+            assert updated["pinned_turn_ids"] == ([immutable["turn_id"]] if value else [])
+        def prepare(limit="1800"):
+            receipt = action("prepare", limit)
             match = re.fullmatch(r"Accepted checkpoint preparation ([A-Za-z0-9_-]+)\.", receipt)
             assert match, receipt
             return match.group(1)
@@ -87,7 +92,14 @@ def run(binary, expiry):
             reject(lambda: finish(expired))
             assert before == history()
 
+        stale_pins = prepare()
+        pin(True)
+        pin(False)
+        reject(lambda: finish(stale_pins))
+        assert before == history() and len(replay.requests) == calls + 1
+
         ticket = prepare()
+        pin(False)  # A no-op must not revoke a valid checkpoint.
         reject(lambda: action("apply", ticket, foreign))
         assert finish(ticket) == "Activated prepared context revision 1."
         reject(lambda: finish(ticket))
@@ -98,21 +110,34 @@ def run(binary, expiry):
         assert MARKER in json.dumps(projected) and UNIQUE not in json.dumps(projected)
         assert immutable in history()
 
-        abandoned = prepare()
+        pin(True)
+        assert action("activate", "3072").startswith("No activation: protected visible text")
+        assert turn("BENCH_PINNED") == "bench-ok"
+        assert tool_row(replay.requests[-1]) == original
+        pin(False)
+        assert turn("BENCH_UNPINNED") == "bench-ok"
+        assert tool_row(replay.requests[-1]) == original
+        assert immutable in history()
+        # The extra turns grow the protected prefix past the original budget.
+        assert action("prepare", "1800").startswith("No activation: protected visible text")
+        assert finish(prepare("3072")) == "Activated prepared context revision 2."
+        assert turn("BENCH_REAUTHORIZED") == "bench-ok"
+        assert MARKER in json.dumps(tool_row(replay.requests[-1]))
+        abandoned = prepare("3072")
         before = history()
         rt.stop()
         caps.remove("prepare_context")
         save(path, config)
         rt.start()
         reject(lambda: finish(abandoned))
-        reject(prepare)
+        reject(lambda: prepare("3072"))
         assert before == history()
         assert turn("BENCH_RESTART_REVOKED") == "bench-ok"
         assert tool_row(replay.requests[-1]) == original and immutable in history()
         return dict(sha256=digest(binary), provider_calls=len(replay.requests), stale_rejected=True,
                     cancelled_rejected=True, double_prepare_rejected=True, foreign_rejected=True,
                     expired_rejected=expiry, one_use=True, restart_and_missing_grant_rejected=True,
-                    canonical_tool_id=immutable["id"])
+                    pin_aba_rejected=True, unpin_inert=True, canonical_tool_id=immutable["id"])
 
 
 if __name__ == "__main__":

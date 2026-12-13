@@ -31,37 +31,59 @@ impl Service {
         turn_ids: &[String],
         pinned: bool,
     ) -> Result<Vec<String>, ServiceError> {
-        {
-            self.sessions
-                .require_mut(key, |record| -> Result<_, ServiceError> {
-                    if pinned {
-                        let fresh = turn_ids
-                            .iter()
-                            .filter(|id| !record.durable.pinned_turn_ids.contains(id.as_str()))
-                            .count();
-                        if record.durable.pinned_turn_ids.len().saturating_add(fresh)
-                            > MAX_PINNED_TURNS
-                        {
-                            // All or nothing: pinning the new turns would grow the
-                            // set past the cap, so none of them are pinned.
-                            return Err(ServiceError::History(
-                                "PAYLOAD_TOO_LARGE: too many pinned turns".to_owned(),
-                            ));
-                        }
-                        for id in turn_ids {
-                            record.durable.pinned_turn_ids.insert(id.clone());
-                        }
-                    } else {
-                        for id in turn_ids {
-                            record.durable.pinned_turn_ids.remove(id);
-                        }
-                    }
-
-                    Ok(())
-                })??;
+        let writer = self.sessions.writer(key).await?;
+        let mut stored = self
+            .sessions
+            .read(key, |r| {
+                Self::stored_session(r, key, self.workspace_root.display().to_string())
+            })
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
+        let stats = stored
+            .stats
+            .as_mut()
+            .ok_or_else(|| ServiceError::History("missing session bookkeeping".into()))?;
+        let pins = &mut stats.pinned_turn_ids;
+        let before = pins.len();
+        for id in turn_ids {
+            if pinned {
+                pins.insert(id.clone());
+                if pins.len() > MAX_PINNED_TURNS {
+                    return Err(ServiceError::History(
+                        "PAYLOAD_TOO_LARGE: too many pinned turns".into(),
+                    ));
+                }
+            } else {
+                pins.remove(id);
+            }
         }
-        self.persist(key).await?;
-        Ok(self.pinned_turns(key))
+        if pins.len() == before {
+            return Ok(self.pinned_turns(key));
+        }
+        // The session writer orders this change with checkpoint publication. Finish
+        // an admitted save even if the requesting controller disconnects.
+        let pins = pins.clone();
+        let directory = self.directory.clone();
+        let sessions = self.sessions.clone();
+        let key = key.clone();
+        tokio::spawn(async move {
+            let _writer = writer;
+            directory.save_session(&stored).await?;
+            let mut reply = pins.iter().cloned().collect::<Vec<_>>();
+            reply.sort();
+            sessions.require_mut(&key, |r| {
+                r.durable.pinned_turn_ids = pins;
+                r.live.pin_epoch = uuid::Uuid::new_v4();
+                r.live.projection_grant = None;
+                r.live.invalidate_summary_route();
+            })?;
+            Ok(reply)
+        })
+        .await
+        .map_err(|_| ServiceError::History("pin publication interrupted".into()))?
+    }
+
+    pub(super) fn pin_epoch(&self, key: &SessionKey) -> Option<uuid::Uuid> {
+        self.sessions.read(key, |r| r.live.pin_epoch)
     }
 
     /// The pinned turns for `key`, sorted.

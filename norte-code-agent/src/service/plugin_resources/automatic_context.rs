@@ -61,9 +61,13 @@ impl Service {
         let session = key.clone();
         let owner = registration.owner.clone();
         let reserve = registration.reserve;
+        let pin_epoch = self.pin_epoch(&key)?;
         let authority = Arc::new(move || {
             let permit = reserve()?;
             let service = check.upgrade()?;
+            if service.pin_epoch(&session)? != pin_epoch {
+                return None;
+            }
             [
                 PluginCapability::ReadHistory,
                 PluginCapability::ReadContext,
@@ -101,7 +105,10 @@ impl Service {
                         return None;
                     }
                     let service = weak.upgrade()?;
-                    let snapshot = service.context_snapshot(&key, &owner, epoch).await.ok()?;
+                    let snapshot = service
+                        .context_snapshot_with_retention(&key, &owner, epoch, keep_recent)
+                        .await
+                        .ok()?;
                     if service
                         .sessions
                         .read(&key, crate::service::session_index::SessionRecord::id)

@@ -1,6 +1,7 @@
 //! Bounded visible history and proven editable slots, shared by preparation and activation.
-use super::{E, NodeId, Service, SessionKey};
+use super::{E, Service, SessionKey};
 use crate::runtime::request_projection::editable;
+use norte::NodeId;
 use norte_code_wire::{
     HistoryWindowOutcome as Outcome, HistoryWindowRequest as Window, HistoryWindowVersion,
 };

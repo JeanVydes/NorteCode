@@ -9,22 +9,20 @@ mod visible;
 use super::Service;
 use crate::runtime::request_projection::LiveProjection;
 pub(super) use candidate::CandidateSlot;
-use norte::{Digest, NodeId};
 use norte_code_core::context_projection::ActiveProjection;
 use norte_code_plugin_api::{
     ExtensionError as E,
     context_projection::{ProjectionProposal, ScopedContextSnapshot},
 };
 use norte_code_wire::{
-    HistoryContentPayload, HistoryItemKind, PluginId, SessionKey,
-    context_projection::{ContextPartId, ContextRevision},
+    HistoryContentPayload, HistoryItemKind, PluginId, SessionKey, context_projection::ContextPartId,
 };
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 use uuid::Uuid;
-use validation::{Validated, validate};
+use validation::{Validated, source_revision, validate};
 
 impl Service {
     /// Snapshot of visible request inputs, under a host-held logical session and
@@ -40,28 +38,30 @@ impl Service {
         owner: &PluginId,
         epoch: Uuid,
     ) -> Result<ScopedContextSnapshot, E> {
-        let (graph, active_revision) = self
-            .sessions
-            .read(key, |r| {
-                (
-                    r.id(),
-                    r.durable
-                        .active_projection
-                        .as_ref()
-                        .map_or(0, |p| p.revision),
-                )
-            })
-            .ok_or(E::Unavailable)?;
+        self.context_snapshot_with_retention(key, owner, epoch, 0)
+            .await
+    }
+
+    /// Restrict automatic edits by raw message ancestry, not the number of visible parts.
+    pub(super) async fn context_snapshot_with_retention(
+        &self,
+        key: &SessionKey,
+        owner: &PluginId,
+        epoch: Uuid,
+        keep_recent: usize,
+    ) -> Result<ScopedContextSnapshot, E> {
+        let (graph, active_revision, pins) = self.projection_state(key).ok_or(E::Unavailable)?;
         let config = self.configuration_revision();
         let session = self.store.load(graph).await.map_err(|_| E::Unavailable)?;
         let head = session.head.ok_or(E::Unavailable)?;
-        let mut by_node = HashMap::<String, NodeId>::new();
+        let mut by_node = HashMap::new();
         let mut cursor = Some(head);
         while let Some(node) = cursor {
             if by_node.len() >= ScopedContextSnapshot::MAX_ITEMS {
                 return Err(E::TooLarge);
             }
-            if by_node.insert(node.to_string(), node).is_some() {
+            let depth = by_node.len();
+            if by_node.insert(node.to_string(), (node, depth)).is_some() {
                 return Err(E::Invalid);
             }
             cursor = self
@@ -71,6 +71,10 @@ impl Service {
                 .map_err(|_| E::Unavailable)?
                 .parent;
         }
+        let pinned = self
+            .compaction_pins(key, graph, by_node.len())
+            .await
+            .map_err(|_| E::Denied)?;
         let pages = self.visible_context_pages(key).await?;
         let mut items = Vec::new();
         let mut slots = BTreeMap::new();
@@ -80,7 +84,7 @@ impl Service {
             else {
                 continue;
             };
-            let Some(node) = by_node.get(address).copied() else {
+            let Some((node, depth)) = by_node.get(address).copied() else {
                 continue;
             };
             match item.kind {
@@ -96,10 +100,13 @@ impl Service {
                     {
                         continue;
                     }
-                    slots.insert(
-                        item.id.clone().ok_or(E::Invalid)?,
-                        ContextPartId { node, part: 0 },
-                    );
+                    let index = by_node.len().saturating_sub(depth).saturating_sub(1);
+                    if depth >= keep_recent && !pinned.contains(&index) {
+                        slots.insert(
+                            item.id.clone().ok_or(E::Invalid)?,
+                            ContextPartId { node, part: 0 },
+                        );
+                    }
                 }
                 Some(
                     HistoryItemKind::ToolCall | HistoryItemKind::User | HistoryItemKind::Assistant,
@@ -117,10 +124,7 @@ impl Service {
         }
         // No stale source is promoted by concurrent config/graph change.
         if self.configuration_revision() != config
-            || self
-                .sessions
-                .read(key, super::session_index::SessionRecord::id)
-                != Some(graph)
+            || self.sessions.read(key, |r| (r.id(), r.live.pin_epoch)) != Some((graph, pins))
             || self
                 .store
                 .load(graph)
@@ -131,7 +135,7 @@ impl Service {
         {
             return Err(E::Unavailable);
         }
-        let source = source_revision(key, owner, epoch, config, graph, head)?;
+        let source = source_revision(key, owner, epoch, config, graph, head, pins)?;
         Ok(ScopedContextSnapshot {
             source,
             active_revision,
@@ -196,6 +200,7 @@ impl Service {
             .await
             .map_err(|_| E::Unavailable)?;
         // Only the short revision comparisons and durable publication require exclusive admission.
+        let pins = self.pin_epoch(key).ok_or(E::Unavailable)?;
         let revision_now = stored
             .stats
             .as_ref()
@@ -209,6 +214,7 @@ impl Service {
                 self.configuration_revision(),
                 graph.id,
                 graph.head.ok_or(E::Unavailable)?,
+                pins,
             )? != p.source
         {
             return Err(E::Conflict {
@@ -240,6 +246,7 @@ impl Service {
             .transpose()
             .map_err(|_| E::Revoked)?;
         let permit = authorize()?;
+        let grant = self.live_grant(key, pins, still_current, extra);
         let service = self.clone();
         let key = key.clone();
         tokio::spawn(async move {
@@ -253,14 +260,7 @@ impl Service {
                 .sessions
                 .edit(&key, |r| {
                     r.durable.active_projection = Some(checkpoint);
-                    r.live.projection_grant = Some(LiveProjection::new(Arc::new(move || {
-                        let g = still_current()?;
-                        let second = match extra.as_ref() {
-                            Some(check) => Some(check.admit().ok()?),
-                            None => None,
-                        };
-                        Some((g, second))
-                    })));
+                    r.live.projection_grant = Some(grant);
                 })
                 .ok_or(E::Unavailable)?;
             Ok(revision)
@@ -268,17 +268,4 @@ impl Service {
         .await
         .map_err(|_| E::Unavailable)?
     }
-}
-
-fn source_revision(
-    key: &SessionKey,
-    owner: &PluginId,
-    epoch: Uuid,
-    config: u64,
-    graph: norte::SessionId,
-    head: NodeId,
-) -> Result<ContextRevision, E> {
-    let source =
-        serde_json::to_vec(&(key, owner, epoch, config, graph, head)).map_err(|_| E::Invalid)?;
-    Ok(ContextRevision(Digest::of(&source)))
 }

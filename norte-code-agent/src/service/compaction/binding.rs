@@ -32,6 +32,7 @@ impl Service {
         new: norte::SessionId,
         seeded: usize,
         context_used: u64,
+        pin_epoch: uuid::Uuid,
     ) -> Result<(), ServiceError> {
         let _writer = self.sessions.writer(key).await?;
         let mut next = self
@@ -40,7 +41,8 @@ impl Service {
                 Self::stored_session(record, key, self.workspace_root.display().to_string())
             })
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-        if next.norte != old.id
+        if self.pin_epoch(key) != Some(pin_epoch)
+            || next.norte != old.id
             || self.sessions.key_for(new).is_some()
             || self.store.load(old.id).await?.head != old.head
         {
