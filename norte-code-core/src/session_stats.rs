@@ -4,8 +4,7 @@
 //! are cumulative contributions, not provider measurements: an omitted counter
 //! contributes nothing; optional provider observations live in the request ledger.
 //! A missing or null snapshot is distinct from a present snapshot of zero totals.
-//! Invalid types or an unknown version fail storage decoding without rewriting
-//! the row, graph or ledger. No eager migration is needed on open.
+//! Invalid types or versions fail decoding without rewriting any storage.
 use crate::{steered::Steered, tool_selection::ToolSelection};
 use norte_code_wire::{ChildLifetime, MessageRole, Reasoning, ReplayedKind, SessionKey};
 use std::collections::HashSet;
@@ -56,6 +55,8 @@ impl From<ModelSelection> for bool {
 }
 
 pub use crate::supervised_work::ExecutionCeiling;
+pub mod input_receipts;
+use input_receipts::InputReceipts;
 
 /// The counters and settings a session persists.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -138,6 +139,9 @@ pub struct StoredStats {
         skip_serializing_if = "crate::extension_state::ExtensionState::is_empty"
     )]
     pub extension_state: crate::extension_state::ExtensionState,
+    /// Host input receipts survive compaction and rewind but never cross logical sessions.
+    #[serde(default, skip_serializing_if = "InputReceipts::is_empty")]
+    pub input_receipts: InputReceipts,
     /// Protected, bounded work claims; never the plugin-writable state namespace.
     #[serde(
         default,

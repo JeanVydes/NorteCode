@@ -148,19 +148,8 @@ async fn upload_batches_reject_missing_or_expired_records_without_partial_marks(
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[tokio::test]
-async fn competing_claims_have_one_stable_owner_in_every_backend() {
-    use norte_code_core::{
-        directory::{SessionDirectory, StoredSession},
-        uploads::{MemoryUploadIndex, UploadError, UploadIndex},
-    };
-    use std::sync::Arc;
-
-    let root = std::env::temp_dir().join(format!("norte-claim-{}", norte::SessionId::new()));
-    let db = norte_code_store_sqlite::SqliteStore::in_memory()
-        .await
-        .unwrap();
-    let session = StoredSession {
+fn stored_session() -> norte_code_core::directory::StoredSession {
+    norte_code_core::directory::StoredSession {
         key: "s".into(),
         norte: norte::SessionId::new(),
         title: None,
@@ -174,7 +163,22 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
         allowed_tools: vec![],
         compacted_from: None,
         workdir: None,
+    }
+}
+
+#[tokio::test]
+async fn competing_claims_have_one_stable_owner_in_every_backend() {
+    use norte_code_core::{
+        directory::{SessionDirectory, StoredSession},
+        uploads::{MemoryUploadIndex, UploadError, UploadIndex},
     };
+    use std::sync::Arc;
+
+    let root = std::env::temp_dir().join(format!("norte-claim-{}", norte::SessionId::new()));
+    let db = norte_code_store_sqlite::SqliteStore::in_memory()
+        .await
+        .unwrap();
+    let session = stored_session();
     db.save_session(&session).await.unwrap();
     db.save_session(&StoredSession {
         key: "s-2".into(),
@@ -220,4 +224,60 @@ async fn competing_claims_have_one_stable_owner_in_every_backend() {
     }
     assert!(jsonl().session_owners().await.unwrap().contains_key("s"));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn session_input_receipts_survive_a_directory_reopen_without_redispatch() {
+    use norte_code_core::{
+        directory::SessionDirectory,
+        session_stats::{StoredStats, input_receipts::InputAdmission},
+    };
+    use norte_code_store_jsonl::JsonlDirectory;
+    use norte_code_store_memory::InMemoryDirectory;
+    use norte_code_store_sqlite::SqliteStore;
+    use std::num::NonZeroU64;
+
+    let root = std::env::temp_dir().join(format!("norte-input-{}", norte::SessionId::new()));
+    let path = root.join("sessions.db");
+    let memory = InMemoryDirectory::new();
+    let mut session = stored_session();
+    let stats = session.stats.insert(StoredStats::default());
+    let rows = &mut stats.input_receipts;
+    let InputAdmission::Reserved(token) = rows.reserve("owner", "a", [1; 32]).unwrap() else {
+        panic!("first admission")
+    };
+    let execution = rows.accept(token, NonZeroU64::MIN).unwrap();
+    stats.pending_terminal_turn = Some(1);
+    assert!(matches!(
+        rows.reserve("owner", "b", [2; 32]),
+        Ok(InputAdmission::Reserved(_))
+    ));
+    memory.save_session(&session).await.unwrap();
+    {
+        let jsonl = JsonlDirectory::open(&root).unwrap();
+        let sqlite = SqliteStore::open(&path).await.unwrap();
+        jsonl.save_session(&session).await.unwrap();
+        sqlite.save_session(&session).await.unwrap();
+    }
+    {
+        let jsonl = JsonlDirectory::open(&root).unwrap();
+        let sqlite = SqliteStore::open(&path).await.unwrap();
+        let stores: [&dyn SessionDirectory; 3] = [&memory, &jsonl, &sqlite];
+        for store in stores {
+            let mut saved = store.sessions().await.unwrap();
+            assert_eq!(saved.len(), 1);
+            let mut row = saved.pop().unwrap();
+            assert_eq!(row, session);
+            let receipts = &mut row.stats.as_mut().unwrap().input_receipts;
+            assert!(matches!(
+                receipts.reserve("owner", "a", [1; 32]),
+                Ok(InputAdmission::Accepted { execution: id, turn }) if id == execution && turn.get() == 1
+            ));
+            assert!(matches!(
+                receipts.reserve("owner", "b", [2; 32]),
+                Ok(InputAdmission::OutcomeUnknown)
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
 }

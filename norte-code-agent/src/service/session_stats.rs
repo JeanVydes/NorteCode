@@ -33,6 +33,7 @@ impl From<&super::session_index::SessionRecord> for StoredStats {
                 .live
                 .fixed_text
                 .then_some(norte_code_core::session_stats::ExecutionCeiling::FixedText),
+            input_receipts: record.durable.input_receipts.clone(),
             supervised_work: record.durable.supervised_work.clone(),
             child_messages: record.durable.child_messages.clone(),
             active_projection: record.durable.active_projection.clone(),

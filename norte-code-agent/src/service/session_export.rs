@@ -196,6 +196,8 @@ impl Service {
                 spec: Some(spec),
                 model_selection,
                 extension_state: norte_code_core::extension_state::ExtensionState::default(),
+                input_receipts:
+                    norte_code_core::session_stats::input_receipts::InputReceipts::default(),
                 supervised_work: norte_code_core::supervised_work::WorkLedger::default(),
                 child_messages: norte_code_core::supervised_work::MessageReceipts::default(),
                 active_projection: None,

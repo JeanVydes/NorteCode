@@ -31,6 +31,7 @@ pub(super) struct DurableSession {
     pub(super) agent_binding: Option<norte_code_config::SessionAgentBinding>,
     pub(super) active_projection: Option<norte_code_core::context_projection::ActiveProjection>,
     pub(super) extension_state: norte_code_core::extension_state::ExtensionState,
+    pub(super) input_receipts: norte_code_core::session_stats::input_receipts::InputReceipts,
     pub(super) supervised_work: norte_code_core::supervised_work::WorkLedger,
     pub(super) child_messages: norte_code_core::supervised_work::MessageReceipts,
     pub(super) prompt_revisions: Vec<norte_code_core::session_stats::PromptRevision>,

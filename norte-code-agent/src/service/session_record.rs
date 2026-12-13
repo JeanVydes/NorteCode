@@ -72,6 +72,7 @@ pub(super) fn record_from(
             binding_content: stats.agent_binding,
             agent_binding,
             extension_state: stats.extension_state,
+            input_receipts: stats.input_receipts,
             supervised_work: stats.supervised_work,
             child_messages: stats.child_messages,
             active_projection: stats.active_projection,
