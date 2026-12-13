@@ -1,6 +1,7 @@
 //! Loopback composition for the first RAEP 2.0 host witness.
 //! A disposable, single-owner text-only runtime is not a production router.
 mod access;
+mod cancellation;
 mod executions;
 mod projection;
 
@@ -28,11 +29,9 @@ pub(super) fn loopback_router(
     const TEXT_BYTES: usize = 8 * 1024;
     let policy = access::ExistingSessions::new(runtime, config, uploads)?;
     let sessions = Arc::new(policy.clone());
-    let executions = Arc::new(executions::Executions::new(
-        runtime.service.clone(),
-        policy.clone(),
-        TEXT_BYTES,
-    ));
+    let authorizer =
+        executions::Executions::new(runtime.service.clone(), policy.clone(), TEXT_BYTES);
+    let executions = Arc::new(authorizer.clone());
     let binding = RuntimeBinding::new(
         sessions.clone(),
         sessions,
@@ -51,6 +50,6 @@ pub(super) fn loopback_router(
         ..ServerConfig::default()
     };
     let server = ProtocolServer::with_runtime(limits, binding)?;
-    let shared = raep_http::shared_state(server, policy.clone(), policy, 8)?;
+    let shared = raep_http::shared_state(server, authorizer, policy, 8)?;
     Ok(raep_http::router(shared))
 }

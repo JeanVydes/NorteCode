@@ -3,6 +3,8 @@
 //! returning an observation is not evidence that the journal accepted it.
 //! Dropping this binding after shutdown releases its entire bounded batch.
 
+mod control;
+
 use self::raep_types::{
     ContentPart, Event, ExecutionId, InteractionAnswer, InteractionId, Message, Principal,
     ResourceRef, ResourceResult, SessionId,
@@ -31,6 +33,7 @@ struct Retained {
     reader: ObservedTurn,
 }
 
+#[derive(Clone)]
 pub(super) struct Executions {
     service: Arc<Service>,
     sessions: ExistingSessions,
@@ -167,10 +170,10 @@ impl ExecutionControl for Executions {
 
     fn cancel<'a>(
         &'a self,
-        _ctx: &'a InvocationContext,
-        _execution: &'a ExecutionId,
+        ctx: &'a InvocationContext,
+        execution: &'a ExecutionId,
     ) -> RuntimeFuture<'a, ()> {
-        Box::pin(async { Err(RuntimeError::Unsupported) })
+        Box::pin(self.request_cancel(ctx, execution))
     }
 }
 
@@ -217,13 +220,10 @@ impl ResourceAccess for Executions {
             let ResourceRef::Execution(execution) = resource else {
                 return Ok(false);
             };
-            if !self
-                .lookup(execution)?
-                .is_some_and(|bound| &bound.principal == principal && &bound.session == session)
-            {
-                return Ok(false);
-            }
-            self.sessions.exists(principal, session).await
+            Ok(self
+                .owned(principal, execution)
+                .await?
+                .is_some_and(|bound| &bound.session == session))
         })
     }
 
