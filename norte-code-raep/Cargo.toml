@@ -45,6 +45,12 @@ uuid = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+raep-types-v2 = { workspace = true }
+raep-ports = { workspace = true }
+raep-server = { workspace = true }
+raep-http = { workspace = true }
+raep-client = { workspace = true }
+raep-net = { workspace = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 tower = { workspace = true }

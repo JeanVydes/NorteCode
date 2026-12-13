@@ -339,6 +339,7 @@ impl Harness {
         self.emit(
             sender,
             EngineEvent::GenerationCommitted {
+                assistant: node_id,
                 session: session.id,
                 turn: session.turn,
             },
@@ -347,8 +348,7 @@ impl Harness {
         Ok(())
     }
 
-    /// Consults the host with the current history, loading it when the
-    /// consultation needs it.
+    /// Consults the host with history only when needed.
     ///
     /// Every consultation point wants the history unless cancellation has
     /// already been requested; the pattern was repeated at each point, and

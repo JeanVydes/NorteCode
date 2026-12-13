@@ -1,0 +1,93 @@
+//! The caller supplies Norte Code's test-only RAEP 2.0 router and the model it installed.
+use std::{net::Ipv4Addr, time::Duration};
+
+use crate::{HostConfig, runtime::AgentRuntime};
+use norte_code_core::uploads::UploadIndex;
+use norte_testing::ScriptedModel;
+use raep_net::Endpoint;
+use raep_types::{MessageId, SessionId, SubjectId};
+use raep_types_v2 as raep_types;
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+
+use super::consumer::{Binding, PROMPT, Result, round_trip};
+
+// Provision before constructing the router: only a new key returned by the
+// real host can acquire its first owner. Never claim a key on remote attach.
+pub(super) async fn provision(
+    runtime: &AgentRuntime,
+    config: &HostConfig,
+    uploads: &dyn UploadIndex,
+    token: &str,
+) -> Result<SessionId> {
+    let owner = config
+        .auth_principals
+        .get(token)
+        .ok_or("missing named principal")?;
+    let subject = SubjectId::new(owner.as_str())?;
+    let profile = runtime.default_agent();
+    let key = runtime
+        .service
+        .start_session_for(profile.to_owned(), Some("Protocol test".into()))
+        .await?;
+    if runtime
+        .service
+        .stored_agent_profile(&key)
+        .flatten()
+        .as_deref()
+        != Some(profile)
+    {
+        return Err("host did not retain the provisioned agent".into());
+    }
+    let session = SessionId::new(key.as_str())?;
+    uploads
+        .claim_session(key.as_str(), subject.as_str())
+        .await?;
+    if uploads.session_owner(key.as_str()).await?.as_deref() != Some(owner.as_str()) {
+        return Err("the owner claim was not retained".into());
+    }
+    Ok(session)
+}
+
+pub(super) async fn exercise(
+    app: axum::Router,
+    token: &str,
+    model: &ScriptedModel,
+    binding: Binding,
+    session: &SessionId,
+) -> Result<MessageId> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let endpoint = Endpoint::new(&format!("http://{}", listener.local_addr()?), token)?;
+    let (stop, shutdown) = oneshot::channel();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        let _ = shutdown.await;
+    });
+    let consumer = async {
+        let result = round_trip(&endpoint, binding, session).await;
+        let _ = stop.send(());
+        result
+    };
+    let (network, result) = timeout(Duration::from_secs(30), async {
+        tokio::join!(server.into_future(), Box::pin(consumer))
+    })
+    .await
+    .map_err(|_| format!("{binding:?}: timed out during submission, replay or shutdown"))?;
+    network?;
+    let reply = result?;
+
+    let requests = model.requests();
+    let [request] = requests.as_slice() else {
+        return Err(format!(
+            "{binding:?}: expected one inference, got {}",
+            requests.len()
+        )
+        .into());
+    };
+    let mut inputs = request
+        .messages
+        .iter()
+        .filter(|message| message.role == norte::Role::User);
+    assert_eq!(inputs.next().ok_or("missing input")?.text(), PROMPT);
+    assert!(inputs.next().is_none());
+    assert_eq!(request.tools, [] as [norte::ToolSpec; 0]);
+    Ok(reply)
+}

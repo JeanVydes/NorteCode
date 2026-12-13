@@ -3,7 +3,7 @@ use super::*;
 use norte_code_core::directory::StoredSession;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
-
+mod input;
 mod pins;
 mod plugin_state;
 

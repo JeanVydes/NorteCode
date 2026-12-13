@@ -37,6 +37,11 @@ impl Service {
             ctx.gate,
         );
         tx.check_part(event);
+        if let super::context::TurnOutput::Retained(window) = tx
+            && let EngineEvent::GenerationCommitted { assistant, .. } = event
+        {
+            window.committed(*assistant, self.store.node(*assistant).await.as_ref().ok());
+        }
         // Only the event that proves a change can advance the visible phase.
         if let Some(phase) = turn_phase(event) {
             let turn = self.active_turn(ctx.key);
@@ -79,9 +84,7 @@ impl Service {
                     media,
                 })
             }),
-            // A tool that streams reports as it reads. It rides the same
-            // channel as the call's own events, so the client sees the output
-            // arrive instead of waiting for the call to finish.
+            // Stream tool output in order with the call's other events.
             EngineEvent::ToolOutput {
                 call_id,
                 tool,
@@ -97,10 +100,7 @@ impl Service {
                         call_id: call_id.to_string(),
                         tool: tool.to_string(),
                         stream: stream_label(*stream),
-                        // The tool redacted before it stored the bytes; the lossy
-                        // conversion is for a chunk that splits a code point, which
-                        // the reader already avoids by cutting on character
-                        // boundaries.
+                        // Redacted by the tool; lossiness only handles split code points.
                         text,
                         last: *last,
                     },
@@ -208,9 +208,7 @@ impl Service {
                 let applied = self.steering.applied(nid, *messages);
                 self.jobs.record_applied(nid, &applied, stats.turn);
                 let ids: Vec<String> = applied.iter().map(|steered| steered.id.clone()).collect();
-                // The text travels with the ids so a client can print what
-                // reached the request, which for a message the human did not
-                // type (a finished job's report) is the only way to see it.
+                // Include injected job reports so clients see what reached the request.
                 let texts: Vec<String> =
                     applied.iter().map(|steered| steered.text.clone()).collect();
                 self.clear_applied_steers(key, &applied).await;

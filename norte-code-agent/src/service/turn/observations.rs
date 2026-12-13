@@ -1,6 +1,8 @@
 //! Bounded, volatile observations for an embedded text execution.
 //! A window outlives the runner only while the embedding application holds it.
+mod committed;
 use super::super::{Service, ServiceError, turn_names::TurnOrigin};
+use norte::id::NodeId;
 use norte_code_wire::{
     Delta, ErrorCode, Phase, ServerEventKind as Kind, SessionKey, TurnPhaseName,
 };
@@ -26,10 +28,19 @@ pub enum TurnFact {
     Started(u64),
     /// A phase the runner observed.
     Phase(TurnPhaseName),
-    /// Assistant text at a part index.
-    Text(u32, Box<str>),
-    /// Refusal text at a part index.
-    Refusal(u32, Box<str>),
+    /// A committed assistant message with visible text.
+    Opened(NodeId),
+    /// One complete public part, not a speculative stream fragment.
+    Text {
+        /// Immutable assistant node.
+        message: NodeId,
+        /// Contiguous visible position, starting at zero for this message.
+        index: u32,
+        /// Complete text, without private continuity data.
+        text: Box<str>,
+    },
+    /// The end of this committed message, not necessarily the turn.
+    Closed(NodeId),
     /// The authoritative checkpoint, not an inference from stream closure.
     Finished {
         /// Settled graph phase.
@@ -109,20 +120,15 @@ impl Prefix {
     }
 
     fn append(&mut self, fact: TurnFact) {
-        let bytes = match &fact {
-            TurnFact::Text(_, text) | TurnFact::Refusal(_, text) => text.len(),
-            _ => 0,
-        };
         let limit = if matches!(fact, TurnFact::Finished { .. }) {
             MAX_FACTS
         } else {
             MAX_FACTS.saturating_sub(1)
         };
-        if self.facts.len() >= limit || bytes > MAX_TEXT_BYTES.saturating_sub(self.bytes) {
+        if self.facts.len() >= limit {
             self.failure = Some(TurnReadError::Gap);
             return;
         }
-        self.bytes = self.bytes.saturating_add(bytes);
         self.facts.push(fact);
     }
 }
@@ -139,9 +145,8 @@ impl Window {
             Kind::TurnStarted(start) => TurnFact::Started(start.turn),
             Kind::TurnPhase(phase) => TurnFact::Phase(phase.phase),
             Kind::Delta(delta) => match delta.delta {
-                Delta::Text { index, text } => TurnFact::Text(index, text.into_boxed_str()),
-                Delta::Refusal { index, text } => TurnFact::Refusal(index, text.into_boxed_str()),
-                Delta::Reasoning { .. } => return,
+                // Only the immutable assistant node proves the final output.
+                Delta::Text { .. } | Delta::Refusal { .. } | Delta::Reasoning { .. } => return,
                 Delta::ToolArguments { .. } | Delta::Media { .. } => return self.interrupt(),
             },
             // These are not execution output. In particular, replay rows never become new text.

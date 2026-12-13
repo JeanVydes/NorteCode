@@ -1,13 +1,31 @@
 //! A turn's directory intent is written before running its engine. The completion
 //! replaces that intent and its graph boundary in one directory row write.
+use super::turn::input::ReservedInput;
 use super::{
     Service, ServiceError, StoredSession, mapping::to_phase, session_record::TurnBoundary,
 };
+use norte_code_core::session_stats::PublicTurnId;
 use norte_code_wire::{Phase, SessionKey};
+use std::num::NonZeroU64;
+use uuid::Uuid;
+
+pub(super) enum TerminalIntent {
+    Local(Option<PublicTurnId>),
+    Submitted(ReservedInput),
+}
+
+impl From<Option<PublicTurnId>> for TerminalIntent {
+    fn from(name: Option<PublicTurnId>) -> Self {
+        Self::Local(name)
+    }
+}
 
 impl Service {
     // Take snapshots only after acquiring the directory's per-session writer.
-    fn terminal_snapshot(&self, key: &SessionKey) -> Result<StoredSession, ServiceError> {
+    pub(super) fn terminal_snapshot(
+        &self,
+        key: &SessionKey,
+    ) -> Result<StoredSession, ServiceError> {
         self.sessions
             .read(key, |record| {
                 Self::stored_session(record, key, self.workspace_root.display().to_string())
@@ -21,9 +39,9 @@ impl Service {
         &self,
         key: &SessionKey,
         turn: u64,
-        requested: Option<norte_code_core::session_stats::PublicTurnId>,
-    ) -> Result<(), ServiceError> {
-        let _writer = self.sessions.writer(key).await?;
+        intent: impl Into<TerminalIntent>,
+    ) -> Result<Option<Uuid>, ServiceError> {
+        let writer = self.sessions.writer(key).await?;
         let mut stored = self.terminal_snapshot(key)?;
         let stats = stored
             .stats
@@ -34,6 +52,18 @@ impl Service {
                 "previous turn still requires recovery".into(),
             ));
         }
+        let (requested, execution) = match intent.into() {
+            TerminalIntent::Local(name) => (name, None),
+            TerminalIntent::Submitted(input) => {
+                let ordinal = NonZeroU64::new(turn).ok_or(ServiceError::TurnGateClosed)?;
+                let (token, retain) = input.validate(self, key)?;
+                let id = stats
+                    .input_receipts
+                    .accept(token, ordinal)
+                    .map_err(|_| ServiceError::TurnGateClosed)?;
+                (None, Some((id, retain)))
+            }
+        };
         let name = super::turn_names::select_public_id(
             &stats.turn_boundaries,
             &stats.rewound_history,
@@ -43,10 +73,19 @@ impl Service {
         stats.pending_public_id = Some(name.clone());
         stats.pending_terminal_turn = Some(turn);
         self.directory.save_session(&stored).await?;
+        let saved = stored.stats.ok_or(ServiceError::TurnGateClosed)?;
         self.sessions.require_mut(key, |r| {
+            if execution.is_some() {
+                r.durable.input_receipts = saved.input_receipts;
+            }
             r.durable.pending_terminal_turn = Some(turn);
             r.durable.pending_public_id = Some(name);
-        })
+        })?;
+        drop(writer);
+        Ok(execution.map(|(id, retain)| {
+            retain(id);
+            id
+        }))
     }
 
     /// Called under exclusive admission or at startup. Do not run the model or

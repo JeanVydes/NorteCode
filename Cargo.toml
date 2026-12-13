@@ -39,6 +39,12 @@ authors = ["Jean Vides <j@vyde.dev>"]
 norte = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d", features = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp", "http"] }
 norte-types = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP.git", rev = "462d687c65903face0507422eddbdce8c58a92ec", package = "raep-types" }
+raep-types-v2 = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f", package = "raep-types" }
+raep-ports = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f" }
+raep-server = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f" }
+raep-http = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f" }
+raep-client = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP.git", rev = "505060252811474e9490e0b8c0ae3f6f7fc41c4f" }
 norte-testing = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
 norte-mcp = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }
 norte-tools = { git = "https://github.com/JeanVydes/Norte.git", rev = "b2f1e2519591c10130562a68f256a325b65fc53d" }

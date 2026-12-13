@@ -1,79 +1,32 @@
 //! Starting a turn: its boundary and its replay.
 
-use super::context::TurnOutput;
+use super::{
+    Started, TurnRequest, context::TurnOutput, input::ReservedInput, media::unsupported_attachment,
+};
+use crate::service::{
+    Service, ServiceError, mapping::to_phase, terminal_boundary::TerminalIntent,
+    turn_coordinator::Admission,
+};
+use norte_code_wire::{ErrorCode, ServerEvent, ServerEventKind, SessionKey};
 use std::sync::Arc;
 
-use norte_code_wire::{
-    Attachment, ErrorCode, Reasoning as ProtocolReasoning, ServerEvent, ServerEventKind, SessionKey,
-};
-
-use crate::service::mapping::to_phase;
-use crate::service::turn_coordinator::TurnReceipt;
-use crate::service::{EventStream, Service, ServiceError};
-
-use super::media::unsupported_attachment;
-
 impl Service {
-    /// The outer option distinguishes a new message (which replaces the
-    /// message budget) from a resume (which keeps the one already in force).
-    pub(crate) async fn start_turn(
-        self: &Arc<Self>,
-        origin: impl Into<crate::service::turn_names::TurnOrigin>,
-        session: Option<SessionKey>,
-        input: Option<String>,
-        attachments: Vec<Attachment>,
-        reasoning: Option<ProtocolReasoning>,
-        replay: bool,
-    ) -> Result<EventStream, ServiceError> {
-        let origin = origin.into();
-        let (_, events) = self
-            .admit_turn(origin, session, input, attachments, reasoning, replay)
-            .await?;
-        Ok(events)
-    }
-
-    /// An already-consumed job report yields an empty stream and no admission.
-    pub(in crate::service) async fn admit_turn(
-        self: &Arc<Self>,
-        origin: crate::service::turn_names::TurnOrigin,
-        session: Option<SessionKey>,
-        input: Option<String>,
-        attachments: Vec<Attachment>,
-        reasoning: Option<ProtocolReasoning>,
-        replay: bool,
-    ) -> Result<(Option<TurnReceipt>, EventStream), ServiceError> {
-        let deadline = self.turns.deadline();
-        tokio::select! {
-            biased;
-            () = deadline.cancelled() => Err(ServiceError::TurnGateClosed),
-            stream = self.prepare_turn(origin, session, input, attachments, reasoning, replay) => stream,
-        }
-    }
-
     #[allow(clippy::too_many_lines)]
-    async fn prepare_turn(
+    pub(super) async fn prepare_turn(
         self: &Arc<Self>,
-        origin: crate::service::turn_names::TurnOrigin,
-        session: Option<SessionKey>,
-        input: Option<String>,
-        attachments: Vec<Attachment>,
-        reasoning: Option<ProtocolReasoning>,
-        replay: bool,
-    ) -> Result<(Option<TurnReceipt>, EventStream), ServiceError> {
+        key: SessionKey,
+        admission: Arc<Admission>,
+        request: TurnRequest,
+        reserved: Option<ReservedInput>,
+    ) -> Result<Started, ServiceError> {
+        let TurnRequest {
+            origin,
+            input,
+            attachments,
+            reasoning,
+            replay,
+        } = request;
         let request_id = origin.request;
-        let key = match session {
-            Some(key) => {
-                self.require_record(&key)?;
-                key
-            }
-            None => self.create_session(None).await?,
-        };
-        // Waiting may span a compaction or a model change. Only the owner may
-        // resolve the conversation and model used for the next execution.
-        let admission = self.turns.admit(&key).await?;
-        if !origin.needed(self, &key) {
-            return Ok((None, Box::pin(futures_util::stream::empty())));
-        }
         if self.sessions.read(&key, |r| r.live.fixed_text) == Some(true) {
             self.check_fixed_ports(
                 Some(&key),
@@ -175,9 +128,18 @@ impl Service {
         } else {
             Vec::new()
         };
-        // Refuse unsupported input before committing it; otherwise every later
-        // request would replay a part the model cannot consume.
-        self.begin_terminal_turn(&key, turn, origin.name).await?;
+        let intent = if let Some(reserved) = reserved {
+            if !engine.tools().is_empty()
+                || !to_phase(state.phase).is_idle()
+                || cancellation.is_cancelled()
+            {
+                return Err(ServiceError::TurnGateClosed);
+            }
+            TerminalIntent::Submitted(reserved)
+        } else {
+            TerminalIntent::Local(origin.name)
+        };
+        let execution = self.begin_terminal_turn(&key, turn, intent).await?;
         if let Some(window) = &origin.window {
             admission.observe(Arc::clone(window));
         }
@@ -216,10 +178,11 @@ impl Service {
             ];
             rejected.extend(failure);
             rejected.push(terminal);
-            return Ok((
-                Some(receipt),
-                Box::pin(futures_util::stream::iter(rejected)),
-            ));
+            return Ok(Started {
+                receipt,
+                events: Box::pin(futures_util::stream::iter(rejected)),
+                execution,
+            });
         }
         // Publish the start before replaying the transcript; the runner emits later.
         leading.push(started);
@@ -289,6 +252,10 @@ impl Service {
             }
         });
 
-        Ok((Some(receipt), events))
+        Ok(Started {
+            receipt,
+            events,
+            execution,
+        })
     }
 }

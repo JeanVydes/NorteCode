@@ -18,6 +18,7 @@ dependencies = [
  "const-random",
  "getrandom 0.4.3",
  "once_cell",
+ "serde",
  "version_check",
  "zerocopy",
 ]
@@ -101,6 +102,12 @@ dependencies = [
  "once_cell_polyfill",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.105"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-smoke"
@@ -456,6 +463,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bit-set"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0700ddab506f33b20a03b13996eccd309a48e5ff77d0d95926aa0210fb4e95f1"
+dependencies = [
+ "bit-vec",
+]
+
+[[package]]
+name = "bit-vec"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "349f9b6a179ed607305526ca489b34ad0a41aed5f7980fa90eb03160b69598fb"
+
+[[package]]
 name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -527,6 +549,12 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "bytecount"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
 
 [[package]]
 name = "bytemuck"
@@ -1142,6 +1170,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fancy-regex"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "531e46835a22af56d1e3b66f04844bed63158bc094a628bec1d321d9b4c44bf2"
+dependencies = [
+ "bit-set",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fax"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1215,6 +1254,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fraction"
+version = "0.15.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
+dependencies = [
+ "lazy_static",
+ "num",
 ]
 
 [[package]]
@@ -1831,6 +1880,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
+name = "iso8601"
+version = "0.6.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ffd3254cf2b0fc53e38414bdba99719f3e269db8a6519731b68a3a90040c41b"
+dependencies = [
+ "nom",
+]
+
+[[package]]
 name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1900,6 +1958,34 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "jsonschema"
+version = "0.18.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa0f4bea31643be4c6a678e9aa4ae44f0db9e5609d5ca9dc9083d06eb3e9a27a"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "base64 0.22.1",
+ "bytecount",
+ "fancy-regex",
+ "fraction",
+ "getrandom 0.2.17",
+ "iso8601",
+ "itoa",
+ "memchr",
+ "num-cmp",
+ "once_cell",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2331,7 +2417,7 @@ dependencies = [
  "futures-util",
  "js-sys",
  "norte-code-wire",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "reqwest",
  "serde",
  "serde_json",
@@ -2363,7 +2449,7 @@ dependencies = [
  "chrono",
  "norte",
  "norte-code-wire",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -2438,7 +2524,7 @@ dependencies = [
  "async-trait",
  "norte",
  "norte-code-wire",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "schemars",
  "serde",
  "serde_json",
@@ -2489,7 +2575,13 @@ dependencies = [
  "norte-code-wire",
  "norte-testing",
  "opentelemetry",
- "raep-types",
+ "raep-client",
+ "raep-http",
+ "raep-net",
+ "raep-ports",
+ "raep-server",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
  "reqwest",
  "serde",
  "serde_ignored",
@@ -2515,7 +2607,7 @@ dependencies = [
  "norte",
  "norte-code-core",
  "norte-code-wire",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "serde",
  "serde_json",
  "tokio",
@@ -2530,7 +2622,7 @@ dependencies = [
  "norte",
  "norte-code-core",
  "norte-code-wire",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "serde_json",
  "tokio",
 ]
@@ -2547,7 +2639,7 @@ dependencies = [
  "norte-code-store-memory",
  "norte-code-wire",
  "norte-testing",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "sea-orm",
  "serde",
  "serde_json",
@@ -2571,7 +2663,7 @@ dependencies = [
  "norte-code-wire",
  "png 0.17.16",
  "pulldown-cmark",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "ratatui",
  "rustix 1.1.6",
  "serde",
@@ -2592,7 +2684,7 @@ dependencies = [
  "chrono",
  "norte",
  "norte-types",
- "raep-types",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "schemars",
  "serde",
  "serde_json",
@@ -2786,6 +2878,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "num"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
+dependencies = [
+ "num-bigint 0.4.8",
+ "num-complex",
+ "num-integer",
+ "num-iter",
+ "num-rational",
+ "num-traits",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2804,6 +2910,12 @@ dependencies = [
  "num-integer",
  "num-traits",
 ]
+
+[[package]]
+name = "num-cmp"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa"
 
 [[package]]
 name = "num-complex"
@@ -2826,6 +2938,27 @@ version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-iter"
+version = "0.1.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint 0.4.8",
+ "num-integer",
  "num-traits",
 ]
 
@@ -3292,12 +3425,117 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "raep-client"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "raep-core"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "raep-http"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "axum",
+ "futures-util",
+ "raep-ports",
+ "raep-server",
+ "raep-transport",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "raep-net"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "raep-client",
+ "raep-transport",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "reqwest",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+]
+
+[[package]]
+name = "raep-ports"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "raep-core",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "raep-server"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "jsonschema",
+ "raep-core",
+ "raep-ports",
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "raep-transport"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "raep-types"
 version = "0.1.0"
 source = "git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec#462d687c65903face0507422eddbdce8c58a92ec"
 dependencies = [
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "raep-types"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f#505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
  "uuid",
 ]
 
@@ -4601,7 +4839,11 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite 0.29.0",
 ]
 
@@ -4823,6 +5065,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror",
 ]

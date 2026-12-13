@@ -84,6 +84,7 @@ mod image_read;
 pub(crate) mod telemetry_overview;
 mod tooling;
 mod turn;
+pub use turn::input::{InputIdentity, SubmitError};
 pub use turn::observations::{ObserveError, ObservedTurn, TurnCursor, TurnFact, TurnReadError};
 mod turn_coordinator;
 mod types;

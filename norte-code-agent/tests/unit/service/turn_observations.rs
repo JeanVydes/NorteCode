@@ -1,5 +1,7 @@
 //! The execution owner, not a transport or a consuming reader, publishes each fact.
 use super::*;
+#[path = "turn_committed.rs"]
+mod turn_committed;
 use crate::service::turn::observations::{MAX_FACTS, MAX_TEXT_BYTES, MAX_WINDOWS};
 use futures_util::FutureExt;
 
@@ -59,7 +61,7 @@ async fn embedded_execution_replays_the_same_public_facts_without_a_consumer() {
     let text: String = facts
         .iter()
         .filter_map(|fact| match fact {
-            TurnFact::Text(_, text) => Some(text.as_ref()),
+            TurnFact::Text { text, .. } => Some(text.as_ref()),
             _ => None,
         })
         .collect();
@@ -150,23 +152,23 @@ async fn readers_are_charged_but_never_pin_the_next_runner() {
 async fn bounded_prefix_never_skips_missing_facts_or_exposes_private_data() {
     let service = service();
     let turn = || ObservedTurn(service.turns.windows.reserve().expect("reserve"));
-    let text = |text: String| {
-        ServerEventKind::Delta(DeltaEvent {
-            turn: 1,
-            delta: Delta::Text { index: 0, text },
-        })
-    };
     let large = turn();
-    large.0.record(text("a".repeat(MAX_TEXT_BYTES)));
-    large.0.record(text("x".into()));
-    let cursor = large.next(None).await.expect("read").expect("limit").0;
-    assert!(matches!(
-        large.next(Some(cursor)).await,
-        Err(TurnReadError::Gap)
-    ));
+    let full = crate::runtime::Node::message(Message::assistant("a".repeat(MAX_TEXT_BYTES)), None);
+    large.0.committed(full.id, Some(&full));
+    let extra = crate::runtime::Node::message(Message::assistant("x"), None);
+    large.0.committed(extra.id, Some(&extra));
+    let mut cursor = None;
+    for _ in 0..3 {
+        cursor = Some(large.next(cursor).await.expect("read").expect("limit").0);
+    }
+    assert!(matches!(large.next(cursor).await, Err(TurnReadError::Gap)));
     let many = turn();
     for _ in 0..MAX_FACTS {
-        many.0.record(text(String::new()));
+        many.0
+            .record(ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
+                turn: 1,
+                phase: norte_code_wire::TurnPhaseName::Started,
+            }));
     }
     let mut cursor = None;
     for _ in 1..MAX_FACTS {
