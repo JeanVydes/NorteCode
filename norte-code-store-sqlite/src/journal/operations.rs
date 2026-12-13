@@ -16,8 +16,9 @@ mod receipt;
 mod recovery;
 use codec::{decode, encode, key_bytes};
 
-// Backend policy for this isolated fixture, not a protocol limit.
-const MAX_OPERATIONS: usize = 32;
+#[path = "../../tests/unit/journal_retention.rs"]
+mod retention;
+use super::policy::MAX_OPERATIONS;
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -51,16 +52,25 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         let key = key_bytes(&request.key)?;
         let existing = tx
             .query_one_raw(sql(
-                "SELECT resource, fingerprint, phase, outcome, interaction
+                "SELECT resource = ? AND fingerprint = ? AS bound, phase,
+                CASE WHEN length(outcome) <= ? THEN outcome END AS outcome,
+                interaction IS NOT NULL AS claimed
              FROM raep_journal_operations WHERE operation = ?",
-                [key.as_slice().into()],
+                [
+                    request.session.as_str().into(),
+                    request.fingerprint.as_bytes().as_slice().into(),
+                    i64::try_from(self.policy.value_bytes)
+                        .map_err(backend)?
+                        .into(),
+                    key.as_slice().into(),
+                ],
             ))
             .await
             .map_err(backend)?;
         let decision = if let Some(row) = existing {
             classify(&tx, request, &row, &key).await?
         } else if request.allow_effect {
-            insert(&tx, request, key).await?
+            insert(&tx, request, key, self.policy).await?
         } else {
             Admission::EffectLimit
         };
@@ -116,25 +126,24 @@ async fn classify(
     row: &QueryResult,
     key: &[u8],
 ) -> Result<Admission, Error> {
-    let resource: String = row.try_get("", "resource").map_err(backend)?;
-    let fingerprint: Vec<u8> = row.try_get("", "fingerprint").map_err(backend)?;
-    if resource != request.session.as_str()
-        || fingerprint.as_slice() != request.fingerprint.as_bytes()
-    {
+    if !row.try_get::<bool>("", "bound").map_err(backend)? {
         return Ok(Admission::Conflict);
     }
     let phase: String = row.try_get("", "phase").map_err(backend)?;
     match phase.as_str() {
         "flight" => Ok(Admission::InFlight),
         "settled" => {
-            let outcome: Vec<u8> = row.try_get("", "outcome").map_err(backend)?;
+            let outcome = row
+                .try_get::<Option<Vec<u8>>>("", "outcome")
+                .map_err(backend)?
+                .ok_or_else(mismatch)?;
             Ok(Admission::Replayed {
                 outcome: decode(&outcome)?,
             })
         }
         "uncertain" => {
-            let interaction: Option<String> = row.try_get("", "interaction").map_err(backend)?;
-            if !request.retry_with_stable_key || interaction.is_some() {
+            let claimed: bool = row.try_get("", "claimed").map_err(backend)?;
+            if !request.retry_with_stable_key || claimed {
                 return Ok(Admission::Indeterminate);
             }
             if !request.allow_effect {
@@ -161,6 +170,7 @@ async fn insert(
     tx: &DatabaseTransaction,
     request: &OperationReservation,
     key: Vec<u8>,
+    policy: super::Policy,
 ) -> Result<Admission, Error> {
     let session = request.session.as_str();
     let full = tx
@@ -168,14 +178,16 @@ async fn insert(
             "SELECT 1 FROM raep_journal_operations WHERE resource = ? LIMIT 1 OFFSET ?",
             [
                 session.into(),
-                i64::try_from(MAX_OPERATIONS - 1).map_err(backend)?.into(),
+                i64::try_from(policy.operations.checked_sub(1).ok_or_else(mismatch)?)
+                    .map_err(backend)?
+                    .into(),
             ],
         ))
         .await
         .map_err(backend)?;
     if full.is_some() {
         return Err(Error::Capacity {
-            max: MAX_OPERATIONS,
+            max: policy.operations,
         });
     }
     let (prepared, contract, interaction) = match &request.intent {
@@ -216,13 +228,16 @@ async fn insert(
     if inserted.rows_affected() != 1 {
         return Err(mismatch());
     }
+    policy.index(tx, session).await?;
     Ok(Admission::Reserved)
 }
 
 async fn challenges(tx: &DatabaseTransaction, session: &str) -> Result<InteractionLedger, Error> {
     let row = tx
         .query_one_raw(sql(
-            "SELECT ledger FROM raep_journal_interactions WHERE resource = ?",
+            "SELECT CASE WHEN length(ledger) <=
+               (SELECT value_bytes FROM raep_journal_format WHERE singleton=1) THEN ledger END AS ledger
+             FROM raep_journal_interactions WHERE resource = ?",
             [session.into()],
         ))
         .await
@@ -230,7 +245,10 @@ async fn challenges(tx: &DatabaseTransaction, session: &str) -> Result<Interacti
     let Some(row) = row else {
         return Ok(InteractionLedger::default());
     };
-    let bytes: Vec<u8> = row.try_get("", "ledger").map_err(backend)?;
+    let bytes = row
+        .try_get::<Option<Vec<u8>>>("", "ledger")
+        .map_err(backend)?
+        .ok_or_else(mismatch)?;
     decode(&bytes)
 }
 
@@ -239,13 +257,18 @@ async fn save_challenges(
     session: &str,
     ledger: &InteractionLedger,
 ) -> Result<(), Error> {
-    tx.execute_raw(sql(
-        "INSERT INTO raep_journal_interactions (resource, ledger) VALUES (?, ?)
+    let changed = tx
+        .execute_raw(sql(
+            "INSERT INTO raep_journal_interactions (resource, ledger)
+         SELECT ?1, ?2 FROM raep_journal_format WHERE singleton=1 AND length(?2)<=value_bytes
          ON CONFLICT(resource) DO UPDATE SET ledger = excluded.ledger",
-        [session.into(), encode(ledger)?.into()],
-    ))
-    .await
-    .map_err(backend)?;
+            [session.into(), encode(ledger)?.into()],
+        ))
+        .await
+        .map_err(backend)?;
+    if changed.rows_affected() != 1 {
+        return Err(Error::Integrity("oversized journal ledger".into()));
+    }
     Ok(())
 }
 

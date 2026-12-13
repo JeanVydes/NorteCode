@@ -104,7 +104,7 @@ pub(super) fn parse_key(mut bytes: &[u8]) -> Result<OperationKey, Error> {
 }
 
 // Local storage policy, independent of negotiated wire limits.
-pub(super) const MAX_ROW_BYTES: usize = 2 * 1024 * 1024;
+pub(super) use crate::journal::policy::MAX_VALUE as MAX_ROW_BYTES;
 
 #[derive(Default)]
 struct Bounded(Vec<u8>);

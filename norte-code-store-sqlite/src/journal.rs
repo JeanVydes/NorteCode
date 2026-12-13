@@ -15,6 +15,7 @@ const MAX_ID_BYTES: usize = 512;
 struct Journal<F> {
     db: DatabaseConnection,
     now_millis: F,
+    policy: Policy,
 }
 
 fn backend(error: impl std::fmt::Display) -> Error {
@@ -206,13 +207,20 @@ async fn read_head(
 ) -> Result<Option<(StreamId, u64)>, Error> {
     let row = tx
         .query_one_raw(sql(
-            "SELECT stream, high_water FROM raep_journal_heads WHERE resource = ?",
-            [resource.into()],
+            "SELECT CASE WHEN length(CAST(stream AS BLOB)) <= ? THEN stream END AS stream,
+                 high_water FROM raep_journal_heads WHERE resource = ?",
+            [
+                i64::try_from(MAX_ID_BYTES).map_err(backend)?.into(),
+                resource.into(),
+            ],
         ))
         .await
         .map_err(backend)?;
     row.map(|row| {
-        let stream = row.try_get::<String>("", "stream").map_err(backend)?;
+        let stream = row
+            .try_get::<Option<String>>("", "stream")
+            .map_err(backend)?
+            .ok_or_else(|| Error::Integrity("oversized journal stream".into()))?;
         let stream =
             StreamId::new(stream).map_err(|_| Error::Integrity("invalid journal stream".into()))?;
         Ok((stream, unsigned(&row, "high_water")?))
@@ -248,5 +256,9 @@ mod tests;
 
 #[path = "../tests/unit/journal_bootstrap.rs"]
 mod bootstrap;
+
+#[path = "../tests/unit/journal_policy.rs"]
+mod policy;
+use policy::Policy;
 
 mod operations;

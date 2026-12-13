@@ -2,16 +2,12 @@
 //! corresponding receipt and observation projections in one transaction.
 
 use super::{
-    Binding, ConnectionTrait, DatabaseTransaction, Error, Fingerprint, Journal, MAX_OPERATIONS,
-    OperationKey, backend, challenges, encode, key_bytes, receipt, save_challenges, sql,
+    Binding, ConnectionTrait, DatabaseTransaction, Error, Fingerprint, Journal, OperationKey,
+    backend, challenges, encode, key_bytes, receipt, retention, save_challenges, sql,
 };
 use crate::journal::{encoded, read_head};
 use raep_ports::{JournalEntry, ObservationCursor};
 use raep_types_v2::{Event, InvocationOutcome, Response};
-
-// The fixture retains four bounded envelopes. Reading a shorter tail must not
-// change this physical limit, the high-water mark, or pending checkpoints.
-pub(super) const RETAINED_ENTRIES: u64 = 4;
 
 struct Settlement<'a> {
     key: &'a OperationKey,
@@ -86,7 +82,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         let event = &entry.envelope.message;
         if matches!(event, Event::Interaction(_)) || event.is_terminal() {
             let mut ledger = challenges(&tx, resource).await?;
-            ledger.observe(event, MAX_OPERATIONS)?;
+            ledger.observe(event, self.policy.operations)?;
             save_challenges(&tx, resource, &ledger).await?;
         }
         if let Some(receipt) = settlement {
@@ -98,7 +94,8 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             receipt::stage(&tx, binding, receipt.outcome, receipt.recorded_at).await?;
         }
         advance(&tx, entry).await?;
-        persist(&tx, entry, high_water).await?;
+        self.policy.index(&tx, resource).await?;
+        persist(&tx, entry, high_water, self.policy).await?;
         tx.commit().await.map_err(backend)
     }
 }
@@ -112,7 +109,9 @@ async fn advance(tx: &DatabaseTransaction, entry: &JournalEntry) -> Result<(), E
     let row = tx
         .query_one_raw(sql(
             "SELECT operation, execution, checkpoint FROM raep_journal_operations
-         WHERE resource = ? AND execution = ?",
+         WHERE resource = ? AND execution = ?
+           AND max(length(operation),length(checkpoint)) <=
+             (SELECT value_bytes FROM raep_journal_format WHERE singleton=1)",
             [resource.into(), execution.as_str().into()],
         ))
         .await
@@ -153,8 +152,24 @@ async fn persist(
     tx: &DatabaseTransaction,
     entry: &JournalEntry,
     high_water: u64,
+    policy: crate::journal::Policy,
 ) -> Result<(), Error> {
     let resource = entry.session().as_str();
+    let envelope = encode(&entry.envelope)?;
+    let operation = entry.operation.as_ref().map(key_bytes).transpose()?;
+    let cursor = entry.cursor.as_ref().map(ObservationCursor::as_str);
+    retention::make_room(
+        tx,
+        resource,
+        high_water,
+        policy,
+        [
+            envelope.len(),
+            operation.as_ref().map_or(0, Vec::len),
+            cursor.map_or(0, str::len),
+        ],
+    )
+    .await?;
     let inserted = tx
         .execute_raw(sql(
             "INSERT INTO raep_journal_entries (resource, seq, envelope, operation, cursor)
@@ -162,23 +177,15 @@ async fn persist(
             [
                 resource.into(),
                 encoded(entry.sequence()),
-                encode(&entry.envelope)?.into(),
-                entry.operation.as_ref().map(key_bytes).transpose()?.into(),
-                entry.cursor.as_ref().map(ObservationCursor::as_str).into(),
+                envelope.into(),
+                operation.into(),
+                cursor.into(),
             ],
         ))
         .await
         .map_err(backend)?;
     if inserted.rows_affected() != 1 {
         return Err(Error::Integrity("missing journal entry".into()));
-    }
-    if let Some(expired) = entry.sequence().checked_sub(RETAINED_ENTRIES) {
-        tx.execute_raw(sql(
-            "DELETE FROM raep_journal_entries WHERE resource = ? AND seq <= ?",
-            [resource.into(), encoded(expired)],
-        ))
-        .await
-        .map_err(backend)?;
     }
     let updated = tx
         .execute_raw(sql(

@@ -2,10 +2,8 @@
 //! fenced writer so a correlated append can share the exact same commit.
 
 use super::{
-    Binding, ConnectionTrait, DatabaseTransaction, Error, Journal, MAX_OPERATIONS, QueryResult,
-    backend, challenges,
-    codec::{MAX_ROW_BYTES, parse_key},
-    decode, encode, key_bytes, mismatch, save_challenges, sql,
+    Binding, ConnectionTrait, DatabaseTransaction, Error, Journal, QueryResult, backend,
+    challenges, codec::parse_key, decode, encode, key_bytes, mismatch, save_challenges, sql,
 };
 use raep_core::{Fingerprint, OperationKey};
 use raep_ports::{PendingExecution, PendingSubmission, PendingWork};
@@ -21,6 +19,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
     ) -> Result<(), Error> {
         let tx = self.fenced(binding.session.as_str(), token).await?;
         stage(&tx, binding, outcome, recorded_at).await?;
+        self.policy.index(&tx, binding.session.as_str()).await?;
         tx.commit().await.map_err(backend)
     }
 
@@ -31,7 +30,8 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         token: u64,
     ) -> Result<PendingWork, Error> {
         let tx = self.fenced(session, token).await?;
-        let work = snapshot(&tx, session, max).await?;
+        let total = self.policy.index(&tx, session).await?.pending(max)?;
+        let work = snapshot(&tx, session, total).await?;
         tx.commit().await.map_err(backend)?;
         Ok(work)
     }
@@ -49,7 +49,9 @@ pub(super) async fn stage(
         .query_one_raw(sql(
             "SELECT prepared IS NOT NULL AS submitted, contract, interaction
          FROM raep_journal_operations
-         WHERE operation = ? AND resource = ? AND fingerprint = ? AND phase <> 'settled'",
+         WHERE operation = ? AND resource = ? AND fingerprint = ? AND phase <> 'settled'
+           AND max(ifnull(length(contract),0),ifnull(length(CAST(interaction AS BLOB)),0))
+             <= (SELECT value_bytes FROM raep_journal_format WHERE singleton=1)",
             [
                 key.as_slice().into(),
                 session.into(),
@@ -148,43 +150,10 @@ fn pending(
 pub(super) async fn snapshot(
     tx: &DatabaseTransaction,
     session: &str,
-    max: usize,
+    total: i64,
 ) -> Result<PendingWork, Error> {
-    // Count the lists independently. Unlike recovery, a pending snapshot
-    // excludes completed work, and an empty snapshot fits a zero budget.
-    let counts = tx
-        .query_one_raw(sql(
-            "SELECT COUNT(*) AS total,
-                COUNT(*) FILTER (WHERE prepared IS NOT NULL) AS submissions,
-                COUNT(*) FILTER (WHERE execution IS NOT NULL) AS executions,
-                MAX(max(length(operation), length(fingerprint),
-                    ifnull(length(prepared), 0), ifnull(length(checkpoint), 0),
-                    ifnull(length(CAST(execution AS BLOB)), 0))) AS largest
-         FROM raep_journal_operations WHERE resource = ?
-         AND (prepared IS NOT NULL OR execution IS NOT NULL)",
-            [session.into()],
-        ))
-        .await
-        .map_err(backend)?
-        .ok_or_else(mismatch)?;
-    for column in ["submissions", "executions"] {
-        let count: i64 = counts.try_get("", column).map_err(backend)?;
-        if usize::try_from(count).map_err(backend)? > max {
-            return Err(Error::RecoveryLimit { max });
-        }
-    }
-    let total: i64 = counts.try_get("", "total").map_err(backend)?;
     if total == 0 {
         return Ok(PendingWork::default());
-    }
-    if usize::try_from(total).map_err(backend)? > MAX_OPERATIONS {
-        return Err(Error::RecoveryLimit {
-            max: MAX_OPERATIONS,
-        });
-    }
-    let largest: i64 = counts.try_get("", "largest").map_err(backend)?;
-    if usize::try_from(largest).map_err(backend)? > MAX_ROW_BYTES {
-        return Err(Error::Integrity("oversized pending journal value".into()));
     }
     let rows = tx
         .query_all_raw(sql(

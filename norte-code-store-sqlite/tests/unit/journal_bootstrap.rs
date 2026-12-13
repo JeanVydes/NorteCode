@@ -2,17 +2,25 @@
 //! A missing allocator cannot be reconstructed from leases: released tokens
 //! must stay fenced even when the lease table is empty.
 use super::{
-    ConnectionTrait, DatabaseTransaction, Error, Journal, SqliteStore, backend, sql, unsigned,
+    ConnectionTrait, DatabaseTransaction, Error, Journal, Policy, SqliteStore, backend, sql,
+    unsigned,
 };
 
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 const SCHEMA: [&str; 4] = [
     include_str!("../../src/journal/schema.sql"),
     include_str!("journal_operations.sql"),
     include_str!("journal_append.sql"),
     "CREATE TABLE raep_journal_format (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-        version INTEGER NOT NULL
+        version INTEGER NOT NULL,
+        value_bytes INTEGER NOT NULL, events INTEGER NOT NULL, replay_bytes INTEGER NOT NULL,
+        operations INTEGER NOT NULL, pending_items INTEGER NOT NULL, pending_bytes INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE raep_journal_retention (
+        resource TEXT PRIMARY KEY REFERENCES raep_journal_heads(resource) ON DELETE CASCADE,
+        entries INTEGER NOT NULL CHECK(entries > 0),
+        bytes INTEGER NOT NULL CHECK(bytes > 0)
     ) STRICT;",
 ];
 
@@ -27,15 +35,38 @@ fn invalid() -> Error {
 
 impl<F: Fn() -> i64 + Sync> Journal<F> {
     pub(super) async fn create(store: &SqliteStore, now_millis: F) -> Result<Self, Error> {
-        Self::bootstrap(store, now_millis, Access::Create).await
+        Self::create_with(store, now_millis, Policy::default()).await
     }
 
     pub(super) async fn open(store: &SqliteStore, now_millis: F) -> Result<Self, Error> {
-        Self::bootstrap(store, now_millis, Access::Reopen).await
+        Self::open_with(store, now_millis, Policy::default()).await
     }
 
-    async fn bootstrap(store: &SqliteStore, now_millis: F, access: Access) -> Result<Self, Error> {
+    pub(super) async fn create_with(
+        store: &SqliteStore,
+        now_millis: F,
+        policy: Policy,
+    ) -> Result<Self, Error> {
+        Self::bootstrap(store, now_millis, policy, Access::Create).await
+    }
+
+    pub(super) async fn open_with(
+        store: &SqliteStore,
+        now_millis: F,
+        policy: Policy,
+    ) -> Result<Self, Error> {
+        Self::bootstrap(store, now_millis, policy, Access::Reopen).await
+    }
+
+    async fn bootstrap(
+        store: &SqliteStore,
+        now_millis: F,
+        policy: Policy,
+        access: Access,
+    ) -> Result<Self, Error> {
+        let values = policy.parameters()?;
         let journal = Self {
+            policy,
             db: store.connection(),
             now_millis,
         };
@@ -49,8 +80,9 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
                 tx.execute_unprepared(ddl).await.map_err(backend)?;
             }
             tx.execute_raw(sql(
-                "INSERT INTO raep_journal_format(singleton, version) VALUES(1, ?)",
-                [FORMAT.into()],
+                "INSERT INTO raep_journal_format(singleton, version, value_bytes, events, replay_bytes,
+                 operations, pending_items, pending_bytes) VALUES(1, ?, ?, ?, ?, ?, ?, ?)",
+                std::iter::once(FORMAT).chain(values).map(Into::into),
             ))
             .await
             .map_err(backend)?;
@@ -59,7 +91,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         if inventory(&tx, limit).await? != expected {
             return Err(invalid());
         }
-        validate_allocator(&tx).await?;
+        validate_allocator(&tx, values).await?;
         tx.commit().await.map_err(backend)?;
         Ok(journal)
     }
@@ -108,14 +140,16 @@ async fn inventory(tx: &DatabaseTransaction, limit: usize) -> Result<Vec<String>
     Ok(objects)
 }
 
-async fn validate_allocator(tx: &DatabaseTransaction) -> Result<(), Error> {
+async fn validate_allocator(tx: &DatabaseTransaction, values: [i64; 6]) -> Result<(), Error> {
     let row = tx
         .query_one_raw(sql(
             "SELECT g.last_fence FROM raep_journal_generation g
          JOIN raep_journal_format f ON f.singleton = g.singleton
          WHERE g.singleton = 1 AND f.version = ?
+           AND f.value_bytes = ? AND f.events = ? AND f.replay_bytes = ?
+           AND f.operations = ? AND f.pending_items = ? AND f.pending_bytes = ?
            AND NOT EXISTS (SELECT 1 FROM raep_journal_leases WHERE fence > g.last_fence)",
-            [FORMAT.into()],
+            std::iter::once(FORMAT).chain(values).map(Into::into),
         ))
         .await
         .map_err(backend)?

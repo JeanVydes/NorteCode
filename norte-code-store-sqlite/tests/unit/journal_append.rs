@@ -294,5 +294,7 @@ async fn synchronous_extension_receipt_needs_no_synthetic_execution() -> Result<
     Ok(())
 }
 
+#[path = "journal_limits.rs"]
+mod limit_cases;
 #[path = "journal_recovery.rs"]
 mod recovery_cases;
