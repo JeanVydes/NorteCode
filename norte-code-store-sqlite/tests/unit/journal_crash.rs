@@ -74,7 +74,7 @@ async fn journal_child() -> Check {
     uuid::Uuid::parse_str(suffix)?;
     assert!(std::fs::read_dir(&directory)?.next().is_none());
     let store = SqliteStore::open(directory.join(DATABASE)).await?;
-    let journal = Journal::open(&store, || 10).await?;
+    let journal = Journal::create(&store, || 10).await?;
     let port: &dyn DurableSessionJournal = &journal;
     let lease = port.acquire(SESSION, "child", 50).await?;
     let token = lease.fencing_token;

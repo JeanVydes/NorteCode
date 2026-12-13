@@ -16,7 +16,7 @@ async fn setup<F: Fn() -> i64 + Sync>(
     store: &SqliteStore,
     clock: F,
 ) -> Result<(Journal<F>, u64, StreamId), Error> {
-    let journal = Journal::open(store, clock).await?;
+    let journal = Journal::create(store, clock).await?;
     let token = journal.acquire(SESSION, "first", 50).await?.fencing_token;
     let (stream, high_water) = journal.head(SESSION, token).await?;
     assert_eq!(high_water, 0);

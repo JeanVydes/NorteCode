@@ -66,7 +66,7 @@ fn session_key(request: &OperationReservation, id: &str) -> OperationKey {
 #[tokio::test]
 async fn global_conflicts_retry_and_expiry_respect_fences_and_capacity() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = Journal::open(&store, || 10).await?;
+    let journal = Journal::create(&store, || 10).await?;
     let token = journal.acquire("session", "a", 100).await?.fencing_token;
     let admit = async |op: &OperationReservation| journal.reserve_operation(op, token).await;
     let other = journal.acquire("other", "b", 100).await?.fencing_token;
@@ -165,7 +165,7 @@ async fn global_conflicts_retry_and_expiry_respect_fences_and_capacity() -> Resu
 #[tokio::test]
 async fn pending_limits_precede_payload_reads_and_preserve_admission() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = Journal::open(&store, || 10).await?;
+    let journal = Journal::create(&store, || 10).await?;
     let token = journal.acquire("session", "a", 100).await?.fencing_token;
     let pending = async |max| journal.pending_work("session", max, token).await;
     assert_eq!(pending(0).await?, raep_ports::PendingWork::default());
@@ -217,7 +217,7 @@ async fn prepared_reopen_staged_rollback_and_standalone_acceptance() -> Result<(
     let mut r = submission("first");
     let token = {
         let store = SqliteStore::open(&file).await.expect("open");
-        let journal = Journal::open(&store, || 1).await?;
+        let journal = Journal::create(&store, || 1).await?;
         let token = journal.acquire("session", "a", 10).await?.fencing_token;
         assert_eq!(
             journal.reserve_operation(&r, token).await?,
@@ -293,7 +293,7 @@ async fn prepared_reopen_staged_rollback_and_standalone_acceptance() -> Result<(
 #[tokio::test]
 async fn invocation_keeps_its_contract_and_interactions_cannot_be_reclaimed() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = Journal::open(&store, || 10).await?;
+    let journal = Journal::create(&store, || 10).await?;
     let token = journal.acquire("session", "a", 100).await?.fencing_token;
     let admit = async |op: &OperationReservation| journal.reserve_operation(op, token).await;
     let contract = OperationContractId {

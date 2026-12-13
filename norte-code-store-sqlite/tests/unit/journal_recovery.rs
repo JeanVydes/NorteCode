@@ -27,7 +27,7 @@ async fn reopen_preserves_pending_work_and_reading_a_short_tail_never_trims() ->
     let prepared = submission("interrupted");
     let (stream, token, tail, pending) = {
         let store = SqliteStore::open(&file).await.expect("open");
-        let journal = Journal::open(&store, || 10).await?;
+        let journal = Journal::create(&store, || 10).await?;
         let token = journal.acquire(SESSION, "before", 50).await?.fencing_token;
         let initial = journal.recover(SESSION, 4, BUDGET, 2, token).await?;
         assert_eq!(initial.high_water, 0);

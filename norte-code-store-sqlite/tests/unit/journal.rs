@@ -17,7 +17,7 @@ async fn two_pools_contend_renew_and_fence_expired_writers() -> Result<(), Error
     let (successor, head) = {
         let one = SqliteStore::open(&file).await.expect("first pool");
         let two = SqliteStore::open(&file).await.expect("second pool");
-        let a = Journal::open(&one, clock).await?;
+        let a = Journal::create(&one, clock).await?;
         let b = Journal::open(&two, clock).await?;
         let (first, second) = tokio::join!(
             a.acquire(SESSION, OWNER, 10),
@@ -71,7 +71,7 @@ async fn two_pools_contend_renew_and_fence_expired_writers() -> Result<(), Error
 #[tokio::test]
 async fn retirement_preserves_ownership_and_rotates_only_the_fenced_stream() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = Journal::open(&store, || 1).await?;
+    let journal = Journal::create(&store, || 1).await?;
     let lease = journal.acquire(SESSION, OWNER, 10).await?;
     let token = lease.fencing_token;
     let other = journal.acquire("peer", OWNER, 10).await?.fencing_token;
@@ -125,7 +125,7 @@ async fn retirement_preserves_ownership_and_rotates_only_the_fenced_stream() -> 
 #[tokio::test]
 async fn invalid_deadlines_rollback_and_unsigned_exhaustion_fail_closed() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.expect("open");
-    let journal = Journal::open(&store, || 1).await?;
+    let journal = Journal::create(&store, || 1).await?;
     for (owner, ttl) in [("", 10), (OWNER, 0), (OWNER, i64::MAX)] {
         assert!(matches!(
             journal.acquire(SESSION, owner, ttl).await,

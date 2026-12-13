@@ -63,23 +63,6 @@ async fn next_fence(tx: &DatabaseTransaction) -> Result<u64, Error> {
 }
 
 impl<F: Fn() -> i64 + Sync> Journal<F> {
-    async fn open(store: &SqliteStore, now_millis: F) -> Result<Self, Error> {
-        let journal = Self {
-            db: store.connection(),
-            now_millis,
-        };
-        let tx = journal.writer().await?;
-        for schema in [
-            include_str!("journal/schema.sql"),
-            include_str!("../tests/unit/journal_operations.sql"),
-            include_str!("../tests/unit/journal_append.sql"),
-        ] {
-            tx.execute_unprepared(schema).await.map_err(backend)?;
-        }
-        tx.commit().await.map_err(backend)?;
-        Ok(journal)
-    }
-
     // Take SQLite's writer slot before sampling time or reading a generation;
     // a competing pool cannot replace the lease between check and mutation.
     async fn writer(&self) -> Result<DatabaseTransaction, Error> {
@@ -262,5 +245,8 @@ async fn save_lease(tx: &DatabaseTransaction, lease: &OwnershipLease) -> Result<
 
 #[path = "../tests/unit/journal.rs"]
 mod tests;
+
+#[path = "../tests/unit/journal_bootstrap.rs"]
+mod bootstrap;
 
 mod operations;
