@@ -8,6 +8,7 @@ use raep_ports::{
 };
 use raep_types_v2::SessionId;
 
+mod append;
 mod codec;
 mod receipt;
 use codec::{decode, encode, key_bytes};

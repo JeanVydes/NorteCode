@@ -11,6 +11,9 @@ use raep_types_v2::{
     StandardCapability, StandardErrorCode, SubjectId, TenantId,
 };
 
+#[path = "journal_append.rs"]
+mod append_cases;
+
 async fn test_journal<F: Fn() -> i64 + Sync>(
     store: &SqliteStore,
     clock: F,

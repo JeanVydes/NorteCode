@@ -181,18 +181,8 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
 
     async fn head(&self, resource: &str, token: u64) -> Result<(StreamId, u64), Error> {
         let tx = self.fenced(resource, token).await?;
-        let row = tx
-            .query_one_raw(sql(
-                "SELECT stream, high_water FROM raep_journal_heads WHERE resource = ?",
-                [resource.into()],
-            ))
-            .await
-            .map_err(backend)?;
-        let head = if let Some(row) = row {
-            let stream = row.try_get::<String>("", "stream").map_err(backend)?;
-            let stream = StreamId::new(stream)
-                .map_err(|_| Error::Integrity("invalid journal stream".into()))?;
-            (stream, unsigned(&row, "high_water")?)
+        let head = if let Some(head) = read_head(&tx, resource).await? {
+            head
         } else {
             let stream = StreamId::generate();
             tx.execute_raw(sql(
@@ -218,6 +208,26 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)
     }
+}
+
+async fn read_head(
+    tx: &DatabaseTransaction,
+    resource: &str,
+) -> Result<Option<(StreamId, u64)>, Error> {
+    let row = tx
+        .query_one_raw(sql(
+            "SELECT stream, high_water FROM raep_journal_heads WHERE resource = ?",
+            [resource.into()],
+        ))
+        .await
+        .map_err(backend)?;
+    row.map(|row| {
+        let stream = row.try_get::<String>("", "stream").map_err(backend)?;
+        let stream =
+            StreamId::new(stream).map_err(|_| Error::Integrity("invalid journal stream".into()))?;
+        Ok((stream, unsigned(&row, "high_water")?))
+    })
+    .transpose()
 }
 
 async fn save_lease(tx: &DatabaseTransaction, lease: &OwnershipLease) -> Result<(), Error> {

@@ -6,7 +6,7 @@ use super::{
     backend, challenges, codec::parse_key, decode, encode, key_bytes, mismatch, save_challenges,
     sql,
 };
-use raep_core::Fingerprint;
+use raep_core::{Fingerprint, OperationKey};
 use raep_ports::{PendingExecution, PendingSubmission, PendingWork};
 use raep_types_v2::{ExecutionId, InteractionId, InvocationOutcome, Response};
 
@@ -196,27 +196,34 @@ async fn snapshot(
     Ok(work)
 }
 
-fn project(row: &QueryResult, work: &mut PendingWork) -> Result<(), Error> {
+fn row_key(row: &QueryResult) -> Result<OperationKey, Error> {
     let bytes: Vec<u8> = row.try_get("", "operation").map_err(backend)?;
-    let key = parse_key(&bytes)?;
+    parse_key(&bytes)
+}
+
+fn project(row: &QueryResult, work: &mut PendingWork) -> Result<(), Error> {
     let prepared: Option<Vec<u8>> = row.try_get("", "prepared").map_err(backend)?;
     if let Some(prepared) = prepared {
         let (negotiated, input) = decode(&prepared)?;
         let bytes: Vec<u8> = row.try_get("", "fingerprint").map_err(backend)?;
         work.submissions.push(PendingSubmission {
-            key,
+            key: row_key(row)?,
             negotiated,
             input,
             fingerprint: Fingerprint::new(bytes.try_into().map_err(|_| mismatch())?),
         });
     } else {
-        let bytes: Vec<u8> = row.try_get("", "checkpoint").map_err(backend)?;
-        let run: PendingExecution = decode(&bytes)?;
-        let execution: String = row.try_get("", "execution").map_err(backend)?;
-        if run.key != key || run.execution_id.as_str() != execution {
-            return Err(Error::Integrity("unbound execution checkpoint".into()));
-        }
-        work.executions.push(run);
+        work.executions.push(checkpoint(row)?);
     }
     Ok(())
+}
+
+pub(super) fn checkpoint(row: &QueryResult) -> Result<PendingExecution, Error> {
+    let bytes: Vec<u8> = row.try_get("", "checkpoint").map_err(backend)?;
+    let run: PendingExecution = decode(&bytes)?;
+    let execution: String = row.try_get("", "execution").map_err(backend)?;
+    if run.key != row_key(row)? || run.execution_id.as_str() != execution {
+        return Err(Error::Integrity("unbound execution checkpoint".into()));
+    }
+    Ok(run)
 }
