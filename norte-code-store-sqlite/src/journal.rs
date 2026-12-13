@@ -245,3 +245,5 @@ async fn save_lease(tx: &DatabaseTransaction, lease: &OwnershipLease) -> Result<
 
 #[path = "../tests/unit/journal.rs"]
 mod tests;
+
+mod operations;
