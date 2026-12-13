@@ -46,6 +46,8 @@ mod directory;
 mod effects;
 pub mod entity;
 mod graph;
+#[cfg(test)]
+mod journal;
 mod replay;
 mod telemetry;
 mod uploads_entity;
@@ -171,15 +173,13 @@ impl SqliteStore {
         self.db.clone()
     }
 
-    /// The database handle, for a test that writes a row no public method
-    /// writes.
+    /// The database handle for tests that need rows no public method writes.
     #[cfg(test)]
     fn db(&self) -> &sea_orm::DatabaseConnection {
         &self.db
     }
 
-    /// Runs one statement outside the store, for a test that needs a row no
-    /// public method writes.
+    /// Runs a statement for tests that need rows no public method writes.
     #[cfg(test)]
     async fn execute(
         &self,
