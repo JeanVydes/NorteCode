@@ -11,9 +11,22 @@ use std::{
     sync::Arc,
 };
 
+mod reopen;
+
+// A concurrent fork can briefly hold a duplicate file description until
+// exec. Unlock at the last logical owner's drop rather than relying solely
+// on the last OS handle closing. File still closes normally on failure.
+struct Descriptor(File);
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Ownership {
-    guard: Option<(Access, Arc<File>)>,
+    guard: Option<(Access, Arc<Descriptor>)>,
 }
 
 impl Ownership {
@@ -36,6 +49,12 @@ pub(super) enum Access {
     Host,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setup {
+    Provision,
+    Existing,
+}
+
 impl SqliteStore {
     /// Opens one host's exclusive store before migration and session repair.
     /// Excludes cooperating openers on a stable local filesystem only, not
@@ -48,20 +67,43 @@ impl SqliteStore {
     pub async fn open_for_host(path: impl AsRef<Path>) -> Result<Self, SqliteError> {
         open(path.as_ref(), Access::Host).await
     }
+
+    // One connection: SQLite allows one writer. Both startup paths keep
+    // the lock before connection and retain it alongside the same pool.
+    pub(super) async fn pool(
+        mut options: sea_orm::ConnectOptions,
+        ownership: Ownership,
+    ) -> Result<Self, SqliteError> {
+        options.max_connections(1).sqlx_logging(false);
+        let db = sea_orm::Database::connect(options).await?;
+        Ok(Self { db, ownership })
+    }
+}
+
+async fn guarded_options(
+    path: &Path,
+    access: Access,
+    setup: Setup,
+) -> Result<(sea_orm::ConnectOptions, Ownership), SqliteError> {
+    let path = path.to_owned();
+    let (database, ownership) = offload(move || acquire(&path, access, setup))
+        .await
+        .map_err(io::Error::other)??;
+    // SQLx parses '?' and percent escapes in a URL. Pass the exact guarded
+    // filename instead, including Windows verbatim paths.
+    let mut options = sea_orm::ConnectOptions::new(match setup {
+        Setup::Provision => "sqlite://?mode=rwc",
+        Setup::Existing => "sqlite://?mode=rw",
+    });
+    options.map_sqlx_sqlite_opts(move |opts| opts.filename(&database));
+    Ok((options, ownership))
 }
 
 pub(super) async fn open(path: &Path, access: Access) -> Result<SqliteStore, SqliteError> {
     // The legacy index was named beside the requested file, even for a
     // symlink. Only the database and its ownership lock follow the target.
     let uploads = path.with_extension("uploads.db");
-    let path = path.to_owned();
-    let (database, ownership) = offload(move || acquire(&path, access))
-        .await
-        .map_err(io::Error::other)??;
-    // SQLx parses '?' and percent escapes in a URL. Pass the exact guarded
-    // filename instead, including Windows verbatim paths.
-    let mut options = sea_orm::ConnectOptions::new("sqlite://?mode=rwc");
-    options.map_sqlx_sqlite_opts(move |opts| opts.filename(&database));
+    let (options, ownership) = guarded_options(path, access, Setup::Provision).await?;
     let store = SqliteStore::connect(options, ownership).await?;
     assets::migrate(&store.db, &uploads).await?;
     Ok(store)
@@ -94,8 +136,8 @@ fn existing(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
-fn canonical_database(path: &Path) -> io::Result<PathBuf> {
-    if existing(path)?.is_some() {
+fn canonical_database(path: &Path, setup: Setup) -> io::Result<PathBuf> {
+    if setup == Setup::Existing || existing(path)?.is_some() {
         // A dangling symlink is not a new database.
         let database = path.canonicalize()?;
         regular(&database.symlink_metadata()?)?;
@@ -116,11 +158,13 @@ fn lock_path(database: &Path) -> PathBuf {
     name.into()
 }
 
-fn acquire(path: &Path, access: Access) -> io::Result<(PathBuf, Ownership)> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+fn acquire(path: &Path, access: Access, setup: Setup) -> io::Result<(PathBuf, Ownership)> {
+    if setup == Setup::Provision
+        && let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)?;
     }
-    let database = canonical_database(path)?;
+    let database = canonical_database(path, setup)?;
     let sidecar = lock_path(&database);
     if let Some(metadata) = existing(&sidecar)? {
         regular(&metadata)?;
@@ -130,7 +174,7 @@ fn acquire(path: &Path, access: Access) -> io::Result<(PathBuf, Ownership)> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
+        .create(setup == Setup::Provision)
         .truncate(false)
         .open(&sidecar)?;
     match access {
@@ -141,7 +185,8 @@ fn acquire(path: &Path, access: Access) -> io::Result<(PathBuf, Ownership)> {
         TryLockError::WouldBlock => io::Error::new(ErrorKind::WouldBlock, "SQLite store in use"),
         TryLockError::Error(error) => error,
     })?;
-    let held = file.metadata()?;
+    let descriptor = Descriptor(file);
+    let held = descriptor.0.metadata()?;
     let named = sidecar.symlink_metadata()?;
     regular(&held)?;
     regular(&named)?;
@@ -152,13 +197,13 @@ fn acquire(path: &Path, access: Access) -> io::Result<(PathBuf, Ownership)> {
             return Err(invalid());
         }
     }
-    if database != canonical_database(path)? {
+    if database != canonical_database(path, setup)? {
         return Err(invalid());
     }
     Ok((
         database,
         Ownership {
-            guard: Some((access, Arc::new(file))),
+            guard: Some((access, Arc::new(descriptor))),
         },
     ))
 }

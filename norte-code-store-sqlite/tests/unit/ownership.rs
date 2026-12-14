@@ -1,6 +1,9 @@
 //! File-backed host ownership is independent of journal lease expiry.
 use super::*;
 
+#[path = "reopen.rs"]
+mod reopen;
+
 type Check = Result<(), Box<dyn std::error::Error>>;
 
 fn fixture_directory() -> io::Result<PathBuf> {
@@ -25,7 +28,7 @@ async fn exclusion_precedes_creation_and_tracks_the_exact_filename() -> Check {
         "literal%41?file.db"
     };
     let path = root.join("new").join(name);
-    let (target, guard) = acquire(&path, Access::Host)?;
+    let (target, guard) = acquire(&path, Access::Host, Setup::Provision)?;
     assert_busy(SqliteStore::open(&path).await);
     assert_busy(SqliteStore::open_for_host(&path).await);
     assert!(!path.try_exists()?);

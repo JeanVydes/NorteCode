@@ -101,16 +101,11 @@ impl SqliteStore {
     }
 
     async fn connect(
-        mut options: sea_orm::ConnectOptions,
+        options: sea_orm::ConnectOptions,
         ownership: ownership::Ownership,
     ) -> std::result::Result<Self, SqliteError> {
         use sea_orm::ConnectionTrait;
-        // One connection: SQLite allows one writer, and a pool of writers only
-        // turns lock contention into `database is locked` errors.
-        options.max_connections(1);
-        options.sqlx_logging(false);
-        let db = sea_orm::Database::connect(options).await?;
-        let store = Self { db, ownership };
+        let store = Self::pool(options, ownership).await?;
         let connection = &store.db;
         // A second writer waits instead of failing straight away.
         connection
