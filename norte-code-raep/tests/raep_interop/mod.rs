@@ -1,5 +1,6 @@
 //! A pure RAEP client against the real configured Norte Code runtime on loopback.
 mod adapter;
+mod admission;
 mod consumer;
 mod fixture;
 mod restart;
