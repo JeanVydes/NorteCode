@@ -240,10 +240,7 @@ impl Service {
             return Err(ExtensionError::Invalid);
         }
         self.publish_work_row(&r.parent, row).await?;
-        let id = self
-            .jobs
-            .try_start(engine, r.call, "fixed operator recipe", r.cancel.clone())
-            .map_err(|_| ExtensionError::Unavailable)?;
+        let id = self.register_fixed_job(r, engine)?;
         let service = Arc::downgrade(self);
         let owner = r.owner.clone();
         let p = r.parent.clone();
@@ -260,7 +257,7 @@ impl Service {
                 let s = service.upgrade()?;
                 (!cancel.is_cancelled()
                     && s.jobs
-                        .active_identity_for_call(call)
+                        .active_supervised_job(&p, call)
                         .is_some_and(|(session, _)| session == engine)
                     && s.permits_extension_operation(
                         &p,
@@ -282,5 +279,21 @@ impl Service {
             runner,
             request,
         )))
+    }
+
+    fn register_fixed_job(
+        &self,
+        r: &Request,
+        engine: norte::SessionId,
+    ) -> Result<String, ExtensionError> {
+        self.jobs
+            .try_start_supervised(
+                &r.parent,
+                engine,
+                r.call,
+                "fixed operator recipe",
+                r.cancel.clone(),
+            )
+            .map_err(|_| ExtensionError::Unavailable)
     }
 }

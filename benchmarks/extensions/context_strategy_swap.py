@@ -54,7 +54,7 @@ def tool_row(messages, key):
 
 def history(rt, sid):
     with sequential_controller(rt, sid) as client:
-        reply = rt.command(sid, 'HISTORY_GET', {'limit': 64,'include_rewound':False}, client.client)
+        reply = rt.command(sid, 'HISTORY_GET', {'limit': 100,'include_rewound':False}, client.client)
     page, = [frame['payload'] for frame in reply['events'] if frame['type'] == 'HISTORY_PAGE']
     assert not page.get('has_more'), 'fixture no longer fits in one bounded page'
     return page['items']
@@ -86,14 +86,19 @@ def run(binary, library, compose_guidance=False):
         agent['compaction'] = {'enabled':True,'threshold':0.75,'trigger':'eager'}
         sid, last_history, originals = None, [], []
         # The independent owner ignores keep_recent. The host must still protect the tail.
-        phases = [(OFFICIAL,True,'official',1),(ALTERNATE,True,'alternate',1),
-                  (ALTERNATE,True,'original',64),(ALTERNATE,False,'original',1),
-                  (OFFICIAL,True,'official',1)]
-        for n,(owner,grant,expected,keep_recent) in enumerate(phases,1):
+        # Across restarts, remove only read_context while retaining transformation
+        # and independent turn guidance. Restore it before changing retention.
+        phases = [(OFFICIAL,None,'official',1),(ALTERNATE,None,'alternate',1),
+                  (ALTERNATE,'read_context','original',1),(ALTERNATE,None,'alternate',1),
+                  (ALTERNATE,None,'original',64),(ALTERNATE,'transform_context','original',1),
+                  (OFFICIAL,None,'official',1)]
+        for n,(owner,withheld,expected,keep_recent) in enumerate(phases,1):
+            capabilities = [cap for cap in GRANTS if cap != withheld]
+            grant = 'transform_context' in capabilities
             agent['compaction']['keep_recent'] = keep_recent
             cfg['plugin_composition'] = {'bundled':[OFFICIAL], 'strategies':{'context.automatic':owner}}
             agent['plugins'] = {OFFICIAL:{'capabilities':GRANTS},
-                                ALTERNATE:{'capabilities':GRANTS if grant else GRANTS[:-1]}}
+                                ALTERNATE:{'capabilities':capabilities}}
             want = None
             if compose_guidance:
                 # Explicit selections, not a claim about every default in the stock bundle.
@@ -157,6 +162,8 @@ def run(binary, library, compose_guidance=False):
             if n == 1:
                 first_wire = original_wire
             last_history = history(rt,sid)
+            canonical = json.dumps(last_history, ensure_ascii=False)
+            assert MARKER not in canonical and not COUNT.search(canonical), 'projection entered canonical history'
             if compose_guidance:
                 assert all(mark not in json.dumps(last_history) for mark in guidance_markers), 'guidance leaked to canonical history'
             hits = [item for item in last_history if marker in json.dumps(item)]
@@ -165,6 +172,7 @@ def run(binary, library, compose_guidance=False):
             by_id = {item['id']:item for item in last_history if item.get('id')}
             assert all(by_id.get(item['id'])==item for item in originals), 'source item or ID was rewritten'
             print(json.dumps({'phase':n,'selected':owner,'alternative_transform_granted':grant,
+                              'withheld_context_capability':withheld,
                               'observed':expected,'keep_recent':keep_recent,'requests':len(requests),'native_summary_calls':len(wire.legacy_summary_requests),
                               'unchanged_sources':len(originals),
                               **({'prompt_owner':want,'prompt_granted':grant,'stable_host_prefix':True} if compose_guidance else {}),

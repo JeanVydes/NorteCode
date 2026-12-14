@@ -127,6 +127,26 @@ pub fn prepare_allowed(
     )
 }
 
+// Empty identifiers cannot establish correlation or count as a retained turn.
+fn identity(value: Option<&str>) -> Option<&str> {
+    value.filter(|id| !id.is_empty())
+}
+
+fn recent_turns(rows: &[HistoryItemPayload], retain_recent_turns: NonZeroUsize) -> HashSet<&str> {
+    let mut recent = HashSet::new();
+    for turn in rows
+        .iter()
+        .rev()
+        .filter_map(|row| identity(row.turn_id.as_deref()))
+    {
+        recent.insert(turn);
+        if recent.len() == retain_recent_turns.get() {
+            break;
+        }
+    }
+    recent
+}
+
 fn plan(
     rows: &[HistoryItemPayload],
     policy: ObservationPolicy,
@@ -154,8 +174,8 @@ fn plan(
             Some(HistoryItemKind::ToolCall),
             Some(MessageRole::Assistant),
         ) = (
-            row.turn_id.as_deref(),
-            row.call_id.as_deref(),
+            identity(row.turn_id.as_deref()),
+            identity(row.call_id.as_deref()),
             row.kind,
             row.role,
         ) {
@@ -165,13 +185,7 @@ fn plan(
                 .or_insert(Some(i));
         }
     }
-    let mut recent = HashSet::new();
-    for turn in rows.iter().rev().filter_map(|row| row.turn_id.as_deref()) {
-        recent.insert(turn);
-        if recent.len() == retain_recent_turns.get() {
-            break;
-        }
-    }
+    let recent = recent_turns(rows, retain_recent_turns);
     let mut candidate = Candidate {
         before,
         after: before,
@@ -194,8 +208,8 @@ fn plan(
             Some(HistoryItemKind::ToolResult),
             Some(MessageRole::Tool),
         ) = (
-            row.turn_id.as_deref(),
-            row.call_id.as_deref(),
+            identity(row.turn_id.as_deref()),
+            identity(row.call_id.as_deref()),
             row.id.as_deref(),
             row.kind,
             row.role,

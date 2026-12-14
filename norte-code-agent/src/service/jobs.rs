@@ -2,6 +2,7 @@
 //! only when its executor reports completion, not when a caller stops waiting.
 
 mod report;
+mod supervision;
 mod workers;
 
 use std::collections::BTreeMap;
@@ -65,6 +66,7 @@ pub(super) struct JobSummary {
 /// One job, as the registry holds it.
 struct Job {
     summary: JobSummary,
+    supervised_parent: Option<norte_code_wire::SessionKey>,
     cancel: Arc<Cancellation>,
     started: std::time::Instant,
     finished: Option<std::time::Instant>,
@@ -120,8 +122,9 @@ impl JobRegistry {
     ///
     /// The cancellation token is the caller's: cancelling it is what stops the
     /// call, and the registry only holds it so `/jobs stop` can reach it.
-    pub(super) fn try_start(
+    fn register(
         &self,
+        supervised_parent: Option<norte_code_wire::SessionKey>,
         session: SessionId,
         call_id: CallId,
         label: &str,
@@ -165,6 +168,7 @@ impl JobRegistry {
             id.clone(),
             Job {
                 summary,
+                supervised_parent,
                 cancel,
                 started: std::time::Instant::now(),
                 finished: None,
@@ -186,14 +190,6 @@ impl JobRegistry {
     ) -> String {
         self.try_start(session, call_id, label, cancel)
             .expect("test job is within the default limit")
-    }
-
-    /// Lookup using a trusted durable call identity. Never match a recycled numeric job label.
-    pub(super) fn active_identity_for_call(&self, call: CallId) -> Option<(SessionId, String)> {
-        self.jobs()
-            .values()
-            .find(|job| job.summary.call_id == call && !job.terminal)
-            .map(|job| (job.summary.session, job.summary.id.clone()))
     }
 
     /// Appends a chunk of a call's output to its job, when it is one.

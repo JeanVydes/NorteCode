@@ -49,16 +49,18 @@ pub enum ObservationKind {
     Completed,
     /// A turn stopped.
     Stopped,
-    /// The requested interval cannot be replayed; re-read authorized history.
+    /// The interval cannot be replayed. The reported cursor can equal or precede
+    /// the supplied cursor. Stop scanning; this does not grant history access.
     Gap,
-    /// Nothing changed after the supplied sequence.
+    /// No lifecycle transition in the bounded window. The cursor can advance
+    /// past unrelated frames; this does not guarantee the end of the feed.
     Unchanged,
 }
 
 /// Latest lifecycle observation for this invocation's session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionObservation {
-    /// Monotonic in this feed/epoch; not a replay or storage authorization.
+    /// Feed position, monotonic except on a gap; not replay or storage authority.
     pub sequence: u64,
     /// Opaque turn identity, only when the host can establish it.
     pub turn_id: Option<raep_types::TurnId>,
@@ -104,7 +106,9 @@ pub trait SessionOperations: Send + Sync {
         cursor: Option<HistoryWindowCursor>,
         limit: u64,
     ) -> Result<HistoryWindowReply, ExtensionError>;
-    /// Read a bounded lifecycle observation after a previously observed cursor.
+    /// Read a content-free snapshot with `None`, or scan after a cursor with `Some`.
+    /// Check for a gap before treating an unchanged cursor as idle. Bound polling
+    /// even when the returned position advances.
     async fn observe(&self, after: Option<u64>) -> Result<SessionObservation, ExtensionError>;
     /// Read the invoking plugin's namespaced state.
     async fn state(&self) -> Result<StateSnapshot, ExtensionError>;

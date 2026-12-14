@@ -1,6 +1,6 @@
 //! Reproducible policy decisions, independently of any service, transport or filesystem.
 use norte::ProviderErrorKind;
-use norte_code_extension_inference_policy::InferenceDefaults;
+use norte_code_extension_inference_policy::{InferenceDefaults, RequireBalancedReceipt};
 use norte_code_plugin_api::inference_policy::*;
 use std::time::Duration;
 
@@ -73,25 +73,31 @@ fn transient_failure_respects_limit_backoff_and_provider_hint() {
 }
 
 #[test]
-fn completion_tightens_a_success_only_when_requested() {
-    let input = CompletionInput {
-        public_characters: 2,
-        structured_valid: Some(false),
-    };
-    assert_eq!(
-        InferenceDefaults::default().evaluate(input),
-        CompletionDecision::Accept
-    );
-    let policy = InferenceDefaults {
-        require_valid_schema: true,
+fn completion_checks_are_local_to_the_requesting_policy() {
+    let defaults = InferenceDefaults::default();
+    let minimum = InferenceDefaults {
+        min_public_characters: 3,
         ..Default::default()
     };
-    assert_eq!(policy.evaluate(input), CompletionDecision::Reject);
-    assert_eq!(
+    let receipt = RequireBalancedReceipt;
+    let evaluate = |policy: &dyn InferencePolicy, valid: bool| {
         policy.evaluate(CompletionInput {
+            public_characters: 2,
+            structured_valid: policy.structured_check().map(|_| valid),
+        })
+    };
+    assert!(defaults.structured_check().is_none());
+    assert!(minimum.structured_check().is_none());
+    assert!(receipt.structured_check().is_some());
+    assert_eq!(evaluate(&defaults, false), CompletionDecision::Accept);
+    assert_eq!(evaluate(&minimum, true), CompletionDecision::Reject);
+    assert_eq!(evaluate(&receipt, false), CompletionDecision::Reject);
+    assert_eq!(evaluate(&receipt, true), CompletionDecision::Accept);
+    assert_eq!(
+        receipt.evaluate(CompletionInput {
+            public_characters: 2,
             structured_valid: None,
-            ..input
         }),
-        CompletionDecision::Accept
+        CompletionDecision::Reject
     );
 }

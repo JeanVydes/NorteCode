@@ -127,3 +127,40 @@ fn ambiguous_or_unpaired_output_and_protected_roles_are_not_editable() {
         CannotPrepare::AmbiguousIdentity
     );
 }
+
+#[test]
+fn empty_identifiers_neither_establish_correlation_nor_displace_recent_turns() {
+    let output = "visible".repeat(30);
+    for (turn, call, latest) in [("", "id", "new"), ("old", "", "new"), ("old", "id", "")] {
+        let rows = [
+            row(
+                "1",
+                turn,
+                HistoryItemKind::ToolCall,
+                MessageRole::Assistant,
+                "call",
+                Some(call),
+            ),
+            row(
+                "2",
+                turn,
+                HistoryItemKind::ToolResult,
+                MessageRole::Tool,
+                &output,
+                Some(call),
+            ),
+            row(
+                "3",
+                latest,
+                HistoryItemKind::User,
+                MessageRole::User,
+                "input",
+                None,
+            ),
+        ];
+        assert!(matches!(
+            prepare(&rows, ObservationPolicy::Mask, 100, NonZeroUsize::MIN),
+            Err(CannotPrepare::ProtectedBytes { .. })
+        ));
+    }
+}

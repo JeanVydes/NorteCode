@@ -6,7 +6,7 @@ use norte_code_plugin_api::{
     PluginCapability, PluginId, PluginManifest, SessionAction, SessionExtension,
     SessionObservation, SessionOperations, StateSnapshot, StateValue,
 };
-use std::sync::Arc;
+use std::{ops::ControlFlow, sync::Arc};
 
 const SCHEMA: u32 = 1;
 const BATCH: usize = 6;
@@ -49,9 +49,14 @@ impl Counts {
         )?)
     }
 
-    fn accept(&mut self, observed: &SessionObservation) -> Result<bool, ExtensionError> {
+    fn accept(
+        &mut self,
+        observed: &SessionObservation,
+    ) -> Result<ControlFlow<ObservationKind>, ExtensionError> {
         if observed.sequence == self.cursor {
-            return Ok(false);
+            // Even a stationary cursor (including zero) can signal a publication gap.
+            // Surface it without counting the same position or rewriting state.
+            return Ok(ControlFlow::Break(observed.kind));
         }
         if observed.sequence < self.cursor && observed.kind != ObservationKind::Gap {
             return Err(ExtensionError::Unavailable);
@@ -70,7 +75,11 @@ impl Counts {
             *n = n.checked_add(1).ok_or(ExtensionError::TooLarge)?;
         }
         self.cursor = observed.sequence;
-        Ok(true)
+        Ok(if observed.kind == ObservationKind::Gap {
+            ControlFlow::Break(observed.kind)
+        } else {
+            ControlFlow::Continue(())
+        })
     }
 }
 
@@ -88,9 +97,11 @@ impl SessionAction for Sample {
         let initial = ops.state().await?;
         let before = Counts::decode(&initial)?;
         let mut counts = before;
+        let mut gap = false;
         for _ in 0..BATCH {
             let sample = ops.observe(Some(counts.cursor)).await?;
-            if !counts.accept(&sample)? || sample.kind == ObservationKind::Gap {
+            if let ControlFlow::Break(kind) = counts.accept(&sample)? {
+                gap = kind == ObservationKind::Gap;
                 break;
             }
         }
@@ -102,7 +113,7 @@ impl SessionAction for Sample {
                 .revision
         };
         Ok(format!(
-            "Observed completions: {}; stopped: {}; gaps: {}; cursor: {}; revision: {}. Feed only, not provider usage.",
+            "Observed completions: {}; stopped: {}; gaps: {}; cursor: {}; revision: {}. Gap reported this sample: {gap}. Feed only, not provider usage.",
             counts.completed, counts.stopped, counts.gaps, counts.cursor, revision
         ))
     }
@@ -139,6 +150,22 @@ impl SessionExtension for LifecycleObservations {
 mod tests {
     use super::*;
     #[test]
+    fn a_stationary_gap_never_rewrites_the_checkpoint() -> Result<(), ExtensionError> {
+        let mut c = Counts::default();
+        for sequence in [0, 4, 4, 0, 0] {
+            let before = c;
+            let stop = c.accept(&SessionObservation {
+                sequence,
+                kind: ObservationKind::Gap,
+                turn_id: None,
+            })?;
+            assert_eq!(stop, ControlFlow::Break(ObservationKind::Gap));
+            assert_eq!(before.cursor != sequence, c != before);
+        }
+        assert_eq!((c.completed, c.stopped, c.gaps), (0, 0, 2));
+        Ok(())
+    }
+    #[test]
     fn stale_duplicate_and_gaps_are_not_successes() -> Result<(), ExtensionError> {
         let mut c = Counts::default();
         let sample = |sequence, kind| SessionObservation {
@@ -146,10 +173,13 @@ mod tests {
             kind,
             turn_id: None,
         };
-        assert!(c.accept(&sample(5, ObservationKind::Completed))?);
-        assert!(!c.accept(&sample(5, ObservationKind::Completed))?);
+        assert!(
+            c.accept(&sample(5, ObservationKind::Completed))?
+                .is_continue()
+        );
+        assert!(c.accept(&sample(5, ObservationKind::Completed))?.is_break());
         assert!(c.accept(&sample(2, ObservationKind::Stopped)).is_err());
-        assert!(c.accept(&sample(2, ObservationKind::Gap))?);
+        assert!(c.accept(&sample(2, ObservationKind::Gap))?.is_break());
         assert_eq!((c.completed, c.stopped, c.gaps), (1, 0, 1));
         let s = StateSnapshot {
             revision: 3,

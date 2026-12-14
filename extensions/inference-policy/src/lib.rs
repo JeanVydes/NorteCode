@@ -11,15 +11,14 @@ use norte_code_plugin_api::inference_policy::{
 pub use receipt::RequireBalancedReceipt;
 
 /// Default recovery honors a provider wait or uses capped exponential backoff. Initial
-/// routing and schema/length rejection are both opt-in to preserve configured defaults.
+/// routing and minimum public length are opt-in. Structured checks belong to the
+/// policy that requests them, not to a shared result across policies.
 #[derive(Clone, Default)]
 pub struct InferenceDefaults {
     /// Prefer a known-cost route over other known-cost routes (stable operator order on ties).
     pub prefer_least_cost: bool,
     /// Reject otherwise successful public text shorter than this many characters.
     pub min_public_characters: usize,
-    /// Reject output which failed an explicitly requested schema.
-    pub require_valid_schema: bool,
 }
 impl InferencePolicy for InferenceDefaults {
     fn route(&self, at: RoutingPoint, eligible: &[RouteCandidate<'_>]) -> Option<usize> {
@@ -63,9 +62,7 @@ impl InferencePolicy for InferenceDefaults {
     }
 
     fn evaluate(&self, input: CompletionInput) -> CompletionDecision {
-        if (self.require_valid_schema && input.structured_valid == Some(false))
-            || input.public_characters < self.min_public_characters
-        {
+        if input.public_characters < self.min_public_characters {
             CompletionDecision::Reject
         } else {
             CompletionDecision::Accept

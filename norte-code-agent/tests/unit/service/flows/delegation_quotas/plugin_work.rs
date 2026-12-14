@@ -201,3 +201,34 @@ async fn plugin_work_survives_sqlite_restart_without_second_child_or_cross_names
     drop(reopened);
     std::fs::remove_dir_all(tmp).expect("temporary fixture");
 }
+
+#[test]
+fn supervised_lookup_requires_the_original_logical_parent_and_call() {
+    use crate::service::jobs::JobRegistry;
+    use norte::{CallId, Cancellation, SessionId};
+
+    let jobs = JobRegistry::default();
+    let call = CallId::new();
+    let parent = SessionKey::new("parent");
+    let other = SessionKey::new("other");
+    let engine = SessionId::new();
+    let cancel = || Arc::new(Cancellation::new());
+    let id = jobs
+        .try_start_supervised(&parent, engine, call, "first", cancel())
+        .unwrap();
+    assert_eq!(jobs.active_supervised_job(&other, call), None);
+    let second = SessionId::new();
+    let next = jobs
+        .try_start_supervised(&other, second, call, "second", cancel())
+        .unwrap();
+    assert_eq!(
+        jobs.active_supervised_job(&other, call),
+        Some((second, next))
+    );
+    assert_eq!(
+        jobs.active_supervised_job(&parent, call),
+        Some((engine, id.clone()))
+    );
+    jobs.finish(&id, Some(0));
+    assert_eq!(jobs.active_supervised_job(&parent, call), None);
+}

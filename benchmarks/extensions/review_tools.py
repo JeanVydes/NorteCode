@@ -47,6 +47,9 @@ def run(binary, skills=False):
         if skills:
             main["approvals"]["allow"].append("skill")
             cfg["agents"][1]["plugins"]["review-tools"]["capabilities"].append("restrict_skills")
+            for surface in ("tools", "skills"):
+                cfg["agents"].append(dict(main, id=f"{surface}-only",
+                                          plugins={"review-tools": {"capabilities": [f"restrict_{surface}"]}}))
             for name, required, body in [("review-workspace", "grep read", "REVIEW_BODY_735"),
                                          ("modify-workspace", "edit", "EDIT_BODY_925")]:
                 skill = rt.workspace / ".norte-code" / "skills" / name
@@ -86,6 +89,14 @@ def run(binary, skills=False):
             assert "review-workspace" in before and "modify-workspace" in before, before
             reviewed = skill_turn("review", "BENCH_SKILL LIST FILTERED")
             assert "review-workspace" in reviewed and "modify-workspace" not in reviewed, reviewed
+            # Each grant must affect only its own surface, even for the same bundled gate.
+            for profile, tools in (("tools-only", restricted), ("skills-only", control)):
+                prompt = f"BENCH_SKILL LIST {profile}"
+                listing = skill_turn(profile, prompt)
+                assert "review-workspace" in listing, listing
+                assert ("modify-workspace" in listing) == (profile == "tools-only"), listing
+                offered = next(names for key, names in fixture.offers.items() if prompt in key)
+                assert offered == tools, offered
             assert "REVIEW_BODY_735" in skill_turn("review", "BENCH_SKILL OPEN READONLY")
             refused = skill_turn("review", "BENCH_SKILL OPEN EXCLUDED")
             assert "unknown skill" in refused and "EDIT_BODY_925" not in refused, refused
@@ -109,7 +120,7 @@ def run(binary, skills=False):
         assert_read_denied("host-deny-removed")
         if skills:
             assert "EDIT_BODY_925" in skill_turn("review", "BENCH_SKILL OPEN RESTORED")
-        assert len(fixture.calls) == (22 if skills else 12), "unexpected model or tool rounds"
+        assert len(fixture.calls) == (26 if skills else 12), "unexpected model or tool rounds"
         return {"status": "pass", "backend": "memory", "provider_calls": len(fixture.calls),
                 "review_offers": sorted(restricted), "binary_sha256": digest(binary)}
 

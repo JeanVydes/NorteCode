@@ -98,7 +98,7 @@ impl Service {
             // or failure and cannot authorize a second execution.
             let (session, job) = self
                 .jobs
-                .active_identity_for_call(claim.call)
+                .active_supervised_job(parent, claim.call)
                 .ok_or(ExtensionError::Indeterminate)?;
             if cancel {
                 self.jobs.cancel_in_session(session, &job);
@@ -188,10 +188,13 @@ impl Service {
         tokio::spawn(async move {
             let guards = (writer, guard);
             service.publish_work_row(&key, row).await?;
-            let Ok(id) = service
-                .jobs
-                .try_start(engine, call, "supervised child", cancel.clone())
-            else {
+            let Ok(id) = service.jobs.try_start_supervised(
+                &key,
+                engine,
+                call,
+                "supervised child",
+                cancel.clone(),
+            ) else {
                 drop(guards);
                 let failed = SubagentOutcome {
                     text: String::new(),

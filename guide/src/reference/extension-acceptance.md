@@ -26,7 +26,7 @@ One application-independent operation contract must serve third parties and all 
 | 1. Authorized public operations | Build an independent bookmark against the public API and load it. A real authenticated invocation reads bounded public history, observes a durable settlement or explicit gap, and uses namespaced state with CAS. Check empty vs denied, conflicting revisions, cross-session/plugin denial, revoked generation, backend failure, restart and quota. |
 | 2. Composition and interface | Reject incompatible manifests/conflicts before swapping; withdraw contributions on disable. Prove stable order and revocation of in-flight authority, generic views/actions over CLI and PTY, observer denied effects, and readable fallback with an unknown view. |
 | 3. Applications | Compile context-compaction and session orchestration independently. Verify them with a third-party bookmark fixture and remove each separately, with no application-specific dispatch in the runtime/RAEP/TUI. Verify generic historical presentation after removal, fork, rewind and restart. |
-| 4. Harness and SDK mechanisms | Reuse the pinned SDK's actual layer/continuation, arbitrate scoped contributions and meter each downstream call. Harness hooks transform only their public operations. Test a distinct router, scoped resources, context-only hints, supervised jobs and idempotency. For compaction run sync vs speculative planning, atomic activation vs stale/revoked candidates, protected content and immutable historical retrieval. |
+| 4. Harness and SDK mechanisms | Reuse the pinned SDK's actual layer/continuation, arbitrate scoped contributions and meter each downstream call. Harness hooks transform only their public operations. Test a distinct router, scoped resources, context-only hints, supervised jobs and idempotency. For effective context compare distinct authorized projections; test atomic activation vs stale/revoked candidates, protected content and immutable historical retrieval. |
 | 5. Measurements and compatibility | Reproducible workload with no extensions vs defaults vs multiple observers/hooks and interactive actions; report provider and host phases separately, raw counts/failures/gaps. Verify additive legacy compatibility on real clients. No claim of native sandboxing, portable ABI or an isolated binding until implemented and exercised. |
 
 Do not sum repeated profiles as unique tests or report a skipped workload as a pass.
@@ -101,18 +101,18 @@ only on acquisition conflicts; it never retries an operation or forces takeover.
 
 ### Remaining extraction gates (not satisfied by either receipt)
 
-- **Automatic compaction:** `service/compaction.rs::compaction_due`, eager
-  `CompactionGate`, and the summary prompt/model plus prefix/pin/suffix policy
-  in `compaction/seed.rs` remain the legacy implementation. Define a scoped
-  automatic policy invocation, remove duplicate selection after proving parity,
-  and keep transactional graph rebind, lineage, admission, cancellation and
-  terminal ownership in the host. Treat missing provider usage as unknown;
-  legacy `used_context` / `estimate_context` fallback is bytes/4, not measured
-  tokens, and is not used as evidence for the new plugins.
-- **Speculation:** supervised bounded background preparation, staleness and
-  revocation during preparation, and activation races across competing jobs
-  need explicit failure/restart tests. Synchronous activation and durable
-  reauthorization are not that evidence.
+- **Automatic projection:** `ContextStrategy` already has separate consumers:
+  `Activate` in `extensions/context-compaction/src/activate.rs` and the external
+  `CountObservations` in `benchmarks/extensions/bookmark-fixture/examples/alternate_context.rs`.
+  These are examples, not required policies. Verify selection, denial without
+  fallback and observable request differences on the candidate before retiring
+  the legacy path guarded by `legacy_automatic_context_available` in
+  `service/compaction.rs` and `service/construction.rs`. Missing provider usage
+  is unknown, not a measured byte-based token estimate.
+- **Freshness and authority:** race activation against a competing revision,
+  removal and revocation. Recheck owner and grants on restart. Where supervised
+  work is involved, also reject stale or cancelled results. This tests host
+  guarantees, not a requirement to ship predictive compaction.
 - **Prompts/skills:** core `service/prompt.rs` still controls prompt assembly;
   `prompt_revision.rs` stores and applies the reviewed revision. A general
   contribution must preserve mandatory instruction precedence, provenance
@@ -122,6 +122,62 @@ only on acquisition conflicts; it never retries an operation or forces takeover.
   granted; the receipt selects proven coordinates only from this active graph.
   Limits (128 visible items, 16 replacement slots, 16 KiB total replacements)
   intentionally refuse over-limit inputs rather than retrieving a broader scope.
+
+## Recheck an external consumer (Linux, not a pass receipt)
+
+Use the same candidate, compiler, target, features and compatible allocator
+for the CLI and trusted native fixtures. The ABI 13 bookmark receipt is
+historical; the host at `276c3478` expects ABI 16. Matching the number alone
+does not make a Rust library compatible or sandbox it. Run from the repository
+root with `BIN` set to the absolute path of the candidate CLI. Use synthetic
+loopback data, no live credentials, and Python assertions enabled.
+
+```sh
+set -eu
+: "${BIN:?set BIN to the candidate norte executable}"
+unset PYTHONOPTIMIZE
+d=benchmarks/extensions
+f=$d/bookmark-fixture
+t=$(mktemp -d)
+cargo build --offline --locked --manifest-path "$f/Cargo.toml" --target-dir "$t" --lib --example alternate_context
+bookmark=$t/debug/libpublic_bookmark_fixture.so
+alternate=$t/debug/examples/libalternate_context.so
+git rev-parse HEAD
+sha256sum "$BIN" "$bookmark" "$alternate"
+for store in memory jsonl sqlite; do
+  python3 -B "$d/bookmark.py" --binary "$BIN" --fixture "$bookmark" --backend "$store"
+done
+python3 -B "$d/context_strategy_swap.py" --binary "$BIN" --fixture "$alternate" --compose-guidance
+python3 -B "$d/composition_reload.py" --binary "$BIN"
+```
+
+- Bookmark: require one CAS winner, namespace separation, explicit denial
+  without grants and removal/reinstall across restarts. Only JSONL and SQLite
+  should preserve state. A missing library is not a denied operation.
+- Strategy swap: one SQLite session, seven stages with service restarts, six
+  provider calls per stage, and zero native summaries expected. Compare the
+  bundled mask with the external count. The original must survive when only
+  the external read grant is withheld, when the tail is protected, or when
+  the transform grant is withheld; the count must return when read is restored.
+  Compare outgoing tool results by call ID and original historical items by ID
+  and value. Neither guidance nor edits may rewrite the source.
+  This is an explicit composition, not the default profile or a RAEP 2
+  client parity test.
+- Reload exercises bundled contributions in one live daemon. It does not
+  prove in-flight revocation for the external library. Separately require
+  pending work to lose authority on owner/generation change, and assert that
+  scoped API inputs omit synthetic credential sentinels and private history.
+  Do not infer these checks from a successful swap or bookmark run.
+
+For an optional cost control, run `phase_cost.py` as described in the
+[fixture ledger](../../../benchmarks/extensions/README.md) with that bookmark,
+matching OTel host and SQLite. Discard a separate warm-up pair, then use 20
+alternating pairs per case. Retain raw times, failures and hashes; report
+sample count, median and p95 per case and condition, not a pooled percentile.
+This measures residence, not active projection. For active cost, separately
+pair identical seeded histories with policy disabled/enabled, verify actual
+provider inputs and call counts, and exclude no-op runs from active estimates
+while reporting them. Distinguish provider, host and client latency.
 
 ## Fixed operator recipes
 
