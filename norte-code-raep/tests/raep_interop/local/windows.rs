@@ -4,15 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn committed_terminals_release_windows_without_repeating_inference() -> Result<()> {
-    let root = std::env::temp_dir().join(format!("nc-windows-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root)?;
-    let result = timeout(
-        Duration::from_secs(90),
-        Box::pin(sequential(&root.join("sessions.db"))),
-    )
-    .await;
-    std::fs::remove_dir_all(root)?;
-    result?
+    isolated(sequential, Duration::from_secs(90)).await
 }
 
 async fn sequential(path: &Path) -> Result<()> {

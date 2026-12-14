@@ -2,21 +2,17 @@
 use super::{
     TOKEN, check_directory,
     consumer::{Binding, REPLY, Result},
-    fixture, shared_prompt,
+    shared_prompt,
 };
-use crate::{
-    HostConfig,
-    local::{JOURNAL, LocalConfig, open},
-    runtime::AgentRuntime,
-};
+use crate::local::{JOURNAL, LocalConfig, open};
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
 use norte_code_config::ApiKey;
-use norte_code_core::catalog::Catalog;
+use norte_code_core::{catalog::Catalog, directory::SessionDirectory, uploads::UploadIndex};
 use norte_code_store_sqlite::SqliteStore;
 use norte_testing::files_server::{Answer, Server};
 use raep_net::Endpoint;
 use raep_types_v2::{SessionId, SubjectId};
-use std::{collections::HashMap, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
+use std::{net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
 mod windows;
@@ -59,7 +55,35 @@ pub(super) fn config(database: &Path, endpoint: &str, session: SessionId) -> Res
 }
 
 pub(super) async fn provision(database: &Path, endpoint: &str) -> Result<LocalConfig> {
+    let (input, service, store) = unclaimed_root(database, endpoint).await?;
+    let uploads = store.uploads();
+    let key = input.session.as_str();
+    uploads.claim_session(key, input.owner.as_str()).await?;
+    assert_eq!(
+        uploads.session_owner(key).await?.as_deref(),
+        Some(input.owner.as_str())
+    );
+    service.shutdown().await?;
+    Ok(input)
+}
+
+// Only the host-generated key is eligible for the first claim. These steps
+// are not atomic: a stopped provisioner must leave an unservable root.
+async fn unclaimed_root(
+    database: &Path,
+    endpoint: &str,
+) -> Result<(LocalConfig, Service, Arc<SqliteStore>)> {
     let mut input = config(database, endpoint, SessionId::new("unbound")?)?;
+    let parent = database.parent().ok_or("missing fixture directory")?;
+    if !database.is_absolute() || parent.read_dir()?.next().is_some() {
+        return Err("expected a fresh fixture directory".into());
+    }
+    // Reserve the file exclusively before the migration-capable opener.
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    drop(file.open(database)?);
     let store = Arc::new(SqliteStore::open_for_host(database).await?);
     store.initialize_session_journal(JOURNAL).await?;
     let spec = ModelSpec::from_catalog(&input.profile, &input.catalog, "test", "initial", None)?;
@@ -74,27 +98,71 @@ pub(super) async fn provision(database: &Path, endpoint: &str) -> Result<LocalCo
         DEFAULT_SYSTEM_PROMPT,
     )
     .await?;
-    let runtime = AgentRuntime::from_service(Arc::new(service), input.profile.id.clone())?;
-    let host = HostConfig {
-        auth_principals: HashMap::from([(TOKEN.to_owned(), input.owner.as_str().to_owned())]),
-        ..HostConfig::default()
+    let profile = &input.profile.id;
+    let key = service
+        .start_session_for(profile.clone(), Some("Local test".into()))
+        .await?;
+    assert_eq!(
+        service.stored_agent_profile(&key).flatten().as_ref(),
+        Some(profile)
+    );
+    let rows = store.sessions().await?;
+    let [row] = rows.as_slice() else {
+        return Err("expected one persisted root".into());
     };
-    input.session = fixture::provision(&runtime, &host, &store.uploads(), TOKEN).await?;
-    runtime.service.shutdown().await?;
-    Ok(input)
+    let stats = row.stats.as_ref().ok_or("missing root stats")?;
+    assert_eq!(row.key, key.as_str());
+    assert_eq!(stats.agent_profile.as_ref(), Some(profile));
+    assert!(row.phase.is_idle() && stats.depth == 0 && stats.parent_client.is_none());
+    assert_eq!(
+        store.uploads().session_owners().await?,
+        std::collections::HashMap::new()
+    );
+    input.session = SessionId::new(key.as_str())?;
+    Ok((input, service, store))
 }
 
 #[tokio::test]
 async fn only_the_provisioned_owner_can_reopen_and_submit_over_local_http() -> Result<()> {
+    isolated(exercise, Duration::from_secs(30)).await
+}
+
+#[tokio::test]
+async fn an_unclaimed_root_is_never_adopted_by_open_or_reprovisioning() -> Result<()> {
+    isolated(unclaimed, Duration::from_secs(30)).await
+}
+
+async fn isolated(test: impl AsyncFnOnce(&Path) -> Result<()>, limit: Duration) -> Result<()> {
     let root = std::env::temp_dir().join(format!("nc-local-raep-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root)?;
-    let result = timeout(
-        Duration::from_secs(30),
-        Box::pin(exercise(&root.join("sessions.db"))),
-    )
-    .await;
+    let dir = &mut std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(dir, 0o700);
+    dir.create(&root)?;
+    let result = timeout(limit, Box::pin(test(&root.join("sessions.db")))).await;
     std::fs::remove_dir_all(root)?;
     result?
+}
+
+async fn unclaimed(path: &Path) -> Result<()> {
+    let model = provider();
+    let input = {
+        let (input, service, _store) = Box::pin(unclaimed_root(path, &model.base)).await?;
+        service.shutdown().await?;
+        input
+    };
+    let session = input.session.clone();
+    let refused = open(input).await.err().ok_or("unclaimed root served")?;
+    assert_eq!(refused.to_string(), "not an idle, owned local root");
+    assert!(Box::pin(provision(path, &model.base)).await.is_err());
+    let store = SqliteStore::reopen_for_host(path).await?;
+    store.open_session_journal(JOURNAL).await?;
+    assert_eq!(
+        store.uploads().session_owners().await?,
+        std::collections::HashMap::new()
+    );
+    assert!(matches!(store.sessions().await?.as_slice(), [row] if row.key == session.as_str()));
+    assert!(model.recorded().is_empty());
+    Ok(())
 }
 
 async fn exercise(path: &Path) -> Result<()> {
