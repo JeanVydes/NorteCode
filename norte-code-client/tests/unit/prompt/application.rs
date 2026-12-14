@@ -38,12 +38,9 @@ pub(super) async fn exercise(
         async { panic!("unexpected reattachment") },
         &session,
         input,
-        async move |reply: &Observed<Message>| {
+        move |reply: Observed<Message>| async move {
             tokio::task::yield_now().await;
-            steps
-                .lock()
-                .unwrap()
-                .push(Step::Apply(reply.value.id.clone()));
+            steps.lock().unwrap().push(Step::Apply(reply.value.id));
             accept
         },
     )

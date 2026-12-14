@@ -30,6 +30,32 @@ impl Acks {
     }
 }
 
+#[cfg(unix)]
+impl Tap {
+    // Observe both releases even if the notifications coalesce before polling.
+    pub(in super::super) async fn wait_for_release(&self) -> Result<()> {
+        loop {
+            self.release.notified().await;
+            let log = self.trace.lock().unwrap_or_else(PoisonError::into_inner);
+            let [.., Mark::Completed(terminal, _), Mark::Released] = log.as_slice() else {
+                continue;
+            };
+            let positions = self.acks.positions();
+            let Some((last, prefix)) = positions.split_last() else {
+                return Err("missing terminal ACK".into());
+            };
+            if last != terminal
+                || prefix.iter().any(|p| {
+                    p.stream != terminal.stream || p.sequence.get() >= terminal.sequence.get()
+                })
+            {
+                return Err("wrong or repeated terminal ACK".into());
+            }
+            return Ok(());
+        }
+    }
+}
+
 fn pending(tap: &Tap, answer: &Observed<Message>) -> Result<(StreamPosition, Vec<StreamPosition>)> {
     let log = tap.trace.lock().unwrap_or_else(PoisonError::into_inner);
     let [
@@ -71,8 +97,8 @@ async fn terminal_ack_requires_the_application_receipt_after_http_resume() -> Re
                     Binding::HttpSse,
                     session,
                     consumer::PROMPT,
-                    async move |answer| {
-                        present.send(answer.clone()).is_ok() && decision.await.unwrap_or(false)
+                    move |answer| async move {
+                        present.send(answer).is_ok() && decision.await.unwrap_or(false)
                     },
                 );
                 tokio::pin!(exchange);

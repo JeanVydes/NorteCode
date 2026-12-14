@@ -2674,6 +2674,7 @@ dependencies = [
  "norte-code-wire",
  "png 0.17.16",
  "pulldown-cmark",
+ "raep-net",
  "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=505060252811474e9490e0b8c0ae3f6f7fc41c4f)",
  "ratatui",

@@ -48,6 +48,8 @@ pub(super) struct Tap {
     trace: Trace,
     requests: Arc<AtomicUsize>,
     acks: application::Acks,
+    #[cfg(unix)]
+    release: Arc<tokio::sync::Notify>,
 }
 
 impl Tap {
@@ -155,6 +157,8 @@ async fn intercept(
     let response = next.run(request).await;
     if release && response.status() == StatusCode::NO_CONTENT {
         record(&trace, Mark::Released);
+        #[cfg(unix)]
+        tap.release.notify_one();
     }
     if events && response.status() == StatusCode::OK {
         let first = !trace

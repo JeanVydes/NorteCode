@@ -65,22 +65,18 @@ pub async fn existing_text(
     session: &SessionId,
     text: &str,
 ) -> std::result::Result<Observed<Message>, PromptError> {
-    run(
-        ready(Some(carrier)),
-        ready(None),
-        session,
-        text,
-        async |_| true,
-    )
+    run(ready(Some(carrier)), ready(None), session, text, |_| {
+        std::future::ready(true)
+    })
     .await
 }
 
-async fn run<C: CancelSafeRead<Error = NetworkError>>(
+async fn run<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = bool> + Send>(
     open: impl Future<Output = Option<C>>,
     reopen: impl Future<Output = Option<C>>,
     session: &SessionId,
     text: &str,
-    apply: impl AsyncFnOnce(&Observed<Message>) -> bool,
+    apply: impl FnOnce(Observed<Message>) -> Fut + Send,
 ) -> Result<Observed<Message>> {
     if text.len() > TEXT_BYTES || text.trim().is_empty() {
         return Err(PromptError::Input);
@@ -170,12 +166,12 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
     Ok((binding, fresh))
 }
 
-async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
+async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = bool> + Send>(
     client: &mut Client<C>,
     session: &SessionId,
     text: &str,
     reopen: impl Future<Output = Option<C>>,
-    apply: impl AsyncFnOnce(&Observed<Message>) -> bool,
+    apply: impl FnOnce(Observed<Message>) -> Fut + Send,
 ) -> Result<Observed<Message>> {
     let mut remaining = MAX_FRAMES;
     let (binding, assembler) = attach(client, session, &mut remaining)
@@ -247,7 +243,7 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
             if let Some(item) = terminal {
                 let outcome = answer.finish();
                 if let Ok(message) = &outcome
-                    && !apply(message).await
+                    && !apply(message.clone()).await
                 {
                     return Err(PromptError::OutcomeUnknown);
                 }

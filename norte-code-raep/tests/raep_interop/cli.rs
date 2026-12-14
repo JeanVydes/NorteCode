@@ -16,15 +16,22 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
+mod pty;
+
+fn artifact(name: &str) -> Result<PathBuf> {
+    let path = std::env::var_os(name)
+        .map(PathBuf::from)
+        .ok_or("missing test artifact")?;
+    if !path.is_absolute() || !path.is_file() {
+        return Err("expected an absolute path to the built artifact".into());
+    }
+    Ok(path)
+}
+
 #[tokio::test]
 #[ignore = "requires the verified norte executable in NORTE_TEST_CLI_BIN"]
 async fn cli_resumes_http_without_resubmitting() -> Result<()> {
-    let binary = std::env::var_os("NORTE_TEST_CLI_BIN")
-        .map(PathBuf::from)
-        .ok_or("missing NORTE_TEST_CLI_BIN")?;
-    if !binary.is_absolute() || !binary.is_file() {
-        return Err("expected an absolute path to the built CLI".into());
-    }
+    let binary = artifact("NORTE_TEST_CLI_BIN")?;
     let tap = Tap::default();
     run_at(
         Binding::HttpSse,
@@ -129,16 +136,9 @@ impl Home {
         Ok(home)
     }
 
-    async fn invoke(&self, binary: &Path, session: &SessionId, case: Case<'_>) -> Result<Output> {
-        // All invalid invocations must fail before the CLI reads stdin.
-        let submit = matches!(case, Case::Submit);
-        let config = self.0.join("config");
-        let (config_home, flags): (&Path, &[&str]) = match case {
-            Case::Submit => (&config, &[]),
-            Case::BadFlags(args) => (&config, args),
-            Case::BadConfig(root) => (root, &[]),
-        };
-        let mut child = Command::new(binary)
+    fn command(&self, binary: &Path, config_home: &Path) -> Command {
+        let mut command = Command::new(binary);
+        command
             .env_clear()
             .env("HOME", &self.0)
             .env("XDG_CONFIG_HOME", config_home)
@@ -148,6 +148,21 @@ impl Home {
             .env("XDG_RUNTIME_DIR", self.0.join("runtime"))
             .env("TMPDIR", self.0.join("tmp"))
             .current_dir(self.0.join("work"))
+            .kill_on_drop(true);
+        command
+    }
+
+    async fn invoke(&self, binary: &Path, session: &SessionId, case: Case<'_>) -> Result<Output> {
+        // All invalid invocations must fail before the CLI reads stdin.
+        let submit = matches!(case, Case::Submit);
+        let config = self.0.join("config");
+        let (config_home, flags): (&Path, &[&str]) = match case {
+            Case::Submit => (&config, &[]),
+            Case::BadFlags(args) => (&config, args),
+            Case::BadConfig(root) => (root, &[]),
+        };
+        let mut child = self
+            .command(binary, config_home)
             .args(["-p", "-", "--session-id", session.as_str()])
             .args(flags)
             .stdin(if submit {
@@ -157,7 +172,6 @@ impl Home {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
             .spawn()?;
         let output = timeout(Duration::from_secs(8), async move {
             if submit {

@@ -184,13 +184,9 @@ async fn exercise(cut: Cut) -> (Result<Observed<Message>>, Trace, Trace, bool) {
         opened = true;
         Some(second)
     };
-    let result = run(
-        ready(Some(first)),
-        replacement,
-        &session,
-        INPUT,
-        async |_| true,
-    )
+    let result = run(ready(Some(first)), replacement, &session, INPUT, |_| {
+        std::future::ready(true)
+    })
     .await;
     assert_eq!(initial.inputs.len(), 1);
     assert_eq!(resumed.inputs, [] as [Message; 0]);

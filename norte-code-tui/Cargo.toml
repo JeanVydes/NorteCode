@@ -50,6 +50,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
+raep-net = { workspace = true }
 raep-types-v2 = { workspace = true }
 
 [lints]

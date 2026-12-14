@@ -5,6 +5,7 @@ use crate::{
     ui,
     ui_model::{SessionAttachmentState, TurnState, UiModel},
 };
+use futures_util::{FutureExt, future::BoxFuture};
 use norte_code_wire::SessionKey;
 use raep_types_v2::{ContentPart, ExecutionId, Message, MessageId, Observed, SessionId};
 use terminalui::Tree;
@@ -13,7 +14,11 @@ use tokio::sync::oneshot;
 // The single slot belongs to the registered session, not the task or tab index.
 // Replacing it drops the pending receipt even if the logical key is reused.
 pub(super) enum Projection {
-    Waiting(oneshot::Receiver<Delivery>),
+    Waiting {
+        receiver: oneshot::Receiver<Delivery>,
+        #[cfg(unix)]
+        input: Option<oneshot::Sender<String>>,
+    },
     Applied {
         execution: ExecutionId,
         message: MessageId,
@@ -41,7 +46,7 @@ fn mount(
     model: &mut UiModel,
     tree: &Tree,
     session: &SessionId,
-) -> Option<impl AsyncFnOnce(&Observed<Message>) -> bool + use<>> {
+) -> Option<impl FnOnce(Observed<Message>) -> BoxFuture<'static, bool> + Send + use<>> {
     let target = SessionKey::new(session.as_str());
     let state = model.registry.state(&target)?;
     if model.registry.focused() != Some(&target)
@@ -52,23 +57,30 @@ fn mount(
         return None;
     }
     let (send, receive) = oneshot::channel();
-    model.session_mut().projection = Some(Projection::Waiting(receive));
-    Some(async move |answer: &Observed<Message>| {
-        let mut text = String::new();
-        for part in answer.value.content.as_slice() {
-            let ContentPart::Text(fragment) = part else {
-                return false;
-            };
-            text.push_str(fragment);
+    model.session_mut().projection = Some(Projection::Waiting {
+        receiver: receive,
+        #[cfg(unix)]
+        input: None,
+    });
+    Some(move |answer: Observed<Message>| {
+        async move {
+            let mut text = String::new();
+            for part in answer.value.content.as_slice() {
+                let ContentPart::Text(fragment) = part else {
+                    return false;
+                };
+                text.push_str(fragment);
+            }
+            let (receipt, applied) = oneshot::channel();
+            let queued = send.send(Delivery {
+                execution: answer.execution,
+                message: answer.value.id,
+                text,
+                receipt,
+            });
+            queued.is_ok() && applied.await.is_ok()
         }
-        let (receipt, applied) = oneshot::channel();
-        let queued = send.send(Delivery {
-            execution: answer.execution.clone(),
-            message: answer.value.id.clone(),
-            text,
-            receipt,
-        });
-        queued.is_ok() && applied.await.is_ok()
+        .boxed()
     })
 }
 
@@ -79,7 +91,7 @@ fn fold_ready(model: &mut UiModel, tree: &mut Tree, target: &SessionKey) {
         return;
     }
     let state = model.registry.state_mut(target);
-    let Some(Projection::Waiting(receiver)) = &mut state.projection else {
+    let Some(Projection::Waiting { receiver, .. }) = &mut state.projection else {
         return;
     };
     let Ok(delivery) = receiver.try_recv() else {
@@ -158,7 +170,7 @@ async fn receipt_follows_the_single_settled_row_in_the_actual_workspace_without_
     for park in [false, true] {
         let (mut model, mut tree, session, key, answer) = fixture();
         let apply = mount(&mut model, &tree, &session).unwrap();
-        let mut permit = std::pin::pin!(apply(&answer));
+        let mut permit = apply(answer.clone());
         assert!(poll!(&mut permit).is_pending());
         assert!(rows(&tree).is_empty());
         let other = SessionKey::new("visible");
@@ -197,7 +209,7 @@ async fn replacing_or_forgetting_a_mount_refuses_the_old_delivery_even_with_the_
     for forget in [false, true] {
         let (mut model, mut tree, session, key, answer) = fixture();
         let first = mount(&mut model, &tree, &session).unwrap();
-        let mut old = std::pin::pin!(first(&answer));
+        let mut old = first(answer.clone());
         assert!(poll!(&mut old).is_pending());
         if forget {
             model.forget_session(&key);
@@ -207,10 +219,10 @@ async fn replacing_or_forgetting_a_mount_refuses_the_old_delivery_even_with_the_
         assert_eq!(poll!(&mut old), Poll::Ready(false));
         fold_ready(&mut model, &mut tree, &key);
         assert!(rows(&tree).is_empty());
-        let mut replacement = answer.clone();
+        let mut replacement = answer;
         replacement.execution = ExecutionId::generate();
         replacement.value.id = MessageId::generate();
-        let mut new = std::pin::pin!(second(&replacement));
+        let mut new = second(replacement.clone());
         assert!(poll!(&mut new).is_pending());
         fold_ready(&mut model, &mut tree, &key);
         assert_eq!(poll!(&mut new), Poll::Ready(true));
@@ -227,7 +239,7 @@ async fn replacing_or_forgetting_a_mount_refuses_the_old_delivery_even_with_the_
 async fn lost_parked_view_cannot_be_recreated_by_delivery() {
     let (mut model, mut tree, session, key, answer) = fixture();
     let apply = mount(&mut model, &tree, &session).unwrap();
-    let mut permit = std::pin::pin!(apply(&answer));
+    let mut permit = apply(answer);
     assert!(poll!(&mut permit).is_pending());
     model.focus_session(&SessionKey::new("other"));
     crate::app::swap_session_workspace(&mut tree, &mut model, Some(&key));
@@ -243,13 +255,13 @@ async fn dropped_caller_or_late_legacy_attachment_cannot_install_a_row() {
     let (mut model, mut tree, session, key, answer) = fixture();
     let callback = mount(&mut model, &tree, &session).unwrap();
     {
-        let mut permit = std::pin::pin!(callback(&answer));
+        let mut permit = callback(answer.clone());
         assert!(poll!(&mut permit).is_pending());
     }
     fold_ready(&mut model, &mut tree, &key);
     assert!(rows(&tree).is_empty());
     let callback = mount(&mut model, &tree, &session).unwrap();
-    let mut permit = std::pin::pin!(callback(&answer));
+    let mut permit = callback(answer);
     assert!(poll!(&mut permit).is_pending());
     model.session_mut().attachment = SessionAttachmentState::Attached;
     fold_ready(&mut model, &mut tree, &key);
@@ -266,8 +278,12 @@ async fn an_unrepresentable_part_rejects_the_entire_answer() {
     ])
     .unwrap();
     let callback = mount(&mut model, &tree, &session).unwrap();
-    let mut permit = std::pin::pin!(callback(&answer));
+    let mut permit = callback(answer);
     assert_eq!(poll!(&mut permit), Poll::Ready(false));
     fold_ready(&mut model, &mut tree, &key);
     assert!(rows(&tree).is_empty());
 }
+
+#[cfg(unix)]
+#[path = "settled_projection/pty.rs"]
+mod pty;

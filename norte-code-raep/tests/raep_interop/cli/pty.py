@@ -1,0 +1,102 @@
+"""Drive one isolated libtest, returning only a status code, never terminal bytes."""
+import errno
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+from pathlib import Path
+
+CASE = "session_state::settled_projection::pty::real_prompt_loop"
+ENTER, HIDE, LEAVE = b"\x1b[?1049h", b"\x1b[?25l", b"\x1b[?1049l"
+LIMIT = 1 << 20
+
+
+def controlling_tty():
+    # This driver is single-threaded. Give /dev/tty to the child, not the caller.
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+def interact(master, prompt, reply, credential):
+    deadline = time.monotonic() + 15
+    # Ratatui may move past unchanged blanks rather than writing a space.
+    gap = rb"(?: |\x1b\[[0-9;?]*[mH])+"
+    answer = re.compile(gap.join(re.escape(word) for word in reply.split()))
+    output = bytearray()
+    sent = None
+    released = False
+    quit_sent = False
+    while len(output) < LIMIT:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return 11 if sent is None else 12 if not released else 13 if not quit_sent else 14
+        readers = [master] if released else [master, 0]
+        ready, _, _ = select.select(readers, [], [], remaining)
+        if 0 in ready:
+            if os.read(0, 1) != b"Q":
+                return 15
+            released = True
+        if master in ready:
+            try:
+                data = os.read(master, 32768)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                data = b""
+            if not data:
+                if quit_sent and LEAVE in output and credential not in output:
+                    return 0
+                return 16
+            output.extend(data)
+        if sent is None:
+            start = output.find(ENTER)
+            if start >= 0 and HIDE in output[start:]:
+                sent = len(output)
+                # Repeated Enter must still cause one submission.
+                keys = prompt + b"\r\r"
+                if os.write(master, keys) != len(keys):
+                    return 17
+        elif released and not quit_sent and answer.search(output, sent):
+            if os.write(master, b"\x11") != 1:
+                return 18
+            quit_sent = True
+    return 19
+
+
+def main(binary, prompt, reply):
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "norte-code/cli.json"
+    credential = json.loads(config.read_bytes())["service_auth"].encode()
+    master, slave = pty.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 0, 0))
+        child = subprocess.Popen(
+            [binary, "--ignored", "--exact", CASE, "--nocapture", "--test-threads=1"],
+            stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty,
+        )
+    finally:
+        os.close(slave)
+    try:
+        code = interact(master, prompt.encode(), reply.encode(), credential)
+        if code:
+            return code
+        return 0 if child.wait(timeout=2) == 0 else 20
+    finally:
+        os.close(master)
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
+
+
+if __name__ == "__main__":
+    try:
+        status = main(*sys.argv[1:])
+    except Exception:
+        status = 21
+    sys.exit(status)

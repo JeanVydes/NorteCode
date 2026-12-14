@@ -10,14 +10,12 @@ use std::time::{Duration, Instant};
 use norte_code_config::cli_runtime::RetentionConfig;
 use ratatui::style::Style;
 
-use crate::client::{ClientEvent, UiCommand, start};
-use crate::config::ClientConfig;
+use crate::client::ClientEvent;
 use crate::frame_limiter::FrameLimiter;
 use crate::metrics::{Metrics, Phase};
 use crate::terminal::TerminalSession;
-use crate::theme::{CustomTheme, ThemeCatalog};
 use crate::ui;
-use crate::ui_model::{SessionAttachmentState, TurnState, UiModel};
+use crate::ui_model::{TurnState, UiModel};
 
 /// Save the conversation being left and bring in the one being entered.
 ///
@@ -89,6 +87,7 @@ pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut
 }
 
 mod chrome;
+mod connect;
 mod drain;
 mod event_fold;
 mod input;
@@ -140,12 +139,21 @@ struct FrameContext<'a> {
 /// # Errors
 /// Returns the error the loop reported.
 pub(super) fn run() -> Result<(), crate::TuiError> {
+    run_with(connect::attach_client, |_, _| Ok(false))
+}
+
+// All entry points share terminal setup, input, application, paint and teardown.
+// A supplementary fold reports dirty state, never a request to draw synchronously.
+pub(crate) fn run_with(
+    attach: impl FnOnce(&mut UiModel) -> connect::Channels,
+    mut fold_pending: impl FnMut(&mut UiModel, &mut terminalui::Tree) -> io::Result<bool>,
+) -> Result<(), crate::TuiError> {
     let mut session = TerminalSession::enter()?;
     #[cfg(unix)]
     crate::terminal::watch_exit_signals();
 
     let mut model = UiModel::detached();
-    let (config, mut commands, mut events) = attach_client(&mut model);
+    let (config, mut commands, mut events) = attach(&mut model);
     let mut plugin_rail = crate::plugin_widgets::Subscription::default();
     let retention = config
         .as_ref()
@@ -166,7 +174,8 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
         }
 
         let drain_started = Instant::now();
-        let drained = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+        let mut drained = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+        drained.changed |= fold_pending(&mut model, &mut tree)?;
         redraw |= crate::private_review::expire(&mut model);
         metrics.record(Phase::Drain, drain_started.elapsed());
         metrics.server_events(drained.events);
@@ -245,60 +254,6 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
     Ok(())
 }
 
-fn attach_client(
-    model: &mut UiModel,
-) -> (
-    Option<ClientConfig>,
-    Option<tokio::sync::mpsc::Sender<UiCommand>>,
-    Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
-) {
-    match ClientConfig::load() {
-        Ok(loaded) => {
-            model.preferences.catalog = ThemeCatalog {
-                custom: loaded
-                    .ui
-                    .themes
-                    .iter()
-                    .cloned()
-                    .map(CustomTheme::from_config)
-                    .collect(),
-            };
-            model.preferences.theme = model.preferences.catalog.choose(loaded.ui.theme.as_deref());
-            model.preferences.rail_position = loaded.ui.rail_position.unwrap_or_default();
-            model.preferences.debug = loaded.ui.debug.into();
-            model.preferences.show_tool_output = loaded.ui.show_tool_output;
-            model.preferences.tool_verbosity = loaded.ui.tool_verbosity;
-            if let Some(value) = loaded.ui.reasoning {
-                model.preferences.reasoning = value;
-            }
-            if let Some(value) = loaded.ui.send_mode {
-                model.preferences.send_mode = value;
-            }
-            if let Some(value) = loaded.ui.diff_mode {
-                model.preferences.diff_mode = value;
-            }
-            model.preferences.chart_density = loaded.ui.chart_density.clamp(2, 6);
-            model.preferences.chart_contrast = contrast_quarters(loaded.ui.chart_contrast);
-            model.preferences.chart_dot_size = match loaded.ui.chart_dot_size {
-                terminalui::components::presentation::DotSize::Small => 0,
-                terminalui::components::presentation::DotSize::Large => 2,
-                _ => 1,
-            };
-            model.service_url.clone_from(&loaded.service.url);
-            let (commands, events) = start(loaded.clone());
-            model.session_mut().attachment = SessionAttachmentState::Connecting;
-            (Some(loaded), Some(commands), Some(events))
-        }
-        Err(error) => {
-            model.session_mut().attachment = SessionAttachmentState::Failed {
-                reason: format!("{error}"),
-            };
-            (None, None, None)
-        }
-    }
-}
-
-use chrome::contrast_quarters;
 fn prepare_debug(
     frame: &mut FrameContext<'_>,
     events: Option<&tokio::sync::mpsc::Receiver<ClientEvent>>,
