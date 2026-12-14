@@ -5,6 +5,7 @@ use futures_util::FutureExt;
 use norte_code_core::session_stats::input_receipts::{InputAdmission, InputError};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
+mod factory;
 mod pause;
 use pause::{Pause, Stage, assert_untouched, seed_interaction};
 
@@ -122,10 +123,12 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
             Arc::new(ScriptedModel::new(scripted_model().reference().clone()).turn_text("done"));
         let mut service = fixture(&store, &model).await;
         let pause = Pause::install(&mut service, stage);
-        let service = Arc::new(service);
         let key = service.start_session(Some("named".into())).await.unwrap();
+        let builds = factory::BuildProbe::install(&mut service);
+        let service = Arc::new(service);
         seed_interaction(&service, &key).await;
         let receiver = abandoned_waiter(&service, &key, &pause, &model).await;
+        assert_eq!(builds.count(), 0);
         assert_untouched(&service, &store, &key).await;
         assert!(model.requests().is_empty());
         if stage == Stage::Reserve {
@@ -196,6 +199,7 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
             Some(id) => assert_eq!(retry(&reopened, &key).await.unwrap(), id),
         }
         assert_eq!(model.requests().len(), usize::from(accepted.is_some()));
+        assert_eq!(builds.count(), usize::from(accepted.is_some()));
         reopened.shutdown().await.unwrap();
     }
 }

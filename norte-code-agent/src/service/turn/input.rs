@@ -42,9 +42,10 @@ pub enum SubmitError {
     Capacity,
 }
 
-struct Scope {
+pub(super) struct Scope {
     engine: norte::SessionId,
     revision: u64,
+    identity: InputIdentity,
 }
 
 impl Scope {
@@ -66,6 +67,10 @@ impl Scope {
     // This embedding is restricted to a stationary, tool-free profile. No
     // pending action, title generation, retry or compaction may cross it.
     fn ready(&self, service: &Service, key: &SessionKey) -> bool {
+        self.stationary(service, key, None)
+    }
+
+    fn stationary(&self, service: &Service, key: &SessionKey, pending: Option<u64>) -> bool {
         let state = service.configuration.active();
         let profile = state.default_profile();
         self.matches(service, key)
@@ -82,7 +87,7 @@ impl Scope {
             && service.sessions.read(key, |record| {
                 record.phase().is_idle()
                     && !record.live.compacting
-                    && record.durable.pending_terminal_turn.is_none()
+                    && record.durable.pending_terminal_turn == pending
                     && record.durable.pending_model.is_none()
                     && record.durable.pending_reasoning.is_none()
                     && record.durable.title.is_some()
@@ -96,12 +101,41 @@ impl Scope {
             && service.tools(Some(key)).is_ok_and(|tools| tools.is_empty())
             && service.configuration_revision() == self.revision
     }
+
+    // The running owner must still see its own accepted receipt. Never publish
+    // or dispatch a reservation produced by a failed lookup on this copy.
+    pub(super) fn accepted_revision(
+        &self,
+        service: &Service,
+        key: &SessionKey,
+        turn: u64,
+        execution: Uuid,
+    ) -> Result<u64, ServiceError> {
+        if service.turns.active(key) != Some(turn) || !self.stationary(service, key, Some(turn)) {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let mut receipts = service
+            .sessions
+            .read(key, |r| r.durable.input_receipts.clone())
+            .ok_or(ServiceError::TurnGateClosed)?;
+        match receipts.reserve(
+            &self.identity.issuer,
+            &self.identity.invocation,
+            self.identity.fingerprint,
+        ) {
+            Ok(InputAdmission::Accepted {
+                execution: id,
+                turn: ordinal,
+            }) if id == execution && ordinal.get() == turn => Ok(self.revision),
+            _ => Err(ServiceError::TurnGateClosed),
+        }
+    }
 }
 
 pub(in crate::service) type Retain = Box<dyn FnOnce(Uuid) + Send>;
 
 pub(in crate::service) struct ReservedInput {
-    scope: Scope,
+    pub(super) scope: Arc<Scope>,
     token: InputReservation,
     retain: Retain,
 }
@@ -147,6 +181,7 @@ impl Service {
                 .map_err(|_| SubmitError::Denied)?
                 .0,
             revision: self.configuration_revision(),
+            identity,
         };
         // Never queue a stale authorization. A busy caller may inspect an
         // existing receipt under the writer but cannot start a second runner.
@@ -164,9 +199,9 @@ impl Service {
             .map_err(|_| SubmitError::Denied)?;
         let stats = row.stats.as_mut().ok_or(SubmitError::Denied)?;
         let token = match stats.input_receipts.reserve(
-            &identity.issuer,
-            &identity.invocation,
-            identity.fingerprint,
+            &scope.identity.issuer,
+            &scope.identity.invocation,
+            scope.identity.fingerprint,
         )? {
             InputAdmission::Accepted { execution, turn } => {
                 // The writer is released before the first reader is handed off.
@@ -223,7 +258,7 @@ impl Service {
                 replay: false,
             };
             let reserved = ReservedInput {
-                scope,
+                scope: Arc::new(scope),
                 token,
                 retain: Box::new(move |execution| retain(execution, ObservedTurn(window))),
             };

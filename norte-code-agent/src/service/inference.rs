@@ -103,6 +103,7 @@ impl Service {
         key: &SessionKey,
         gate: Option<Arc<CompactionGate>>,
         requested: Option<Reasoning>,
+        submitted: Option<(u64, &ModelSpec)>,
     ) -> Result<Harness, ServiceError> {
         self.routed_engine(
             key,
@@ -110,9 +111,30 @@ impl Service {
             requested,
             &std::collections::BTreeSet::new(),
             None,
+            submitted,
         )?
         .ok_or_else(|| ServiceError::History("initial engine was not prepared".into()))
     }
+    fn initial_spec(
+        &self,
+        key: &SessionKey,
+        state: &RuntimeConfiguration,
+        submitted: Option<(u64, &ModelSpec)>,
+    ) -> Result<ModelSpec, ServiceError> {
+        if let Some((revision, _)) = submitted
+            && (revision != state.revision() || self.plugin_configuration.get().is_some())
+        {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let spec = self
+            .effective_spec_at(key, state)?
+            .ok_or_else(|| self.missing_model_error_for_session(key))?;
+        if submitted.is_some_and(|(_, route)| !route.same_fixed_route(&spec)) {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        Ok(spec)
+    }
+
     pub(super) fn routed_engine(
         self: &Arc<Self>,
         key: &SessionKey,
@@ -120,17 +142,19 @@ impl Service {
         requested: Option<Reasoning>,
         attempted: &std::collections::BTreeSet<String>,
         previous: Option<&norte::ModelRef>,
+        submitted: Option<(u64, &ModelSpec)>,
     ) -> Result<Option<Harness>, ServiceError> {
         let state = self.configuration.active();
-        let mut spec = self
-            .effective_spec_at(key, &state)?
-            .ok_or_else(|| self.missing_model_error_for_session(key))?;
+        let mut spec = self.initial_spec(key, &state, submitted)?;
         let profile = self.profile_for_session_in(key, &state)?;
         self.check_fixed_ports(Some(key), &profile, gate.is_some())?;
         let original_cap = spec.capabilities.max_output();
         if let Some(host) = self.plugin_configuration.get()
             && state.routes_validated
         {
+            if submitted.is_some() {
+                return Err(ServiceError::TurnGateClosed);
+            }
             let (alternatives, policies) =
                 host.route_policies(&profile.id, &spec.provider, &profile.plugins);
             if let Some(selected) =
@@ -195,6 +219,7 @@ impl Service {
         });
         let host = Arc::downgrade(self);
         let key = key.clone();
+        let stationary = submitted.is_some();
         Ok(Some(engine.with_activation(
             state.revision(),
             options,
@@ -204,11 +229,16 @@ impl Service {
                 let service = host
                     .upgrade()
                     .ok_or_else(|| Error::Other("inference service stopped".to_owned()))?;
-                if service.configuration_revision() == revision {
+                if service.configuration_revision() == revision
+                    && (!stationary || service.plugin_configuration.get().is_none())
+                {
                     return Ok(None);
                 }
+                if stationary {
+                    return Err(Error::InvalidInput("input configuration changed".into()));
+                }
                 service
-                    .live_engine(&key, gate.clone(), requested.clone())
+                    .live_engine(&key, gate.clone(), requested.clone(), None)
                     .map(Some)
                     .map_err(|e| Error::InvalidInput(e.to_string()))
             },

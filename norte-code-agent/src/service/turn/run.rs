@@ -16,13 +16,21 @@ use crate::service::compaction_mechanism::{
     COMPACTION_SAFE_POINT, CompactionGate, is_compaction_abort, is_compaction_message,
 };
 use crate::service::mapping::{ToolResultText, error_code, to_phase};
-use crate::service::{Service, ServiceError, Stats};
+use crate::service::{Service, ServiceError};
+
+mod compaction;
+
+pub(super) enum EnginePlan {
+    Local(Box<Harness>),
+    Submitted(Arc<super::input::Scope>),
+}
 
 impl Service {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) async fn run_turn(
         self: Arc<Self>,
-        mut engine: Harness,
+        plan: EnginePlan,
+        accepted: Option<(uuid::Uuid, &crate::ModelSpec)>,
         mut gate: Option<Arc<CompactionGate>>,
         request_id: u64,
         key: &SessionKey,
@@ -35,9 +43,26 @@ impl Service {
         tx: &TurnOutput,
         cancellation: &CancellationToken,
     ) -> Result<(), ServiceError> {
+        let mut engine = match (plan, accepted) {
+            (EnginePlan::Local(engine), None) => *engine,
+            (EnginePlan::Submitted(scope), Some((id, route))) => {
+                if cancellation.is_cancelled() {
+                    return Err(ServiceError::TurnGateClosed);
+                }
+                let revision = scope.accepted_revision(&self, key, turn, id)?;
+                let engine =
+                    self.live_engine(key, None, reasoning.clone(), Some((revision, route)))?;
+                scope.accepted_revision(&self, key, turn, id)?;
+                if cancellation.is_cancelled() || !engine.tools().is_empty() {
+                    return Err(ServiceError::TurnGateClosed);
+                }
+                engine
+            }
+            _ => return Err(ServiceError::TurnGateClosed),
+        };
         let mut current_nid = nid;
         let mut input = input;
-        let mut pending_title = if turn == 1 {
+        let mut pending_title = if accepted.is_none() && turn == 1 {
             input
                 .as_deref()
                 .filter(|text| !text.trim().is_empty())
@@ -261,7 +286,7 @@ impl Service {
             let compaction_abort = failure.as_deref().is_some_and(is_compaction_message)
                 || matches!(&outcome, Err(e) if is_compaction_message(&e.to_string()));
 
-            if !cancelled && !interrupted && compaction_abort {
+            if accepted.is_none() && !cancelled && !interrupted && compaction_abort {
                 match self
                     .compact_and_rebuild(
                         reasoning.clone(),
@@ -330,7 +355,8 @@ impl Service {
             // A transient failure is retried by resuming the same session with
             // no new input, so the user's message is never appended twice. The
             // engine left the session streaming from that message.
-            if !cancelled
+            if accepted.is_none()
+                && !cancelled
                 && !interrupted
                 && let Err(error) = &outcome
                 && let Some((delay, reason)) = self.admitted_retry(key, error, retry, retries)
@@ -398,6 +424,7 @@ impl Service {
                         reasoning.clone(),
                         &attempted_models,
                         Some(engine.effective_model()),
+                        None,
                     )?
                 {
                     engine = replacement;
@@ -467,7 +494,8 @@ impl Service {
                             ),
                         )
                         .await;
-                    if published
+                    if accepted.is_none()
+                        && published
                         && !compacted_eagerly
                         && !interrupted
                         && outcome.session.phase == crate::runtime::Phase::Idle
@@ -565,61 +593,5 @@ impl Service {
             break;
         }
         Ok(())
-    }
-
-    /// Runs a compaction and rebuilds the engine on the new session.
-    ///
-    /// The eight parameters are the turn's state; grouping them would be a
-    /// bigger change than this extraction.
-    ///
-    /// The mid-turn abort and the post-turn threshold both compact; the
-    /// differences (whether events are emitted to `tx`, whether the engine
-    /// is rebuilt) used to be copied at each site. This is the one place
-    /// that compacts, reloads the stats the compaction replaced, rebuilds
-    /// the engine and reports the new session id.
-    ///
-    /// Returns `None` when the compaction failed or left the session
-    /// unchanged: the caller finishes the turn in that case.
-    #[allow(clippy::too_many_arguments)]
-    async fn compact_and_rebuild(
-        self: &Arc<Self>,
-        reasoning: Option<norte_code_wire::Reasoning>,
-        engine: &mut Harness,
-        request_id: u64,
-        key: &SessionKey,
-        current_nid: SessionId,
-        stats: &mut Stats,
-        tx: Option<&TurnOutput>,
-    ) -> Result<Option<SessionId>, ServiceError> {
-        let events = self
-            .perform_compaction(
-                request_id,
-                key,
-                norte_code_wire::CompactionReason::Threshold,
-                tx.and_then(TurnOutput::direct),
-            )
-            .await
-            .map_err(|error| ServiceError::Compaction(format!("compaction failed: {error}")))?;
-        if let Some(tx) = tx {
-            for event in events {
-                if !tx.send(event).await {
-                    return Ok(None);
-                }
-            }
-        }
-        let (new_nid, _, _) = self.require_record(key)?;
-        if new_nid == current_nid {
-            return Ok(None);
-        }
-        self.sessions.read(key, |record| {
-            let usage = record.durable.accounting;
-            (stats.billed, stats.requests, stats.cost, stats.unpriced) =
-                (usage.billed, usage.requests, usage.cost, usage.unpriced);
-            (stats.input_tokens, stats.output_tokens) = (usage.input_tokens, usage.output_tokens);
-            (stats.cache_read_tokens, stats.cache_write_tokens) =
-                (usage.cache_read_tokens, usage.cache_write_tokens);
-        });
-        *engine = self.live_engine(key, None, reasoning)?;
-        Ok(Some(new_nid))
     }
 }

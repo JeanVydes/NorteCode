@@ -2,6 +2,7 @@
 
 use super::{
     Started, TurnRequest, context::TurnOutput, input::ReservedInput, media::unsupported_attachment,
+    run::EnginePlan,
 };
 use crate::service::{
     Service, ServiceError, mapping::to_phase, terminal_boundary::TerminalIntent,
@@ -27,14 +28,18 @@ impl Service {
             replay,
         } = request;
         let request_id = origin.request;
-        if self.sessions.read(&key, |r| r.live.fixed_text) == Some(true) {
-            self.check_fixed_ports(
-                Some(&key),
-                &self.profile_for_session(&key)?,
-                replay || !attachments.is_empty(),
-            )?;
+        if reserved.is_none() {
+            if self.sessions.read(&key, |r| r.live.fixed_text) == Some(true) {
+                self.check_fixed_ports(
+                    Some(&key),
+                    &self.profile_for_session(&key)?,
+                    replay || !attachments.is_empty(),
+                )?;
+            }
+            self.recover_pending_terminal(&key).await?;
+        } else if replay || !attachments.is_empty() || reasoning.is_some() || input.is_none() {
+            return Err(ServiceError::TurnGateClosed);
         }
-        self.recover_pending_terminal(&key).await?;
         let (mut nid, _, _) = self.require_record(&key)?;
         let mut spec = self
             .effective_spec_at(&key, &self.configuration.active())?
@@ -46,14 +51,16 @@ impl Service {
             self.touch_session(&key).await?;
         }
         let mut leading = Vec::new();
-        if let Some(changed) = self.apply_pending_model(request_id, &key).await? {
+        if reserved.is_none()
+            && let Some(changed) = self.apply_pending_model(request_id, &key).await?
+        {
             leading.push(changed);
             let (new_nid, new_spec, _) = self.require_record(&key)?;
             let new_spec = new_spec.ok_or_else(|| self.missing_model_error_for_session(&key))?;
             nid = new_nid;
             spec = new_spec;
         }
-        if self.compaction_due(&key, &spec, nid).await? {
+        if reserved.is_none() && self.compaction_due(&key, &spec, nid).await? {
             // The compaction joins what the boundary already reported: a model
             // switch that landed first must not be dropped.
             let events = match self
@@ -96,9 +103,23 @@ impl Service {
             .or(pending_reasoning.clone())
             .or(session_reasoning);
         let session_config = self.profile_for_session(&key)?;
-        let gate = self.compaction_gate(&spec, &session_config);
-        let engine = self.live_engine(&key, gate.clone(), requested_reasoning.clone())?;
-        let state = engine.session(nid).await?;
+        let (engine, gate, state) = if let Some(input) = &reserved {
+            // No graph repair, queued mutation or engine construction on this
+            // path. The pending intent is revalidated under the directory writer.
+            if pending_reasoning.is_some() || !pending_steers.is_empty() {
+                return Err(ServiceError::TurnGateClosed);
+            }
+            (
+                EnginePlan::Submitted(Arc::clone(&input.scope)),
+                None,
+                self.store.load(nid).await?,
+            )
+        } else {
+            let gate = self.compaction_gate(&spec, &session_config);
+            let engine = self.live_engine(&key, gate.clone(), requested_reasoning.clone(), None)?;
+            let state = engine.session(nid).await?;
+            (EnginePlan::Local(Box::new(engine)), gate, state)
+        };
         let last_turn = self
             .sessions
             .inspect(|records| records.get(&key).map_or(0, |record| record.live.last_turn));
@@ -132,10 +153,7 @@ impl Service {
             Vec::new()
         };
         let intent = if let Some(reserved) = reserved {
-            if !engine.tools().is_empty()
-                || !to_phase(state.phase).is_idle()
-                || cancellation.is_cancelled()
-            {
+            if !to_phase(state.phase).is_idle() || cancellation.is_cancelled() {
                 return Err(ServiceError::TurnGateClosed);
             }
             TerminalIntent::Submitted(reserved)
@@ -202,6 +220,7 @@ impl Service {
             let result = runner
                 .run_turn(
                     engine,
+                    execution.map(|id| (id, &spec)),
                     gate,
                     request_id,
                     &task_key,
