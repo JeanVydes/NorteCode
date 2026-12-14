@@ -195,7 +195,7 @@ impl ConfigAuthority {
             return Err(ServiceError::Config(
                 norte_code_config::ConfigError::Invalid {
                     path: "revision".to_owned(),
-                    message: "configuration reserved during engine preparation; retry".to_owned(),
+                    message: "configuration reserved for a submitted input; retry".to_owned(),
                 },
             ));
         }

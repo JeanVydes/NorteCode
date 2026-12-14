@@ -2,9 +2,10 @@
 //! between one response and dispatch of that response's tool calls.
 use super::Harness;
 use norte::{error::Result, model::TurnOptions};
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 type Renew = dyn Fn(u64) -> Result<Option<Harness>> + Send + Sync;
+type ReserveOpening = dyn Fn(norte::SessionId) -> Option<Box<dyn Send>> + Send + Sync;
 
 #[derive(Clone)]
 pub(super) struct Activation {
@@ -13,6 +14,7 @@ pub(super) struct Activation {
     pub(super) context: Option<super::request_projection::AutomaticProjection>,
     pub(super) guidance: Option<super::request_projection::PromptGuidance>,
     renew: Arc<Renew>,
+    opening: Option<Arc<ReserveOpening>>,
 }
 impl Harness {
     /// The engine-level defaults a turn inherits (FR-ENG-7).
@@ -64,9 +66,43 @@ impl Harness {
             context,
             guidance,
             renew: Arc::new(renew),
+            opening: None,
         });
         self
     }
+    pub(crate) fn with_opening_reservation<G: Send + 'static>(
+        mut self,
+        reserve: impl Fn(norte::SessionId) -> Option<G> + Send + Sync + 'static,
+    ) -> Option<Self> {
+        self.activation.as_mut()?.opening = Some(Arc::new(move |session| {
+            reserve(session).map(|guard| Box::new(guard) as Box<dyn Send>)
+        }));
+        Some(self)
+    }
+
+    pub(super) async fn open_reserved<T>(
+        &self,
+        session: norte::SessionId,
+        open: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        // Refuse before telemetry. Release on return or cancellation,
+        // never while draining the resulting stream.
+        let _opening = self.reserve_opening(session)?;
+        open.await
+    }
+
+    fn reserve_opening(&self, session: norte::SessionId) -> Result<Option<Box<dyn Send>>> {
+        self.activation
+            .as_ref()
+            .and_then(|active| active.opening.as_ref())
+            .map(|reserve| {
+                reserve(session).ok_or_else(|| {
+                    norte::Error::InvalidInput("input no longer available for inference".into())
+                })
+            })
+            .transpose()
+    }
+
     pub(super) fn refresh_for_inference(&mut self) -> Result<()> {
         if let Some(active) = &self.activation
             && let Some(next) = (active.renew)(active.revision)?

@@ -142,7 +142,7 @@ impl Service {
     ///
     /// # Errors
     /// Returns an error if another publisher was already installed or a
-    /// submitted engine is being prepared against the unbound configuration.
+    /// submitted input reserves the configuration for engine or stream opening.
     pub fn bind_plugin_configuration(
         &self,
         host: Arc<dyn PluginConfigurationHost>,

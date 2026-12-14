@@ -1,10 +1,7 @@
 //! The exact registered session and already materialized route. No discovery
 //! or credential resolution is permitted to prove a stationary input scope.
 use super::{Arc, InputAdmission, InputIdentity, Service, ServiceError, SessionKey, Uuid};
-use crate::{
-    ModelSpec,
-    service::configuration::{ConfigReservation, RuntimeConfiguration},
-};
+use crate::{ModelSpec, runtime::Harness, service::configuration::RuntimeConfiguration};
 use norte_code_core::session_stats::ModelSelection;
 
 pub(in crate::service::turn) struct Scope {
@@ -119,22 +116,52 @@ impl Scope {
             && Arc::ptr_eq(&self.state, &service.configuration.active())
     }
 
-    // Only synchronous engine preparation, not stream opening.
-    pub(in crate::service::turn) fn reserve_build(
-        &self,
-        service: &Service,
+    // Reserve independently for construction and opening. History and prompt
+    // reconstruction may await storage and must not exclude a configuration edit.
+    pub(in crate::service::turn) fn prepare_engine(
+        self: Arc<Self>,
+        service: &Arc<Service>,
         key: &SessionKey,
         turn: u64,
         execution: Uuid,
-    ) -> Result<(ConfigReservation, (u64, &ModelSpec)), ServiceError> {
-        let reservation = service.configuration.reserve(&self.state)?;
+        reasoning: Option<norte_code_wire::Reasoning>,
+    ) -> Result<Harness, ServiceError> {
+        let owner = service
+            .turns
+            .active_lease(key, turn)
+            .ok_or(ServiceError::TurnGateClosed)?;
+        let cancellation = owner
+            .upgrade()
+            .ok_or(ServiceError::TurnGateClosed)?
+            .cancellation();
+        let _build = service.configuration.reserve(&self.state)?;
         let route = self.accepted_route(service, key, turn, execution)?;
-        Ok((reservation, route))
+        if cancellation.is_cancelled() {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let engine = service.live_engine(key, None, reasoning, Some(route))?;
+        self.accepted_route(service, key, turn, execution)?;
+        if cancellation.is_cancelled() || !engine.tools().is_empty() {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let host = Arc::downgrade(service);
+        let key = key.clone();
+        engine
+            .with_opening_reservation(move |session| {
+                let service = host.upgrade()?;
+                let opening = service.configuration.reserve(&self.state).ok()?;
+                self.accepted_route(&service, &key, turn, execution).ok()?;
+                (session == self.engine
+                    && owner.ptr_eq(&service.turns.active_lease(&key, turn)?)
+                    && !cancellation.is_cancelled())
+                .then_some(opening)
+            })
+            .ok_or(ServiceError::TurnGateClosed)
     }
 
     // The running owner must still see its own accepted receipt. Never publish
     // or dispatch a reservation produced by a failed lookup on this copy.
-    pub(in crate::service::turn) fn accepted_route(
+    fn accepted_route(
         &self,
         service: &Service,
         key: &SessionKey,

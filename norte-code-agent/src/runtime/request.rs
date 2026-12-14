@@ -470,7 +470,7 @@ impl Harness {
         let outcome = tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(Error::Cancelled),
-            result = self.layers.run(context, request, continuation) => {
+            result = self.open_reserved(session, self.layers.run(context, request, continuation)) => {
                 match result {
                     Ok(stream) => Ok(stream),
                     Err(Error::ShortCircuited { layer, reason }) => {

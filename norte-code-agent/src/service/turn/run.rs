@@ -46,16 +46,7 @@ impl Service {
         let mut engine = match (plan, accepted) {
             (EnginePlan::Local(engine), None) => *engine,
             (EnginePlan::Submitted(scope), Some(id)) => {
-                let (_reservation, route) = scope.reserve_build(&self, key, turn, id)?;
-                if cancellation.is_cancelled() {
-                    return Err(ServiceError::TurnGateClosed);
-                }
-                let engine = self.live_engine(key, None, reasoning.clone(), Some(route))?;
-                scope.accepted_route(&self, key, turn, id)?;
-                if cancellation.is_cancelled() || !engine.tools().is_empty() {
-                    return Err(ServiceError::TurnGateClosed);
-                }
-                engine
+                scope.prepare_engine(&self, key, turn, id, reasoning.clone())?
             }
             _ => return Err(ServiceError::TurnGateClosed),
         };

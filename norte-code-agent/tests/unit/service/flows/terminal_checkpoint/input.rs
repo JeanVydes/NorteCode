@@ -6,6 +6,7 @@ use norte_code_core::session_stats::input_receipts::{InputAdmission, InputError}
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 mod factory;
+mod opening;
 mod output;
 mod pause;
 mod preflight;
