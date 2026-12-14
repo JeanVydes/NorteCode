@@ -54,11 +54,6 @@ pub(super) fn send_current_prompt(
             )
         })
         .unwrap_or_default();
-    #[cfg(all(test, unix))]
-    if model.session().has_projection() {
-        model.session_mut().offer_text(tree, &raw_prompt);
-        return;
-    }
     if raw_prompt.starts_with('/')
         && !raw_prompt.starts_with("//")
         && !super::super::slash_command::is_path_input(&raw_prompt)

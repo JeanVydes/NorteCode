@@ -487,8 +487,8 @@ impl Transcript {
         self.clipboard = clipboard;
     }
 
-    /// The items on screen, for a test outside this module.
-    #[cfg(test)]
+    /// The stored projection, independent of whether it has been painted.
+    #[cfg(any(test, all(unix, feature = "local-prompt")))]
     pub(crate) fn items(&self) -> &[Item] {
         &self.items
     }

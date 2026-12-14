@@ -94,7 +94,8 @@ mod input;
 
 use chrome::{sync_chrome, sync_debug_overlay};
 use event_fold::drain_server_events;
-use input::poll_event;
+pub(crate) use input::InputMode;
+use input::{InputKind, poll_event};
 
 /// Idle waits block this long, so an untouched TUI does not spin a core.
 const IDLE_POLL_MS: u64 = 250;
@@ -119,14 +120,6 @@ enum PollOutcome {
     Quit,
 }
 
-/// Which terminal event woke the loop.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum InputKind {
-    Key,
-    Mouse,
-    Other,
-}
-
 /// Borrowed state shared by the per-frame helpers.
 struct FrameContext<'a> {
     tree: &'a mut terminalui::Tree,
@@ -139,12 +132,15 @@ struct FrameContext<'a> {
 /// # Errors
 /// Returns the error the loop reported.
 pub(super) fn run() -> Result<(), crate::TuiError> {
-    run_with(connect::attach_client, |_, _| Ok(false))
+    run_with(&InputMode::Standard, connect::attach_client, |_, _| {
+        Ok(false)
+    })
 }
 
 // All entry points share terminal setup, input, application, paint and teardown.
 // A supplementary fold reports dirty state, never a request to draw synchronously.
 pub(crate) fn run_with(
+    mode: &InputMode,
     attach: impl FnOnce(&mut UiModel) -> connect::Channels,
     mut fold_pending: impl FnMut(&mut UiModel, &mut terminalui::Tree) -> io::Result<bool>,
 ) -> Result<(), crate::TuiError> {
@@ -228,6 +224,7 @@ pub(crate) fn run_with(
         };
         let poll_started = Instant::now();
         let outcome = poll_event(
+            mode,
             &mut tree,
             &mut commands,
             &mut events,

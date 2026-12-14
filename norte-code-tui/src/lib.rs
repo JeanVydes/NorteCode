@@ -46,6 +46,8 @@ mod ui;
 mod ui_model;
 mod usage_calendar;
 
+#[cfg(all(unix, any(test, feature = "local-prompt")))]
+pub use session_state::settled_projection::local::run_local_prompt;
 pub use tui_error::TuiError;
 
 #[cfg(test)]

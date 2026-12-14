@@ -17,6 +17,14 @@ path = "src/lib.rs"
 name = "norte-code-tui"
 path = "src/main.rs"
 
+[features]
+default = []
+local-prompt = ["dep:raep-net", "dep:raep-types-v2"]
+
+[target.'cfg(unix)'.dependencies]
+raep-net = { workspace = true, optional = true }
+raep-types-v2 = { workspace = true, optional = true }
+
 [dependencies]
 norte-code-config = { path = "../norte-code-config" }
 terminalui = { git = "https://github.com/JeanVydes/terminalui.git", rev = "ec688249c4da8db486749e4a13cc6cb4b2702849" }

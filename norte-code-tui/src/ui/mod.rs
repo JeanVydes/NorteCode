@@ -167,6 +167,10 @@ fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
         "state",
         Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
     );
+    #[cfg(all(unix, any(test, feature = "local-prompt")))]
+    let local = model.session().local_status.is_some();
+    #[cfg(not(all(unix, any(test, feature = "local-prompt"))))]
+    let local = false;
     let bar = if observer {
         // Authority is actionable, so it owns space before optional editing hints.
         StatusBar::new().left(vec![
@@ -176,6 +180,8 @@ fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
                 Button::new(ButtonVariant::Primary, "Take control"),
             ),
         ])
+    } else if local {
+        StatusBar::new().left(vec![state])
     } else {
         StatusBar::new()
             .left(vec![state])
@@ -319,18 +325,11 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     let observer = model.session().observer();
     let status_text = model.session().status();
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
     let status_color = if observer {
-        model
-            .preferences
-            .catalog
-            .theme(&model.preferences.theme)
-            .warning
+        theme.warning
     } else {
-        model
-            .preferences
-            .catalog
-            .theme(&model.preferences.theme)
-            .success
+        theme.success
     };
     if let Some(state) = tree.find_mut::<Text>("state") {
         state.set_text(status_text);
@@ -338,7 +337,6 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
     }
     let button_present = tree.find::<Button>("take_control").is_some();
     if observer != button_present {
-        let theme = model.preferences.catalog.theme(&model.preferences.theme);
         tree.visit_mut(|node| {
             if node.id == "status" {
                 *node = status_bar(model, &theme);

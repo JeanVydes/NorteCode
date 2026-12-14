@@ -26,7 +26,9 @@ pub(crate) struct SubagentRow {
 
 /// The state of one conversation.
 pub(crate) struct SessionScopedState {
-    #[cfg(test)]
+    #[cfg(all(unix, any(test, feature = "local-prompt")))]
+    pub(crate) local_status: Option<&'static str>,
+    #[cfg(any(test, all(unix, feature = "local-prompt")))]
     projection: Option<settled_projection::Projection>,
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
@@ -80,7 +82,9 @@ pub(crate) struct SessionScopedState {
 impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
-            #[cfg(test)]
+            #[cfg(all(unix, any(test, feature = "local-prompt")))]
+            local_status: None,
+            #[cfg(any(test, all(unix, feature = "local-prompt")))]
             projection: None,
             attachment: SessionAttachmentState::Disconnected,
             control_mode: None,
@@ -124,6 +128,10 @@ impl SessionScopedState {
         }
     }
     pub(crate) fn status(&self) -> &'static str {
+        #[cfg(all(unix, any(test, feature = "local-prompt")))]
+        if let Some(status) = self.local_status {
+            return status;
+        }
         if self.takeover_pending {
             return "requesting control…";
         }
@@ -143,6 +151,5 @@ impl SessionScopedState {
     }
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/settled_projection.rs"]
-mod settled_projection;
+#[cfg(any(test, all(unix, feature = "local-prompt")))]
+pub(crate) mod settled_projection;

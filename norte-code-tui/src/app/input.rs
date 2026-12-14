@@ -31,8 +31,7 @@ mod slash_suggestions;
 #[cfg(test)]
 pub(in crate::app) use key::set_model as set_selected_model;
 
-use std::io;
-use std::time::Duration;
+use std::{io, time::Duration};
 
 use crossterm::event::{self, Event};
 
@@ -41,12 +40,12 @@ use crate::config::ClientConfig;
 use crate::ui;
 use crate::ui_model::{Tab, UiModel};
 
+use super::PollOutcome;
 use super::drain::{
     drain_composer_actions, drain_config_actions, drain_control_action, drain_mcp_actions,
     drain_message_actions, drain_models_actions, drain_plugins_actions, drain_sessions_actions,
     drain_toasts,
 };
-use super::{InputKind, PollOutcome};
 
 use key::drain_key_prompt;
 use palette::drain_palette;
@@ -55,8 +54,24 @@ use selectors::{drain_session_tabs, drain_tab_request};
 pub(in crate::app) use key::{apply_key_intent, handle_key, open_key_prompt, set_model};
 pub(in crate::app) use navigation::{digit_switches_tab, switch_tab, toggle_list_focus};
 
+/// Fixed for the whole loop, including failed or dropped delivery slots.
+pub(crate) enum InputMode {
+    Standard,
+    #[cfg(all(unix, any(test, feature = "local-prompt")))]
+    Local(norte_code_wire::SessionKey),
+}
+
+/// Which terminal event woke the loop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InputKind {
+    Key,
+    Mouse,
+    Other,
+}
+
 /// How input events are folded into the model.
 pub(in crate::app) fn poll_event(
+    mode: &InputMode,
     tree: &mut terminalui::Tree,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
     events: &mut Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
@@ -66,7 +81,8 @@ pub(in crate::app) fn poll_event(
 ) -> io::Result<PollOutcome> {
     // A queued F8/F10 pair cannot authorize spending. Arm only after the
     // confirmation hint has painted and the terminal input queue was empty.
-    if let Some(page) = model.review.as_mut()
+    if matches!(mode, InputMode::Standard)
+        && let Some(page) = model.review.as_mut()
         && page.awaits_quiet_input()
         && !event::poll(Duration::ZERO)?
     {
@@ -75,8 +91,18 @@ pub(in crate::app) fn poll_event(
     if !event::poll(timeout)? {
         return Ok(PollOutcome::Idle);
     }
-    let previous = model.preferences.clone();
     let event = event::read()?;
+    #[cfg(all(unix, any(test, feature = "local-prompt")))]
+    if let InputMode::Local(target) = mode {
+        let quit = crate::session_state::settled_projection::input(model, tree, target, event);
+        ui::sync_views(tree, model);
+        return Ok(if quit {
+            PollOutcome::Quit
+        } else {
+            PollOutcome::Event(InputKind::Other)
+        });
+    }
+    let previous = model.preferences.clone();
     if crate::private_review::handle(model, &event) {
         return Ok(PollOutcome::Event(InputKind::Other));
     }

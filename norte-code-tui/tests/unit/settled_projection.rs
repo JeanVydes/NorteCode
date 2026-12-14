@@ -1,141 +1,7 @@
-//! UI side of an exclusive one-answer mount. No stream, routing or renderer.
-//! Only the shared client's settled-answer callback may offer this projection.
-use super::SessionScopedState;
-use crate::{
-    ui,
-    ui_model::{SessionAttachmentState, TurnState, UiModel},
+use super::{
+    ContentPart, ExecutionId, Message, MessageId, Observed, Projection, SessionAttachmentState,
+    SessionId, SessionKey, Tree, UiModel, fold_ready, mount, ui,
 };
-use futures_util::{FutureExt, future::BoxFuture};
-use norte_code_wire::SessionKey;
-use raep_types_v2::{ContentPart, ExecutionId, Message, MessageId, Observed, SessionId};
-use terminalui::Tree;
-use tokio::sync::oneshot;
-
-// The single slot belongs to the registered session, not the task or tab index.
-// Replacing it drops the pending receipt even if the logical key is reused.
-pub(super) enum Projection {
-    Waiting {
-        receiver: oneshot::Receiver<Delivery>,
-        #[cfg(unix)]
-        input: Option<oneshot::Sender<String>>,
-    },
-    Applied {
-        execution: ExecutionId,
-        message: MessageId,
-    },
-}
-
-pub(super) struct Delivery {
-    execution: ExecutionId,
-    message: MessageId,
-    text: String,
-    receipt: oneshot::Sender<()>,
-}
-
-fn exclusively_idle(state: &SessionScopedState, target: &SessionKey) -> bool {
-    state.key.as_ref() == Some(target)
-        && state.attachment == SessionAttachmentState::Disconnected
-        && state.turn == TurnState::Idle
-        && state.active_turn.is_none()
-        && state.active_runtime_turn.is_none()
-        && state.control_mode.is_none()
-        && !state.takeover_pending
-}
-
-fn mount(
-    model: &mut UiModel,
-    tree: &Tree,
-    session: &SessionId,
-) -> Option<impl FnOnce(Observed<Message>) -> BoxFuture<'static, bool> + Send + use<>> {
-    let target = SessionKey::new(session.as_str());
-    let state = model.registry.state(&target)?;
-    if model.registry.focused() != Some(&target)
-        || !exclusively_idle(state, &target)
-        || matches!(state.projection, Some(Projection::Applied { .. }))
-        || !tree.find::<ui::Transcript>("stream")?.items().is_empty()
-    {
-        return None;
-    }
-    let (send, receive) = oneshot::channel();
-    model.session_mut().projection = Some(Projection::Waiting {
-        receiver: receive,
-        #[cfg(unix)]
-        input: None,
-    });
-    Some(move |answer: Observed<Message>| {
-        async move {
-            let mut text = String::new();
-            for part in answer.value.content.as_slice() {
-                let ContentPart::Text(fragment) = part else {
-                    return false;
-                };
-                text.push_str(fragment);
-            }
-            let (receipt, applied) = oneshot::channel();
-            let queued = send.send(Delivery {
-                execution: answer.execution,
-                message: answer.value.id,
-                text,
-                receipt,
-            });
-            queued.is_ok() && applied.await.is_ok()
-        }
-        .boxed()
-    })
-}
-
-// A synchronous UI turn never waits on the network. No default snapshot:
-// losing the target while the request is running must not recreate a tab.
-fn fold_ready(model: &mut UiModel, tree: &mut Tree, target: &SessionKey) {
-    if model.registry.state(target).is_none() {
-        return;
-    }
-    let state = model.registry.state_mut(target);
-    let Some(Projection::Waiting { receiver, .. }) = &mut state.projection else {
-        return;
-    };
-    let Ok(delivery) = receiver.try_recv() else {
-        return;
-    };
-    state.projection = None;
-    if delivery.receipt.is_closed() || !exclusively_idle(state, target) {
-        return;
-    }
-    let applied = if model.registry.focused() == Some(target) {
-        append(tree, delivery.text)
-    } else {
-        let Some(mut parked) = model.workspace.take(target) else {
-            return;
-        };
-        let applied = parked
-            .transcript
-            .as_mut()
-            .is_some_and(|view| append(view, delivery.text));
-        model.workspace.put(target, parked);
-        applied
-    };
-    if applied {
-        // This one-row projection keeps typed identity with the owning session,
-        // never in the legacy turn field or via a guessed numeric turn.
-        model.registry.state_mut(target).projection = Some(Projection::Applied {
-            execution: delivery.execution,
-            message: delivery.message,
-        });
-        let _ = delivery.receipt.send(());
-    }
-}
-
-fn append(tree: &mut Tree, text: String) -> bool {
-    let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
-        return false;
-    };
-    if !stream.items().is_empty() {
-        return false;
-    }
-    stream.push(ui::Item::Assistant { text, turn: None });
-    matches!(stream.items(), [ui::Item::Assistant { turn: None, .. }])
-}
-
 use futures_util::poll;
 use raep_types_v2::Content;
 use std::task::Poll;
@@ -285,5 +151,77 @@ async fn an_unrepresentable_part_rejects_the_entire_answer() {
 }
 
 #[cfg(unix)]
-#[path = "settled_projection/pty.rs"]
-mod pty;
+#[tokio::test]
+async fn local_prompt_checks_runtime_and_endpoint_before_terminal() {
+    use super::local::{endpoint, run_local_prompt};
+    let session = SessionId::new("target").unwrap();
+    let addr = "127.0.0.1:5000".parse().unwrap();
+    let credential = "synthetic-credential";
+    assert!(endpoint(addr, credential, &session).is_ok());
+    assert!(endpoint(addr, "", &session).is_err());
+    for rejected in ["192.0.2.1:5000", "127.0.0.1:0", "[::1%1]:5000"] {
+        assert!(endpoint(rejected.parse().unwrap(), credential, &session).is_err());
+    }
+    let error = run_local_prompt(addr, credential, session)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("multithreaded Tokio"));
+    assert!(!error.to_string().contains(credential));
+}
+
+#[cfg(unix)]
+#[test]
+fn local_screen_claim_is_permanent() {
+    use super::local::claim_screen;
+    let screen = std::sync::OnceLock::new();
+    assert!(claim_screen(&screen).is_ok());
+    assert!(claim_screen(&screen).is_err());
+    assert!(claim_screen(&screen).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn local_input_is_plain_text_once_and_quit_always_works() {
+    use super::input;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use tokio::sync::oneshot;
+    let (mut model, _, session, key, _) = fixture();
+    let mut tree = ui::build_tree(&model);
+    let _apply = mount(&mut model, &tree, &session).unwrap();
+    let (tx, mut rx) = oneshot::channel();
+    if let Some(Projection::Waiting { input, .. }) = &mut model.session_mut().projection {
+        *input = Some(tx);
+    }
+    let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let control = |ch| Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+    for event in [
+        control('v'),
+        control('r'),
+        Event::Paste("forbidden".into()),
+        press(KeyCode::Char('/')),
+        press(KeyCode::Enter),
+    ] {
+        assert!(!input(&mut model, &mut tree, &key, event));
+    }
+    assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    let composer = tree.find_mut::<ui::Composer>("composer").unwrap();
+    assert_eq!(composer.draft().text(), "/");
+    composer.clear();
+    for code in "Café".chars().map(KeyCode::Char).chain([
+        KeyCode::Enter,
+        KeyCode::Enter,
+        KeyCode::Char('x'),
+    ]) {
+        assert!(!input(&mut model, &mut tree, &key, press(code)));
+    }
+    assert_eq!(rx.try_recv().unwrap(), "Café");
+    assert_eq!(
+        tree.find::<ui::Composer>("composer")
+            .unwrap()
+            .draft()
+            .text(),
+        ""
+    );
+    model.session_mut().projection = None;
+    assert!(input(&mut model, &mut tree, &key, control('q')));
+}
