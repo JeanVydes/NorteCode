@@ -3,6 +3,7 @@ mod adapter;
 mod admission;
 mod consumer;
 mod fixture;
+mod reconnect;
 mod restart;
 
 use super::{SingleModel, named_profile, scripted_spec};
@@ -15,7 +16,7 @@ use std::{collections::HashMap, sync::Arc};
 #[tokio::test]
 async fn existing_text_session_over_both_raep_bindings() -> consumer::Result<()> {
     for binding in [consumer::Binding::WebSocket, consumer::Binding::HttpSse] {
-        Box::pin(run(binding, consumer::round_trip)).await?;
+        Box::pin(run(binding, consumer::round_trip, std::convert::identity)).await?;
     }
     Ok(())
 }
@@ -23,7 +24,7 @@ async fn existing_text_session_over_both_raep_bindings() -> consumer::Result<()>
 #[tokio::test]
 async fn shared_prompt_over_both_raep_bindings() -> consumer::Result<()> {
     for binding in [consumer::Binding::WebSocket, consumer::Binding::HttpSse] {
-        Box::pin(run(binding, shared_prompt)).await?;
+        Box::pin(run(binding, shared_prompt, std::convert::identity)).await?;
     }
     Ok(())
 }
@@ -50,6 +51,7 @@ async fn run(
         consumer::Binding,
         &raep_types_v2::SessionId,
     ) -> consumer::Result<raep_types_v2::MessageId>,
+    decorate: impl FnOnce(axum::Router) -> axum::Router,
 ) -> consumer::Result<()> {
     // A fresh one-owner directory for each carrier, with no runtime tools,
     // title generation, compaction, plugins, retries or provider network.
@@ -66,7 +68,8 @@ async fn run(
     .await?;
     let session = fixture::provision(&runtime, &config, storage.uploads.as_ref(), TOKEN).await?;
     let app = adapter::loopback_router(&runtime, config, storage.uploads)?;
-    let reply = fixture::exercise(app, TOKEN, &model, binding, &session, round_trip).await?;
+    let reply =
+        fixture::exercise(decorate(app), TOKEN, &model, binding, &session, round_trip).await?;
     runtime.service.shutdown().await?;
     check_directory(storage.directory.as_ref(), &session, &reply).await
 }

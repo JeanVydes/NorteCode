@@ -1,7 +1,8 @@
 //! Scripted carrier: exercise the real RAEP client and assembler, not a second decoder.
 use super::*;
+use raep_client::Carrier;
 use raep_types_v2::{
-    AttachmentId, CapabilitySet, ConnectionId, Correlation, Event, EventPosition,
+    AttachmentId, CapabilitySet, ConnectionId, Control, Correlation, Event, EventPosition,
     ExecutionAccepted, ExecutionId, ExecutionLifecycle, ExecutionObservation,
     ExecutionObservationPayload, ExecutionOutcome, Hello, HelloLimits, MessageEvent, PartAdded,
     PartDelta, ProtocolError, Sequence, StreamId, StreamPosition, Welcome,
@@ -9,8 +10,10 @@ use raep_types_v2::{
 use std::{
     collections::VecDeque,
     future::{Future, ready},
-    io,
 };
+
+#[path = "reconnect.rs"]
+mod recovery;
 
 struct Script<'a> {
     case: Case,
@@ -18,6 +21,7 @@ struct Script<'a> {
     queue: VecDeque<Frame>,
     binding: Attachment,
     execution: ExecutionId,
+    connection: ConnectionId,
 }
 
 fn control(message: Control) -> Frame {
@@ -156,10 +160,16 @@ impl Script<'_> {
     }
 }
 
+type Io<T> = std::result::Result<T, NetworkError>;
+
+// Every read completes in one poll, so cancelling a pending read cannot lose data.
+impl CancelSafeRead for Script<'_> {}
+
 impl Carrier for Script<'_> {
-    type Error = io::Error;
-    fn send(&mut self, frame: Frame) -> impl Future<Output = io::Result<()>> {
+    type Error = NetworkError;
+    fn send(&mut self, frame: Frame) -> impl Future<Output = Io<()>> {
         match frame {
+            Frame::Request(frame) if matches!(self.case, Case::Cut(_)) => self.exchange(frame),
             Frame::Request(frame) => match frame.message {
                 Request::Attach(a) => {
                     assert_eq!(
@@ -184,17 +194,22 @@ impl Carrier for Script<'_> {
                 _ => panic!("unexpected request"),
             },
             Frame::Control(frame) => match frame.message {
-                Control::Negotiate(_) => self.queue.push_back(control(Control::Welcome(Welcome {
-                    connection: ConnectionId::generate(),
-                    capabilities: CapabilitySet::default(),
-                }))),
+                Control::Negotiate(offer) => {
+                    self.trace.client = Some(offer.client);
+                    self.queue.push_back(control(Control::Welcome(Welcome {
+                        connection: self.connection.clone(),
+                        capabilities: CapabilitySet::default(),
+                    })));
+                }
                 Control::Ack(ack) => {
                     assert_eq!(ack.attachment, self.binding.attachment);
                     assert!(self.trace.accepted || self.trace.inputs.is_empty());
                     self.trace.acks.push(ack.position.sequence.get());
-                    if self.case == Case::FinalAckFails && ack.position.sequence.get() == 4 {
+                    if (self.case == Case::FinalAckFails && ack.position.sequence.get() == 4)
+                        || (self.case == Case::Cut(Cut::Ack) && ack.position.sequence.get() == 2)
+                    {
                         self.trace.ack_failed = true;
-                        return ready(Err(io::Error::other("terminal ACK failed")));
+                        return ready(Err(NetworkError::Network));
                     }
                 }
                 _ => panic!("unexpected control"),
@@ -204,32 +219,36 @@ impl Carrier for Script<'_> {
         ready(Ok(()))
     }
 
-    fn recv(&mut self) -> impl Future<Output = io::Result<Option<Frame>>> {
+    fn recv(&mut self) -> impl Future<Output = Io<Option<Frame>>> {
         let frame = self.queue.pop_front();
         if matches!(&frame, Some(Frame::Response(r)) if matches!(r.message, Response::Accepted(_)))
         {
             self.trace.accepted = true;
         }
+        if frame.is_none()
+            && let Case::Cut(cut) = self.case
+        {
+            return ready(recovery::end(cut));
+        }
         ready(Ok(frame))
     }
 
-    fn shutdown(&mut self) -> impl Future<Output = io::Result<()>> {
+    fn shutdown(&mut self) -> impl Future<Output = Io<()>> {
         self.trace.closed = true;
-        ready(Err(io::Error::other("shutdown failed")))
+        ready(
+            if matches!(self.case, Case::Cut(cut) if cut != Cut::Shutdown) {
+                Ok(())
+            } else {
+                Err(NetworkError::Network)
+            },
+        )
     }
 }
 
 pub(super) async fn scenario(case: Case, input: &str) -> (Result<Observed<Message>>, Trace) {
     let mut trace = Trace::default();
     let session = SessionId::generate();
-    let hello = control(Control::Hello(Hello {
-        server_version: "fixture".into(),
-        capabilities: vec![],
-        limits: HelloLimits {
-            max_frame_bytes: 65_536,
-            replay_buffer_events: 16,
-        },
-    }));
+    let hello = hello();
     let binding = Attachment {
         attachment: AttachmentId::generate(),
         session: session.clone(),
@@ -249,9 +268,21 @@ pub(super) async fn scenario(case: Case, input: &str) -> (Result<Observed<Messag
         case,
         trace: &mut trace,
         execution: ExecutionId::generate(),
+        connection: ConnectionId::generate(),
         queue: VecDeque::from([hello]),
         binding,
     };
-    let result = run(script, &session, input).await;
+    let result = run(ready(Some(script)), ready(None), &session, input).await;
     (result, trace)
+}
+
+fn hello() -> Frame {
+    control(Control::Hello(Hello {
+        server_version: "fixture".into(),
+        capabilities: vec![],
+        limits: HelloLimits {
+            max_frame_bytes: 65_536,
+            replay_buffer_events: 16,
+        },
+    }))
 }

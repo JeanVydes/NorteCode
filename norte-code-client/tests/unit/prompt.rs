@@ -5,10 +5,32 @@ use super::*;
 mod script;
 use script::scenario;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cut {
+    Prefix,
+    Eof,
+    Ack,
+    TerminalOnly,
+    BeforeEvent,
+    NoReceipt,
+    ChangedStream,
+    ReusedConnection,
+    ReusedAttachment,
+    WrongExecution,
+    Shutdown,
+    SecondLoss,
+    Gap,
+    Capacity,
+    Protocol,
+    Rejected,
+    Budget,
+}
+
 const INPUT: &str = "  salida\n";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Case {
+    Cut(Cut),
     Normal,
     Late,
     Lost,
@@ -37,6 +59,8 @@ struct Trace {
     accepted: bool,
     closed: bool,
     ack_failed: bool,
+    client: Option<ClientId>,
+    attach: Option<AttachRequest>,
 }
 
 #[tokio::test]

@@ -1,18 +1,22 @@
 //! A single RAEP 2 text submission on an existing, exclusively controlled session.
 //! The upstream client owns correlation, ordered delivery, confirmation and ACKs.
-//! This operation does not create sessions, replace controllers, reconnect or retry.
+//! Neither entry point creates sessions, replaces controllers or resubmits input.
 mod output;
+mod reconnect;
+
+pub use reconnect::{Binding, existing_text_at};
+use reconnect::{next, resume, transport_loss};
 
 use chrono::Utc;
 use output::Answer;
-use raep_client::{Carrier, Client, Correlated, Delivery, MessageAssembler, Processed};
-use raep_net::NetworkCarrier;
+use raep_client::{CancelSafeRead, Client, Correlated, MessageAssembler, Processed, SendError};
+use raep_net::{NetworkCarrier, NetworkError};
 use raep_types_v2::{
-    AttachAccess, AttachMode, AttachRequest, Attachment, ClientId, Content, ContentPart, Control,
-    Envelope, ErrorCode, Frame, FrameId, InvocationId, Message, MessageId, Negotiate, Observed,
-    Request, Response, SessionId, SessionTarget, StandardErrorCode, SubmitRequest,
+    AttachAccess, AttachMode, AttachRequest, Attachment, ClientId, Content, ContentPart, Envelope,
+    ErrorCode, Frame, FrameId, InvocationId, Message, MessageId, Negotiate, Observed, Request,
+    Response, SessionId, SessionTarget, StandardErrorCode, SubmitRequest,
 };
-use std::num::NonZeroUsize;
+use std::{future::ready, num::NonZeroUsize};
 
 const TEXT_BYTES: usize = 8 * 1024;
 const MAX_PEER_FRAME: u64 = 1024 * 1024;
@@ -49,6 +53,8 @@ type Result<T> = std::result::Result<T, PromptError>;
 /// [`raep_net::Endpoint`]. This owns the connection through best-effort shutdown.
 /// Only the complete text message of the accepted, successfully settled execution
 /// is returned. No historic text, speculative fragment or partial answer escapes.
+/// This pre-opened carrier is never replaced. For one observer reconnect, use
+/// [`existing_text_at`] with a pinned endpoint instead.
 ///
 /// # Errors
 /// Returns [`PromptError`] for invalid input, missing authority, refusal, ambiguous
@@ -59,13 +65,19 @@ pub async fn existing_text(
     session: &SessionId,
     text: &str,
 ) -> std::result::Result<Observed<Message>, PromptError> {
-    run(carrier, session, text).await
+    run(ready(Some(carrier)), ready(None), session, text).await
 }
 
-async fn run<C: Carrier>(carrier: C, session: &SessionId, text: &str) -> Result<Observed<Message>> {
+async fn run<C: CancelSafeRead<Error = NetworkError>>(
+    open: impl Future<Output = Option<C>>,
+    reopen: impl Future<Output = Option<C>>,
+    session: &SessionId,
+    text: &str,
+) -> Result<Observed<Message>> {
     if text.len() > TEXT_BYTES || text.trim().is_empty() {
         return Err(PromptError::Input);
     }
+    let carrier = open.await.ok_or(PromptError::Attach)?;
     let offer = Negotiate {
         client: ClientId::generate(),
         capabilities: vec![],
@@ -73,7 +85,7 @@ async fn run<C: Carrier>(carrier: C, session: &SessionId, text: &str) -> Result<
     let mut client = Client::connect(carrier, offer, WINDOW)
         .await
         .map_err(|_| PromptError::Attach)?;
-    let outcome = exchange(&mut client, session, text).await;
+    let outcome = exchange(&mut client, session, text, reopen).await;
     // An I/O error while closing cannot undo an observed settlement.
     let _ = client.shutdown().await;
     outcome
@@ -88,29 +100,6 @@ fn request(message: Request) -> Envelope<Request> {
     )
 }
 
-// Bound even an uninterrupted stream of heartbeats and duplicates. The carrier
-// owns the per-frame deadline, and the client validates stream and generation.
-async fn next<C: Carrier>(client: &mut Client<C>, remaining: &mut usize) -> Result<Processed> {
-    loop {
-        *remaining = remaining
-            .checked_sub(1)
-            .ok_or(PromptError::OutcomeUnknown)?;
-        let item = client
-            .receive()
-            .await
-            .map_err(|_| PromptError::OutcomeUnknown)?
-            .ok_or(PromptError::OutcomeUnknown)?;
-        match (&item.frame, &item.delivery) {
-            (Frame::Control(frame), Delivery::Unsequenced)
-                if matches!(frame.message, Control::Heartbeat(_)) => {}
-            (Frame::Event(_), Delivery::Duplicate { .. }) => {}
-            (Frame::Event(_), Delivery::Deliver { .. })
-            | (Frame::Response(_), Delivery::Unsequenced) => return Ok(item),
-            _ => return Err(PromptError::OutcomeUnknown),
-        }
-    }
-}
-
 fn response(item: Processed, id: &FrameId) -> Result<Response> {
     if let Correlated::Answer { request, .. } = item.correlation
         && &request == id
@@ -121,7 +110,7 @@ fn response(item: Processed, id: &FrameId) -> Result<Response> {
     Err(PromptError::OutcomeUnknown)
 }
 
-async fn attach<C: Carrier>(
+async fn attach<C: CancelSafeRead<Error = NetworkError>>(
     client: &mut Client<C>,
     session: &SessionId,
     remaining: &mut usize,
@@ -139,7 +128,11 @@ async fn attach<C: Carrier>(
         .send(request(Request::Attach(attach)))
         .await
         .map_err(|_| PromptError::Attach)?;
-    let Response::Attached(binding) = response(next(client, remaining).await?, &id)? else {
+    let Response::Attached(binding) = response(
+        next(client, remaining).await?.ok_or(PromptError::Attach)?,
+        &id,
+    )?
+    else {
         return Err(PromptError::Attach);
     };
     if binding.mode != AttachMode::Controller || &binding.session != session {
@@ -149,7 +142,7 @@ async fn attach<C: Carrier>(
     let mut history = MessageAssembler::new(&binding, None, NonZeroUsize::MIN, bytes);
     // High water is a catch-up target, never a proof that we processed it.
     while client.cursor().map(|p| p.sequence) != binding.high_water {
-        let item = next(client, remaining).await?;
+        let item = next(client, remaining).await?.ok_or(PromptError::Attach)?;
         let _ = history.apply(&item).map_err(|_| PromptError::Attach)?;
         client
             .confirm_processed(&item)
@@ -169,10 +162,11 @@ async fn attach<C: Carrier>(
     Ok((binding, fresh))
 }
 
-async fn exchange<C: Carrier>(
+async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
     client: &mut Client<C>,
     session: &SessionId,
     text: &str,
+    reopen: impl Future<Output = Option<C>>,
 ) -> Result<Observed<Message>> {
     let mut remaining = MAX_FRAMES;
     let (binding, assembler) = attach(client, session, &mut remaining)
@@ -181,7 +175,7 @@ async fn exchange<C: Carrier>(
     // Prior replay must not consume the response budget for a new effect.
     remaining = MAX_FRAMES;
     let submit = SubmitRequest {
-        attachment: binding.attachment,
+        attachment: binding.attachment.clone(),
         invocation: InvocationId::generate(),
         message: Message {
             id: MessageId::generate(),
@@ -195,8 +189,15 @@ async fn exchange<C: Carrier>(
         .map_err(|_| PromptError::OutcomeUnknown)?;
     let mut answer = Answer::new(assembler);
     let mut accepted = false;
+    let mut replacement = Some(reopen);
     loop {
-        let item = next(client, &mut remaining).await?;
+        let Some(item) = next(client, &mut remaining).await? else {
+            if !accepted {
+                return Err(PromptError::OutcomeUnknown);
+            }
+            resume(client, &binding, &mut replacement, &mut remaining).await?;
+            continue;
+        };
         if matches!(item.frame, Frame::Response(_)) {
             match response(item, &id)? {
                 Response::Accepted(receipt) => {
@@ -235,7 +236,13 @@ async fn exchange<C: Carrier>(
             if answer.settled() {
                 return answer.finish();
             }
-            ack.map_err(|_| PromptError::OutcomeUnknown)?;
+            match ack {
+                Ok(_) => {}
+                Err(SendError::Carrier(error)) if transport_loss(&error) => {
+                    resume(client, &binding, &mut replacement, &mut remaining).await?;
+                }
+                Err(_) => return Err(PromptError::OutcomeUnknown),
+            }
         }
     }
 }
