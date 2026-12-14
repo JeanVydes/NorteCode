@@ -14,6 +14,7 @@ use crate::SqliteStore;
 pub struct SqliteReplayJournal {
     db: DatabaseConnection,
     max_bytes: u64,
+    _ownership: crate::ownership::Ownership,
 }
 
 impl SqliteReplayJournal {
@@ -23,6 +24,7 @@ impl SqliteReplayJournal {
         Self {
             db,
             max_bytes: max_bytes.max(1),
+            _ownership: crate::ownership::Ownership::default(),
         }
     }
 }
@@ -174,7 +176,10 @@ impl SqliteStore {
     /// The replay journal over this store's connection.
     #[must_use]
     pub fn replay(&self, max_bytes: u64) -> SqliteReplayJournal {
-        SqliteReplayJournal::open(self.connection(), max_bytes)
+        SqliteReplayJournal {
+            _ownership: self.ownership.clone(),
+            ..SqliteReplayJournal::open(self.connection(), max_bytes)
+        }
     }
 }
 

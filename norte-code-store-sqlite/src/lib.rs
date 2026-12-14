@@ -33,7 +33,7 @@ pub enum SqliteError {
     /// The database could not be opened or migrated.
     #[error("sqlite: {0}")]
     Sqlite(#[from] sea_orm::DbErr),
-    /// The database directory could not be created.
+    /// Filesystem setup or cooperative ownership failed, including contention.
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -51,6 +51,7 @@ mod journal;
 #[doc(hidden)]
 #[cfg(feature = "journal-fixture")]
 pub use journal::fixture as journal_fixture;
+mod ownership;
 mod replay;
 pub mod schema;
 mod telemetry;
@@ -68,6 +69,7 @@ pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 /// pragmas.
 pub struct SqliteStore {
     db: sea_orm::DatabaseConnection,
+    ownership: ownership::Ownership,
 }
 
 impl std::fmt::Debug for SqliteStore {
@@ -77,34 +79,14 @@ impl std::fmt::Debug for SqliteStore {
 }
 
 impl SqliteStore {
-    /// The upload index over this store's connection.
-    ///
-    /// It shares the connection on purpose: an upload, the session row it
-    /// belongs to and the blob it points at are then one transaction over one
-    /// file instead of a second connection racing the first.
-    #[must_use]
-    pub fn uploads(&self) -> SqliteUploadIndex {
-        SqliteUploadIndex::open(self.connection())
-    }
-
-    /// Opens (or creates) the database at `path`.
+    /// Opens a low-level store. Independent pools may coexist, but not with
+    /// the exclusive runtime owner acquired by [`Self::open_for_host`].
     ///
     /// # Errors
     ///
-    /// Returns [`SqliteError`] when the file cannot be opened or migrated.
+    /// Returns [`SqliteError`] on contention or failure to open or migrate.
     pub async fn open(path: impl AsRef<Path>) -> std::result::Result<Self, SqliteError> {
-        if let Some(parent) = path.as_ref().parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let parent = parent.to_owned();
-            norte_code_core::offload::offload(move || std::fs::create_dir_all(parent))
-                .await
-                .map_err(std::io::Error::other)??;
-        }
-        let store =
-            Self::connect(&format!("sqlite://{}?mode=rwc", path.as_ref().display())).await?;
-        assets::migrate(&store.db, &path.as_ref().with_extension("uploads.db")).await?;
-        Ok(store)
+        ownership::open(path.as_ref(), ownership::Access::Shared).await
     }
 
     /// An in-memory database, for tests and one-shot runs.
@@ -113,19 +95,24 @@ impl SqliteStore {
     ///
     /// Returns [`SqliteError`] when the schema cannot be created.
     pub async fn in_memory() -> std::result::Result<Self, SqliteError> {
-        Self::connect("sqlite::memory:").await
+        Self::connect(
+            sea_orm::ConnectOptions::new("sqlite::memory:"),
+            ownership::Ownership::default(),
+        )
+        .await
     }
 
-    async fn connect(url: &str) -> std::result::Result<Self, SqliteError> {
-        use sea_orm::{ConnectOptions, ConnectionTrait};
-
-        let mut options = ConnectOptions::new(url.to_owned());
+    async fn connect(
+        mut options: sea_orm::ConnectOptions,
+        ownership: ownership::Ownership,
+    ) -> std::result::Result<Self, SqliteError> {
+        use sea_orm::ConnectionTrait;
         // One connection: SQLite allows one writer, and a pool of writers only
         // turns lock contention into `database is locked` errors.
         options.max_connections(1);
         options.sqlx_logging(false);
         let db = sea_orm::Database::connect(options).await?;
-        let store = Self { db };
+        let store = Self { db, ownership };
         let connection = &store.db;
         // A second writer waits instead of failing straight away.
         connection

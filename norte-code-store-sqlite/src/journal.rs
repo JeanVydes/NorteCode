@@ -16,6 +16,7 @@ struct Journal<F> {
     db: DatabaseConnection,
     now_millis: F,
     policy: Policy,
+    _ownership: crate::ownership::Ownership,
 }
 
 fn backend(error: impl std::fmt::Display) -> Error {

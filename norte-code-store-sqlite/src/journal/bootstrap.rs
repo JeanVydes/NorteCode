@@ -69,6 +69,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             policy,
             db: store.connection(),
             now_millis,
+            _ownership: store.ownership.clone(),
         };
         let tx = journal.writer().await?;
         let expected = layout();

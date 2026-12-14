@@ -19,13 +19,28 @@ use crate::uploads_entity::{self, Entity as Uploads};
 /// over one file instead of a second connection racing the first.
 pub struct SqliteUploadIndex {
     db: DatabaseConnection,
+    _ownership: crate::ownership::Ownership,
+}
+
+impl crate::SqliteStore {
+    /// The upload index over the same pool, retaining its ownership guard.
+    #[must_use]
+    pub fn uploads(&self) -> SqliteUploadIndex {
+        SqliteUploadIndex {
+            db: self.connection(),
+            _ownership: self.ownership.clone(),
+        }
+    }
 }
 
 impl SqliteUploadIndex {
     /// Opens an index on a database initialized by the session store.
     #[must_use]
     pub fn open(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            _ownership: crate::ownership::Ownership::default(),
+        }
     }
 
     /// Runs one statement and returns how many rows it changed.
