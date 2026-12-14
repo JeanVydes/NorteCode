@@ -14,6 +14,8 @@ use super::history::{fold_history_event, fold_history_failure, fold_older_histor
 use super::{fold, push_attachment_notice, toast};
 #[path = "session_connection.rs"]
 mod session_connection;
+#[path = "session_delivery.rs"]
+mod session_delivery;
 use session_connection::{apply_attached, apply_detached};
 
 fn fold_scoped_event(
@@ -81,98 +83,6 @@ fn fold_scoped_event(
         ClientEvent::Notice { text } => super::notice(tree, text, ui::Tone::Neutral),
         _ => fold_catalog_event(&event, model),
     }
-}
-
-fn fold_parked_event(
-    model: &mut UiModel,
-    tree: &mut terminalui::Tree,
-    target: &norte_code_wire::SessionKey,
-    event: ClientEvent,
-    commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
-) -> bool {
-    let Some(state) = model.registry.state(target) else {
-        return false;
-    };
-    if let ClientEvent::Server(incoming) = &event
-        && super::attachment_state::outdated(&incoming.kind, incoming.turn_id.as_ref(), state)
-    {
-        return false;
-    }
-    let previous_turn = state.turn;
-    let previous_attachment = state.attachment.clone();
-    let compaction_dock_message = match &event {
-        ClientEvent::SendFailed {
-            reason: crate::client_error::ClientError::Compact(_),
-        } => Some("Compaction failed"),
-        ClientEvent::Server(event) => match &event.kind {
-            norte_code_wire::ServerEventKind::CompactionFinished(finished) => {
-                Some(if finished.error.is_some() {
-                    "Compaction failed"
-                } else if finished.compacted {
-                    "Context compacted"
-                } else {
-                    "Nothing to compact"
-                })
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    let detached_job_turn = match &event {
-        ClientEvent::Server(event) => {
-            let state = model.registry.state_mut(target);
-            match &event.kind {
-                norte_code_wire::ServerEventKind::TurnFinished(_)
-                | norte_code_wire::ServerEventKind::TurnStopped(_) => event
-                    .turn_id
-                    .as_ref()
-                    .is_some_and(|id| state.detached_job_turns.remove(id)),
-                _ => false,
-            }
-        }
-        _ => false,
-    };
-    let end_status = if previous_turn == TurnState::Idle {
-        None
-    } else {
-        match &event {
-            ClientEvent::Server(frame) => match &frame.kind {
-                norte_code_wire::ServerEventKind::TurnStopped(_) => Some("stopped"),
-                norte_code_wire::ServerEventKind::TurnFinished(end) => {
-                    Some(if end.cancelled { "stopped" } else { "finished" })
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    };
-    let mut parked = model.workspace.take(target).unwrap_or_default();
-    let visible = model.registry.replace_focus(Some(target.clone()));
-    fold_scoped_event(event, parked.transcript_tree(), model, commands);
-    let changed =
-        previous_turn != model.session().turn || previous_attachment != model.session().attachment;
-    if let Some(message) = compaction_dock_message
-        && let Some(dock) = tree.find_mut::<ui::CommandDock>("command_dock")
-    {
-        dock.finish_progress_for_session(target.as_str(), message);
-    }
-    model.registry.replace_focus(visible);
-    model.workspace.put(target, parked);
-    if let Some(status) = end_status
-        && !detached_job_turn
-    {
-        let title = model
-            .registry
-            .state(target)
-            .and_then(|state| state.title.as_deref())
-            .unwrap_or(target.as_str());
-        toast(
-            tree,
-            &format!("{title} {status} its turn"),
-            ui::Tone::Neutral,
-        );
-    }
-    changed || end_status.is_some()
 }
 
 fn fold_catalog_event(event: &ClientEvent, model: &mut UiModel) -> bool {
@@ -335,11 +245,7 @@ pub(in crate::app) fn drain_server_events(
                 changed |= crate::private_review::admit(model, pending);
             }
             Ok(ClientEvent::Session { target, event }) => {
-                if model.session().key.as_ref() == Some(&target) {
-                    changed |= fold_scoped_event(*event, tree, model, commands);
-                } else {
-                    changed |= fold_parked_event(model, tree, &target, *event, commands);
-                }
+                changed |= session_delivery::route(model, tree, &target, *event, commands);
             }
             Ok(ClientEvent::OlderHistory { query, result }) => {
                 changed = fold_older_history(tree, &query, result) || changed;
