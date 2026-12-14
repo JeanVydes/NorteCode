@@ -14,7 +14,7 @@ This is an acceptance ledger, not a promise that a declaration is implemented. T
 | Host-to-client delivery | The terminal benchmark records the fixture's provider write, a real peer's matching data and a tmux screen observation with one monotonic clock. | Those three instants do **not** identify when the host persisted a frame, enqueued a socket write or applied a TUI event. Keep unobserved stages unknown. |
 | Transcript across compaction | `multigraph_public_item_pages_preserve_every_accepted_delivery_after_sqlite_reopen` checks all 17 original items; `sealed_transcript_*` and `sealed_history_frontier_is_visible_without_stopping_the_active_turn` exercise real stores and consumer behavior. | No legacy migration. If original identity cannot be proved, expose the frontier, not fabricated items or a terminal error. |
 | Config startup and compatibility | `norte-code-cli/tests/config_startup.rs` runs the actual CLI with isolated HOME/XDG; valid legacy input, concurrent invalid configuration, redaction and non-mutating validation. | Rewriting user files is not necessary for compatibility; test plugin-specific format changes separately. |
-| SDK / RAEP compatibility | Baseline workspace manifest and lock pin Norte `a9116c7f` and RAEP `462d687c`. Runtime and OTel tests use these pins. | SDK `621be840` is a **different revision**. No implicit dependency update or RAEP migration. |
+| SDK / RAEP compatibility | Baseline predates the current SDK and protocol. | Verify Norte `b2f1e251` and RAEP 2 `50506025` in the candidate graph; do not carry old transport receipts forward. |
 | Release gates | Workspace default / no-defaults: 1,462 pass, 0 fail, 5 ignored **per profile**; strict Clippy both profiles, docs, WASM client, configuration recipes and three-store loopback OTel. | Baseline is local only. Hosted CI, native Windows/macOS, minimum toolchain, advisory/deny/machete and coverage were not run on this commit. |
 
 ## Implementation acceptance
@@ -125,9 +125,17 @@ only on acquisition conflicts; it never retries an operation or forces takeover.
 
 ## Recheck an external consumer (Linux, not a pass receipt)
 
+**Transport gate:** these historical integration scenarios require more than a
+text prompt. Do not treat their drivers as current commands until ported and
+verified with the candidate. The host needs authenticated action dispatch,
+private per-controller review, scoped history and observation, and revocable
+session capabilities. A stream position is not a plugin state revision or
+a grant to read a session. Check native loading independently of delivery.
+
 Use the same candidate, compiler, target, features and compatible allocator
 for the CLI and trusted native fixtures. The ABI 13 bookmark receipt is
-historical; the host at `276c3478` expects ABI 16. Matching the number alone
+historical. ABI 17 replaces transport-owned turn and job types with host types.
+Rebuild ABI 16 plugins even if serialized values match. Matching the number alone
 does not make a Rust library compatible or sandbox it. Run from the repository
 root with `BIN` set to the absolute path of the candidate CLI. Use synthetic
 loopback data, no live credentials, and Python assertions enabled.

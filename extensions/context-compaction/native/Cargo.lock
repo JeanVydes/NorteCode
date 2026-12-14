@@ -969,7 +969,6 @@ dependencies = [
  "async-trait",
  "norte",
  "norte-code-wire",
- "raep-types",
  "schemars",
  "serde",
  "serde_json",

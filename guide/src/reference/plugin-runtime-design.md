@@ -35,9 +35,18 @@ The following are acceptance criteria, not APIs that are already available. Gate
 |---|---|---|
 | Agent service: `configuration`, `config_state`, `approvals/{evaluation,invocation,control}`, `cancellation`, `turn` | One published configuration revision, authenticated principal and decision, admission, actual completion and resource limits | Plugin declarations and operator policy can narrow access. Strategy selection uses one coherent revision, not settings assembled independently by each extension. |
 | Agent runtime: `request`, `interceptor`; service: `inference`, `prompt`, `compaction` | Request identity, accounting, cancellation and graph commits | Prompt/context composition, inference routing, compaction suggestions, memory retrieval, retry and evaluation are policies. An ephemeral contribution is not a persisted message. |
-| Core, memory, JSONL and SQLite; service: `turn/history/window/items`; RAEP: `host/public_projection` | Logical session, ordered graph and visible projection; store-specific persistence | Typed, session-bound reads and extension-owned state adapt these owners. The item window bounds the response, not its underlying ID scan. Do not expose the authoritative model history or claim unseen results are empty. |
+| Core, memory, JSONL and SQLite; service: `turn/history/window/items` | Logical session, ordered graph and visible projection; store-specific persistence | Typed, session-bound reads and extension-owned state adapt these owners. The item window bounds the response, not its underlying ID scan. Do not expose the authoritative model history or claim unseen results are empty. |
 | Service: `jobs`, `subagents`; tools: `workspace`; prompts crate | Supervision, workspace scope, durable status where supported, admission and budgets | Delegation hierarchy, prompts, scheduling, reports and navigation are policy. Registering a relationship or a resource name does not grant authority. |
 | Plugin API and plugin host; wire, RAEP, client, CLI and TUI | Typed contracts and authenticated transport; trusted loader lifecycle; rendering/input as client responsibilities | Commands, resources, settings, views, actions and tool presentations are discoverable contributions, not new host fields or protocol opcodes per plugin. The current `PluginInvocation` contains selection, title and usage, not a history grant. |
+
+The host owns the plugin invocation and its lifecycle. A session observation
+carries the host's public turn ID, not a RAEP execution ID. The plugin feed's
+sequence is not a transport cursor. When exposing an action to a RAEP 2 client,
+derive principal and session from the authenticated attachment, resolve the
+active owner and bind separate grants for history, observation, state,
+supervision and projection. A text submission alone authorizes none of these.
+Do not route private challenges, ticket contents or plugin state through
+public model messages.
 
 ### 0. Prove the invariants on which extensions depend
 

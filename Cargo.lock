@@ -2529,7 +2529,6 @@ dependencies = [
  "async-trait",
  "norte",
  "norte-code-wire",
- "raep-types 0.1.0 (git+https://github.com/JeanVydes/RAEP.git?rev=462d687c65903face0507422eddbdce8c58a92ec)",
  "schemars",
  "serde",
  "serde_json",

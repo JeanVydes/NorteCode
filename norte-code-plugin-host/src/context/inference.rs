@@ -104,6 +104,9 @@ impl PluginHostAdapter {
             return None;
         }
         let lease = GenerationLease::new(active.permits.get(name)?);
+        // A grant check can overlap publication. Reserve the generation for the
+        // plugin getter only; consumers must still admit each actual effect.
+        let _lookup = lease.admit().ok()?;
         let resident = active.plugins.resident(name)?;
         let strategy = resident.read().context_strategy()?;
         Some((owner.clone(), lease, strategy))

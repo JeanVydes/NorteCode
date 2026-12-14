@@ -2,14 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Where a background job stands.
+/// Durable status owned by Norte Code's background work ledger.
 ///
-/// It is RAEP's own job state, not a copy: the host writes it on the wire
-/// (`JOB_LIST_RESULT`, `JOB_STATE`) and the service, the clients and the
-/// prompt all read the same five outcomes. It is an enum and not a word: an
-/// unknown variant in a payload is a parse error naming the variant, which is
-/// the failure a reader can act on.
-pub use raep_types::JobState;
+/// The serialized spellings are part of existing session records. They do not
+/// identify a transport operation or authorize a job transition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum JobState {
+    /// Still executing.
+    Running,
+    /// Reached a successful terminal result.
+    Completed,
+    /// Reached an unsuccessful terminal result.
+    Failed,
+    /// Ended after a stop was applied.
+    Killed,
+    /// Reached its effective time limit.
+    TimedOut,
+}
 
 /// The state a payload without one reads as: a job that just started.
 #[must_use]
@@ -18,10 +28,6 @@ pub fn job_state_running() -> JobState {
 }
 
 /// The readings and spellings a job state needs beyond its variants.
-///
-/// `JobState` belongs to `raep-types`, so this crate cannot add inherent
-/// methods to it; a trait is the only way to give every caller the same
-/// answer instead of each one matching the enum again.
 pub trait JobStateExt {
     /// Whether the job is still doing work.
     fn is_running(&self) -> bool;

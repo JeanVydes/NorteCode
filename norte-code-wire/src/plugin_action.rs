@@ -1,6 +1,6 @@
 //! A private declarative result. A ticket is an expiring lookup, never authority itself.
+use crate::PresentationTicket;
 use crate::plugin_widgets::WidgetView;
-use raep_types::FrameId;
 
 /// One safe control a particular private presentation offers. It carries neither target
 /// arguments nor selectors for a different principal, session or generation.
@@ -10,7 +10,7 @@ pub struct PresentedAction {
     /// Visible text for a user making an explicit choice.
     pub label: String,
     /// One-time, opaque handle accepted only by the original live controller.
-    pub ticket: FrameId,
+    pub ticket: PresentationTicket,
 }
 
 /// Optional richer presentation for a command that always retains a text fallback.

@@ -1,7 +1,7 @@
 //! Dynamic plugin loading for the Norte Code server.
 //!
 //! This is the only crate allowed to cross the dynamic-library boundary. The
-//! RAEP server remains `forbid(unsafe_code)` and receives an ordinary
+//! service remains `forbid(unsafe_code)` and receives an ordinary
 //! [`Plugins`] registry from this crate.
 
 #![allow(unsafe_code)]

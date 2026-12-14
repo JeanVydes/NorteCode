@@ -63,7 +63,7 @@ pub struct SessionObservation {
     /// Feed position, monotonic except on a gap; not replay or storage authority.
     pub sequence: u64,
     /// Opaque turn identity, only when the host can establish it.
-    pub turn_id: Option<raep_types::TurnId>,
+    pub turn_id: Option<norte_code_wire::PublicTurnId>,
     /// Kind of observation.
     pub kind: ObservationKind,
 }

@@ -17,6 +17,10 @@ pub mod canonical_payloads;
 pub mod catalog;
 pub mod context_projection;
 pub mod document;
+mod domain_identity;
+pub use domain_identity::{
+    ControlRole, DomainIdentifierError, PresentationTicket, PublicTurnId, ToolSideEffects,
+};
 mod frame_extension;
 pub use frame_extension::{FrameExtension, set_runtime_turn};
 pub mod event;

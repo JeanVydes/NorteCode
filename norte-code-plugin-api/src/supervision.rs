@@ -159,7 +159,7 @@ impl WorkMessage {
 pub struct WorkReceipt {
     /// The opaque plugin-local idempotency key.
     pub key: WorkKey,
-    /// The existing host/RAEP state, never a second lifecycle enum.
+    /// The existing host state, never a second lifecycle enum.
     pub state: JobState,
     /// A linked child if actually registered. A reference grants no access to its history.
     pub child: Option<SessionKey>,

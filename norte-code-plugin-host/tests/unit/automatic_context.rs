@@ -91,3 +91,26 @@ fn native_threshold_and_selection_have_one_admission_order() {
         .unwrap();
     assert!(host.admit_native_threshold().is_ok());
 }
+
+#[test]
+fn withdrawal_during_grant_resolution_cannot_return_a_retired_strategy() {
+    let host = PluginHostAdapter::new();
+    let mut plugins = Plugins::new();
+    plugins.add(Box::new(Strategy));
+    let policy = CompositionPolicy {
+        strategies: [(AUTOMATIC_CONTEXT.into(), PluginId::new("selector"))].into(),
+        ..Default::default()
+    };
+    host.try_install_plugins(Arc::new(plugins), &[], &policy)
+        .unwrap();
+    let previous = host.context_strategy(|_, _| true).unwrap().1;
+    let selected = host.context_strategy(|_, capability| {
+        if capability == PluginCapability::ReadContext {
+            host.reconcile_with(&[], &CompositionPolicy::default(), |_| Ok(()))
+                .unwrap();
+        }
+        true
+    });
+    assert!(!previous.active());
+    assert!(selected.is_none());
+}

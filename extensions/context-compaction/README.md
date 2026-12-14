@@ -34,20 +34,11 @@ name is not authority: a fresh process needs a new authorized activation.
 This explicit path does not itself run a background job or replace legacy
 automatic compaction.
 
-From the repository root, run this wire/transcript comparison against a current
-host binary:
-
-```sh
-python3 -B benchmarks/extensions/context_projection.py --binary /path/to/norte --backend sqlite
-```
-
-Optionally add `--library /path/to/libcontext_compaction_native.so` to select
-an independently built native contribution instead of the bundled package.
-A real file-tool call must reach the fixture provider; after activation a later
-request must carry the mask with its original tool call ID, while an independent
-client still reads the identical original transcript item. This driver does
-not report a pass when a fixture is missing or only the preview was loaded.
-
+These are domain actions, not RAEP 2 operations. A client needs a host binding
+for authenticated action dispatch and scoped history access. A successful text
+prompt does not exercise either port. To verify an integration, compare the
+masked result sent to a fixture provider with the original transcript item,
+including the unchanged call ID.
 
 ## Automatic request projection (optional)
 
@@ -80,34 +71,26 @@ strategy was selected. An explicitly selected strategy without its grant does
 not fall through. Automatic request projection is separate from supervised
 speculative summarization.
 
-For a loopback wire/transcript comparison:
-```sh
-python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --mode idle
-python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --mode eager
-python3 -B benchmarks/extensions/automatic_context.py --binary /path/to/norte --mode eager --omit-usage
-```
+The host protects the configured number of recent messages on the active
+graph path. This policy additionally retains that many distinct recent turns.
+A turn can contain several tool observations; the two counts need not agree.
 
 ## Budgeted background summary (opt-in)
 
 This path summarizes **one** eligible, complete plain-text tool result. It is
 separate from automatic projection and from the deterministic `context-prepare`
 command. Installation or a capability grant alone never calls a model.
-For terminal use, see [private summary review](../../norte-code-tui/SUMMARY_REVIEW.md).
-The steps below describe the equivalent RAEP protocol.
+The text-only RAEP 2 binding does not provide a private review controller.
+Keep the operation unavailable unless the host can enforce all of these steps:
 
 1. Grant this plugin `read_history`, `read_context`, `prepare_context` and
    `request_budgeted_summary` in the effective agent profile. `activate_context`
    is separate and required only to apply the candidate.
-2. Using an authenticated RAEP review controller, submit
-   `POST /raep/v1/sessions/{session_id}/summary-review` with `action` (for
-   example `context-prepare`), the exact public `source_item_id`, and
-   `max_total_tokens` and `max_output_tokens`. Review the host's chosen source,
-   provider/model, endpoint origin and bounds. The offer performs no inference.
-3. Confirm that challenge through the same controller with
-   `POST /raep/v1/sessions/{session_id}/summary-review/confirm`. A successful
-   `202` returns the ticket of a supervised **candidate**, not an activation
-   or a guarantee that generation succeeded. The returned challenge cannot
-   be replayed or moved to a different controller.
+2. Bind the action, exact public source item and token limits to a private,
+   authenticated controller. Show the source, provider/model, endpoint origin
+   and bounds before any inference.
+3. Confirm the single-use challenge through that same controller. The resulting
+   ticket represents a supervised candidate, not activation or proof of success.
 4. Apply the completed ticket with `context-apply <ticket>` under the
    authorized plugin. The writer revalidates the source, active revision and
    authorization. A successful application affects subsequent model requests
