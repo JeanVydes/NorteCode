@@ -185,7 +185,3 @@ impl HostConfig {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/host/authorization.rs"]
-mod tests;

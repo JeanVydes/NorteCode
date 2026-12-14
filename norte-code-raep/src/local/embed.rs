@@ -19,7 +19,7 @@ use norte_code_store_sqlite::SqliteStore;
 use norte_code_wire::SessionKey;
 use raep_ports::{DurableSessionJournal, SessionAccess};
 use raep_types_v2::{AgentId, Principal, SessionId, SubjectId};
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc};
 use tokio::net::TcpListener;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -249,42 +249,12 @@ impl LocalServer {
         self.listener.local_addr()
     }
 
-    /// Discard a bound listener before serving, for example if publishing
-    /// the private client settings failed. Never poll the HTTP router.
-    ///
-    /// # Errors
-    /// Fails when service shutdown cannot be confirmed.
-    pub async fn shutdown(self) -> Result<()> {
-        drop(self.listener);
-        drop(self.app);
-        self.service.shutdown().await?;
-        Ok(())
-    }
-
     /// Stop accepting connections, close service admission and drain both.
     /// Await to completion; dropping this future is not graceful shutdown.
     ///
     /// # Errors
     /// Propagates listener failures or an unconfirmed domain or transport drain.
     pub async fn serve_until(self, stop: impl Future<Output = ()>) -> Result<()> {
-        let (send, stopped) = tokio::sync::oneshot::channel();
-        let server = axum::serve(self.listener, self.app).with_graceful_shutdown(async {
-            let _ = stopped.await;
-        });
-        let server = std::future::IntoFuture::into_future(server);
-        tokio::pin!(server);
-        let result = tokio::select! {
-            result = &mut server => Some(result),
-            () = stop => None,
-        };
-        let _ = send.send(());
-        let drained = self.service.shutdown().await;
-        if let Some(result) = result {
-            result?;
-        } else {
-            tokio::time::timeout(Duration::from_secs(10), server).await??;
-        }
-        drained?;
-        Ok(())
+        crate::shutdown::serve(self.listener, self.app, self.service, stop).await
     }
 }

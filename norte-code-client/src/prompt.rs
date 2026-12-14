@@ -1,8 +1,12 @@
-//! Sequential RAEP 2 text submissions on an existing, exclusively controlled session.
+//! RAEP 2 session lifecycle and sequential text submissions.
 //! The upstream client owns correlation, ordered delivery, confirmation and ACKs.
-//! No entry point creates sessions, replaces controllers or resubmits input.
+mod cancellation;
+mod session;
+pub use session::{
+    discover, history_page, open_session, read_operation, session_info, session_reads,
+};
 mod dialogue;
-pub use dialogue::ExistingTextSession;
+pub use dialogue::{DialogueCheckpoint, ExistingTextSession};
 use dialogue::{Progress, run};
 mod output;
 mod reconnect;
@@ -25,6 +29,9 @@ const TEXT_BYTES: usize = 8 * 1024;
 const MAX_PEER_FRAME: u64 = 1024 * 1024;
 const WINDOW: usize = 8;
 const MAX_FRAMES: usize = 512;
+// The assembler reserves even closed identities until execution settlement.
+// Allow tool-loop prefaces without resetting replay or forgetting duplicate IDs.
+const MAX_MESSAGES_PER_EXECUTION: usize = 32;
 
 /// Outcome of a failed one-shot prompt. No failure requests automatic resubmission.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -117,12 +124,18 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
         .send(request(Request::Attach(attach)))
         .await
         .map_err(|_| PromptError::Attach)?;
-    let Response::Attached(binding) = response(
-        next(client, remaining).await?.ok_or(PromptError::Attach)?,
-        &id,
-    )?
-    else {
-        return Err(PromptError::Attach);
+    let item = next(client, remaining)
+        .await
+        .map_err(|_| PromptError::Attach)?
+        .ok_or(PromptError::Attach)?;
+    let binding = match response(item, &id) {
+        Ok(Response::Attached(binding)) => binding,
+        Ok(Response::Rejected(error))
+            if error.code == ErrorCode::Standard(StandardErrorCode::ReplayUnavailable) =>
+        {
+            return Err(PromptError::Rejected(error.code));
+        }
+        _ => return Err(PromptError::Attach),
     };
     if binding.mode != AttachMode::Controller
         || &binding.session != session
@@ -131,11 +144,15 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
         return Err(PromptError::Attach);
     }
     let bytes = NonZeroUsize::new(64 * 1024).ok_or(PromptError::Attach)?;
+    let identities = NonZeroUsize::new(MAX_MESSAGES_PER_EXECUTION).ok_or(PromptError::Attach)?;
     let previous = after.map(|p| p.sequence);
-    let mut history = MessageAssembler::new(&binding, previous, NonZeroUsize::MIN, bytes);
+    let mut history = MessageAssembler::new(&binding, previous, identities, bytes);
     // High water is a catch-up target, never a proof that we processed it.
     while client.cursor().map(|p| p.sequence) != binding.high_water {
-        let item = next(client, remaining).await?.ok_or(PromptError::Attach)?;
+        let item = next(client, remaining)
+            .await
+            .map_err(|_| PromptError::Attach)?
+            .ok_or(PromptError::Attach)?;
         let _ = history.apply(&item).map_err(|_| PromptError::Attach)?;
         client
             .confirm_processed(&item)
@@ -151,7 +168,7 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
     // only the client's confirmed sequence, not any historical fragments.
     drop(history);
     let cursor = client.cursor().map(|p| p.sequence);
-    let fresh = MessageAssembler::new(&binding, cursor, NonZeroUsize::MIN, bytes);
+    let fresh = MessageAssembler::new(&binding, cursor, identities, bytes);
     Ok((binding, fresh))
 }
 
@@ -161,12 +178,14 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
     after: Option<StreamPosition>,
     text: &str,
     reopen: impl Future<Output = Option<C>>,
-    apply: impl FnOnce(Observed<Message>) -> Fut + Send,
+    cancel: impl Future<Output = ()> + Send,
+    (apply, mut checkpoint): (
+        impl FnOnce(Observed<Message>) -> Fut + Send,
+        Option<&mut dyn DialogueCheckpoint>,
+    ),
 ) -> Result<Observed<Message>> {
     let mut remaining = MAX_FRAMES;
-    let (binding, assembler) = attach(client, session, after, &mut remaining)
-        .await
-        .map_err(|_| PromptError::Attach)?;
+    let (binding, assembler) = attach(client, session, after, &mut remaining).await?;
     // Prior replay must not consume the response budget for a new effect.
     remaining = MAX_FRAMES;
     let submit = SubmitRequest {
@@ -178,27 +197,39 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
                 .map_err(|_| PromptError::Input)?,
         },
     };
+    if let Some(store) = checkpoint.as_deref_mut()
+        && !store.begin()
+    {
+        return Err(PromptError::Attach);
+    }
     let id = client
         .send(request(Request::Submit(submit)))
         .await
         .map_err(|_| PromptError::OutcomeUnknown)?;
     let mut answer = Answer::new(assembler);
-    let mut accepted = false;
+    let mut cancellation = cancellation::Cancellation::new(cancel);
     let mut replacement = Some(reopen);
     let mut terminal = None;
     loop {
-        let Some(item) = next(client, &mut remaining).await? else {
-            if !accepted {
+        let Some(item) = cancellation
+            .receive(client, &binding, replacement.is_some(), &mut remaining)
+            .await?
+        else {
+            if !cancellation.accepted() {
                 return Err(PromptError::OutcomeUnknown);
             }
             resume(client, &binding, &mut replacement, &mut remaining).await?;
             continue;
         };
         if matches!(item.frame, Frame::Response(_)) {
+            if cancellation.accepted() {
+                cancellation.receipt(item)?;
+                continue;
+            }
             match response(item, &id)? {
                 Response::Accepted(receipt) => {
                     answer.bind(&receipt.execution)?;
-                    accepted = true;
+                    cancellation.accept(receipt.execution);
                 }
                 // On this server even authorization can fail after an effect.
                 // Only unambiguous pre-admission refusals are safe to classify.
@@ -229,7 +260,7 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
         }
         // A terminal observation may precede the answer. Neither output nor
         // ACK leaves the provisional projection until the identities agree.
-        if accepted {
+        if cancellation.accepted() {
             if let Some(item) = terminal {
                 let outcome = answer.finish();
                 if let Ok(message) = &outcome
@@ -240,6 +271,16 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
                 client
                     .confirm_processed(&item)
                     .map_err(|_| PromptError::OutcomeUnknown)?;
+                if let Some(store) = checkpoint.as_deref_mut() {
+                    // Never advance durable state through an incomplete projection.
+                    if outcome.is_err() {
+                        return outcome;
+                    }
+                    let cursor = client.cursor().ok_or(PromptError::OutcomeUnknown)?;
+                    if cursor.stream != binding.stream || !store.save(&cursor) {
+                        return Err(PromptError::OutcomeUnknown);
+                    }
+                }
                 // Never replace the transport to repeat a committed local action.
                 let _ = client
                     .acknowledge_confirmed(Utc::now().timestamp_millis())

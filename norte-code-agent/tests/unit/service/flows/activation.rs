@@ -4,6 +4,50 @@ use norte_code_config::ServiceConfig;
 mod empty_tools;
 mod plugin_reload;
 
+#[tokio::test]
+async fn session_info_resolves_live_profile_without_hiding_stale_or_pinned_routes() {
+    let service = service();
+    let key = service.start_session(Some("current".into())).await.unwrap();
+    let pinned = service.start_session(Some("pinned".into())).await.unwrap();
+    service
+        .sessions
+        .require_mut(&pinned, |record| {
+            record.durable.model_selection = norte_code_core::session_stats::ModelSelection::Pinned;
+            record.durable.reasoning = Some(ProtocolReasoning::Disabled);
+        })
+        .unwrap();
+    let prefix = SessionKey::new(key.as_str().chars().take(8).collect::<String>());
+    assert!(matches!(
+        service.session_info(&prefix),
+        Err(ServiceError::UnknownSession(_))
+    ));
+    let base = service.configuration.active();
+    let mut profile = base.default_profile().clone();
+    profile.default_provider = Some("test".into());
+    profile.default_model = Some("other".into());
+    service
+        .activate_config(&base, candidate(profile), catalog())
+        .unwrap();
+    let live = service.session_info(&key).unwrap();
+    assert_eq!(live.session, key);
+    assert_eq!(live.title.as_deref(), Some("current"));
+    assert_eq!(live.provider.as_deref(), Some("test"));
+    assert_eq!(live.model.as_deref(), Some("other"));
+    assert_eq!(live.reasoning, None);
+    let exact = service.session_info(&pinned).unwrap();
+    assert_eq!(exact.model.as_deref(), Some("scripted"));
+    assert_eq!(exact.reasoning, Some(ProtocolReasoning::Disabled));
+    service
+        .sessions
+        .require_mut(&key, |record| {
+            record.durable.agent_profile = Some("retired".into());
+        })
+        .unwrap();
+    assert!(
+        matches!(service.session_info(&key),Err(ServiceError::UnknownProfile(id)) if id=="retired")
+    );
+}
+
 fn candidate(profile: Config) -> ServiceConfig {
     ServiceConfig {
         default_agent: profile.id.clone(),

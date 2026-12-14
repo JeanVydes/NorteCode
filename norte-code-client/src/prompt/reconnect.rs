@@ -106,7 +106,9 @@ pub(super) async fn next<C: CancelSafeRead<Error = NetworkError>>(
                 if matches!(frame.message, Control::Heartbeat(_)) => {}
             (Frame::Event(_), Delivery::Duplicate { .. }) => {}
             (Frame::Event(_), Delivery::Deliver { .. })
-            | (Frame::Response(_), Delivery::Unsequenced) => return Ok(Some(item)),
+            // The upstream client validates an Attach gap and marks the
+            // delivery expired. Let the caller verify request correlation.
+            | (Frame::Response(_), Delivery::Unsequenced | Delivery::ReplayExpired { .. }) => return Ok(Some(item)),
             _ => return Err(PromptError::OutcomeUnknown),
         }
     }

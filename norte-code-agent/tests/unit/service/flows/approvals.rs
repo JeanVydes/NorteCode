@@ -1,4 +1,5 @@
 use super::super::*;
+mod observed;
 
 #[tokio::test]
 
@@ -794,6 +795,23 @@ async fn final_claim_checks_the_connection_that_answered_not_just_the_allow_bit(
     let (prepared, ()) = tokio::join!(policy.prepare(sid, 1, &call), async {
         notices.recv().await.expect("pending");
         let pending = service.pending_approvals(&key).unwrap();
+        for allow in [false, true] {
+            assert!(
+                service
+                    .resolve_approval_with_lease(
+                        &key,
+                        pending[0].id,
+                        allow,
+                        "stale",
+                        Some(Arc::new(|| false)),
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                service.pending_approvals(&key).unwrap()[0].id,
+                pending[0].id
+            );
+        }
         service
             .resolve_approval_with_lease(
                 &key,

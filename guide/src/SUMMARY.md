@@ -17,6 +17,7 @@
 - [CLI](reference/cli.md)
 - [Configuration](reference/configuration.md)
 - [Protocol](reference/protocol.md)
+- [RAEP 2 cutover acceptance](reference/raep-cutover.md)
 - [Runtime ownership](reference/runtime.md)
 - [Plugin runtime design (phase 0)](reference/plugin-runtime-design.md)
 - [Architecture checkpoint](reference/architecture-checkpoint.md)

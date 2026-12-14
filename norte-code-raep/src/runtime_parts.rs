@@ -23,6 +23,8 @@ pub struct PluginCatalogue {
 
 /// The runtime's inputs: the service's dependencies and the profiles.
 pub struct RuntimeParts<'a> {
+    /// The canonical workspace captured before loading the configuration.
+    pub workspace: std::path::PathBuf,
     /// The host's model construction and observation policy.
     pub factory: Arc<dyn norte_code_agent::ModelFactory>,
     /// The default agent: its configuration is the service's own.
@@ -61,23 +63,39 @@ pub(super) fn allowed_origins() -> Vec<String> {
     )
 }
 
-pub(super) fn auth_principals() -> std::collections::HashMap<String, String> {
-    std::env::var("NORTE_CODE_AUTH_USERS")
-        .ok()
-        .map(|users| {
-            users
-                .split(',')
-                .filter_map(|entry| {
-                    let (token, principal) = entry.split_once('=')?;
-                    if token.is_empty() || principal.is_empty() {
-                        None
-                    } else {
-                        Some((token.to_owned(), principal.to_owned()))
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// Bind every accepted token to exactly one principal. Do not fall back to
+/// anonymous access on a missing, malformed or partially decoded configuration.
+pub(super) fn auth_principals() -> Result<std::collections::HashMap<String, String>, &'static str> {
+    let mut principals = std::collections::HashMap::new();
+    let invalid = "invalid RAEP authentication configuration";
+    if let Some(value) = std::env::var_os("NORTE_CODE_AUTH_USERS") {
+        for entry in value.to_str().ok_or(invalid)?.split(',') {
+            let (token, subject) = entry.split_once('=').ok_or(invalid)?;
+            if !crate::local::valid_bearer(token)
+                || subject.trim() != subject
+                || subject.is_empty()
+                || subject.chars().any(char::is_control)
+                || subject == "anonymous"
+                || raep_types_v2::SubjectId::new(subject).is_err()
+                || principals
+                    .insert(token.to_owned(), subject.to_owned())
+                    .is_some()
+            {
+                return Err(invalid);
+            }
+        }
+    }
+    if let Some(value) = std::env::var_os("NORTE_CODE_AUTH_TOKEN") {
+        let token = value.into_string().map_err(|_| invalid)?;
+        if !crate::local::valid_bearer(&token) {
+            return Err(invalid);
+        }
+        principals.entry(token).or_insert_with(|| "default".into());
+    }
+    if principals.is_empty() {
+        return Err("a named RAEP credential is required");
+    }
+    Ok(principals)
 }
 
 /// Wires the 0600 `secrets.json` into every agent's config so a key the

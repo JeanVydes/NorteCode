@@ -10,6 +10,54 @@ use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
 use super::consumer::{Binding, PROMPT, Result};
 
+use std::sync::Arc;
+
+/// Fixture profile with a chosen stable identity.
+pub(super) fn named_profile(id: &str) -> norte_code_config::Agent {
+    norte_code_config::Agent {
+        id: id.to_owned(),
+        ..norte_code_config::Agent::default()
+    }
+}
+
+/// A model factory that always returns one scripted model.
+pub(super) struct SingleModel(pub(super) Arc<dyn norte::Model>);
+
+impl norte_code_agent::ModelFactory for SingleModel {
+    fn build(
+        &self,
+        _spec: &norte_code_agent::ModelSpec,
+        _capabilities: &norte::GenerationCapabilities,
+    ) -> std::result::Result<Arc<dyn norte::Model>, norte_code_agent::ServiceError> {
+        Ok(Arc::clone(&self.0))
+    }
+}
+
+fn scripted_capabilities() -> norte::GenerationCapabilitiesBuilder {
+    norte::GenerationCapabilities::builder()
+        .streaming(norte::StreamingGranularity::Delta)
+        .input(norte::Modality::Text)
+        .output(norte::Modality::Text)
+}
+
+/// The spec a scripted host session runs with.
+pub(super) fn scripted_spec() -> norte_code_agent::ModelSpec {
+    norte_code_agent::ModelSpec {
+        quirks: std::collections::BTreeSet::new(),
+        provider: "test".to_owned(),
+        model: "scripted".to_owned(),
+        endpoint: "https://example.invalid/v1".to_owned(),
+        api_key: norte_code_config::ApiKey::new("test"),
+        schema: norte_code_wire::catalog::WireSchema::OpenAI,
+        auth: None,
+        capabilities: scripted_capabilities()
+            .build()
+            .expect("valid scripted capabilities"),
+        headers: std::collections::BTreeMap::new(),
+        http: norte_code_config::ProviderHttpConfig::default(),
+    }
+}
+
 // Provision before constructing the router: only a new key returned by the
 // real host can acquire its first owner. Never claim a key on remote attach.
 pub(super) async fn provision(

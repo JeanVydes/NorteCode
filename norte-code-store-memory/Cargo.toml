@@ -18,7 +18,6 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-raep-types = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

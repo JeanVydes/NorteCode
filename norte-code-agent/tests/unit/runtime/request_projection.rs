@@ -95,3 +95,35 @@ fn structured_failed_and_multipart_results_are_not_editable() {
     rows[1].role = Role::Developer;
     assert!(!materialize(&ids, &mut rows, ids[2], &edits(&ids[1..2])));
 }
+
+#[test]
+fn mixed_result_row_rejects_the_whole_batch_even_when_the_part_matches() {
+    let (ids, mut rows) = source();
+    let (other_ids, other_rows) = source();
+    rows.extend(other_rows);
+    let mut nodes = ids.to_vec();
+    nodes.extend(other_ids);
+    let targets = [ids[1], other_ids[1]];
+    let mut eligible = rows.clone();
+    assert!(materialize(
+        &nodes,
+        &mut eligible,
+        other_ids[2],
+        &edits(&targets)
+    ));
+    for part in [0, 1] {
+        let mut request = rows.clone();
+        let extra = Part::ToolResult(ToolResultPart::text(CallId::new(), "another result"));
+        if part == 0 {
+            request[4].parts.push(extra);
+        } else {
+            request[4].parts.insert(0, extra);
+        }
+        let original = request.clone();
+        let mut batch = Vec::<ContextEdit>::from(edits(&targets));
+        batch[1].target.part = part;
+        let plan = batch.try_into().expect("two distinct coordinates");
+        assert!(!materialize(&nodes, &mut request, other_ids[2], &plan));
+        assert_eq!(request, original);
+    }
+}

@@ -1,6 +1,6 @@
 //! Bounded visible history and proven editable slots, shared by preparation and activation.
 use super::{E, Service, SessionKey};
-use crate::runtime::request_projection::editable;
+use crate::runtime::request_projection::editable_result;
 use norte::NodeId;
 use norte_code_wire::{
     HistoryWindowOutcome as Outcome, HistoryWindowRequest as Window, HistoryWindowVersion,
@@ -17,13 +17,8 @@ impl Service {
             .await
             .map_err(|_| E::Unavailable)?
             .message;
-        if message.role != norte::Role::Tool || message.origin.is_some() {
-            return Ok(false);
-        }
-        let [part] = message.parts.as_slice() else {
-            return Ok(false);
-        };
-        Ok(editable(part).is_some_and(|(call, _)| call_id == Some(call.to_string().as_str())))
+        Ok(editable_result(&message)
+            .is_some_and(|(call, _)| call_id == Some(call.to_string().as_str())))
     }
 
     pub(super) async fn visible_context_pages(

@@ -77,23 +77,16 @@ async fn check_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
         fields::<uploads_entity::Entity>(),
         sql("SELECT session_id, owner FROM main.raep_session_owners LIMIT 0"),
         sql("SELECT blob_id, owner FROM main.raep_global_artifacts LIMIT 0"),
-        sql("SELECT session_id, seq, frame FROM main.replay_frames LIMIT 0"),
-        sql("SELECT session_id, bytes FROM main.replay_usage LIMIT 0"),
         sql("SELECT node_id, blob_id FROM main.media_blob_parts LIMIT 0"),
         sql("SELECT session_id, blob_id FROM main.pending_steer_blobs LIMIT 0"),
     ] {
         db.query_one_raw(statement).await?;
     }
-    // An owner must be unique per session; the replay byte ceiling relies
-    // on both accounting triggers. Never recreate any of them on reopen.
-    let checks = sql(
-        "SELECT 1 WHERE
-         (SELECT count(*) FROM main.sqlite_schema WHERE type='trigger'
-            AND tbl_name='replay_frames' AND name IN ('replay_usage_insert','replay_usage_delete')) = 2
-         AND (SELECT count(*) FROM pragma_table_info('raep_session_owners') WHERE pk > 0) = 1
+    // An owner must be unique per session. Never recreate it on reopen.
+    let checks = sql("SELECT 1 WHERE
+         (SELECT count(*) FROM pragma_table_info('raep_session_owners') WHERE pk > 0) = 1
          AND EXISTS (SELECT 1 FROM pragma_table_info('raep_session_owners')
-            WHERE name='session_id' AND pk=1)",
-    );
+            WHERE name='session_id' AND pk=1)");
     if db.query_one_raw(checks).await?.is_none() {
         return Err(DbErr::Custom("incomplete host storage schema".into()));
     }

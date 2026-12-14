@@ -10,6 +10,8 @@ use norte_code_wire::ErrorCode as HostError;
 use raep_ports::RuntimeError;
 use raep_types_v2 as raep_types;
 
+mod tool;
+
 fn message_id(node: NodeId) -> Result<MessageId, RuntimeError> {
     MessageId::new(node.to_string()).map_err(|_| RuntimeError::InvalidIdentifier)
 }
@@ -63,6 +65,8 @@ pub(super) fn project(
     let event = match fact {
         TurnFact::Started(_) => lifecycle(ExecutionLifecycle::Active),
         TurnFact::Phase(_) => return Ok(None),
+        TurnFact::ToolStarted(call) => tool::status(execution, call, None)?,
+        TurnFact::ToolSettled { call, is_error } => tool::status(execution, call, Some(is_error))?,
         TurnFact::Opened(node) => output(MessageEvent::Opened(message_id(node)?)),
         TurnFact::Text {
             message,

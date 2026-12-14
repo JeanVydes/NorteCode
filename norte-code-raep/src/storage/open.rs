@@ -8,14 +8,10 @@ use std::sync::Arc;
 
 use norte_code_core::Store;
 use norte_code_core::directory::DirectoryBackend;
-use norte_code_core::replay::ReplayJournal;
 use norte_code_core::uploads::{MemoryUploadIndex, UploadIndex};
 use norte_code_store_sqlite::SqliteStore;
 
 use crate::storage::Backend;
-
-/// How many bytes of replay each backend keeps per session.
-const REPLAY_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The ports one backend answers, all sharing its storage.
 pub struct Storage {
@@ -25,8 +21,8 @@ pub struct Storage {
     pub blobs: Arc<dyn norte::BlobStore>,
     /// Sessions, telemetry, costs and the effect journal.
     pub directory: Arc<dyn DirectoryBackend>,
-    /// The frames a client can resume from.
-    pub replay: Arc<dyn ReplayJournal>,
+    /// Same pool/ownership as the domain stores, used by RAEP for admission.
+    pub(crate) sqlite: Option<Arc<SqliteStore>>,
     /// Upload metadata.
     pub uploads: Arc<dyn UploadIndex>,
 }
@@ -54,8 +50,11 @@ pub fn data_root(
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .ok_or("neither `XDG_DATA_HOME`, `HOME` nor `APPDATA` is set; pass --data-dir")?;
     let root = base.join("norte-code");
-    std::fs::create_dir_all(&root)
-        .map_err(|error| format!("could not create {}: {error}", root.display()))?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&root)?;
     Ok(root)
 }
 
@@ -80,11 +79,30 @@ pub async fn open(
         Backend::Memory => Ok(memory()),
         Backend::Sqlite => {
             let database = root.join("sessions.db");
-            let store = Arc::new(SqliteStore::open_for_unjournaled_host(&database).await?);
+            let store = match database.symlink_metadata() {
+                Ok(_) => {
+                    let store = SqliteStore::reopen_for_host(&database).await?;
+                    store.open_session_journal(crate::local::JOURNAL).await?;
+                    store
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let store = SqliteStore::create_for_host(&database).await?;
+                    store
+                        .initialize_session_journal(crate::local::JOURNAL)
+                        .await?;
+                    store
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if store.session_journal_requires_reconciliation().await? {
+                return Err("session journal needs reconciliation before serving".into());
+            }
+            store.verify_session_creation().await?;
+            let store = Arc::new(store);
             tracing::info!(database = %database.display(), "session database opened");
             Ok(Storage {
                 uploads: Arc::new(store.uploads()),
-                replay: Arc::new(store.replay(REPLAY_BYTES)),
+                sqlite: Some(store.clone()),
                 store: store.clone(),
                 blobs: store.clone(),
                 directory: store,
@@ -108,10 +126,7 @@ fn open_jsonl(root: &std::path::Path) -> Result<Storage, Box<dyn std::error::Err
             root.join("graph"),
         )?),
         blobs: blobs.clone(),
-        replay: Arc::new(norte_code_store_jsonl::JsonlReplayJournal::open(
-            root.join("replay"),
-            REPLAY_BYTES,
-        )),
+        sqlite: None,
         uploads: Arc::new(norte_code_store_jsonl::JsonlUploadIndex::open(
             root.join("uploads"),
             blobs,
@@ -126,9 +141,7 @@ fn memory() -> Storage {
         store: Arc::new(norte_code_store_memory::InMemoryStore::new()),
         blobs: Arc::new(norte::InMemoryBlobStore::new()),
         directory: Arc::new(norte_code_store_memory::InMemoryDirectory::new()),
-        replay: Arc::new(norte_code_store_memory::MemoryReplayJournal::new(
-            REPLAY_BYTES,
-        )),
+        sqlite: None,
         uploads: Arc::new(MemoryUploadIndex::default()),
     }
 }

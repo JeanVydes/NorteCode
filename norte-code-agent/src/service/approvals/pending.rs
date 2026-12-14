@@ -234,8 +234,9 @@ impl Service {
         self.resolve_approval_with_lease(key, id, allow, principal, None)
     }
 
-    /// Resolve through a verified host transport. The lease is rechecked at
-    /// final dispatch; a revoked controller cannot leave behind a usable grant.
+    /// Resolve through a verified host transport. Reject a stale controller
+    /// before consuming the pending id. The lease is independently rechecked
+    /// at final dispatch; revocation cannot leave behind a usable grant.
     /// Trusted in-process callers may omit the connection-specific check.
     ///
     /// # Errors
@@ -251,6 +252,12 @@ impl Service {
         if principal.trim().is_empty() {
             return Err(ServiceError::Approval(
                 "controller identity required".to_owned(),
+            ));
+        }
+        // Never invoke an external lease callback under the pending-state lock.
+        if lease.as_ref().is_some_and(|current| !current()) {
+            return Err(ServiceError::Approval(
+                "controller lease expired".to_owned(),
             ));
         }
         let (session, _, _) = self.require_record(key)?;

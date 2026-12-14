@@ -398,6 +398,31 @@ impl JobRegistry {
             .map(|job| job.terminal_tx.subscribe())
     }
 
+    /// The map is already ordered by id. Take a read-only view rather than
+    /// invoking `jobs()`, which would collect terminal entries across sessions.
+    pub(super) fn statuses(
+        &self,
+        session: SessionId,
+        limit: usize,
+    ) -> norte_code_wire::SessionJobs {
+        let entries = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut owned = entries
+            .values()
+            .filter(|job| job.summary.session == session);
+        let jobs = owned
+            .by_ref()
+            .take(limit)
+            .map(|job| norte_code_wire::SessionJobStatus {
+                id: job.summary.id.clone(),
+                state: job.summary.state.clone(),
+            })
+            .collect();
+        norte_code_wire::SessionJobs {
+            jobs,
+            has_more: owned.next().is_some(),
+        }
+    }
+
     /// The jobs of one session, oldest first. `None` means every session.
     pub(super) fn list(&self, session: Option<SessionId>) -> Vec<JobSummary> {
         let mut jobs = self.jobs();

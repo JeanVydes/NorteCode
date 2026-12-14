@@ -1,11 +1,10 @@
 //! Bounded, volatile observations for an embedded text execution.
 //! A window outlives the runner only while the embedding application holds it.
 mod committed;
+mod projection;
 use super::super::{Service, ServiceError, turn_names::TurnOrigin};
 use norte::id::NodeId;
-use norte_code_wire::{
-    Delta, ErrorCode, Phase, ServerEventKind as Kind, SessionKey, TurnPhaseName,
-};
+use norte_code_wire::{ErrorCode, Phase, SessionKey, TurnPhaseName};
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use uuid::Uuid;
@@ -28,6 +27,16 @@ pub enum TurnFact {
     Started(u64),
     /// A phase the runner observed.
     Phase(TurnPhaseName),
+    /// Runtime opened a tool-call cycle, including a refusal. This does not
+    /// prove authorization, dispatch, a committed result or an external effect.
+    ToolStarted(norte::CallId),
+    /// The runtime reported the outcome of this call, not its private result.
+    ToolSettled {
+        /// Opaque runtime identity, never an approval or control handle.
+        call: norte::CallId,
+        /// Covers failures and policy refusals without disclosing diagnostics.
+        is_error: bool,
+    },
     /// A committed assistant message with visible text.
     Opened(NodeId),
     /// One complete public part, not a speculative stream fragment.
@@ -93,12 +102,17 @@ impl Default for Windows {
 
 impl Windows {
     pub(in crate::service) fn reserve(&self) -> Result<Arc<Window>, ObserveError> {
+        self.reserve_for(false)
+    }
+
+    pub(super) fn reserve_for(&self, tool_status: bool) -> Result<Arc<Window>, ObserveError> {
         let permit = self
             .0
             .clone()
             .try_acquire_owned()
             .map_err(|_| ObserveError::Capacity)?;
         Ok(Arc::new(Window {
+            tool_status,
             id: Uuid::new_v4(),
             state: watch::channel(Prefix::default()).0,
             _permit: permit,
@@ -134,88 +148,10 @@ impl Prefix {
 }
 
 pub(in crate::service) struct Window {
+    pub(super) tool_status: bool,
     id: Uuid,
     state: watch::Sender<Prefix>,
     _permit: OwnedSemaphorePermit,
-}
-
-impl Window {
-    pub(in crate::service) fn record(&self, kind: Kind) {
-        let fact = match kind {
-            Kind::TurnStarted(start) => TurnFact::Started(start.turn),
-            Kind::TurnPhase(phase) => TurnFact::Phase(phase.phase),
-            Kind::Delta(delta) => match delta.delta {
-                // Only the immutable assistant node proves the final output.
-                Delta::Text { .. } | Delta::Refusal { .. } | Delta::Reasoning { .. } => return,
-                Delta::ToolArguments { .. } | Delta::Media { .. } => return self.interrupt(),
-            },
-            // These are not execution output. In particular, replay rows never become new text.
-            Kind::Committed(_)
-            | Kind::RequestReconstructed(_)
-            | Kind::MessageReplayed(_)
-            | Kind::CompactionStarted(_)
-            | Kind::CompactionFinished(_)
-            | Kind::SessionStats(_)
-            | Kind::RetryScheduled(_)
-            | Kind::RetryStarted(_)
-            | Kind::Error(_) => return,
-            _ => return self.interrupt(),
-        };
-        self.state.send_if_modified(|prefix| {
-            if prefix.ended() {
-                return false;
-            }
-            prefix.append(fact);
-            true
-        });
-    }
-
-    pub(in crate::service) fn interrupt(&self) {
-        self.state.send_if_modified(|prefix| {
-            if prefix.ended() {
-                return false;
-            }
-            prefix.failure = Some(TurnReadError::Indeterminate);
-            true
-        });
-    }
-
-    // Staging does not wake readers. The original admission releases this result.
-    pub(in crate::service) fn stage(&self, kind: Kind) {
-        let Kind::TurnFinished(end) = kind else {
-            return self.interrupt();
-        };
-        if !end.phase.is_idle() {
-            return self.interrupt();
-        }
-        self.state.send_if_modified(|prefix| {
-            if !prefix.ended() {
-                prefix.staged = Some(TurnFact::Finished {
-                    phase: end.phase,
-                    committed: end.committed,
-                    cancelled: end.cancelled,
-                    error: end.error,
-                    policy_stopped: end.policy_stop.is_some(),
-                    output_schema_valid: end.output_schema_valid,
-                });
-            }
-            false
-        });
-    }
-
-    pub(in crate::service) fn release(&self) {
-        self.state.send_if_modified(|prefix| {
-            if prefix.ended() {
-                return false;
-            }
-            if let Some(end) = prefix.staged.take() {
-                prefix.append(end);
-            } else {
-                prefix.failure = Some(TurnReadError::Indeterminate);
-            }
-            true
-        });
-    }
 }
 
 /// A volatile reader. Holding it retains a window slot, never an admission gate.

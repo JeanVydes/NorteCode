@@ -17,7 +17,7 @@ use raep_types_v2 as raep_types;
 use tokio::sync::mpsc;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-type Connection = Client<NetworkCarrier>;
+pub(super) type Connection = Client<NetworkCarrier>;
 
 pub(super) const PROMPT: &str = "Name a warm drink.";
 pub(super) const REPLY: &str = "Café con leche.";
@@ -48,7 +48,7 @@ pub(super) async fn round_trip(
     result
 }
 
-async fn connect(endpoint: &Endpoint, binding: Binding) -> Result<Connection> {
+pub(super) async fn connect(endpoint: &Endpoint, binding: Binding) -> Result<Connection> {
     let offer = Negotiate {
         client: ClientId::generate(),
         capabilities: vec![],
@@ -56,7 +56,7 @@ async fn connect(endpoint: &Endpoint, binding: Binding) -> Result<Connection> {
     Ok(Client::connect(binding.open(endpoint).await?, offer, 32).await?)
 }
 
-fn request(message: Request) -> Envelope<Request> {
+pub(super) fn request(message: Request) -> Envelope<Request> {
     Envelope::new(
         FrameId::generate(),
         Utc::now().timestamp_millis(),
@@ -65,7 +65,7 @@ fn request(message: Request) -> Envelope<Request> {
     )
 }
 
-async fn receive(client: &mut Connection) -> Result<Processed> {
+pub(super) async fn receive(client: &mut Connection) -> Result<Processed> {
     let item = client
         .receive_selectable()
         .await?
@@ -78,7 +78,7 @@ async fn receive(client: &mut Connection) -> Result<Processed> {
     Ok(item)
 }
 
-fn answer(item: Processed, id: &FrameId) -> Result<Response> {
+pub(super) fn answer(item: Processed, id: &FrameId) -> Result<Response> {
     if let Correlated::Answer { request, .. } = item.correlation
         && &request == id
         && let Frame::Response(response) = item.frame
@@ -143,7 +143,7 @@ async fn assert_unapplied(client: &mut Connection, position: &StreamPosition) ->
     Ok(())
 }
 
-async fn confirm(client: &mut Connection, item: &Processed) -> Result<()> {
+pub(super) async fn confirm(client: &mut Connection, item: &Processed) -> Result<()> {
     let Frame::Event(event) = &item.frame else {
         return Err("expected an applied event".into());
     };
@@ -161,7 +161,7 @@ async fn confirm(client: &mut Connection, item: &Processed) -> Result<()> {
 
 // Live events and their admission receipt can arrive in either order. Deliberately
 // stop *before* applying the terminal, even if the receipt is still outstanding.
-async fn until_terminal(
+pub(super) async fn until_terminal(
     client: &mut Connection,
     id: &FrameId,
     output: &mut MessageAssembler,

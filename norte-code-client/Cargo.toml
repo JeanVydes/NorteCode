@@ -16,32 +16,22 @@ native = [
     "dep:raep-client",
     "dep:raep-net",
     "dep:raep-types-v2",
-    "dep:tokio",
-    "dep:tokio-stream",
-    "reqwest/rustls-tls",
+    "dep:url",
 ]
 
 [dependencies]
-async-trait = { workspace = true }
 chrono = { workspace = true }
-futures-core = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
 raep-client = { workspace = true, optional = true }
 raep-net = { workspace = true, optional = true }
-raep-types = { workspace = true }
 raep-types-v2 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-futures-util = { workspace = true }
-# Not the workspace dependency: the browser build must not pull TLS, and the
-# REST surface compiles for wasm on fetch alone.
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
-tokio-stream = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = "0.3"
+[dev-dependencies]
+tokio = { workspace = true }
 
 [lints]
 workspace = true

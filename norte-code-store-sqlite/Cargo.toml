@@ -34,7 +34,6 @@ raep-core = { workspace = true }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-testing = { workspace = true }
-raep-types = { workspace = true }
 raep-ports = { workspace = true }
 raep-types-v2 = { workspace = true }
 tokio = { workspace = true }

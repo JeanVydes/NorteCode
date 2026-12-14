@@ -3,11 +3,12 @@
 ## Install
 
 ```sh
-cargo install --git https://github.com/JeanVydes/NorteCode --branch main norte-code-cli --force
+cargo build --locked --bin norte
 ```
 
-`--force` reinstalls the binary, so the same command is how you update to the
-latest `main` build. You need Rust 1.94 or newer.
+The development binary is `target/debug/norte`. Use it in the examples
+if you do not have this checkout's executable on PATH. Rust 1.94 or newer
+is required.
 
 ## Start the service and name a model
 
@@ -40,27 +41,23 @@ and where keys come from.
 ## Run your first prompt
 
 ```sh
-norte
+norte --persists --prompt "Explain this workspace."
+norte --session-id SESSION --prompt "Continue."
+norte operations
 ```
 
-With no subcommand, `norte` opens the TUI: it restarts the local service in the
-current directory when no other TUI is open, and attaches when one is. Type
-your first message and press Enter. `norte tui` attaches without restarting
-anything.
-
-The footer shows the running session totals and a suggestion
-for the command you are typing. Type `/help` for the chat commands, `/exit` or
-Ctrl-D to leave.
+Use the session ID returned on stderr by the first prompt. A successful
+headless prompt writes its settled answer to stdout. Discovery lists the
+read contracts that this client understands; access to the chosen session
+is authorized when the operation is invoked. The previous TUI is not part
+of this candidate.
 
 ## Inspect what happened
 
 ```sh
 norte service status
-norte service telemetry overview --window day
+norte service logs --follow
 ```
-
-`telemetry` is local request counts, tokens, cache, tools and latency. It never
-leaves the machine.
 
 ## Where data lives
 

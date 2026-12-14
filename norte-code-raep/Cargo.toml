@@ -9,13 +9,6 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-local-raep2 = [
-    "dep:raep-types-v2",
-    "dep:raep-ports",
-    "dep:raep-server",
-    "dep:raep-http",
-    "norte-code-store-sqlite/session-journal",
-]
 otel = ["norte-code-agent/otel", "norte/otel"]
 
 [[example]]
@@ -23,10 +16,11 @@ name = "otel_bench_host"
 required-features = ["otel"]
 
 [dependencies]
-raep-types-v2 = { workspace = true, optional = true }
-raep-ports = { workspace = true, optional = true }
-raep-server = { workspace = true, optional = true }
-raep-http = { workspace = true, optional = true }
+raep-types-v2 = { workspace = true }
+raep-ports = { workspace = true }
+raep-server = { workspace = true }
+raep-http = { workspace = true }
+schemars = { workspace = true }
 serde_ignored = { workspace = true }
 norte-code-config = { path = "../norte-code-config" }
 axum = { workspace = true }
@@ -38,12 +32,11 @@ norte-code-agent = { path = "../norte-code-agent" }
 norte-code-core = { path = "../norte-code-core" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
-norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
+norte-code-store-sqlite = { path = "../norte-code-store-sqlite", features = ["session-journal"] }
 norte-code-wire = { path = "../norte-code-wire" }
 norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte = { workspace = true }
-raep-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -57,11 +50,6 @@ zip = { workspace = true }
 
 [dev-dependencies]
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
-norte-code-store-sqlite = { path = "../norte-code-store-sqlite", features = ["session-journal"] }
-raep-types-v2 = { workspace = true }
-raep-ports = { workspace = true }
-raep-server = { workspace = true }
-raep-http = { workspace = true }
 raep-client = { workspace = true }
 raep-net = { workspace = true }
 raep-transport = { workspace = true }

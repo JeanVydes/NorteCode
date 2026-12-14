@@ -5,6 +5,7 @@ use norte_code_wire::{
 };
 use std::sync::Arc;
 
+mod info;
 mod lookup;
 use super::session_record::{ChildSessionMetadata, ChildTerminalState};
 use super::{Service, ServiceError, SessionRecord};
@@ -188,27 +189,7 @@ impl Service {
         self.sessions.inspect(|records| {
             records
                 .iter()
-                .map(|(key, record)| SessionInfo {
-                    session: key.clone(),
-                    title: record.durable.title.clone(),
-                    title_source: record.durable.title_source,
-                    provider: record.durable.spec.as_ref().map(|s| s.provider.clone()),
-                    model: record.durable.spec.as_ref().map(|s| s.model.clone()),
-                    created_at: Some(record.durable.created_at.to_rfc3339()),
-                    updated_at: record.live.activity_at_ms.and_then(|milliseconds| {
-                        chrono::DateTime::from_timestamp_millis(milliseconds)
-                            .map(|moment| moment.to_rfc3339())
-                    }),
-                    last_activity_at: record.live.last_interaction_at_ms.and_then(|milliseconds| {
-                        chrono::DateTime::from_timestamp_millis(milliseconds)
-                            .map(|moment| moment.to_rfc3339())
-                    }),
-                    turn_count: Some(record.live.last_turn),
-                    phase: record.phase(),
-                    reasoning: record.durable.reasoning.clone(),
-                    parent: record.durable.delegation.parent_client.clone(),
-                    archived: record.durable.archived,
-                })
+                .map(|(key, record)| info::project(key, record, record.durable.spec.as_ref()))
                 .collect()
         })
     }

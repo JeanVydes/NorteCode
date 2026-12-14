@@ -2,6 +2,62 @@ use super::super::*;
 use norte_code_wire::JobStateExt;
 
 #[tokio::test]
+async fn job_status_page_filters_before_limiting_without_expiring_output() {
+    let service = service();
+    let key = service.start_session(None).await.unwrap();
+    let other = service.start_session(None).await.unwrap();
+    service.configure_job_limits(8, 0);
+    let start = |key: &SessionKey| {
+        let engine = service.require_record(key).unwrap().0;
+        service.jobs.start(
+            engine,
+            CallId::new(),
+            "private label",
+            Arc::new(norte::Cancellation::new()),
+        )
+    };
+    let foreign = start(&other);
+    let first = start(&key);
+    service.jobs.write_id(&first, "private output");
+    service.jobs.finish(&first, Some(0));
+    let second = start(&key);
+    let page = service.session_job_statuses(&key, 1).unwrap();
+    assert!(page.has_more);
+    assert_eq!(page.jobs.len(), 1);
+    assert_eq!(page.jobs[0].id, first);
+    assert_eq!(page.jobs[0].state, JobState::Completed);
+    let page = service.session_job_statuses(&key, 2).unwrap();
+    assert!(!page.has_more);
+    assert_eq!(page.jobs.len(), 2);
+    assert_eq!(page.jobs[1].id, second);
+    assert_eq!(page.jobs[1].state, JobState::Running);
+    let page = service.session_job_statuses(&other, 100).unwrap();
+    assert!(!page.has_more);
+    assert_eq!(page.jobs.len(), 1);
+    assert_eq!(page.jobs[0].id, foreign);
+    assert!(service.session_job_statuses(&key, 0).is_none());
+    assert!(service.session_job_statuses(&key, 101).is_none());
+    assert!(
+        service
+            .session_job_statuses(&SessionKey::new("absent".to_owned()), 1)
+            .is_none()
+    );
+    assert_eq!(
+        service.session_job(&key, &first).unwrap().output,
+        "private output"
+    );
+    assert_eq!(
+        service
+            .session_job_with_output_retention(&key, &first)
+            .unwrap()
+            .output,
+        ""
+    );
+    service.jobs.finish(&foreign, Some(0));
+    service.jobs.finish(&second, Some(0));
+}
+
+#[tokio::test]
 
 async fn a_finished_job_can_start_a_turn_without_a_new_message() {
     let mut config = config();

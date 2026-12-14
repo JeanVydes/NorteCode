@@ -43,7 +43,7 @@ impl ReplayedKind {
 /// when. A host that keeps more — a rewound flag, an origin, a tool call —
 /// maps it onto these fields; the data the wire has no field for stays in
 /// `provenance`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryItem {
     /// The item's stable id.
@@ -70,8 +70,8 @@ pub struct HistoryItem {
     pub call_id: Option<String>,
 }
 
-/// One page of a session's history, answering [`crate::ClientRequestKind::HistoryGet`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// One ordered, authorized page of a session's committed history.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryPage {
     /// An older compaction cannot be verified. Not an execution or transport error.
@@ -84,6 +84,23 @@ pub struct HistoryPage {
     /// Exclusive turn cursor for the preceding page, when provided by the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+}
+
+/// Exact product operation name for reading a page through RAEP 2 Invoke.
+pub const HISTORY_PAGE_OPERATION: &str = "norte.history.page";
+/// Opaque version string for the history page operation.
+pub const HISTORY_PAGE_VERSION: &str = "1";
+
+/// A bounded history request for the session authorized by its resource.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryPageRequest {
+    /// Exclusive opaque turn cursor returned by a previous page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_turn_id: Option<String>,
+    /// Target item count. The host preserves a turn's integrity.
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: u16,
 }
 
 /// One page of a session's history, as the host sends it.
@@ -246,7 +263,7 @@ pub struct HistorySideEffectPayload {
     /// The tool the model called.
     pub tool_name: String,
     /// What it may have changed, as RAEP classifies it.
-    pub side_effects: raep_types::ToolSideEffects,
+    pub side_effects: crate::ToolSideEffects,
 }
 
 /// The role a portable text history may carry.

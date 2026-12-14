@@ -48,7 +48,7 @@ pub struct SessionAttachedPayload {
     /// Whether attaching created the session.
     pub created: bool,
     /// Whether this client can control the session.
-    pub mode: raep_types::AttachMode,
+    pub mode: crate::ControlRole,
     /// The client identity assigned by the host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
@@ -69,7 +69,7 @@ impl Default for SessionAttachedPayload {
     fn default() -> Self {
         Self {
             created: false,
-            mode: raep_types::AttachMode::Controller,
+            mode: crate::ControlRole::Controller,
             client_id: None,
             last_seq: 0,
             replay: ReplayMeta::default(),
@@ -119,7 +119,7 @@ pub struct CanonicalAttachmentState {
     /// The `revoked` value.
     pub revoked: bool,
     /// The `mode` value.
-    pub mode: raep_types::AttachMode,
+    pub mode: crate::ControlRole,
     #[serde(default)]
     /// The `active_turn` value.
     pub active_turn: Option<crate::ActiveTurnInfo>,

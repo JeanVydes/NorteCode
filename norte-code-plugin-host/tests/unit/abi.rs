@@ -31,3 +31,44 @@ fn a_loaded_library_resolves_to_its_declared_plugin_name() {
         Some("different-plugin-name")
     );
 }
+
+// The marker has no factory. Opening a library may still execute native
+// initializers; this test checks the order of validation and factory lookup.
+#[cfg(target_os = "linux")]
+#[test]
+fn native_loader_rejects_abi_16_before_factory_lookup() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{fs, os::unix::fs::DirBuilderExt, path::Path, process::Command};
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../benchmarks/extensions/bookmark-fixture/legacy_abi.c");
+    let directory = std::env::temp_dir().join(format!("norte-abi-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new().mode(0o700).create(&directory)?;
+    for version in [16, PLUGIN_ABI_VERSION] {
+        let path = directory.join(format!("marker-{version}.so"));
+        let status = Command::new("cc")
+            .args(["-shared", "-fPIC"])
+            .arg(format!("-DSTALE_ABI={version}"))
+            .arg(&source)
+            .arg("-o")
+            .arg(&path)
+            .status()?;
+        assert!(status.success(), "could not build ABI marker {version}");
+        let error = super::load_one(&path).err().ok_or("marker was accepted")?;
+        fs::remove_file(path)?;
+        if version == 16 {
+            assert_eq!(
+                error,
+                format!("was built against plugin interface 16, host speaks {PLUGIN_ABI_VERSION}")
+            );
+        } else {
+            // Positive control: the same fixture with a matching version
+            // must reach factory lookup, but cannot construct a plugin.
+            assert!(
+                error.starts_with("does not export create_plugin:"),
+                "{error}"
+            );
+        }
+    }
+    fs::remove_dir(directory)?;
+    Ok(())
+}

@@ -1,48 +1,31 @@
-//! Listener admission and orderly shutdown of the domain and transport.
-use crate::{NorteCodeRaepHost, Service, router};
+//! Stop transport admission before asking the host to drain.
+use norte_code_agent::Service;
 use std::{sync::Arc, time::Duration};
-
-const TRANSPORT_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) async fn serve(
     listener: tokio::net::TcpListener,
-    host: Arc<NorteCodeRaepHost>,
+    router: axum::Router,
     service: Arc<Service>,
+    stop: impl Future<Output = ()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let delegation = host.spawn_delegation_drain()?;
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = axum::serve(listener, router(Arc::clone(&host))).with_graceful_shutdown(async {
+    let (send, stopped) = tokio::sync::oneshot::channel();
+    let server = axum::serve(listener, router).with_graceful_shutdown(async {
         let _ = stopped.await;
     });
     let server = std::future::IntoFuture::into_future(server);
     tokio::pin!(server);
-
-    // Signal axum before draining domain work, so it stops accepting new connections.
-    let outcome = tokio::select! {
+    let result = tokio::select! {
         result = &mut server => Some(result),
-        () = shutdown_signal() => None,
+        () = stop => None,
     };
-    let _ = stop.send(());
-    host.close_turn_admission();
+    let _ = send.send(());
     let drained = service.shutdown().await;
-    delegation.abort();
-    if let Err(error) = delegation.await
-        && !error.is_cancelled()
-    {
-        tracing::warn!(%error, "delegation event drain failed");
-    }
-    // A stalled store or service must never be reported as a successful drain.
-    // Timing out this wait does not abandon the host-owned shutdown task.
-    let forwarded =
-        tokio::time::timeout(TRANSPORT_DRAIN_TIMEOUT, host.shutdown_turn_streams()).await;
-    drained?;
-    forwarded?;
-    if let Some(result) = outcome {
+    if let Some(result) = result {
         result?;
     } else {
-        // A client holding a connection open must not indefinitely postpone process exit.
-        tokio::time::timeout(TRANSPORT_DRAIN_TIMEOUT, server).await??;
+        tokio::time::timeout(Duration::from_secs(10), server).await??;
     }
+    drained?;
     Ok(())
 }
 
@@ -53,7 +36,7 @@ pub(super) async fn serve(
 /// the background: the shell leaves `SIGINT` ignored in a background job, so
 /// without a handler of its own the server would ignore the signal that
 /// usually stops it.
-async fn shutdown_signal() {
+pub(super) async fn shutdown_signal() {
     let interrupt = async {
         if let Err(error) = tokio::signal::ctrl_c().await {
             eprintln!("norte-code: could not listen for Ctrl+C: {error}");

@@ -9,6 +9,7 @@ use norte_code_plugin_api::{
 use std::sync::Arc;
 
 const ID: &str = "public-bookmark";
+const STATUS: &str = "bookmark-status";
 struct Fixture;
 
 impl SessionExtension for Fixture {
@@ -27,6 +28,10 @@ impl SessionExtension for Fixture {
         manifest
             .contributions
             .insert("tool.bookmark_read".into(), ContributionKind::Strategy);
+        manifest.contributions.insert(
+            format!("session.public-read.{STATUS}"),
+            ContributionKind::Observation,
+        );
         manifest
     }
 
@@ -68,15 +73,48 @@ impl SessionExtension for Fixture {
                 choices,
             })
             .collect();
-        vec![ActionContribution {
-            command: CommandSpec {
-                name,
-                description: "Bookmark public history in the current session.".into(),
-                arguments,
+        let Ok(status) = CommandName::new(STATUS) else {
+            return Vec::new();
+        };
+        vec![
+            ActionContribution {
+                command: CommandSpec {
+                    name: status,
+                    description: "Read bookmark presence and revision without its contents.".into(),
+                    arguments: Vec::new(),
+                },
+                action: Arc::new(Status),
             },
-            action: Arc::new(bookmark::Bookmark),
-        }]
+            ActionContribution {
+                command: CommandSpec {
+                    name,
+                    description: "Bookmark public history in the current session.".into(),
+                    arguments,
+                },
+                action: Arc::new(bookmark::Bookmark),
+            },
+        ]
     }
 }
 
 norte_code_plugin_host::export_plugin!(norte_code_plugin_host::ExtensionPlugin::new(&Fixture));
+
+struct Status;
+#[async_trait::async_trait]
+impl norte_code_plugin_api::SessionAction for Status {
+    async fn run(
+        &self,
+        arguments: &[String],
+        ops: &dyn norte_code_plugin_api::SessionOperations,
+    ) -> Result<String, ExtensionError> {
+        if !arguments.is_empty() {
+            return Err(ExtensionError::Invalid);
+        }
+        let snapshot = ops.state().await?;
+        Ok(format!(
+            "bookmark revision={} present={}",
+            snapshot.revision,
+            snapshot.value.is_some()
+        ))
+    }
+}

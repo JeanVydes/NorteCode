@@ -85,7 +85,7 @@ pub struct AttachmentStateEvent {
     #[serde(default)]
     pub revoked: bool,
     /// Whether the connection can control the session.
-    pub mode: raep_types::AttachMode,
+    pub mode: crate::ControlRole,
     /// The turn active when the connection attached, if any.
     pub active_turn: Option<ActiveTurnInfo>,
 }

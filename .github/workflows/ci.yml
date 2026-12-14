@@ -23,7 +23,7 @@ jobs:
         run: |
           python3 -B tools/test_architecture_checks.py
           python3 -B benchmarks/live-storage/test_route.py
-          python3 -B tools/architecture_check.py
+          python3 -B tools/architecture_check.py --raep2-only
       - name: Source size and duplicate blocks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -72,78 +72,27 @@ jobs:
       - name: Build the CLI
         run: cargo build --locked --bin norte
 
-      - name: Terminal acceptance dependency
+      # The previous PTY and /raep/v1 fixtures remain in Git as historical
+      # controls; they cannot certify this RAEP 2-only headless binary.
+      - name: Managed RAEP 2 daemon and headless CLI acceptance
+        shell: bash
         run: |
-          if ! command -v tmux >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y tmux
-          fi
-
-      - name: Runtime composition and extension acceptance
-        run: |
-          python3 -B benchmarks/extensions/minimal_distribution.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/review_tools.py --binary target/debug/norte --skills
-          python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/prompt_guidance.py --binary target/debug/norte --turns
-          python3 -B benchmarks/extensions/summary_recipe.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/retention.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/prepared_checkpoint.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/budgeted_summary.py --binary target/debug/norte
-          python3 -B norte-code-tui/tests/summary_review_pty.py --daemon target/debug/norte --tui target/debug/norte
-          cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --lib --example alternate_context --example bookmark_upgrade --example fixed_recipe --target-dir target
-          for version in 14 15; do
-            cc -shared -fPIC -DSTALE_ABI="$version" benchmarks/extensions/bookmark-fixture/legacy_abi.c -o "target/debug/liblegacy_abi_$version.so"
-          done
-          python3 -B benchmarks/extensions/fixed_recipe.py target/debug/norte target/debug/examples/libfixed_recipe.so target/debug/liblegacy_abi_{14,15}.so
-          python3 -B benchmarks/extensions/bookmark_controller.py --binary target/debug/norte --fixture target/debug/libpublic_bookmark_fixture.so
-          python3 -B benchmarks/extensions/context_strategy_swap.py --binary target/debug/norte --fixture target/debug/examples/libalternate_context.so --compose-guidance
-          for backend in sqlite jsonl; do
-            python3 -B benchmarks/extensions/bookmark_upgrade.py --binary target/debug/norte --v1 target/debug/libpublic_bookmark_fixture.so --v2 target/debug/examples/libbookmark_upgrade.so --backend "$backend"
-          done
-          python3 -B benchmarks/extensions/inference.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/composition.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/composition_reload.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/orphan_work.py --binary target/debug/norte
-          python3 -B benchmarks/extensions/group_status.py --binary target/debug/norte
-          python3 -B norte-code-cli/tests/headless_reconnect.py target/debug/norte
-          for boundary in queued dispatch settled; do
-            python3 -B benchmarks/extensions/child_messages.py --binary target/debug/norte --crash "$boundary"
-          done
-          python3 -B benchmarks/replay-latency/sqlite_steps.py --binary target/debug/norte
-          python3 -B benchmarks/replay-latency/sqlite_node_limit.py --binary target/debug/norte
-
-      - name: Detached orchestration and terminal takeover
-        run: |
-          python3 -B benchmarks/replay-latency/autonomous.py --binary target/debug/norte --mode detached --orchestration --takeover
-
-      - name: Streaming milestones with SDK telemetry
-        run: |
-          cargo build --locked -p norte-code-raep --example otel_bench_host --features otel
-          python3 -B tools/benchmark-harness/otel_phases.py --binary target/debug/norte --host target/debug/examples/otel_bench_host --out "$RUNNER_TEMP/otel-phases" --iterations 1 --backends memory
+          set -euo pipefail
+          cargo test --locked -p norte-code-cli --test managed_plugins -- --test-threads=1
+          cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --lib --target-dir target
+          export NC_BOOKMARK_FIXTURE="$PWD/target/debug/libpublic_bookmark_fixture.so"
+          export NC_BOOKMARK_SHA256="$(sha256sum "$NC_BOOKMARK_FIXTURE" | cut -d' ' -f1)"
+          log="$RUNNER_TEMP/norte-bookmark-managed.log"
+          cargo test --locked -p norte-code-cli --test managed_plugins \
+            bookmark::managed_external_bookmark_requires_separate_read_state_grant -- --exact --ignored \
+            | tee "$log"
+          grep -Fq '1 passed; 0 failed' "$log"
 
       - name: Configuration tables
         run: python3 tools/config_docs.py --check
 
       - name: Skill recipes
         run: ./tools/skill_recipes.sh
-
-      - name: Local RAEP 2 terminal acceptance (opt-in)
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --locked --features local-raep2 --bin norte
-          export NORTE_TEST_CLI_BIN="$PWD/target/debug/norte"
-          test_log="$RUNNER_TEMP/norte-raep-terminal-test.log"
-          cargo test --locked -p norte-code-raep --features local-raep2 --lib -- \
-            --ignored --exact host::tests::raep_interop::cli::local::daemon::real_service_serve_and_tui_continue_one_session \
-            | tee "$test_log"
-          grep -Fq '1 passed; 0 failed' "$test_log"
-          operator_log="$RUNNER_TEMP/norte-raep-operator-test.log"
-          cargo test --locked -p norte-code-raep --features local-raep2 --lib -- \
-            --ignored --exact host::tests::raep_interop::cli::local::daemon::operator::real_service_serve_provisions_tui_dialogue \
-            | tee "$operator_log"
-          grep -Fq '1 passed; 0 failed' "$operator_log"
 
   msrv:
     name: minimum Rust version

@@ -31,6 +31,7 @@ const SCHEMA: [&str; 4] = [
 ];
 
 pub(super) enum Access {
+    AdoptCopy,
     Create,
     Reopen,
 }
@@ -179,7 +180,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         };
         let tx = journal.writer().await?;
         let expected = layout();
-        if matches!(access, Access::Create) {
+        if matches!(access, Access::Create | Access::AdoptCopy) {
             let existing = tx
                 .query_one_raw(sql(
                     "SELECT 1 FROM main.settings WHERE key = ?",
@@ -189,6 +190,9 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
                 .map_err(backend)?;
             if existing.is_some() || !inventory(&tx, 1).await?.is_empty() {
                 return Err(invalid());
+            }
+            if matches!(access, Access::AdoptCopy) {
+                super::adoption::install(&tx).await?;
             }
             for ddl in SCHEMA {
                 tx.execute_unprepared(ddl).await.map_err(backend)?;

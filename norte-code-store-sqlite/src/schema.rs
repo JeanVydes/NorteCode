@@ -230,8 +230,6 @@ async fn collect_blobs(
     Ok(())
 }
 
-pub(super) const REPLAY_TABLE: &str = include_str!("replay/schema.sql");
-
 pub(super) const MEDIA_VIEW: &str = "
 CREATE VIEW IF NOT EXISTS media_blob_parts AS
 SELECT nodes.id AS node_id,

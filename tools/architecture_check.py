@@ -6,10 +6,12 @@ target/feature declaration, even when a target isn't installed here. Dev-only
 edges are test fixtures, not production dependencies.
 """
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,8 +80,33 @@ def violations(packages):
         yield f"execution depends on a frontend or durable backend: norte-code-agent -> {forbidden}"
 
 
+def cutover_lock_violations(lock):
+    """The final lock must resolve one upstream RAEP transport generation."""
+    upstream = "git+https://github.com/JeanVydes/RAEP.git"
+    pinned_v2 = "505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+    required = {"raep-client", "raep-http", "raep-ports", "raep-server", "raep-types"}
+    present = set()
+    for package in lock.get("package", []):
+        name = package.get("name", "")
+        source = package.get("source", "")
+        if not (name.startswith("raep-") or source.startswith(upstream)):
+            continue
+        if source != f"{upstream}?rev={pinned_v2}#{pinned_v2}":
+            yield f"unsupported RAEP lock entry: {name} {package.get('version', '?')}"
+        else:
+            present.add(name)
+    if missing := sorted(required - present):
+        yield "required RAEP 2 lock entries missing: " + ", ".join(missing)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raep2-only", action="store_true", help="require the final single-pin RAEP graph")
+    args = parser.parse_args()
     errors = list(violations(members()))
+    if args.raep2_only:
+        with (ROOT / "Cargo.lock").open("rb") as lock:
+            errors.extend(cutover_lock_violations(tomllib.load(lock)))
     if errors:
         sys.exit("\n".join(errors))
     print("Workspace dependency boundaries OK.")

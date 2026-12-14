@@ -1,7 +1,7 @@
-//! Execution control is authorized only by the test binding: RAEP serializes controller replacement with reservation,
+//! RAEP serializes controller replacement with reservation,
 //! not with the later runtime call. An already admitted signal may therefore
 //! race takeover. `InvocationContext` has no attachment generation to recheck.
-//! Replay of a cancellation receipt is limited to this volatile RAEP journal.
+//! Signals are limited to the exact execution admitted under that authority.
 use super::{Executions, Retained};
 use norte_code_wire::SessionKey;
 use raep_ports::{
@@ -31,18 +31,12 @@ impl Executions {
             .then_some(retained))
     }
 
-    // Only the volatile test fixture exercises cancellation races. Local
-    // reopening must not expose execution control or replay such a request.
-    fn permits_control(&self) -> bool {
-        !self.sessions.is_restricted_root()
-    }
-
     pub(super) async fn request_cancel(
         &self,
         ctx: &InvocationContext,
         execution: &ExecutionId,
     ) -> Result<(), RuntimeError> {
-        if !self.permits_control() {
+        if !self.sessions.permits_control() {
             return Err(RuntimeError::Unsupported);
         }
         if !matches!(ctx.key().resource(), ResourceRef::Execution(id) if id == execution) {
@@ -86,7 +80,9 @@ impl Authorizer for Executions {
         };
         Box::pin(async move {
             Ok(
-                if self.permits_control() && self.owned(principal, execution).await?.is_some() {
+                if self.sessions.permits_control()
+                    && self.owned(principal, execution).await?.is_some()
+                {
                     Authorization::Allowed
                 } else {
                     Authorization::Denied {

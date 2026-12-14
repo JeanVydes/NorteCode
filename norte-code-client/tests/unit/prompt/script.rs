@@ -47,6 +47,102 @@ impl Script<'_> {
             .push_back(Envelope::new(FrameId::generate(), 1, meta, value).into());
     }
 
+    fn tools(&mut self, execution: &ExecutionId) -> [u64; 4] {
+        use raep_types_v2::{ToolCallId, ToolObservation, ToolResult, ToolSettlement};
+        let first = ToolCallId::generate();
+        let second = ToolCallId::generate();
+        let event = |value| {
+            Event::Tool(Observed {
+                execution: execution.clone(),
+                value,
+            })
+        };
+        let settled = |id| {
+            ToolObservation::Settled(ToolSettlement {
+                id,
+                result: ToolResult::Success(
+                    Content::new(vec![ContentPart::Text("not the answer".into())]).unwrap(),
+                ),
+            })
+        };
+        if self.case == Case::ToolUnknown {
+            self.event(1, event(settled(first)));
+            return [2, 3, 4, 5];
+        }
+        if let Case::ToolPrefaces(count) = self.case {
+            let preface = |value| {
+                Event::Message(Observed {
+                    execution: execution.clone(),
+                    value,
+                })
+            };
+            let mut seq = 1;
+            for _ in 0..count {
+                let id = MessageId::generate();
+                let call = ToolCallId::generate();
+                self.event(seq, preface(MessageEvent::Opened(id.clone())));
+                self.event(
+                    seq.saturating_add(1),
+                    preface(MessageEvent::PartAdded(PartAdded {
+                        message: id.clone(),
+                        index: 0,
+                        part: ContentPart::Text("preface".into()),
+                    })),
+                );
+                self.event(seq.saturating_add(2), preface(MessageEvent::Closed(id)));
+                self.event(
+                    seq.saturating_add(3),
+                    event(ToolObservation::Started(call.clone())),
+                );
+                self.event(seq.saturating_add(4), event(settled(call)));
+                seq = seq.saturating_add(5);
+            }
+            return [
+                seq,
+                seq.saturating_add(1),
+                seq.saturating_add(2),
+                seq.saturating_add(3),
+            ];
+        }
+        if self.case == Case::Tools {
+            let id = MessageId::generate();
+            let preface = |value| {
+                Event::Message(Observed {
+                    execution: execution.clone(),
+                    value,
+                })
+            };
+            self.event(1, preface(MessageEvent::Opened(id.clone())));
+            self.event(
+                2,
+                preface(MessageEvent::PartAdded(PartAdded {
+                    message: id.clone(),
+                    index: 0,
+                    part: ContentPart::Text("preface".into()),
+                })),
+            );
+            self.event(3, preface(MessageEvent::Closed(id)));
+            self.event(4, event(ToolObservation::Started(first.clone())));
+            self.event(5, event(ToolObservation::Started(second.clone())));
+            self.event(6, event(settled(second)));
+            self.event(7, event(settled(first)));
+            return [8, 9, 10, 11];
+        }
+        self.event(1, event(ToolObservation::Started(first.clone())));
+        match self.case {
+            Case::ToolDuplicate => self.event(2, event(ToolObservation::Started(first))),
+            Case::ToolWrongExecution => self.event(
+                2,
+                Event::Tool(Observed {
+                    execution: ExecutionId::generate(),
+                    value: settled(first),
+                }),
+            ),
+            _ => return [2, 3, 4, 5],
+        }
+        [3, 4, 5, 6]
+    }
+
     fn observations(&mut self, execution: ExecutionId, history: bool) {
         let message = MessageId::generate();
         let part = match (history, &self.case) {
@@ -56,6 +152,19 @@ impl Script<'_> {
         };
         let [open, add, close, end] = if !history && self.case == Case::History {
             [5, 6, 7, 8]
+        } else if !history
+            && matches!(
+                self.case,
+                Case::Tools
+                    | Case::ToolPrefaces(_)
+                    | Case::ToolUnknown
+                    | Case::ToolDuplicate
+                    | Case::ToolWrongExecution
+                    | Case::ToolCancelled
+                    | Case::ToolUnsettled
+            )
+        {
+            self.tools(&execution)
         } else {
             [1, 2, 3, 4]
         };
@@ -106,7 +215,9 @@ impl Script<'_> {
             end
         };
         let outcome = match self.case {
-            Case::Cancelled => ExecutionOutcome::Cancelled,
+            Case::Cancelled | Case::CancelRequested | Case::ToolCancelled => {
+                ExecutionOutcome::Cancelled
+            }
             Case::Failed => ExecutionOutcome::Failed {
                 code: ErrorCode::Standard(StandardErrorCode::BackendFailure),
                 message: "fixture".into(),
@@ -178,7 +289,24 @@ impl Carrier for Script<'_> {
                     );
                     assert_eq!(a.access, AttachAccess::AcquireController);
                     let resume = a.after.is_some();
-                    self.trace.attach = Some(a);
+                    assert!(self.trace.attach.replace(a).is_none());
+                    if matches!(self.case, Case::Expired | Case::UncorrelatedExpiry) {
+                        let id = if self.case == Case::Expired {
+                            frame.header.id
+                        } else {
+                            FrameId::generate()
+                        };
+                        let error = ProtocolError::replay_unavailable(
+                            "private remote detail",
+                            raep_types_v2::ReplayGap {
+                                stream: self.binding.stream.clone(),
+                                earliest: None,
+                                high_water: Sequence::new(42),
+                            },
+                        );
+                        self.queue.push_back(reply(id, Response::Rejected(error)));
+                        return ready(Ok(()));
+                    }
                     self.queue.push_back(reply(
                         frame.header.id,
                         Response::Attached(self.binding.clone()),
@@ -192,6 +320,29 @@ impl Carrier for Script<'_> {
                     }
                 }
                 Request::Submit(input) => self.submit(frame.header.id, input),
+                Request::Cancel(cancel) => {
+                    assert!(self.trace.accepted);
+                    assert_eq!(self.binding.mode, AttachMode::Controller);
+                    assert_eq!(cancel.attachment, self.binding.attachment);
+                    assert_eq!(cancel.execution, self.execution);
+                    assert!(
+                        self.trace
+                            .cancel_invocation
+                            .replace(cancel.invocation)
+                            .is_none()
+                    );
+                    let ack = match self.case {
+                        Case::CancelDenied => Response::Rejected(ProtocolError::new(
+                            ErrorCode::Standard(StandardErrorCode::Unauthorized),
+                            "lost lease",
+                        )),
+                        Case::CancelMismatch => {
+                            Response::CancellationRequested(ExecutionId::generate())
+                        }
+                        _ => Response::CancellationRequested(cancel.execution),
+                    };
+                    self.queue.push_front(reply(frame.header.id, ack));
+                }
                 _ => panic!("unexpected request"),
             },
             Frame::Control(frame) => match frame.message {

@@ -131,7 +131,7 @@ async fn stored(transaction: &DatabaseTransaction, id: NodeId) -> std::result::R
 
 /// One commit: the compare-and-swap, the new nodes and the session row, in one
 /// transaction.
-async fn commit_session(
+pub(super) async fn commit_session(
     transaction: &DatabaseTransaction,
     commit: Commit,
     session_id: SessionId,

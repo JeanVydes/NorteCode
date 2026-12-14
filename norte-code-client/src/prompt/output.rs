@@ -5,6 +5,7 @@ use super::{
 };
 use raep_types_v2::{
     Event, ExecutionId, ExecutionLifecycle, ExecutionObservation, ExecutionOutcome, MessageEvent,
+    ToolCallId, ToolObservation,
 };
 
 pub(super) struct Answer {
@@ -12,6 +13,10 @@ pub(super) struct Answer {
     execution: Option<ExecutionId>,
     lifecycle: Option<ExecutionLifecycle>,
     message: Option<Observed<Message>>,
+    open_message: bool,
+    // Bounded by the exchange frame budget. Only identity and lifecycle are
+    // retained; no approval, arguments, result or diagnostic is forwarded.
+    tools: std::collections::BTreeMap<ToolCallId, bool>,
 }
 
 impl Answer {
@@ -21,6 +26,8 @@ impl Answer {
             execution: None,
             lifecycle: None,
             message: None,
+            open_message: false,
+            tools: std::collections::BTreeMap::new(),
         }
     }
 
@@ -54,14 +61,38 @@ impl Answer {
                         return Err(PromptError::OutcomeUnknown);
                     }
                     if matches!(state.outcome(), Some(ExecutionOutcome::Completed { .. }))
-                        && self.message.is_none()
+                        && (self.message.is_none() || self.tools.values().any(|settled| !settled))
                     {
                         return Err(PromptError::OutcomeUnknown);
                     }
                     self.lifecycle = Some(state.clone());
                 }
             }
+            Event::Tool(observed) if !self.open_message => match &observed.value {
+                ToolObservation::Started(call) => {
+                    if self.tools.insert(call.clone(), false).is_some() {
+                        return Err(PromptError::OutcomeUnknown);
+                    }
+                    // Pre-tool text is not the answer to a completed tool loop.
+                    self.message = None;
+                }
+                ToolObservation::Settled(result) => {
+                    let Some(settled) = self.tools.get_mut(&result.id) else {
+                        return Err(PromptError::OutcomeUnknown);
+                    };
+                    if std::mem::replace(settled, true) {
+                        return Err(PromptError::OutcomeUnknown);
+                    }
+                }
+                // A request is not an observation-only lifecycle transition.
+                _ => return Err(PromptError::OutcomeUnknown),
+            },
             Event::Message(observed) if self.message.is_none() => {
+                if matches!(observed.value, MessageEvent::Opened(_))
+                    && std::mem::replace(&mut self.open_message, true)
+                {
+                    return Err(PromptError::OutcomeUnknown);
+                }
                 if let MessageEvent::PartAdded(part) = &observed.value
                     && !matches!(part.part, ContentPart::Text(_))
                 {
@@ -78,6 +109,7 @@ impl Answer {
             if &message.execution != id {
                 return Err(PromptError::OutcomeUnknown);
             }
+            self.open_message = false;
             self.message = Some(message);
         }
         Ok(())

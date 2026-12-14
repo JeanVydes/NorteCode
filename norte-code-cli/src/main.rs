@@ -1,14 +1,11 @@
-//! The single entry point for Norte Code.
-//!
-//! `norte` prepares the local service and then opens the
-//! terminal interface. `norte service …` manages the background server, and
-//! `norte tui` only runs the terminal interface. Everything else is a thin
-//! wrapper over the host's HTTP API.
+//! Norte Code: headless prompts and service management over RAEP 2.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::all, clippy::pedantic)]
 
+mod checkpoint;
 mod config;
+mod connection;
 mod distribution;
 mod headless;
 mod mcps;
@@ -19,7 +16,6 @@ mod providers;
 mod service;
 mod skill_install;
 mod telemetry;
-mod tui;
 
 use clap::{Parser, Subcommand};
 use config::ConfigCommand;
@@ -29,20 +25,21 @@ use std::process::ExitCode;
 #[command(
     name = "norte",
     version,
-    about = "The single entry point for Norte Code"
+    arg_required_else_help = true,
+    about = "Run headless prompts and manage the Norte Code service"
 )]
 struct Cli {
-    /// Run one prompt without the TUI; use -p - to read it from stdin.
+    /// Run one prompt; use -p - to read it from stdin.
     #[arg(short = 'p', long = "prompt", value_name = "PROMPT")]
     prompt: Option<String>,
     /// With `--prompt`, print the transcript as JSON when the turn ends.
     #[arg(long, requires = "prompt")]
     transcript: bool,
-    /// With `--prompt`, keep the session when the run ends.
+    /// Permit creation of a durable session for a new prompt.
     #[arg(long, requires = "prompt")]
     persists: bool,
-    /// With `--prompt`, send to this session instead of creating one.
-    #[arg(long, value_name = "SESSION", requires = "prompt")]
+    /// Target an existing session with --prompt or read-operation.
+    #[arg(long, value_name = "SESSION", global = true)]
     session_id: Option<String>,
     /// With `--prompt`, print as the turn goes: tokens for the answer, one item
     /// per line for the transcript, one frame per line for the raw stream.
@@ -54,7 +51,7 @@ struct Cli {
     /// Give up after this many seconds without an event.
     ///
     /// The clock restarts on every event, so it bounds silence, not the whole
-    /// run. Absent waits 300 seconds; `0` waits as long as it takes.
+    /// run. Use 1 to 3600 seconds; the default is 300.
     #[arg(long, value_name = "SECONDS", requires = "prompt")]
     timeout: Option<u64>,
     /// With `--prompt`, run as this agent: it picks the agent of a new session
@@ -73,12 +70,6 @@ struct Cli {
     /// With `--prompt`, the model to switch the session to.
     #[arg(long, value_name = "MODEL", requires = "prompt")]
     model: Option<String>,
-    /// Take the running local service down before starting this one.
-    ///
-    /// Without it the service already running is reused, wherever it was
-    /// started; with it, it is stopped and a new one starts in this directory.
-    #[arg(long)]
-    force: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -91,11 +82,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Run only the terminal interface.
-    Tui {
-        /// Open a text session using a private local RAEP 2 client snapshot.
-        #[arg(long, value_name = "SNAPSHOT")]
-        local_raep2: Option<std::path::PathBuf>,
+    /// Print the available RAEP operation descriptors as JSON.
+    Operations,
+    /// Read a session operation as JSON. Supply a JSON object on stdin (up to 16 KiB).
+    ReadOperation {
+        /// Exact operation name from operations.
+        #[arg(long)]
+        name: String,
+        /// Exact contract version from operations.
+        #[arg(long)]
+        version: String,
     },
     /// Manage the background service.
     Service {
@@ -169,8 +165,11 @@ fn main() -> ExitCode {
             if e.kind() == clap::error::ErrorKind::DisplayHelp
                 || e.kind() == clap::error::ErrorKind::DisplayVersion =>
         {
-            print!("{e}");
-            return ExitCode::SUCCESS;
+            return match e.print() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
         }
         Err(e) => {
             eprintln!("{} {}", output::red("✗"), e);
@@ -178,17 +177,21 @@ fn main() -> ExitCode {
         }
     };
 
-    // Standalone invocations never read managed settings or install skills.
-    let standalone = match &cli.command {
+    let standalone = matches!(
+        &cli.command,
         Some(Command::Service {
-            command: ServiceCommand::Serve(args),
-        }) => args.local_raep2.is_some(),
-        Some(Command::Tui { local_raep2 }) => local_raep2.is_some(),
-        _ => false,
-    };
-    if standalone && (cli.force || cli.prompt.is_some()) {
+            command: ServiceCommand::Serve(_)
+        })
+    );
+    if standalone && cli.prompt.is_some() {
+        return report(Err("service serve cannot be combined with --prompt".into()));
+    }
+    if cli.session_id.is_some()
+        && !matches!(cli.command, Some(Command::ReadOperation { .. }))
+        && (cli.prompt.is_none() || cli.command.is_some())
+    {
         return report(Err(
-            "local RAEP 2 cannot be combined with --force or --prompt".into(),
+            "--session-id requires --prompt or read-operation".into()
         ));
     }
     if let Some(prompt) = cli.prompt.take() {
@@ -199,6 +202,8 @@ fn main() -> ExitCode {
             &cli.command,
             Some(
                 Command::Agents { .. }
+                    | Command::Operations
+                    | Command::ReadOperation { .. }
                     | Command::Service {
                         command: ServiceCommand::Config {
                             command: Some(ConfigCommand::Validate { .. })
@@ -214,16 +219,15 @@ fn main() -> ExitCode {
 
     match cli.command {
         Some(Command::Agents { json }) => headless::list(json),
-        Some(Command::Tui {
-            local_raep2: Some(path),
-        }) => report(service::local_prompt(&path)),
-        None | Some(Command::Tui { local_raep2: None }) => {
-            report(tui::run(cli.force).map_err(|error| error.to_string()))
+        Some(Command::Operations) => headless::operations(),
+        Some(Command::ReadOperation { name, version }) => {
+            headless::read_operation(cli.session_id, name, version)
         }
+        None => report(Err("use --prompt or a subcommand; see --help".into())),
         Some(Command::Service { command }) => match command {
             ServiceCommand::Up => report(service::up()),
             ServiceCommand::Down => report(service::down()),
-            ServiceCommand::Restart => report(service::down().and_then(|()| service::up())),
+            ServiceCommand::Restart => report(service::restart()),
             ServiceCommand::Status => {
                 service::status();
                 ExitCode::SUCCESS

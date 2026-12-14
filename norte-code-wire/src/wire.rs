@@ -226,7 +226,7 @@ pub enum ClientRequestKind {
         /// Must be the session owning the verified controller; this field confers no authority.
         session: SessionKey,
         /// Opaque handle from a private action result.
-        ticket: raep_types::FrameId,
+        ticket: crate::PresentationTicket,
     },
     /// Install one plugin from a remote git repository.
     InstallPlugin {

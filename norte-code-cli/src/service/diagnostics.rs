@@ -1,4 +1,4 @@
-use super::{http_get, logfile_path, pid_alive, probe, read_pidfile, service_url, state_dir};
+use super::{logfile_path, pid_alive, probe, read_pidfile, service_url, state_dir};
 use crate::output;
 use std::fs;
 
@@ -242,20 +242,10 @@ pub(crate) fn doctor() -> Result<(), String> {
     if probe(&url) {
         ok_count = ok_count.saturating_add(1);
         println!("  {}  service up", output::ok("✓"));
-        if let Some(body) = http_get(&format!("{url}/raep/v1/health/ready")) {
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
-                if let Some(a) = json.get("agent_id").and_then(|v| v.as_str()) {
-                    output::print_kv("  default agent", a);
-                }
-                if let Some(n) = json.get("agents").and_then(serde_json::Value::as_u64) {
-                    output::print_kv("  agents loaded", &n.to_string());
-                }
-            }
-        }
     } else {
         fail_count = fail_count.saturating_add(1);
         println!(
-            "  {}  service offline  (run `norte service up`)",
+            "  {}  service unreachable or unauthorized",
             output::red("✗")
         );
     }

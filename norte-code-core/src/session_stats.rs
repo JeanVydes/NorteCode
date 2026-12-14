@@ -212,7 +212,7 @@ pub struct StoredStats {
 }
 
 /// The opaque, session-scoped identity used by a client to address a turn.
-pub use raep_types::TurnId as PublicTurnId;
+pub use norte_code_wire::PublicTurnId;
 
 /// The immutable conversation head reached when one turn finished.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]

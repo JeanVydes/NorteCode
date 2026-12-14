@@ -11,8 +11,37 @@ use norte_code_wire::SessionKey;
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod managed;
 mod scope;
 pub(super) use scope::Scope;
+
+enum AdmissionScope {
+    Stationary(Arc<Scope>),
+    Managed(managed::Managed),
+}
+
+impl AdmissionScope {
+    fn identity(&self) -> &InputIdentity {
+        match self {
+            Self::Stationary(scope) => &scope.identity,
+            Self::Managed(scope) => &scope.identity,
+        }
+    }
+
+    fn matches(&self, service: &Service, key: &SessionKey) -> bool {
+        match self {
+            Self::Stationary(scope) => scope.matches(service, key),
+            Self::Managed(scope) => scope.matches(service, key),
+        }
+    }
+
+    fn ready(&self, service: &Service, key: &SessionKey) -> bool {
+        match self {
+            Self::Stationary(scope) => scope.ready(service, key),
+            Self::Managed(scope) => scope.ready(service, key),
+        }
+    }
+}
 
 /// A trusted adapter's authenticated identity, scoped to one logical session.
 /// The fingerprint must cover the entire canonical input, not its framing.
@@ -48,12 +77,19 @@ pub enum SubmitError {
 pub(in crate::service) type Retain = Box<dyn FnOnce(Uuid) + Send>;
 
 pub(in crate::service) struct ReservedInput {
-    pub(super) scope: Arc<Scope>,
+    scope: AdmissionScope,
     token: InputReservation,
     retain: Retain,
 }
 
 impl ReservedInput {
+    pub(super) fn stationary(&self) -> Option<Arc<Scope>> {
+        match &self.scope {
+            AdmissionScope::Stationary(scope) => Some(Arc::clone(scope)),
+            AdmissionScope::Managed(_) => None,
+        }
+    }
+
     pub(in crate::service) fn validate(
         self,
         service: &Service,
@@ -89,6 +125,42 @@ impl Service {
         retain: impl FnOnce(Uuid, ObservedTurn) + Send + 'static,
     ) -> Result<Uuid, SubmitError> {
         let scope = Scope::capture(self, &session, identity).ok_or(SubmitError::Denied)?;
+        self.submit_reserved(
+            session,
+            input,
+            AdmissionScope::Stationary(Arc::new(scope)),
+            retain,
+        )
+        .await
+    }
+
+    /// Admit an input to an existing registered root with ordinary engine policy.
+    /// The trusted host must check ownership and controller authority immediately
+    /// before calling. The reader grants neither authority nor approval rights.
+    ///
+    /// # Errors
+    /// As for [`Self::submit_text_input`]. Pending mutations, custom bindings,
+    /// child sessions and changes of graph or configuration fail closed.
+    pub async fn submit_session_input(
+        self: &Arc<Self>,
+        session: SessionKey,
+        input: String,
+        identity: InputIdentity,
+        retain: impl FnOnce(Uuid, ObservedTurn) + Send + 'static,
+    ) -> Result<Uuid, SubmitError> {
+        let scope =
+            managed::Managed::capture(self, &session, identity).ok_or(SubmitError::Denied)?;
+        self.submit_reserved(session, input, AdmissionScope::Managed(scope), retain)
+            .await
+    }
+
+    async fn submit_reserved(
+        self: &Arc<Self>,
+        session: SessionKey,
+        input: String,
+        scope: AdmissionScope,
+        retain: impl FnOnce(Uuid, ObservedTurn) + Send + 'static,
+    ) -> Result<Uuid, SubmitError> {
         // Never queue a stale authorization. A busy caller may inspect an
         // existing receipt under the writer but cannot start a second runner.
         let admission = self.turns.try_admit(&session);
@@ -104,10 +176,11 @@ impl Service {
             .terminal_snapshot(&session)
             .map_err(|_| SubmitError::Denied)?;
         let stats = row.stats.as_mut().ok_or(SubmitError::Denied)?;
+        let identity = scope.identity();
         let token = match stats.input_receipts.reserve(
-            &scope.identity.issuer,
-            &scope.identity.invocation,
-            scope.identity.fingerprint,
+            &identity.issuer,
+            &identity.invocation,
+            identity.fingerprint,
         )? {
             InputAdmission::Accepted { execution, turn } => {
                 // The writer is released before the first reader is handed off.
@@ -133,7 +206,7 @@ impl Service {
         let window = self
             .turns
             .windows
-            .reserve()
+            .reserve_for(matches!(&scope, AdmissionScope::Managed(_)))
             .map_err(|_| SubmitError::Capacity)?;
         let service = self.clone();
         // The admission already owns a tracker token. Transfer both guards
@@ -164,7 +237,7 @@ impl Service {
                 replay: false,
             };
             let reserved = ReservedInput {
-                scope: Arc::new(scope),
+                scope,
                 token,
                 retain: Box::new(move |execution| retain(execution, ObservedTurn(window))),
             };

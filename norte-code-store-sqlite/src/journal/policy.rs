@@ -70,6 +70,17 @@ pub struct SessionJournalPolicy {
     pub receipt_retention: Duration,
 }
 
+/// Exact format and limits for the durable host, not a volatile fallback.
+pub const SESSION_JOURNAL_POLICY: SessionJournalPolicy = SessionJournalPolicy {
+    value_bytes: 128 * 1024,
+    events: 2_000,
+    replay_bytes: 8 * 1024 * 1024,
+    operations: 128,
+    pending_items: 128,
+    pending_bytes: 16 * 1024 * 1024,
+    receipt_retention: std::time::Duration::from_hours(24),
+};
+
 #[cfg(test)]
 impl Default for SessionJournalPolicy {
     fn default() -> Self {

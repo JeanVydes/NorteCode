@@ -106,3 +106,64 @@ impl PluginHostAdapter {
         }))
     }
 }
+
+impl PluginHostAdapter {
+    /// Snapshot explicitly public, zero-argument state projections from the active generation.
+    /// Registration grants no session access. No arguments, actions or executable selectors
+    /// cross this boundary; consumers must still restrict operations to an authorized state read.
+    #[must_use]
+    pub fn public_state_reads(&self) -> Vec<PreparedAction> {
+        let Some(registry) = self.registry.get() else {
+            return Vec::new();
+        };
+        let active = registry.current();
+        active
+            .commands
+            .commands()
+            .filter(|entry| entry.spec.arguments.is_empty())
+            .filter_map(|entry| {
+                let name = entry.spec.name.as_str();
+                let owner = registry.inventory.manifests.get(&entry.plugin)?;
+                if owner
+                    .contributions
+                    .get(&format!("session.public-read.{name}"))
+                    != Some(&norte_code_plugin_api::ContributionKind::Observation)
+                    || !owner.capabilities.contains(&PluginCapability::ReadState)
+                {
+                    return None;
+                }
+                let lease = GenerationLease::new(active.permits.get(&entry.plugin)?);
+                let action = self.prepare_action(name, &[]).ok()??;
+                (action.owner() == &owner.plugin && lease.same_generation(&action.generation()))
+                    .then_some(action)
+            })
+            .collect()
+    }
+}
+
+impl PreparedAction {
+    /// Run a public read using the already bound action, without any private presentation.
+    /// # Errors
+    /// Rejects non-observations, retired generations and unauthorized reads.
+    pub async fn public_state_text(
+        &self,
+        ops: &dyn SessionOperations,
+    ) -> Result<String, ExtensionError> {
+        if !self.arguments.is_empty()
+            || !self.generation.active()
+            || !self.allows(PluginCapability::ReadState)
+            || self
+                .manifest
+                .contributions
+                .get(&format!("session.public-read.{}", self.name.as_str()))
+                != Some(&norte_code_plugin_api::ContributionKind::Observation)
+        {
+            return Err(ExtensionError::Denied);
+        }
+        let result = self.action.run(&[], ops).await?;
+        if !self.generation.active() {
+            return Err(ExtensionError::Revoked);
+        }
+        Ok(result)
+    }
+}

@@ -128,7 +128,6 @@ async fn incomplete_host_schema_is_not_repaired() -> Check {
         "DROP TABLE settings",
         "ALTER TABLE logical_sessions RENAME COLUMN provider TO missing",
         "DROP VIEW pending_steer_blobs",
-        "DROP TRIGGER replay_usage_delete",
         "DROP TABLE raep_session_owners;
          CREATE TABLE raep_session_owners(session_id TEXT, owner TEXT NOT NULL)",
     ]
@@ -237,6 +236,3 @@ async fn alias_uses_the_real_lock_and_rejects_a_symlink_lock() -> Check {
     fs::remove_dir_all(root)?;
     Ok(())
 }
-
-#[path = "ordinary.rs"]
-mod ordinary;

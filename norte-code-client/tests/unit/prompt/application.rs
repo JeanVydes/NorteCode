@@ -45,6 +45,10 @@ async fn turn(
         },
     };
     let steps = trace.steps.clone();
+    let signal = matches!(
+        case,
+        Case::CancelRequested | Case::CancelRace | Case::CancelDenied | Case::CancelMismatch
+    );
     let script = Script {
         case,
         trace: &mut trace,
@@ -53,7 +57,7 @@ async fn turn(
         queue: VecDeque::from([hello]),
         binding,
     };
-    let result = run(
+    let result = crate::prompt::dialogue::run_cancellable(
         ready(Some(script)),
         async { panic!("unexpected reattachment") },
         session,
@@ -63,6 +67,11 @@ async fn turn(
             tokio::task::yield_now().await;
             steps.lock().unwrap().push(Step::Apply(reply.value.id));
             accept
+        },
+        async move {
+            if !signal {
+                std::future::pending::<()>().await;
+            }
         },
     )
     .await;
@@ -212,4 +221,28 @@ async fn dropping_at_application_closes_the_dialogue_before_another_send() {
     let (result, trace) = turn(Case::Normal, INPUT, true, &session, stream, &mut progress).await;
     assert_eq!(result, Err(PromptError::OutcomeUnknown));
     assert!(trace.client.is_none() && trace.inputs.is_empty());
+}
+
+#[tokio::test]
+async fn cancel_requires_exact_accepted_execution_and_terminal_outcome() {
+    for case in [
+        Case::CancelRequested,
+        Case::CancelRace,
+        Case::CancelDenied,
+        Case::CancelMismatch,
+    ] {
+        let (result, trace) = exercise(case.clone(), INPUT, true).await;
+        assert!(trace.accepted && trace.cancel_invocation.is_some());
+        assert_eq!(trace.inputs.len(), 1);
+        if case == Case::CancelRace {
+            assert!(result.is_ok(), "a cancellation receipt is not settlement");
+            assert_eq!(trace.acks.last(), Some(&4));
+        } else if case == Case::CancelRequested {
+            assert_eq!(result, Err(PromptError::Cancelled));
+            assert_eq!(trace.acks.last(), Some(&4));
+        } else {
+            assert_eq!(result, Err(PromptError::OutcomeUnknown));
+            assert_eq!(trace.acks, [] as [u64; 0]);
+        }
+    }
 }

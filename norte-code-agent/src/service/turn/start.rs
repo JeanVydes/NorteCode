@@ -40,7 +40,7 @@ impl Service {
         } else if replay || !attachments.is_empty() || reasoning.is_some() || input.is_none() {
             return Err(ServiceError::TurnGateClosed);
         }
-        let scope = reserved.as_ref().map(|r| Arc::clone(&r.scope));
+        let scope = reserved.as_ref().and_then(ReservedInput::stationary);
         let (mut nid, mut spec) = if let Some(scope) = &scope {
             let (nid, route) = scope.reference()?;
             (nid, Cow::Borrowed(route))
@@ -104,20 +104,22 @@ impl Service {
                 })
                 .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?
         };
+        // A queued override may arrive between reservation and preflight.
+        // Never consume it on behalf of a reserved input.
+        if reserved.is_some() && (pending_reasoning.is_some() || !pending_steers.is_empty()) {
+            return Err(ServiceError::TurnGateClosed);
+        }
         // Precedence: an explicit message setting, then a one-shot override,
         // then the session override, then the configured default.
         let requested_reasoning = reasoning
             .or(pending_reasoning.clone())
             .or(session_reasoning);
         let session_config = self.profile_for_session(&key)?;
-        let (engine, gate, state) = if let Some(input) = &reserved {
+        let (engine, gate, state) = if let Some(scope) = &scope {
             // No graph repair, queued mutation or engine construction on this
             // path. The pending intent is revalidated under the directory writer.
-            if pending_reasoning.is_some() || !pending_steers.is_empty() {
-                return Err(ServiceError::TurnGateClosed);
-            }
             (
-                EnginePlan::Submitted(Arc::clone(&input.scope)),
+                EnginePlan::Submitted(Arc::clone(scope)),
                 None,
                 self.store.load(nid).await?,
             )
@@ -163,11 +165,14 @@ impl Service {
             if !to_phase(state.phase).is_idle() || cancellation.is_cancelled() {
                 return Err(ServiceError::TurnGateClosed);
             }
-            TerminalIntent::Submitted(reserved)
+            TerminalIntent::Submitted(Box::new(reserved))
         } else {
             TerminalIntent::Local(origin.name)
         };
         let execution = self.begin_terminal_turn(&key, turn, intent).await?;
+        // Only the stationary engine requires the execution as an opening
+        // proof. Managed roots keep the receipt and use the ordinary engine.
+        let opening = execution.filter(|_| scope.is_some());
         if let Some(window) = &origin.window {
             admission.observe(Arc::clone(window));
         }
@@ -227,7 +232,7 @@ impl Service {
             let result = runner
                 .run_turn(
                     engine,
-                    execution,
+                    opening,
                     gate,
                     request_id,
                     &task_key,

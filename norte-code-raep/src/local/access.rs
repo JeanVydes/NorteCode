@@ -1,9 +1,10 @@
-//! Existing named sessions only. A remote lookup never creates a session,
+//! Only explicit Create admits a new root. A lookup never creates a session,
 //! claims an owner, activates an import or changes the host lifecycle.
 use std::sync::Arc;
 
 use norte_code_agent::Service;
-use norte_code_core::uploads::UploadIndex;
+use norte_code_agent::service::{CreateSessionError, InputIdentity};
+use norte_code_core::{directory::SessionCreationStore, uploads::UploadIndex};
 use norte_code_wire::SessionKey;
 use raep_http::auth::AuthError;
 use raep_ports::{
@@ -19,12 +20,14 @@ use crate::{HostConfig, runtime::AgentRuntime};
 
 #[derive(Clone)]
 pub(super) enum Target {
+    Managed(Arc<dyn SessionCreationStore>),
+    #[cfg(test)]
     Root(SessionId, SubjectId),
     #[cfg(test)]
     Fixture,
 }
 
-pub(super) fn valid_bearer(credential: &str) -> bool {
+pub(crate) fn valid_bearer(credential: &str) -> bool {
     !credential.is_empty()
         && credential.len() <= 8192
         && credential.bytes().all(|b| b.is_ascii_graphic())
@@ -33,7 +36,8 @@ pub(super) fn valid_bearer(credential: &str) -> bool {
 #[derive(Clone)]
 pub(super) struct ExistingSessions {
     service: Arc<Service>,
-    config: Arc<HostConfig>,
+    reads: Arc<[norte_code_plugin_host::PreparedAction]>,
+    pub(super) config: Arc<HostConfig>,
     uploads: Arc<dyn UploadIndex>,
     agent: AgentId,
     target: Target,
@@ -55,6 +59,7 @@ impl ExistingSessions {
         }
         Ok(Self {
             service: Arc::clone(&runtime.service),
+            reads: runtime.reads.clone(),
             config,
             uploads,
             target,
@@ -62,8 +67,18 @@ impl ExistingSessions {
         })
     }
 
-    pub(super) fn is_restricted_root(&self) -> bool {
-        matches!(self.target, Target::Root(..))
+    pub(super) fn managed(&self) -> bool {
+        matches!(self.target, Target::Managed(_))
+    }
+
+    pub(super) fn permits_control(&self) -> bool {
+        match self.target {
+            Target::Managed(_) => true,
+            #[cfg(test)]
+            Target::Root(..) => false,
+            #[cfg(test)]
+            Target::Fixture => true,
+        }
     }
 
     // Authentication precedes this check. The owner index has no tenant
@@ -84,8 +99,17 @@ impl ExistingSessions {
             && !self.service.has_bound_agent_definition(key)
             && !self.service.has_fixed_execution_ceiling(key)
             && !self.service.session_imported_suspended(key)
-            && self.service.stored_agent_profile(key).flatten().as_deref()
-                == Some(self.agent.as_str())
+            && self
+                .service
+                .stored_agent_profile(key)
+                .flatten()
+                .is_some_and(|id| {
+                    if self.managed() {
+                        self.service.configured_profile(&id).is_some()
+                    } else {
+                        id == self.agent.as_str()
+                    }
+                })
     }
 }
 
@@ -94,6 +118,9 @@ impl AgentDiscovery for ExistingSessions {
         Box::pin(async move {
             if !self.known(principal) {
                 return Ok(Vec::new());
+            }
+            if self.managed() {
+                return self.directory(principal).await;
             }
             let profile = self.service.config();
             if profile.id != self.agent.as_str() {
@@ -120,6 +147,8 @@ impl SessionAccess for ExistingSessions {
                 return Ok(false);
             }
             let eligible = match &self.target {
+                Target::Managed(_) => true,
+                #[cfg(test)]
                 Target::Root(root, owner) => root == session && owner == &principal.subject,
                 #[cfg(test)]
                 Target::Fixture => true,
@@ -142,10 +171,44 @@ impl SessionAccess for ExistingSessions {
 
     fn create<'a>(
         &'a self,
-        _ctx: &'a InvocationContext,
-        _agent: &'a AgentId,
+        ctx: &'a InvocationContext,
+        agent: &'a AgentId,
     ) -> RuntimeFuture<'a, SessionId> {
-        Box::pin(async { Err(RuntimeError::Unsupported) })
+        Box::pin(async move {
+            let store = match &self.target {
+                Target::Managed(store) => Some(store),
+                #[cfg(test)]
+                _ => None,
+            }
+            .ok_or(RuntimeError::Unsupported)?;
+            if !self.known(ctx.principal())
+                || !matches!(ctx.key().resource(), ResourceRef::Agent(bound) if bound == agent)
+                || self.service.configured_profile(agent.as_str()).is_none()
+            {
+                return Err(RuntimeError::NotFound);
+            }
+            let identity = InputIdentity {
+                issuer: ctx.principal().subject.as_str().to_owned(),
+                invocation: ctx.invocation().as_str().to_owned(),
+                fingerprint: *ctx.fingerprint().as_bytes(),
+            };
+            let key = self
+                .service
+                .start_owned_session(agent.as_str().to_owned(), identity, store.as_ref())
+                .await
+                .map_err(create_error)?;
+            let id = SessionId::new(key.as_str()).map_err(|_| uncertain())?;
+            if !self
+                .exists(ctx.principal(), &id)
+                .await
+                .map_err(|_| uncertain())?
+                || self.service.stored_agent_profile(&key).flatten().as_deref()
+                    != Some(agent.as_str())
+            {
+                return Err(uncertain());
+            }
+            Ok(id)
+        })
     }
 
     fn close<'a>(
@@ -157,74 +220,29 @@ impl SessionAccess for ExistingSessions {
     }
 }
 
-impl Authenticator for ExistingSessions {
-    type Error = AuthError;
+mod auth;
 
-    fn authenticate<'a>(
-        &'a self,
-        credential: &'a str,
-    ) -> BoxFuture<'a, Result<Authentication, Self::Error>> {
-        Box::pin(async move {
-            // Match the bearer bounds of the public RAEP network client. The HTTP
-            // carrier has already parsed the scheme; the remaining bytes are exact.
-            if !valid_bearer(credential) {
-                return Err(AuthError::Invalid);
-            }
-            let name = self
-                .config
-                .auth_principals
-                .get(credential)
-                .ok_or(AuthError::Invalid)?;
-            let subject = SubjectId::new(name.as_str()).map_err(|_| AuthError::Invalid)?;
-            Ok(Authentication {
-                principal: Principal {
-                    subject,
-                    tenant: None,
-                },
-                expires_at_millis: None,
-            })
-        })
-    }
-
-    fn refresh<'a>(
-        &'a self,
-        credential: &'a str,
-    ) -> BoxFuture<'a, Result<Authentication, Self::Error>> {
-        self.authenticate(credential)
+fn uncertain() -> RuntimeError {
+    RuntimeError::OutcomeUnknown {
+        message: "session creation requires reconciliation".into(),
     }
 }
 
-impl Authorizer for ExistingSessions {
-    type Error = RuntimeError;
-
-    fn authorize<'a>(
-        &'a self,
-        principal: &'a Principal,
-        check: &'a ScopeCheck,
-    ) -> BoxFuture<'a, Result<Authorization, Self::Error>> {
-        Box::pin(async move {
-            // RAEP checks the live attachment separately. A session scope does
-            // not make unsupported host operations (e.g. close) executable.
-            let allowed = match (&check.scope, &check.resource, &check.operation) {
-                (Scope::Standard(StandardScope::Discover), ResourceRef::Server, None) => {
-                    self.known(principal)
-                }
-                (
-                    Scope::Standard(
-                        StandardScope::Observe | StandardScope::Control | StandardScope::Interact,
-                    ),
-                    ResourceRef::Session(session),
-                    None,
-                ) => self.exists(principal, session).await?,
-                _ => false,
-            };
-            Ok(if allowed {
-                Authorization::Allowed
-            } else {
-                Authorization::Denied {
-                    reason: "access denied".into(),
-                }
-            })
-        })
+fn create_error(error: CreateSessionError) -> RuntimeError {
+    match error {
+        CreateSessionError::Conflict => RuntimeError::Conflict {
+            reason: "session creation conflict".into(),
+        },
+        CreateSessionError::Denied => RuntimeError::NotFound,
+        CreateSessionError::OutcomeUnknown => uncertain(),
+        CreateSessionError::Capacity => RuntimeError::Failed {
+            message: "session creation capacity unavailable".into(),
+            retryable: false,
+        },
     }
 }
+
+mod discovery;
+
+mod history;
+mod reads;

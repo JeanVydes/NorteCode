@@ -1,67 +1,29 @@
-//! RAEP server integration for Norte Code.
-//!
-//! This crate is the server-side migration boundary. It owns no model,
-//! tool, session or persistence policy: those remain in
-//! [`norte_code_agent::Service`]. It translates RAEP frames into the existing
-//! Norte Code service protocol and translates service events back into RAEP
-//! envelopes for any client transport.
-
+//! Single RAEP 2 composition for the configured Norte Code runtime.
+//! Service owns execution; the upstream protocol server owns both network carriers.
 #![forbid(unsafe_code)]
 
 pub mod bundle;
 mod host;
-mod http;
-#[cfg(any(test, feature = "local-raep2"))]
-pub mod local;
-mod payloads;
-mod query;
+mod local;
+mod managed;
 pub mod runtime;
 mod runtime_parts;
 mod shutdown;
-
-pub use host::stores::{ArtifactStore, BlobArtifactStore};
-pub use host::{HostConfig, HostError, NorteCodeRaepHost};
-pub use http::router;
 pub mod storage;
+pub use host::HostConfig;
 
-/// Extensions owned by the `NorteCode` server.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NorteCodeExtension {
-    /// Carries a complete `NorteCode` [`norte_code_wire::ClientRequest`].
-    Command,
-    /// Carries service telemetry.
-    Telemetry,
-    /// Carries service tool and rule state.
-    ToolList,
-    /// Carries plugin lifecycle data.
-    Plugin,
-}
-
-impl NorteCodeExtension {
-    /// Returns the namespaced wire name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Command => "norte_code.command",
-            Self::Telemetry => "norte_code.telemetry",
-            Self::ToolList => "norte_code.tool_list",
-            Self::Plugin => "norte_code.plugin",
-        }
-    }
-}
+#[cfg(test)]
+#[path = "../tests/raep_interop/mod.rs"]
+mod raep_interop;
 
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, VendorModels};
-use norte_code_config::{
-    Agent, ServiceConfig, ensure_user_service_config, project_config_path, user_config_path,
-};
-use norte_code_core::catalog::{Catalog, ensure_catalog_files, models_path, providers_path};
+use norte_code_config::Agent;
+use norte_code_core::catalog::{Catalog, models_path, providers_path};
 use norte_code_plugin_host::plugins::Plugins;
 use norte_code_plugin_host::{BundledInventory, PluginPublication};
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
-
-use norte_code_wire::catalog::{Models, Providers};
 
 /// Builds the one runtime a host serves, from the configured agent profiles.
 ///
@@ -73,6 +35,7 @@ async fn build_runtime(
     parts: runtime_parts::RuntimeParts<'_>,
 ) -> Result<crate::runtime::AgentRuntime, Box<dyn std::error::Error>> {
     let runtime_parts::RuntimeParts {
+        workspace,
         default_agent,
         factory,
         profiles: agents,
@@ -127,7 +90,7 @@ async fn build_runtime(
         .collect();
     let default = default_agent.id.clone();
     let service = Arc::new(
-        Service::with_directory(
+        Box::pin(Service::with_workspace_directory(
             (default_agent, profiles, tool_policy),
             Arc::clone(&catalog),
             default_spec,
@@ -136,7 +99,8 @@ async fn build_runtime(
             blobs,
             directory,
             DEFAULT_SYSTEM_PROMPT,
-        )
+            workspace,
+        ))
         .await?,
     );
     service.initialize_plugin_resources(
@@ -255,105 +219,13 @@ async fn serve_with_distribution(
             .parse::<SocketAddr>()?,
     };
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    let actual_bind = listener.local_addr()?;
-    let (host, service) = prepare_host_with(backend, factory, data_dir, register).await?;
-    if let Some(path) = std::env::var_os("NORTE_CODE_READY_FILE") {
-        std::fs::write(&path, actual_bind.to_string())?;
+    let address = listener.local_addr()?;
+    let (runtime, config, storage) =
+        managed::prepare_host_with(backend, factory, data_dir, register).await?;
+    let service = runtime.service.clone();
+    let result = local::serve(listener, address, runtime, config, storage).await;
+    if result.is_err() {
+        service.shutdown().await?;
     }
-    tracing::info!(address = %actual_bind, "RAEP server listening");
-    shutdown::serve(listener, host, service).await
-}
-async fn prepare_host_with(
-    backend: storage::Backend,
-    factory: Arc<dyn ModelFactory>,
-    data_dir: Option<&std::path::Path>,
-    register: fn(&mut Plugins) -> BundledInventory,
-) -> Result<(Arc<NorteCodeRaepHost>, Arc<Service>), Box<dyn std::error::Error>> {
-    let workspace = std::env::current_dir()?;
-    tracing::info!(workspace = %workspace.display(), "starting RAEP service");
-    let project = project_config_path(&workspace);
-    ensure_user_service_config()?;
-    let mut service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
-    service_config.agents = runtime_parts::install_file_key_store(service_config.agents);
-    let agent = service_config.default_agent()?;
-    let agent_id = agent.id.clone();
-    let raep_limits = service_config.raep_limits;
-    tracing::info!(
-        default_agent = %agent_id,
-        agents = service_config.agents.len(),
-        "service configuration loaded"
-    );
-    let (publication, plugin_host) =
-        load_plugins_for_host(register, &service_config.plugin_composition)?;
-    let PluginPublication {
-        tools: plugin_tools,
-        catalogue: offered,
-        ..
-    } = publication;
-    let created = ensure_catalog_files()?;
-    if created.providers || created.models {
-        eprintln!(
-            "created the default server catalogue; edit providers.json and models.json if needed"
-        );
-    }
-    let catalog = load_catalog().map_err(|error| {
-        tracing::error!(%error, "provider catalogue could not be loaded");
-        error
-    })?;
-    tracing::info!(
-        providers = catalog.providers().len(),
-        models = catalog.all_models().len(),
-        "provider catalogue loaded"
-    );
-    let catalog = Arc::new(catalog);
-    let storage = storage::open(backend, data_dir).await?;
-    let session_store = Arc::clone(&storage.store);
-    let blobs = Arc::clone(&storage.blobs);
-    let directory = Arc::clone(&storage.directory);
-    let plugin_catalogue = runtime_parts::PluginCatalogue {
-        providers: Providers {
-            providers: offered.providers.clone(),
-        },
-        models: Models {
-            models: offered.models.clone(),
-        },
-    };
-    let startup_recipes =
-        (!service_config.fixed_recipes.is_empty()).then(|| service_config.clone());
-    let agent_count = service_config.agents.len();
-    let runtime = build_runtime(runtime_parts::RuntimeParts {
-        default_agent: agent,
-        factory,
-        profiles: service_config.agents,
-        tool_policy: service_config.tool_policy,
-        catalog,
-        store: session_store,
-        blobs: Arc::clone(&blobs),
-        directory,
-        plugin_catalogue: &plugin_catalogue,
-        plugin_tools: &plugin_tools,
-        max_queued_inputs: raep_limits.max_queued_inputs,
-    })
-    .await?;
-    tracing::info!(agents = agent_count, "agent runtime initialized");
-    let mut host_config = HostConfig::from_limits(agent_id, &raep_limits);
-    host_config.auth_token = std::env::var("NORTE_CODE_AUTH_TOKEN").ok();
-    host_config.auth_principals = runtime_parts::auth_principals();
-    host_config.allowed_origins = runtime_parts::allowed_origins();
-    let upload_index = Arc::clone(&storage.uploads);
-    let session_owners = upload_index.session_owners().await?;
-    let artifact_store = Arc::new(BlobArtifactStore::new(blobs));
-    let service = Arc::clone(&runtime.service);
-    let host = Arc::new(
-        NorteCodeRaepHost::new(runtime, host_config, storage.replay)?
-            .with_plugin_host(plugin_host)?
-            .with_artifact_store(artifact_store)
-            .with_upload_index(upload_index),
-    );
-    if let Some(config) = startup_recipes {
-        service.publish_startup_recipe_config(config)?;
-    }
-    host.bind_plugin_steering();
-    host.restore_session_owners(session_owners).await;
-    Ok((host, service))
+    result
 }

@@ -84,6 +84,7 @@ impl Service {
             blobs,
             Arc::new(InMemoryDirectory::new()),
             system_prompt,
+            None,
         )
     }
 
@@ -106,7 +107,83 @@ impl Service {
         directory: Arc<dyn DirectoryBackend>,
         system_prompt: impl Into<String>,
     ) -> Result<Self, ServiceError> {
-        let profiles = config.into();
+        Self::restore_directory(
+            config.into(),
+            catalog,
+            default_spec,
+            factory,
+            store,
+            blobs,
+            directory,
+            system_prompt.into(),
+            None,
+        )
+        .await
+    }
+
+    /// Restore only sessions bound to the daemon's captured canonical workspace.
+    /// Records from other or unknown workspaces are reserved but not loaded
+    /// or repaired. This does not change ownership in the shared directory.
+    ///
+    /// # Errors
+    /// Fails if the current workspace cannot be resolved without ambiguity or
+    /// if service construction or directory restoration fails. The caller
+    /// must capture the canonical path at its trusted composition boundary,
+    /// before loading any workspace-specific configuration or extensions.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn with_workspace_directory(
+        config: impl Into<ServiceProfiles>,
+        catalog: Arc<Catalog>,
+        default_spec: Option<ModelSpec>,
+        factory: Arc<dyn ModelFactory>,
+        store: Arc<dyn Store>,
+        blobs: Arc<dyn BlobStore>,
+        directory: Arc<dyn DirectoryBackend>,
+        system_prompt: impl Into<String>,
+        workspace: PathBuf,
+    ) -> Result<Self, ServiceError> {
+        if !workspace.is_absolute()
+            || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
+        {
+            return Err(ServiceError::History(
+                "daemon workspace is not canonical".into(),
+            ));
+        }
+        if workspace
+            .to_str()
+            .is_none_or(|path| path.contains(char::REPLACEMENT_CHARACTER))
+        {
+            return Err(ServiceError::History(
+                "daemon workspace is not unambiguous UTF-8".into(),
+            ));
+        }
+        Self::restore_directory(
+            config.into(),
+            catalog,
+            default_spec,
+            factory,
+            store,
+            blobs,
+            directory,
+            system_prompt.into(),
+            Some(workspace),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn restore_directory(
+        profiles: ServiceProfiles,
+        catalog: Arc<Catalog>,
+        default_spec: Option<ModelSpec>,
+        factory: Arc<dyn ModelFactory>,
+        store: Arc<dyn Store>,
+        blobs: Arc<dyn BlobStore>,
+        directory: Arc<dyn DirectoryBackend>,
+        system_prompt: String,
+        workspace: Option<PathBuf>,
+    ) -> Result<Self, ServiceError> {
+        let scoped = workspace.is_some();
         let service = Self::build(
             profiles.default,
             catalog,
@@ -116,6 +193,7 @@ impl Service {
             blobs,
             directory,
             system_prompt,
+            workspace,
         )?;
         service.configuration.edit(|candidate| {
             candidate.set_tool_policy(profiles.policy);
@@ -128,7 +206,14 @@ impl Service {
         service.reload_mcp().await;
         // Verify each binding before startup repair; a quarantined row must
         // retain even its pre-crash phase until the matching binding is restored.
-        service.load_sessions().await?;
+        let bound = if scoped {
+            Some(service.workspace_root.to_str().ok_or_else(|| {
+                ServiceError::History("daemon workspace is not unambiguous UTF-8".into())
+            })?)
+        } else {
+            None
+        };
+        service.load_sessions(bound).await?;
         service.effects.load().await?;
         Ok(service)
     }
@@ -183,9 +268,12 @@ impl Service {
         blobs: Arc<dyn BlobStore>,
         directory: Arc<dyn DirectoryBackend>,
         system_prompt: impl Into<String>,
+        workspace: Option<PathBuf>,
     ) -> Result<Self, ServiceError> {
-        let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let workspace_root = std::fs::canonicalize(&workspace_root).unwrap_or(workspace_root);
+        let workspace_root = workspace.unwrap_or_else(|| {
+            let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            std::fs::canonicalize(&current).unwrap_or(current)
+        });
         let project = load_project_instructions(&workspace_root);
         let project_path = project.as_ref().map(|project| project.path.clone());
         let project_chars = project

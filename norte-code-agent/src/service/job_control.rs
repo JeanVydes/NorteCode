@@ -14,6 +14,24 @@ use jobs::job_info;
 use super::*;
 
 impl Service {
+    /// Snapshot job identities and states in ascending identifier order.
+    /// Returns nothing for a missing or replaced session or a limit outside
+    /// 1..=100. The host must authorize observation separately.
+    #[must_use]
+    pub fn session_job_statuses(
+        &self,
+        key: &SessionKey,
+        limit: u16,
+    ) -> Option<norte_code_wire::SessionJobs> {
+        if !(1..=100).contains(&limit) {
+            return None;
+        }
+        let engine = self.sessions.read(key, SessionRecord::id)?;
+        let page = self.jobs.statuses(engine, usize::from(limit));
+        // Do not nest the directory lock with the job registry lock.
+        (self.sessions.read(key, SessionRecord::id)? == engine).then_some(page)
+    }
+
     /// Returns a background job only when it belongs to `session`.
     #[must_use]
     pub fn session_job(

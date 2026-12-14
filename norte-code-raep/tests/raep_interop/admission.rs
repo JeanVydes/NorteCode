@@ -1,7 +1,6 @@
 //! Even an empty publisher rules out the stationary text fixture. A trusted
 //! embedded observation still runs but does not issue an input receipt.
 use super::{TOKEN, check_directory, consumer, fixture, host, storage};
-use crate::NorteCodeRaepHost;
 use norte_code_agent::service::{InputIdentity, ObservedTurn, SubmitError, TurnFact};
 use norte_code_core::session_stats::input_receipts::InputAdmission;
 use norte_code_plugin_host::{PluginHostAdapter, Plugins};
@@ -39,16 +38,12 @@ async fn exercise(publisher: Option<Arc<PluginHostAdapter>>) -> consumer::Result
     .await?;
     let session = fixture::provision(&runtime, &config, storage.uploads.as_ref(), TOKEN).await?;
     let key = SessionKey::new(session.as_str());
-    let config = Arc::into_inner(config).ok_or("shared host configuration")?;
-    let host = NorteCodeRaepHost::new(runtime, config, storage.replay)?;
     let configured = publisher.is_some();
-    let host = match publisher {
-        Some(adapter) => host.with_plugin_host(adapter)?,
-        None => host,
-    };
-    let service = &host.runtime.service;
-    let issuer = host
-        .config
+    let service = &runtime.service;
+    if let Some(adapter) = publisher {
+        crate::host::bind_plugins(service, adapter)?;
+    }
+    let issuer = config
         .auth_principals
         .get(TOKEN)
         .ok_or("missing principal")?;

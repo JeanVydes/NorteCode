@@ -17,12 +17,8 @@ path = "src/main.rs"
 name = "norte-schema"
 path = "src/bin/schema.rs"
 
-[features]
-local-raep2 = ["norte-code-raep/local-raep2", "norte-code-tui/local-prompt", "rustix/fs", "rustix/process"]
-
 [dependencies]
 norte-code-config = { path = "../norte-code-config" }
-norte-code-tui = { path = "../norte-code-tui" }
 norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
 norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
@@ -41,6 +37,7 @@ raep-types-v2 = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
+hmac = "0.13"
 serde_json = { workspace = true }
 serde_ignored = { workspace = true }
 tokio = { workspace = true }
@@ -50,7 +47,7 @@ reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-rustix = { version = "1", features = ["termios"] }
+rustix = { version = "1", features = ["termios", "process"] }
 
 [dev-dependencies]
 norte-code-agent = { path = "../norte-code-agent" }

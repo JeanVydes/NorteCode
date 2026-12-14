@@ -65,41 +65,30 @@ impl SessionDirectory for SqliteStore {
                     error => Err(Fault::from(error)),
                 })?;
             }
-            let data = encode(&session, "stored session")?;
-            logical_sessions::Entity::insert(logical_sessions::ActiveModel {
-                key: Set(session.key),
-                norte: Set(session.norte.to_string()),
-                title: Set(session.title),
-                provider: Set(session.provider),
-                model: Set(session.model),
-                created_at: Set(session.created_at.to_rfc3339()),
-                phase: Set(session.phase.to_string()),
-                stats: Set(encode(&session.stats, "session stats")?),
-                data: Set(data),
-            })
-            .on_conflict(
-                OnConflict::column(logical_sessions::Column::Key)
-                    .update_columns([
-                        logical_sessions::Column::Norte,
-                        logical_sessions::Column::Title,
-                        logical_sessions::Column::Provider,
-                        logical_sessions::Column::Model,
-                        logical_sessions::Column::CreatedAt,
-                        logical_sessions::Column::Phase,
-                        logical_sessions::Column::Stats,
-                        logical_sessions::Column::Data,
-                    ])
-                    .to_owned(),
-            )
-            .exec(transaction)
-            .await
-            .map(|_| ())
-            .or_else(|error| match error {
-                // The update changed nothing because the row already held
-                // these values, which is not a failure.
-                sea_orm::DbErr::RecordNotInserted => Ok(()),
-                error => Err(Fault::from(error)),
-            })?;
+            logical_sessions::Entity::insert(logical_row(session)?)
+                .on_conflict(
+                    OnConflict::column(logical_sessions::Column::Key)
+                        .update_columns([
+                            logical_sessions::Column::Norte,
+                            logical_sessions::Column::Title,
+                            logical_sessions::Column::Provider,
+                            logical_sessions::Column::Model,
+                            logical_sessions::Column::CreatedAt,
+                            logical_sessions::Column::Phase,
+                            logical_sessions::Column::Stats,
+                            logical_sessions::Column::Data,
+                        ])
+                        .to_owned(),
+                )
+                .exec(transaction)
+                .await
+                .map(|_| ())
+                .or_else(|error| match error {
+                    // The update changed nothing because the row already held
+                    // these values, which is not a failure.
+                    sea_orm::DbErr::RecordNotInserted => Ok(()),
+                    error => Err(Fault::from(error)),
+                })?;
             Ok(())
         })
         .await
@@ -152,4 +141,21 @@ impl SessionDirectory for SqliteStore {
             .map_err(Fault::from)?;
         Ok(usize::try_from(result.rows_affected).unwrap_or(usize::MAX))
     }
+}
+
+pub(super) fn logical_row(
+    session: StoredSession,
+) -> std::result::Result<logical_sessions::ActiveModel, Fault> {
+    let data = encode(&session, "stored session")?;
+    Ok(logical_sessions::ActiveModel {
+        key: Set(session.key),
+        norte: Set(session.norte.to_string()),
+        title: Set(session.title),
+        provider: Set(session.provider),
+        model: Set(session.model),
+        created_at: Set(session.created_at.to_rfc3339()),
+        phase: Set(session.phase.to_string()),
+        stats: Set(encode(&session.stats, "session stats")?),
+        data: Set(data),
+    })
 }

@@ -58,26 +58,25 @@ impl From<WindowArg> for TelemetryWindow {
 }
 
 pub(crate) fn run(args: &OverviewArgs) -> Result<(), String> {
-    overview(args.window, args.recent, args.json)
+    let query = norte_code_client::api::OverviewQuery {
+        window: Some(args.window.into()),
+        recent: args.recent,
+        session: None,
+    };
+    let report = fetch_overview(query)?;
+    print_overview(report, args.json)
 }
 
-fn overview(window: WindowArg, recent: Option<usize>, json: bool) -> Result<(), String> {
-    let url = crate::service::service_url();
-    if !crate::service::probe(&url) {
-        return Err(format!(
-            "the service is not running at {url}; start it with `norte service up`"
-        ));
-    }
-    let overview = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| format!("could not start the runtime: {error}"))?
-        .block_on(async {
-            crate::providers::build_client(&url)?
-                .telemetry_overview(window.into(), recent)
-                .await
-                .map_err(|error| format!("{error}"))
-        })?;
+fn fetch_overview(
+    _query: norte_code_client::api::OverviewQuery<'_>,
+) -> Result<TelemetryOverview, String> {
+    Err(
+        "Live telemetry requires an authorized RAEP 2 overview operation; no request was sent"
+            .into(),
+    )
+}
+
+fn print_overview(overview: TelemetryOverview, json: bool) -> Result<(), String> {
     if json {
         let body = serde_json::to_string_pretty(&overview)
             .map_err(|error| format!("could not serialize the overview: {error}"))?;

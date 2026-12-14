@@ -19,6 +19,7 @@ pub struct AgentRuntime {
     pub service: std::sync::Arc<norte_code_agent::Service>,
     /// The id a request that names no agent gets.
     default: String,
+    pub(crate) reads: std::sync::Arc<[norte_code_plugin_host::PreparedAction]>,
 }
 
 impl AgentRuntime {
@@ -42,7 +43,11 @@ impl AgentRuntime {
         if service.configured_profile(&default).is_none() {
             return Err(format!("no service configured for agent `{default}`"));
         }
-        Ok(Self { service, default })
+        Ok(Self {
+            service,
+            default,
+            reads: Default::default(),
+        })
     }
 
     /// The id a request that names no agent gets.

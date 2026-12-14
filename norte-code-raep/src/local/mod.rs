@@ -1,30 +1,34 @@
-//! Explicit, single-root HTTP/SSE embedding. No automatic startup or provisioning,
-//! plugin loading, controller extensions or recovery of unfinished work.
-//! At most 32 windows remain live. Only a confirmed SQLite terminal commit
-//! retires a window early; volatile or uncertain windows remain charged.
+//! Single RAEP 2 composition shared by the managed host and transport tests.
 mod access;
+mod daemon;
+#[cfg(test)]
 mod embed;
 mod executions;
 mod http;
-pub use embed::{LocalConfig, LocalServer, open};
-
 mod projection;
-#[cfg(unix)]
-mod provision;
-#[cfg(unix)]
-pub use provision::{ProvisionConfig, Provisioned, provision};
 
-use std::{num::NonZeroU64, sync::Arc};
-
-use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
-use norte_code_config::Agent;
-use norte_code_core::catalog::Catalog;
+pub(crate) use access::valid_bearer;
 #[cfg(test)]
-use norte_code_core::uploads::UploadIndex;
-use norte_code_store_sqlite::{SessionJournalPolicy, SqliteStore};
-use raep_server::{
-    ConnectionLimits, OperationRegistry, ProtocolServer, RuntimeBinding, ServerConfig,
+pub(crate) use daemon::managed_router;
+pub(crate) use daemon::serve;
+#[cfg(test)]
+pub(crate) use embed::{LocalConfig, open};
+
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    sync::Arc,
 };
+
+#[cfg(test)]
+use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+#[cfg(test)]
+use norte_code_config::Agent;
+#[cfg(test)]
+use norte_code_core::{catalog::Catalog, uploads::UploadIndex};
+pub(crate) use norte_code_store_sqlite::SESSION_JOURNAL_POLICY as JOURNAL;
+#[cfg(test)]
+use norte_code_store_sqlite::SqliteStore;
+use raep_server::{ConnectionLimits, ProtocolServer, RuntimeBinding, ServerConfig};
 use raep_types_v2::CapabilitySet;
 
 #[cfg(test)]
@@ -53,17 +57,7 @@ pub(crate) type BeforeSubmit = Arc<
         + Sync,
 >;
 
-/// Exact SQLite journal policy required of the preprovisioned store.
-pub const JOURNAL: SessionJournalPolicy = SessionJournalPolicy {
-    value_bytes: 128 * 1024,
-    events: 2_000,
-    replay_bytes: 8 * 1024 * 1024,
-    operations: 128,
-    pending_items: 128,
-    pending_bytes: 16 * 1024 * 1024,
-    receipt_retention: std::time::Duration::from_hours(24),
-};
-
+#[cfg(test)]
 async fn service(
     profile: Agent,
     catalog: Arc<Catalog>,
@@ -103,6 +97,8 @@ pub(crate) fn router(
     )
 }
 
+const FRAME_BYTES: u64 = 64 * 1024;
+
 fn compose(
     runtime: &AgentRuntime,
     policy: access::ExistingSessions,
@@ -112,11 +108,11 @@ fn compose(
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     // The maximum visible text leaves room for worst-case JSON escaping and
     // the bounded envelope. RAEP still enforces its actual encoded frame size.
-    const FRAME_BYTES: NonZeroU64 = match NonZeroU64::new(64 * 1024) {
-        Some(size) => size,
-        None => NonZeroU64::MIN,
-    };
     const TEXT_BYTES: usize = 8 * 1024;
+    let frame_bytes = NonZeroU64::new(policy.config.max_frame_bytes.min(FRAME_BYTES))
+        .ok_or("invalid frame limit")?;
+    let connections =
+        NonZeroUsize::new(policy.config.max_connections).ok_or("invalid connection limit")?;
     let sessions = Arc::new(policy.clone());
     #[cfg(not(test))]
     let lease = LEASE;
@@ -138,12 +134,14 @@ fn compose(
         executions.clone(),
         executions.clone(),
         executions,
-        OperationRegistry::new(1, 4096, 4096),
+        policy.operations()?,
     );
     let mut limits = ServerConfig {
+        server_version: policy.config.server_version.clone(),
         allowed_capabilities: Some(CapabilitySet::default()),
         connection: ConnectionLimits {
-            frame_bytes: FRAME_BYTES,
+            frame_bytes,
+            connections,
             ..ServerConfig::default().connection
         },
         ..ServerConfig::default()

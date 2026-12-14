@@ -58,8 +58,27 @@ impl Service {
             Some(b) => b.resolve(host)?,
             None => host.clone(),
         };
+        let (spec, system) = self.initial_settings(state, host, &config)?;
+        let selection = super::ToolSelection::default();
+        self.create_session_with_settings(
+            title,
+            system,
+            spec,
+            selection,
+            Some(host.id.clone()),
+            binding,
+        )
+        .await
+    }
+
+    pub(super) fn initial_settings<'a>(
+        &'a self,
+        state: &super::configuration::RuntimeConfiguration,
+        host: &norte_code_config::Config,
+        config: &'a norte_code_config::Config,
+    ) -> Result<(Option<crate::ModelSpec>, &'a str), ServiceError> {
         let spec = match (&config.default_provider, &config.default_model) {
-            (Some(p), Some(m)) => Some(self.default_spec_for(&config, &state.catalog(), p, m)?),
+            (Some(p), Some(m)) => Some(self.default_spec_for(config, &state.catalog(), p, m)?),
             (None, None) if host.id == state.default_profile().id => state.default_spec.clone(),
             (None, None) => None,
             _ => return Err(ServiceError::NoModelConfigured),
@@ -71,7 +90,6 @@ impl Service {
                 spec.capabilities.reasoning(),
             )?;
         }
-        let selection = super::ToolSelection::default();
         let system = config.system_prompt.as_deref().unwrap_or_else(|| {
             if host.id == state.default_profile().id {
                 &self.system_prompt
@@ -79,15 +97,7 @@ impl Service {
                 crate::DEFAULT_SYSTEM_PROMPT
             }
         });
-        self.create_session_with_settings(
-            title,
-            system,
-            spec,
-            selection,
-            Some(host.id.clone()),
-            binding,
-        )
-        .await
+        Ok((spec, system))
     }
 
     /// Safe, nonsecret projection of the effective agent for an existing session (including a custom binding).

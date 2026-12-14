@@ -1,38 +1,60 @@
-//! Noninteractive input and discovery. Neither requires a writable user profile.
+//! Durable headless prompts and read-only discovery.
 use super::{Cli, prompt};
-use norte_code_client::RestClient;
+use norte_code_client::prompt::{Binding, discover};
 use std::io::Read;
 use std::process::ExitCode;
 
-#[path = "prompt/pilot.rs"]
-mod pilot;
+mod operations;
+pub(super) use operations::{operations, read_operation};
 
 const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 
 #[derive(clap::Args)]
 pub(super) struct AgentSource {
-    /// Review pending tool invocations on this terminal; never grants automatically.
+    /// Unavailable on this host: private tool review requires controller authority.
     #[arg(long, requires="prompt", conflicts_with_all=["raw","transcript","stream"])]
     review_tools: bool,
-    /// Use a complete unregistered agent definition, or - for stdin.
+    /// Unavailable on this host: use a registered agent instead.
     #[arg(long,requires="prompt",conflicts_with_all=["agent","agent_override","session_id"],value_name="FILE|-")]
     agent_file: Option<std::path::PathBuf>,
-    /// Apply typed changes to the registered agent named with -a. Use - for stdin.
+    /// Unavailable on this host: agent overrides are not accepted.
     #[arg(long,requires="agent",conflicts_with_all=["agent_file","session_id"],value_name="FILE|-")]
     agent_override: Option<std::path::PathBuf>,
 }
 
 pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
-    let route = match pilot::load(&cli, norte_code_config::user_cli_path().as_deref()) {
-        Ok(route) => route,
-        Err(reason) => return error("configuration", reason),
-    };
-    if cli.agent_source.review_tools && !super::prompt::review::available() {
+    if cli.command.is_some() {
+        return error("configuration", "do not combine --prompt with a command");
+    }
+    if cli.session_id.is_none() && !cli.persists {
         return error(
             "configuration",
-            "--review-tools requires a private interactive terminal",
+            "ephemeral sessions unavailable: use --persists to create a durable session or --session-id to resume",
         );
     }
+    if cli.agent_source.review_tools
+        || cli.agent_source.agent_file.is_some()
+        || cli.agent_source.agent_override.is_some()
+        || cli.thinking.is_some()
+        || cli.provider.is_some()
+        || cli.model.is_some()
+        || cli.raw
+        || cli.stream
+        || cli.transcript
+    {
+        return error(
+            "configuration",
+            "the host does not expose this prompt option over RAEP 2; no request sent",
+        );
+    }
+    let settings = match crate::connection::settings() {
+        Ok(settings) => settings,
+        Err(reason) => return error("configuration", reason),
+    };
+    let endpoint = match crate::connection::endpoint_for(&settings) {
+        Ok(endpoint) => endpoint,
+        Err(reason) => return error("configuration", reason),
+    };
     let path = cli
         .agent_source
         .agent_file
@@ -63,6 +85,7 @@ pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
         Err(reason) => return error("configuration", &reason),
     };
     let options = prompt::Options {
+        settings: Some(settings),
         selection,
         review_tools: cli.agent_source.review_tools,
         persists: cli.persists,
@@ -74,7 +97,7 @@ pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
         provider: cli.provider,
         model: cli.model,
     };
-    match route.run(&prompt, mode, &options) {
+    match prompt::run_prompt(&prompt, mode, &options, endpoint) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             eprintln!("{}", failure.to_json());
@@ -162,17 +185,15 @@ pub(super) fn error(kind: &str, message: &str) -> ExitCode {
 
 pub(super) fn list(json: bool) -> ExitCode {
     let result = (|| -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        let client = RestClient::new(
-            &crate::service::service_url(),
-            &crate::service::service_auth(),
-        )?;
+        let endpoint = crate::connection::endpoint()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         let mut ids: Vec<_> = runtime
-            .block_on(client.agents())?
+            .block_on(discover(&endpoint, Binding::HttpSse))?
+            .agents
             .into_iter()
-            .map(|agent| agent.id)
+            .map(|agent| agent.id.as_str().to_owned())
             .collect();
         ids.sort();
         Ok(ids)

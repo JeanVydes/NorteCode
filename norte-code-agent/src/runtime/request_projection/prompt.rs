@@ -52,10 +52,7 @@ fn anchors(history: &[Message]) -> std::collections::BTreeMap<PromptAnchor, usiz
     let mut found = std::collections::BTreeMap::new();
     let mut tool_since_input = false;
     for (i, m) in history.iter().enumerate() {
-        if m.role == Role::Tool
-            && m.origin.is_none()
-            && matches!(m.parts.as_slice(), [part] if super::editable(part).is_some())
-        {
+        if super::editable_result(m).is_some() {
             tool_since_input = true;
         } else if m.role == Role::User {
             if m.origin.is_some() || m.parts.is_empty() || !m.parts.iter().all(

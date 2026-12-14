@@ -60,6 +60,7 @@ impl TurnOutput {
         if let Self::Retained(window) = self
             && let crate::runtime::EngineEvent::PartCompleted { part, .. } = event
             && !matches!(part, Part::Text(_) | Part::Refusal(_) | Part::Reasoning(_))
+            && !(window.tool_status && matches!(part, Part::ToolCall(_)))
         {
             window.interrupt();
         }

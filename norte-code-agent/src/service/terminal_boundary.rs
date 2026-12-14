@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 pub(super) enum TerminalIntent {
     Local(Option<PublicTurnId>),
-    Submitted(ReservedInput),
+    Submitted(Box<ReservedInput>),
 }
 
 impl From<Option<PublicTurnId>> for TerminalIntent {

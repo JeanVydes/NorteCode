@@ -18,7 +18,7 @@ impl Window {
             if prefix.ended() {
                 return false;
             }
-            match prefix.message(id, &node.message.parts) {
+            match prefix.message(id, &node.message.parts, self.tool_status) {
                 Ok(changed) => changed,
                 Err(error) => {
                     prefix.failure = Some(error);
@@ -32,13 +32,21 @@ impl Window {
 impl Prefix {
     // Check the entire visible batch before copying any payload or opening a
     // message. Reserve both boundaries and the eventual terminal fact.
-    fn message(&mut self, id: NodeId, parts: &[Part]) -> Result<bool, TurnReadError> {
+    fn message(
+        &mut self,
+        id: NodeId,
+        parts: &[Part],
+        tool_status: bool,
+    ) -> Result<bool, TurnReadError> {
         let mut bytes = self.bytes;
         let mut visible = Vec::new();
         let capacity = MAX_FACTS.saturating_sub(self.facts.len().saturating_add(3));
         for part in parts {
             match part {
                 Part::Reasoning(_) => (),
+                // The committed request is not evidence that the tool ran.
+                // Only the runner's lifecycle events produce tool facts.
+                Part::ToolCall(_) if tool_status => (),
                 Part::Text(text) if text.citations.is_empty() => {
                     let index = u32::try_from(visible.len()).map_err(|_| TurnReadError::Gap)?;
                     bytes = bytes

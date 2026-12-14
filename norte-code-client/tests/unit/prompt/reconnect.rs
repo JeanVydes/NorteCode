@@ -297,3 +297,43 @@ async fn resumed_output_requires_an_exact_new_binding_and_one_shared_budget() {
         }
     }
 }
+
+#[tokio::test]
+async fn observer_recovery_never_polls_cancel_on_a_lost_generation() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let mut initial = Trace::default();
+    let mut resumed = Trace::default();
+    let (first, second) = carriers(Cut::BeforeEvent, &mut initial, &mut resumed);
+    let session = first.binding.session.clone();
+    let replaced = Arc::new(AtomicBool::new(false));
+    let marker = Arc::clone(&replaced);
+    let replacement = async move {
+        marker.store(true, Ordering::SeqCst);
+        Some(second)
+    };
+    let cancel = std::future::poll_fn(|_| {
+        assert!(
+            !replaced.load(Ordering::SeqCst),
+            "an observer cannot request cancellation"
+        );
+        std::task::Poll::Pending
+    });
+    let result = crate::prompt::dialogue::run_cancellable(
+        ready(Some(first)),
+        replacement,
+        &session,
+        &mut Progress::Start,
+        INPUT,
+        |_| ready(true),
+        cancel,
+    )
+    .await;
+    assert!(result.is_ok());
+    assert!(replaced.load(Ordering::SeqCst));
+    assert!(initial.cancel_invocation.is_none() && resumed.cancel_invocation.is_none());
+    assert_eq!(initial.inputs.len(), 1);
+    assert_eq!(resumed.inputs, [] as [Message; 0]);
+}

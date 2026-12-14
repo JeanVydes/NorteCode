@@ -143,7 +143,7 @@ pub enum OutputStream {
 }
 
 /// Who spoke, as a client renders a replayed message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageRole {
     /// The human.

@@ -140,13 +140,7 @@ fn process_cmdline(pid: i32) -> Option<Vec<String>> {
 
 /// Whether argument list `args` is the daemon, not the TUI or another binary.
 pub(super) fn cmdline_is_service(args: &[String]) -> bool {
-    // A foreground local host is not owned by the legacy daemon lifecycle,
-    // including when the scanning binary lacks its compile-time feature.
-    !args
-        .iter()
-        .any(|arg| arg == "--local-raep2" || arg.starts_with("--local-raep2="))
-        && args.iter().any(|arg| arg == "serve")
-        && args.iter().any(|arg| arg == "service")
+    matches!(args, [_, service, serve] if service == "service" && serve == "serve")
 }
 
 fn is_service_process(pid: i32) -> bool {

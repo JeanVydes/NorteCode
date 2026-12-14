@@ -41,6 +41,10 @@ pub enum SqliteError {
 mod blobs;
 mod codec;
 use codec::{decode, decode_session, encode, encode_session, encode_text};
+#[cfg(any(test, feature = "session-journal"))]
+mod creation;
+#[cfg(any(test, feature = "session-journal"))]
+pub use creation::SessionCreationLimits;
 mod directory;
 mod effects;
 pub mod entity;
@@ -48,14 +52,12 @@ mod graph;
 #[cfg(any(test, feature = "session-journal"))]
 mod journal;
 #[cfg(any(test, feature = "session-journal"))]
-pub use journal::policy::SessionJournalPolicy;
+pub use journal::policy::{SESSION_JOURNAL_POLICY, SessionJournalPolicy};
 mod ownership;
-mod replay;
 pub mod schema;
 mod telemetry;
 mod uploads_entity;
 mod uploads_sqlite;
-pub use replay::SqliteReplayJournal;
 use schema as assets;
 pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 
@@ -68,6 +70,8 @@ pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 pub struct SqliteStore {
     db: sea_orm::DatabaseConnection,
     ownership: ownership::Ownership,
+    #[cfg(any(test, feature = "session-journal"))]
+    creation_limits: SessionCreationLimits,
 }
 
 impl std::fmt::Debug for SqliteStore {
@@ -122,7 +126,6 @@ impl SqliteStore {
             .await?;
         create_tables(connection).await?;
         connection.execute_unprepared(assets::SCHEMA).await?;
-        connection.execute_unprepared(assets::REPLAY_TABLE).await?;
         connection.execute_unprepared(assets::MEDIA_VIEW).await?;
         Ok(self)
     }
@@ -364,11 +367,6 @@ impl From<Fault> for StoreError {
 fn request_columns() -> &'static str {
     "id, session, norte_session, turn, provider, model, endpoint, started_at, duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status, retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, estimated_input_tokens, cache_hit, tool_calls, reasoning, params, extensions, metadata, cost_usd, finish_reason, status, error, error_kind, retry_after_ms, sandbox, sandbox_network"
 }
-
-#[allow(clippy::too_many_lines)]
-#[cfg(test)]
-#[path = "../tests/unit/replay.rs"]
-mod replay_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/store.rs"]

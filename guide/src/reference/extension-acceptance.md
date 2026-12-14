@@ -2,6 +2,62 @@
 
 This is an acceptance ledger, not a promise that a declaration is implemented. The stable local comparison is `c2ce1bbb`. Re-run the affected rows on the actual candidate: results from an older binary or an SDK checkout do not certify it. The [design decision](plugin-runtime-design.md) explains the ownership boundaries.
 
+
+## Release candidate extension ledger
+
+This section is the extension counterpart of the
+[runtime release candidate ledger](runtime-acceptance-matrix.md#release-candidate-ledger--pr-39).
+It applies to the PR #39 integration checkout, base
+`9668ed6bd784c65a7f855942ed7d1301379b7aaf` **plus local delta**.
+Nothing below is a verified RC receipt. Entries farther down this page
+describe historical coverage and independent controls.
+
+| ID | Gate and ownership | State | Evidence required to close on the exact RC |
+| --- | --- | --- | --- |
+| C1 | Minimal / official / custom distribution — CLI + plugin host | Blocked | Real daemon and CLI use one transport/runtime and selection mechanism. Minimal runs with explicit tool selection and no bundled policies; official runs the official policy set via public contracts; custom loads an independent set without privileged core dispatch. Compare canonical history and output on a synthetic peer, not selection names alone. |
+| C2 | External ABI, loader and lifecycle — plugin host + distribution | Integrated | ABI 17 and mismatch rejection are integrated. The external bookmark library builds and a managed CLI test separately checks RunSessionTool and ReadState; the test awaits a working candidate binary. Rebuild/load with the candidate compiler/allocator/features, then verify owner-scoped CAS, reinstall, denial and recovery. Build and loader rejection alone do not prove operational equivalence or hot swap. |
+| C3 | Private actions, result rendering and revocation — host + headless CLI | Blocked | Live plug-in administration is explicitly unavailable in the CLI; the managed host's domain reads do not supply action authority. Test authenticated actions through the real CLI, observer denial, stale controller and stale revision refusal, unknown-view fallback and historical display after removal. Do not widen public durable observations to carry private arguments or approval secrets. |
+| D1 | Effective context vs canonical transcript — context/runtime | Integrated | Prove selection, pruning, recall/compaction and authorized activation against currently eligible scoped content; compare original IDs and bytes independently. Exercise stale/revoked/cancelled candidates, restart, prohibited scopes and budget. |
+| D2 | Prompt provenance, composition, memory and continuity — context/runtime | Integrated | Verify explicit ordering, mandatory protected prefix, grant-based context and resource access, removal and continuity with inspected outgoing requests. Historical or external content stays data; no cross-session memory is implied. |
+| E1 | Replaceable orchestration and supervisor — runtime + extensions | Integrated | Verify independently selected strategies, controlled ready work, fairness across competing parents, capacity return, cancellation, shutdown and recoverable versus indeterminate state. The host keeps hard limits and durable authority. |
+| F1 | Extension authorization and native trust boundary — security | Blocked | Prove final-effect reauthorization, namespace/owner isolation, expiry and revocation using non-secret sentinel fixtures. Native plug-ins run as trusted code; no filesystem/process/network sandbox or portable ABI is inferred from capability checks. |
+| G1 | Resource and overhead controls — acceptance | Blocked | Run paired no-policy/default/alternative workloads at controlled provider latency, with saturation, interruption, restart and timing boundaries. Keep end-to-end latency distinct from measured harness phases. |
+| H1 | Packages and isolated setup — distribution | Blocked | Install from a clean profile using the selected SDK release and matching external/official ABI. Include dependencies, supported platforms, provenance and clean removal. |
+| O1 | Marketplace, WASM plug-ins and future policy families | Out of scope | Not required to certify the RC; do not count as covered. Trusted native policies and the existing public contracts remain in scope. |
+
+Close a row only with full candidate SHA, the exact command and result, backend,
+platform/toolchain, limitations, and binary or fixture digests when applicable.
+`Implemented` denotes code only; `Integrated` does not certify the workload.
+Use `Verified`, `Blocked`, or `Out of scope` as defined in the runtime ledger.
+No historic receipt below closes a row above.
+
+### Scoped native loader receipt
+
+Linux x86_64, Rust 1.99.1, integration base
+`9668ed6bd784c65a7f855942ed7d1301379b7aaf` plus local delta:
+`cargo +1.99.1 build --offline --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --lib`
+in a fresh target produced an ABI 17 bookmark fixture with SHA-256
+`199c80b65de70a52b7d70d21acfb3c2ec5b5827433d8ec9cbb4b7056416c310f`.
+An independent public-loader probe registered exactly `public-bookmark` and
+its command, refused an ABI 16 control before factory lookup, and refused an
+ABI 17 control without a factory. This is a loader receipt, not a daemon,
+permission, profile, isolation, or installed-package receipt.
+
+The managed candidate gate still requires the exact freshly rebuilt fixture:
+`NC_BOOKMARK_FIXTURE=<library> NC_BOOKMARK_SHA256=<digest> cargo +1.99.1 test
+--offline --locked -p norte-code-cli --test managed_plugins
+bookmark::managed_external_bookmark_requires_separate_read_state_grant -- --exact --ignored`.
+The previous TUI is out of scope. Run this with a fresh headless CLI and native fixture; an older executable cannot certify the candidate.
+
+The headless checkpoint passed this exact test on Linux x86_64 with SQLite and
+a scripted provider. The rebuilt external library digest was
+`5eede620075881d3125118de0ff9e121759a78bded065da91ec62b8a4aa26ab5`.
+The CLI discovered and invoked the read-only descriptor and refused the profile
+without ReadState. The test is a grant comparison, not in-place revocation or
+authorization to mutate extension state.
+
+
+
 ## Baseline that extensions must not break
 
 | Requirement | Exercised path at the baseline | Bound on the claim |

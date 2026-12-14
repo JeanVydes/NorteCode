@@ -139,15 +139,19 @@ impl ExecutionControl for Executions {
             }
             // Fresh admission reserves a charged window before writes. A host
             // retry returns only the original ID, even under window pressure.
-            let id = self
-                .service
-                .submit_text_input(key, text, identity, move |execution, reader| {
-                    // Receipt identity and the reader's volatile cursor namespace
-                    // are independent. Neither is permission to address a session.
-                    readers.insert(execution, owner, bound, reader);
-                })
-                .await
-                .map_err(|error| rejection(&error))?;
+            let retain = move |execution, reader| {
+                readers.insert(execution, owner, bound, reader);
+            };
+            let id = if self.sessions.managed() {
+                self.service
+                    .submit_session_input(key, text, identity, retain)
+                    .await
+            } else {
+                self.service
+                    .submit_text_input(key, text, identity, retain)
+                    .await
+            }
+            .map_err(|error| rejection(&error))?;
             ExecutionId::new(id.to_string()).map_err(|_| unknown())
         })
     }
@@ -182,6 +186,15 @@ impl ExecutionObservationPort for Executions {
                 .transpose()
                 .map_err(read_error)?;
             while let Some((next, fact)) = reader.next(cursor).await.map_err(read_error)? {
+                if !self.sessions.managed()
+                    && matches!(
+                        &fact,
+                        norte_code_agent::service::TurnFact::ToolStarted(_)
+                            | norte_code_agent::service::TurnFact::ToolSettled { .. }
+                    )
+                {
+                    return Err(unknown());
+                }
                 if let Some(event) = project(execution, fact, self.max_text_bytes)? {
                     let token = ObservationCursor::new(next.checkpoint())?;
                     if event.is_terminal() {
@@ -217,10 +230,50 @@ impl ResourceAccess for Executions {
 
     fn resolve<'a>(
         &'a self,
-        _principal: &'a Principal,
-        _resource: &'a ResourceRef,
+        principal: &'a Principal,
+        resource: &'a ResourceRef,
     ) -> RuntimeFuture<'a, ResourceResult> {
-        Box::pin(async { Err(RuntimeError::Unsupported) })
+        Box::pin(async move {
+            let ResourceRef::Session(id) = resource else {
+                return Err(RuntimeError::Unsupported);
+            };
+            if !self.sessions.managed() || !self.sessions.exists(principal, id).await? {
+                return Err(RuntimeError::NotFound);
+            }
+            // Read the live profile selection, not a stale persisted route or
+            // the directory of every other principal. Reasoning is an override.
+            let key = SessionKey::new(id.as_str());
+            let mut row = self
+                .service
+                .session_info(&key)
+                .map_err(|error| match error {
+                    norte_code_agent::ServiceError::UnknownSession(_) => RuntimeError::NotFound,
+                    _ => RuntimeError::Failed {
+                        message: "session metadata unavailable".into(),
+                        retryable: false,
+                    },
+                })?;
+            if let Some(parent) = &row.parent {
+                let parent =
+                    SessionId::new(parent.as_str()).map_err(|_| RuntimeError::InvalidIdentifier)?;
+                if !self.sessions.exists(principal, &parent).await? {
+                    row.parent = None;
+                }
+            }
+            if row.session != key || !self.sessions.exists(principal, id).await? {
+                return Err(RuntimeError::NotFound);
+            }
+            let data = serde_json::to_value(row).map_err(|_| RuntimeError::Failed {
+                message: "session metadata unavailable".into(),
+                retryable: false,
+            })?;
+            let content = raep_types::Content::new(vec![ContentPart::Structured(data)])
+                .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            Ok(ResourceResult {
+                resource: resource.clone(),
+                content,
+            })
+        })
     }
 }
 
@@ -237,48 +290,4 @@ impl InteractionAccess for Executions {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use raep_types_v2::{Content, MessageId};
-
-    fn message(parts: Vec<ContentPart>) -> Message {
-        Message {
-            id: MessageId::generate(),
-            content: Content::new(parts).expect("nonempty"),
-        }
-    }
-
-    #[test]
-    fn single_part_is_exact_and_bounded_by_utf8_bytes() {
-        let input = message(vec![ContentPart::Text(" é ".into())]);
-        assert_eq!(text_input(input.clone(), 4), Ok(" é ".into()));
-        assert!(text_input(input, 3).is_err());
-        assert!(text_input(message(vec![ContentPart::Text(" ".into())]), 4).is_err());
-        for parts in [
-            vec![ContentPart::Text("x".into()); 2],
-            vec![ContentPart::Structured(serde_json::Value::Null)],
-        ] {
-            let result = text_input(message(parts), 4);
-            assert_eq!(result, Err(RuntimeError::Unsupported));
-        }
-    }
-
-    #[test]
-    fn reject_alternate_encodings_and_never_offer_retry_after_uncertainty() {
-        let id = Uuid::new_v4();
-        let canonical = ExecutionId::new(id.to_string()).expect("id");
-        let alias = ExecutionId::new(id.simple().to_string()).expect("alias");
-        assert_eq!(exact_id(&canonical), Ok(id));
-        assert_eq!(exact_id(&alias), Err(RuntimeError::InvalidIdentifier));
-        assert_eq!(rejection(&SubmitError::OutcomeUnknown), unknown());
-        assert_eq!(read_error(TurnReadError::Gap), unknown());
-        assert_eq!(read_error(TurnReadError::Indeterminate), unknown());
-        assert_eq!(
-            read_error(TurnReadError::InvalidCursor),
-            RuntimeError::InvalidIdentifier
-        );
-        assert!(!rejection(&SubmitError::Capacity).is_retryable());
-        let conflict = rejection(&SubmitError::Receipt(InputError::Conflict));
-        assert!(matches!(conflict, RuntimeError::Conflict { .. }));
-    }
-}
+mod tests;

@@ -60,11 +60,6 @@ async fn derived_ports_hold_ownership_until_the_last_clone_drops() -> Check {
     drop((host, uploads));
     assert_busy(SqliteStore::open_for_host(&path).await);
     drop(retained);
-    let host = SqliteStore::open_for_host(&path).await?;
-    let replay = host.replay(1024);
-    drop(host);
-    assert_busy(SqliteStore::open(&path).await);
-    drop(replay);
     let policy = crate::SessionJournalPolicy::default();
     for store in [
         SqliteStore::in_memory().await?,

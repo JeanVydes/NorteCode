@@ -6,11 +6,12 @@ mod cli;
 mod consumer;
 mod fixture;
 mod local;
+mod managed;
 mod reconnect;
 mod restart;
 
-use super::{SingleModel, named_profile, scripted_spec};
 use crate::{HostConfig, runtime::AgentRuntime, storage};
+use fixture::{SingleModel, named_profile, scripted_spec};
 use norte_code_agent::Service;
 use norte_code_core::{Store, catalog::Catalog, directory::DirectoryBackend};
 use norte_testing::ScriptedModel;

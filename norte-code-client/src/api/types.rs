@@ -2,9 +2,7 @@
 
 use serde::Deserialize;
 
-use norte_code_wire::{
-    AgentSummary, CatalogModelInfo, CatalogProviderInfo, McpFailure, McpInfo, SkillInfo,
-};
+use norte_code_wire::{CatalogModelInfo, CatalogProviderInfo, McpFailure, McpInfo, SkillInfo};
 
 /// The editable catalogue as the host returns it.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -192,129 +190,75 @@ pub struct CostReport {
     pub requests: u64,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct AgentListResponse {
+use std::collections::BTreeMap;
+
+/// The preview the host answers with before an import is committed.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ImportPreview {
+    /// The id of the preview, used to commit it.
+    pub import_id: String,
+    /// The version of the bundle format.
     #[serde(default)]
-    pub(crate) agents: Vec<AgentSummary>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct SessionListResponse {
+    pub bundle_version: String,
+    /// How many sessions the bundle carries.
     #[serde(default)]
-    pub(crate) sessions: Vec<norte_code_wire::SessionSummary>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ChildSessionListResponse {
+    pub sessions: usize,
+    /// When the preview stops being valid.
     #[serde(default)]
-    pub(crate) children: Vec<norte_code_wire::ChildSessionSummary>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct AgentCatalogResponse {
+    pub expires_at: i64,
+    /// The warnings the host attached to the preview.
     #[serde(default)]
-    pub(crate) entries: Vec<norte_code_wire::ModelInfo>,
+    pub warnings: Vec<String>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct PluginListResponse {
+/// The answer to a committed import.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ImportedSession {
+    /// The new session's id.
+    pub session_id: String,
+    /// How the old ids map to the new ones.
     #[serde(default)]
-    pub(crate) plugins: Vec<PluginSummary>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct PluginChangedResponse {
+    pub id_map: BTreeMap<String, String>,
+    /// The warnings the host attached to the result.
     #[serde(default)]
-    pub(crate) operation: String,
-    #[serde(default)]
-    pub(crate) name: String,
+    pub warnings: Vec<String>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct PluginCommandResponse {
-    #[serde(default)]
-    pub(crate) message: String,
+/// Usage and context totals cached from a remote session.
+#[derive(Clone, Debug)]
+pub struct RemoteSessionStats {
+    /// Total input tokens reported by the host.
+    pub input_tokens: u64,
+    /// Total output tokens reported by the host.
+    pub output_tokens: u64,
+    /// Total provider cache-read tokens.
+    pub cache_read_tokens: u64,
+    /// Total provider cache-write tokens.
+    pub cache_write_tokens: u64,
+    /// Total provider-reported cost.
+    pub cost_usd: f64,
+    /// Number of reported requests.
+    pub requests: u64,
+    /// Context tokens in the latest request.
+    pub context_used: u64,
+    /// Declared context window, when available.
+    pub context_window: Option<u64>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct AgentCatalogSkillsResponse {
-    #[serde(default)]
-    pub(crate) skills: Vec<SkillInfo>,
-    #[serde(default)]
-    pub(crate) warnings: Vec<String>,
+/// The query of a telemetry read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TelemetryQuery<'a> {
+    /// Only the rows of this session, when named.
+    pub session: Option<&'a str>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct McpListResponse {
-    #[serde(default)]
-    pub(crate) servers: Vec<McpInfo>,
-    #[serde(default)]
-    pub(crate) failures: Vec<McpFailure>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct CostUpdatedResponse {
-    pub(crate) total_usd: f64,
-    pub(crate) requests: u64,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct CostNotReportedResponse {
-    pub(crate) requests: u64,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct JobListResponse {
-    #[serde(default)]
-    pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
-}
-
-/// A `CONTEXT_PIN` body.
-#[derive(serde::Serialize)]
-pub(crate) struct PinRequest<'a> {
-    pub(crate) turn_ids: &'a [String],
-    pub(crate) pinned: bool,
-}
-
-/// One `USER_INPUT`: a prompt or content parts, never both.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-pub(crate) enum UserInputRequest {
-    Prompt {
-        prompt: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        replaces_turn_id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        queue_policy: Option<String>,
-    },
-    Content {
-        content: Vec<norte_code_wire::UserInputPart>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        replaces_turn_id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        queue_policy: Option<String>,
-    },
-}
-
-impl UserInputRequest {
-    pub(crate) fn build(
-        prompt: Option<String>,
-        content: Option<Vec<norte_code_wire::UserInputPart>>,
-        replaces_turn_id: Option<String>,
-        queue_policy: Option<String>,
-    ) -> Option<Self> {
-        match (prompt, content) {
-            (Some(prompt), _) if !prompt.is_empty() => Some(Self::Prompt {
-                prompt,
-                replaces_turn_id,
-                queue_policy,
-            }),
-            (_, Some(content)) if !content.is_empty() => Some(Self::Content {
-                content,
-                replaces_turn_id,
-                queue_policy,
-            }),
-            _ => None,
-        }
-    }
+/// The query of the computed telemetry overview.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverviewQuery<'a> {
+    /// How far back to look; `None` is the server default (a week).
+    pub window: Option<norte_code_wire::TelemetryWindow>,
+    /// How many recent requests to include; `None` is the server default.
+    pub recent: Option<usize>,
+    /// Kept for symmetry with the raw query.
+    pub session: Option<&'a str>,
 }

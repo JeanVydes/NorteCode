@@ -11,13 +11,33 @@ use super::{Service, ServiceError, StoredSession};
 impl Service {
     /// Reads the sessions of the directory and repairs the ones a hard kill
     /// left behind.
-    pub(super) async fn load_sessions(&self) -> Result<(), ServiceError> {
+    pub(super) async fn load_sessions(&self, workspace: Option<&str>) -> Result<(), ServiceError> {
         let stored = self.directory.sessions().await?;
+        if workspace.is_some() {
+            // Validate the full shared directory before read_phase can repair
+            // an engine. A foreign row might alias a current row's engine.
+            let mut keys = std::collections::HashSet::with_capacity(stored.len());
+            let mut engines = std::collections::HashSet::with_capacity(stored.len());
+            if stored
+                .iter()
+                .any(|entry| !keys.insert(entry.key.as_str()) || !engines.insert(entry.norte))
+            {
+                return Err(ServiceError::History(
+                    "managed directory has duplicate session identities".into(),
+                ));
+            }
+        }
         let catalog = self.catalog();
         let mut records = Vec::with_capacity(stored.len());
         let mut repaired = Vec::new();
         for entry in stored {
             let key = SessionKey::new(entry.key.clone());
+            // Compare the stored binding without dereferencing an untrusted
+            // path. Do not inspect or repair a foreign session's engine state.
+            if workspace.is_some_and(|path| entry.workdir.as_deref() != Some(path)) {
+                self.sessions.reserve_unavailable(key, entry.norte)?;
+                continue;
+            }
             let Ok(binding) = self
                 .load_agent_binding(entry.stats.as_ref().and_then(|s| s.agent_binding))
                 .await

@@ -89,14 +89,24 @@ pub(crate) fn editable(part: &Part) -> Option<(CallId, &str)> {
         .then_some((result.call_id, &value.text))
 }
 
-fn locate(ids: &[NodeId], rows: &[Message], target: ContextPartId) -> Option<(usize, usize)> {
-    let i = ids.iter().position(|id| *id == target.node)?;
-    let row = rows.get(i)?;
+/// Match the exact single-part shape offered by the host. A visible ordinal
+/// cannot prove the position of a result in a mixed message.
+pub(crate) fn editable_result(row: &Message) -> Option<(CallId, &str)> {
     if row.role != Role::Tool || row.origin.is_some() {
         return None;
     }
-    let j = usize::try_from(target.part).ok()?;
-    let (call, _) = editable(row.parts.get(j)?)?;
+    let [part] = row.parts.as_slice() else {
+        return None;
+    };
+    editable(part)
+}
+
+fn locate(ids: &[NodeId], rows: &[Message], target: ContextPartId) -> Option<usize> {
+    if target.part != 0 {
+        return None;
+    }
+    let i = ids.iter().position(|id| *id == target.node)?;
+    let (call, _) = editable_result(rows.get(i)?)?;
     // Require one call anywhere in this request, before the result; a repeated
     // ID after the baseline makes the request ambiguous just as an earlier one does.
     let mut calls = rows
@@ -121,7 +131,7 @@ fn locate(ids: &[NodeId], rows: &[Message], target: ContextPartId) -> Option<(us
         .filter(|r| r.call_id == call)
         .take(2)
         .count();
-    (results == 1).then_some((i, j))
+    (results == 1).then_some(i)
 }
 
 /// The caller supplies the ID ancestry for the *same head* used to load the
@@ -141,16 +151,16 @@ pub(crate) fn materialize(
     };
     let mut positions = Vec::with_capacity(edits.as_slice().len());
     for edit in edits.as_slice() {
-        let Some((i, j)) = locate(ids, rows, edit.target) else {
+        let Some(i) = locate(ids, rows, edit.target) else {
             return false;
         };
         if i > end {
             return false;
         }
-        positions.push((i, j));
+        positions.push(i);
     }
-    for ((i, j), edit) in positions.into_iter().zip(edits.as_slice()) {
-        let Some(Part::ToolResult(body)) = rows.get_mut(i).and_then(|m| m.parts.get_mut(j)) else {
+    for (i, edit) in positions.into_iter().zip(edits.as_slice()) {
+        let Some(Part::ToolResult(body)) = rows.get_mut(i).and_then(|m| m.parts.first_mut()) else {
             return false;
         };
         let [Part::Text(text)] = body.parts.as_mut_slice() else {

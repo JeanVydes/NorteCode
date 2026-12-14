@@ -3,9 +3,13 @@
 //! A port is a trait; a backend is an adapter beside it. The types here are the
 //! domain shapes a port speaks, so an adapter never has to redefine them.
 
+mod creation;
 use crate::session_stats::StoredStats;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+pub use creation::{
+    CreateSessionError, SessionCreation, SessionCreationResult, SessionCreationStore,
+};
 use norte::{CallId, Result, SessionId};
 use norte_code_wire::{Phase, SessionTitleSource};
 use serde::{Deserialize, Serialize};

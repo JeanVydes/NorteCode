@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from architecture_check import members, violations
+from architecture_check import cutover_lock_violations, members, violations
 from source_quality import CLONE_LINES, metrics, previous_dirs
 
 
@@ -39,6 +39,21 @@ class DependencyBoundaryTests(unittest.TestCase):
         self.assertFalse(any("norte-code-wire -> norte-code-agent" in e for e in violations(graph)))
         edge["kind"] = None
         self.assertTrue(any("norte-code-wire -> norte-code-agent" in e for e in violations(graph)))
+
+
+    def test_cutover_lock_rejects_a_second_transport_generation(self):
+        revision = "505060252811474e9490e0b8c0ae3f6f7fc41c4f"
+        upstream = "git+https://github.com/JeanVydes/RAEP.git"
+        pin = f"{upstream}?rev={revision}#{revision}"
+        baseline = [{"name": name, "version": "0.1.0", "source": pin} for name in
+                    ("raep-client", "raep-http", "raep-ports", "raep-server", "raep-types")]
+        self.assertEqual(list(cutover_lock_violations({"package": baseline})), [])
+        old = {"name": "raep-types", "version": "0.1.0",
+               "source": f"{upstream}?rev=legacy#legacy"}
+        self.assertEqual(list(cutover_lock_violations({"package": [*baseline, old]})),
+                         ["unsupported RAEP lock entry: raep-types 0.1.0"])
+        self.assertIn("required RAEP 2 lock entries missing: raep-types",
+                      list(cutover_lock_violations({"package": baseline[:-1]})))
 
 
 class QualityTests(unittest.TestCase):

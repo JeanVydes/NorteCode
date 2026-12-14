@@ -33,12 +33,23 @@ const INPUT: &str = "  salida\n";
 enum Case {
     Cut(Cut),
     Normal,
+    Tools,
+    ToolPrefaces(usize),
+    ToolUnknown,
+    ToolDuplicate,
+    ToolWrongExecution,
+    ToolCancelled,
+    ToolUnsettled,
     Late,
     Lost,
     Mismatch,
     UnknownRequest,
     Incomplete,
     Cancelled,
+    CancelRequested,
+    CancelRace,
+    CancelDenied,
+    CancelMismatch,
     NonText,
     Reject {
         code: StandardErrorCode,
@@ -49,6 +60,8 @@ enum Case {
     FinalAckFails,
     Failed,
     Observer,
+    Expired,
+    UncorrelatedExpiry,
     Gap,
     History,
 }
@@ -66,6 +79,7 @@ struct Trace {
     inputs: Vec<Message>,
     acks: Vec<u64>,
     accepted: bool,
+    cancel_invocation: Option<InvocationId>,
     closed: bool,
     ack_failed: bool,
     client: Option<ClientId>,
@@ -159,6 +173,7 @@ async fn closing_a_historical_message_is_not_a_new_answer() {
 async fn rejection_after_possible_effect_or_observation_is_ambiguous() {
     use StandardErrorCode as Code;
     for code in [
+        Code::ReplayUnavailable,
         Code::Unauthorized,
         Code::Conflict,
         Code::BackendFailure,
@@ -189,5 +204,63 @@ async fn rejection_after_possible_effect_or_observation_is_ambiguous() {
             assert_eq!(trace.inputs.len(), 1);
             assert_eq!(trace.acks, [] as [u64; 0]);
         }
+    }
+}
+
+#[tokio::test]
+async fn tool_lifecycle_is_not_output_or_a_second_request() {
+    let (result, trace) = scenario(Case::Tools, INPUT).await;
+    assert_eq!(
+        result.unwrap().value.content.as_slice(),
+        &[ContentPart::Text("Café".into())]
+    );
+    assert_eq!(trace.inputs.len(), 1);
+    assert_eq!(trace.acks.last(), Some(&11));
+    for case in [
+        Case::ToolUnknown,
+        Case::ToolDuplicate,
+        Case::ToolWrongExecution,
+        Case::ToolUnsettled,
+    ] {
+        let (result, trace) = scenario(case, INPUT).await;
+        assert_eq!(result, Err(PromptError::OutcomeUnknown));
+        assert_eq!(trace.inputs.len(), 1);
+    }
+    let (result, _) = scenario(Case::ToolCancelled, INPUT).await;
+    assert_eq!(result, Err(PromptError::Cancelled));
+}
+
+#[tokio::test]
+async fn prefaces_share_one_bounded_identity_set_until_settlement() {
+    let (result, trace) = scenario(Case::ToolPrefaces(MAX_MESSAGES_PER_EXECUTION - 1), INPUT).await;
+    assert_eq!(
+        result.unwrap().value.content.as_slice(),
+        &[ContentPart::Text("Café".into())]
+    );
+    assert_eq!(trace.inputs.len(), 1);
+    let (result, trace) = scenario(Case::ToolPrefaces(MAX_MESSAGES_PER_EXECUTION), INPUT).await;
+    assert_eq!(result, Err(PromptError::OutcomeUnknown));
+    assert_eq!(trace.inputs.len(), 1);
+    assert_eq!(
+        trace.acks.last(),
+        Some(&(MAX_MESSAGES_PER_EXECUTION as u64 * 5))
+    );
+}
+
+#[tokio::test]
+async fn only_correlated_attach_expiry_is_classified_without_a_submit() {
+    for (case, expected) in [
+        (
+            Case::Expired,
+            PromptError::Rejected(ErrorCode::Standard(StandardErrorCode::ReplayUnavailable)),
+        ),
+        (Case::UncorrelatedExpiry, PromptError::Attach),
+    ] {
+        let (result, trace) = scenario(case, INPUT).await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(trace.inputs, [] as [Message; 0]);
+        assert_eq!(trace.acks, [] as [u64; 0]);
+        assert!(trace.attach.unwrap().after.is_none());
+        assert!(trace.closed);
     }
 }

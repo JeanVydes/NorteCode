@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// The serialized spellings are part of existing session records. They do not
 /// identify a transport operation or authorize a job transition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum JobState {
     /// Still executing.
@@ -19,6 +19,40 @@ pub enum JobState {
     Killed,
     /// Reached its effective time limit.
     TimedOut,
+}
+
+/// Read the bounded live status of jobs on the authorized session.
+pub const JOBS_LIST_OPERATION: &str = "norte.jobs.list";
+/// Exact contract version of the status projection.
+pub const JOBS_LIST_VERSION: &str = "1";
+
+/// Count bound for the session job status projection.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionJobsRequest {
+    /// Maximum number of job statuses to return.
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: u16,
+}
+
+/// A status only, without arguments, labels or output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionJobStatus {
+    /// Stable identifier from the host's existing job registry.
+    pub id: String,
+    /// Current host state of this job.
+    pub state: JobState,
+}
+
+/// A bounded snapshot from one authorized session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionJobs {
+    /// Statuses in logical identifier order.
+    pub jobs: Vec<SessionJobStatus>,
+    /// The result is incomplete because the item limit was reached.
+    pub has_more: bool,
 }
 
 /// The state a payload without one reads as: a job that just started.
