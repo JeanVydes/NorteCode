@@ -63,6 +63,8 @@ pub(crate) struct View {
     pub commands: CommandRegistry,
     pub widgets: Vec<norte_code_wire::plugin_widgets::WidgetRegistration>,
     pub permits: BTreeMap<String, Arc<Permit>>,
+    // No fictitious plugin owner: an empty effective view has its own generation.
+    empty: Option<Arc<Permit>>,
     pub resolved: ResolvedPlugins,
     pub policy: CompositionPolicy,
     pub publication: PluginPublication,
@@ -123,6 +125,7 @@ impl Inventory {
         permits: BTreeMap<String, Arc<Permit>>,
         resolved: ResolvedPlugins,
         policy: &CompositionPolicy,
+        transition: &Arc<std::sync::RwLock<()>>,
     ) -> Result<View, String> {
         let plugins = self.residents.ordered(&resolved.order);
         let commands = plugins.command_registry();
@@ -199,7 +202,8 @@ impl Inventory {
             && catalogue.providers.is_empty()
             && catalogue.models.is_empty())
         .then(|| policy.fallback_models.keys().cloned().collect());
-        Ok(View {
+        let mut view = View {
+            empty: None,
             plugins,
             widgets,
             resolved,
@@ -207,12 +211,16 @@ impl Inventory {
             commands,
             permits,
             publication: PluginPublication {
+                #[cfg(test)]
+                empty: None,
                 fixed_text_exclusions,
                 tools,
                 catalogue,
                 scoped_tools,
             },
-        })
+        };
+        view.prepare_empty_generation(transition);
+        Ok(view)
     }
     pub fn desired(
         &self,

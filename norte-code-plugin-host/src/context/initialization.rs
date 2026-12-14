@@ -55,7 +55,7 @@ impl PluginHostAdapter {
                 (name.clone(), permit)
             })
             .collect();
-        let view = inventory.view(permits, resolved, policy)?;
+        let view = inventory.view(permits, resolved, policy, &self.transition)?;
         let epoch = self
             .transition
             .write()
@@ -63,7 +63,7 @@ impl PluginHostAdapter {
         if self.registry.get().is_some() {
             return Ok(());
         }
-        for permit in view.permits.values() {
+        for permit in view.generation_permits() {
             permit.set(true);
         }
         self.registry

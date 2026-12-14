@@ -179,7 +179,12 @@ impl PluginHostAdapter {
             .iter()
             .map(|name| (name.clone(), Permit::new(&self.transition)))
             .collect();
-        let next = Arc::new(registry.inventory.view(permits, resolved, policy)?);
+        let next = Arc::new(registry.inventory.view(
+            permits,
+            resolved,
+            policy,
+            &self.transition,
+        )?);
         let commit = prepare(&next.publication)?;
         let widgets = next.widgets.clone();
         let mut slot = registry
@@ -202,16 +207,16 @@ impl PluginHostAdapter {
                 "native automatic summary in flight: retry selection after settlement".into(),
             );
         }
-        if old.permits.values().any(|permit| permit.busy()) {
+        if old.generation_permits().any(|permit| permit.busy()) {
             return Err(
                 "plugin retirement busy: a previously admitted effect is committing; retry".into(),
             );
         }
         commit()?;
-        for permit in old.permits.values() {
+        for permit in old.generation_permits() {
             permit.set(false);
         }
-        for permit in next.permits.values() {
+        for permit in next.generation_permits() {
             permit.set(true);
         }
         *slot = next.clone();
@@ -249,3 +254,7 @@ mod automatic_context_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/prompt_guidance.rs"]
 mod prompt_guidance_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/empty_view.rs"]
+mod empty_view;
