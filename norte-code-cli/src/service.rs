@@ -65,35 +65,36 @@ fn runtime_config() -> CliRuntimeConfig {
     config
 }
 
+/// Read only the user's file. Legacy callers tolerate absent or unreadable settings.
+pub(crate) fn user_cli_text() -> String {
+    norte_code_config::user_cli_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn user_settings(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+pub(crate) fn legacy_connection(settings: &serde_json::Value) -> (String, String) {
+    let url = settings
+        .get("service_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("http://127.0.0.1:8787");
+    let token = settings
+        .get("service_auth")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    (url.to_owned(), token.to_owned())
+}
+
 pub(crate) fn service_url() -> String {
-    // Prefer the cli config's service_url; fall back to the default.
-    let mut url = "http://127.0.0.1:8787".to_owned();
-    if let Some(path) = norte_code_config::user_cli_path()
-        && let Ok(raw) = fs::read_to_string(&path)
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
-        && let Some(s) = value.get("service_url").and_then(|v| v.as_str())
-    {
-        s.clone_into(&mut url);
-    }
-    url
+    legacy_connection(&user_settings(&user_cli_text())).0
 }
 
 /// The bearer token `cli.json` holds, empty when there is none.
 pub(crate) fn service_auth() -> String {
-    let Some(path) = norte_code_config::user_cli_path() else {
-        return String::new();
-    };
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return String::new();
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return String::new();
-    };
-    value
-        .get("service_auth")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_owned()
+    legacy_connection(&user_settings(&user_cli_text())).1
 }
 
 /// The agent `cli.json` attaches as.

@@ -76,6 +76,8 @@ pub enum FailureKind {
     ModelIncompatible,
     /// No turn was running.
     NoTurn,
+    /// The host may have accepted the input; do not automatically retry.
+    OutcomeUnknown,
     /// The input was rejected.
     Rejected,
     /// The runtime failed.
@@ -129,24 +131,18 @@ impl Failure {
     }
 }
 
-/// Sends one prompt to a session and prints the result.
-pub fn run(prompt: &str, mode: Mode, options: &Options) -> Result<(), Failure> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| {
-            Failure::new(
-                FailureKind::Runtime,
-                format!("could not start the runtime: {error}"),
-            )
-        })?;
-    runtime.block_on(run_prompt(prompt, mode, options))
+pub(super) fn print_answer(answer: &str) {
+    println!("{}", answer.trim_end());
 }
 
-async fn run_prompt(prompt: &str, mode: Mode, options: &Options) -> Result<(), Failure> {
-    let url = service::service_url();
-    let token = service::service_auth();
-    let api = RestClient::new(&url, &token)
+pub(super) async fn run_prompt(
+    prompt: &str,
+    mode: Mode,
+    options: &Options,
+    url: &str,
+    token: &str,
+) -> Result<(), Failure> {
+    let api = RestClient::new(url, token)
         .map_err(|error| Failure::new(FailureKind::Configuration, error.to_string()))?;
     let (summary, created) = match options.session_id.as_deref() {
         Some(id) => (
@@ -605,7 +601,7 @@ impl<'a> Printer<'a> {
                 if self.options.stream {
                     println!();
                 } else {
-                    println!("{}", self.answer.trim_end());
+                    print_answer(&self.answer);
                 }
             }
             // The transcript is what the stream carried; the session is

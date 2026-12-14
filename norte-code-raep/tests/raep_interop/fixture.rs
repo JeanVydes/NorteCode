@@ -4,7 +4,6 @@ use std::{net::Ipv4Addr, time::Duration};
 use crate::{HostConfig, runtime::AgentRuntime};
 use norte_code_core::uploads::UploadIndex;
 use norte_testing::ScriptedModel;
-use raep_net::Endpoint;
 use raep_types::{MessageId, SessionId, SubjectId};
 use raep_types_v2 as raep_types;
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
@@ -50,20 +49,19 @@ pub(super) async fn provision(
 
 pub(super) async fn exercise(
     app: axum::Router,
-    token: &str,
     model: &ScriptedModel,
     binding: Binding,
     session: &SessionId,
-    round_trip: impl AsyncFnOnce(&Endpoint, Binding, &SessionId) -> Result<MessageId>,
+    round_trip: impl AsyncFnOnce(&str, &SessionId) -> Result<MessageId>,
 ) -> Result<MessageId> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let endpoint = Endpoint::new(&format!("http://{}", listener.local_addr()?), token)?;
+    let origin = format!("http://{}", listener.local_addr()?);
     let (stop, shutdown) = oneshot::channel();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = shutdown.await;
     });
     let consumer = async {
-        let result = round_trip(&endpoint, binding, session).await;
+        let result = round_trip(&origin, session).await;
         let _ = stop.send(());
         result
     };

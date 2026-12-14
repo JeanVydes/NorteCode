@@ -16,13 +16,17 @@ use raep_types_v2::{
     ExecutionObservation, ExecutionOutcome, Frame, MessageEvent, MessageId, Request as Command,
     Response as Reply, SessionId, SessionTarget, StreamPosition,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 const LIMIT: usize = 64 * 1024;
 
 #[derive(Debug)]
 enum Mark {
     InvalidRecord,
+    UnexpectedRoute,
     Negotiated,
     Attach(AttachAccess, SessionTarget, Option<StreamPosition>),
     Submit,
@@ -37,6 +41,33 @@ enum Mark {
 
 type Trace = Arc<Mutex<Vec<Mark>>>;
 
+#[derive(Clone, Default)]
+pub(super) struct Tap {
+    trace: Trace,
+    requests: Arc<AtomicUsize>,
+}
+
+impl Tap {
+    pub(super) fn install(&self, app: axum::Router) -> axum::Router {
+        app.layer(from_fn_with_state(self.clone(), intercept))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn observed(&self, session: &SessionId) -> Result<(ExecutionId, MessageId)> {
+        verify(
+            &self
+                .trace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            session,
+        )
+    }
+}
+
 fn record(trace: &Trace, mark: Mark) {
     let mut log = trace
         .lock()
@@ -47,8 +78,7 @@ fn record(trace: &Trace, mark: Mark) {
 
 #[tokio::test]
 async fn shared_prompt_resumes_http_after_confirmed_part_without_resubmitting() -> Result<()> {
-    let trace = Trace::default();
-    let tap = trace.clone();
+    let tap = Tap::default();
     super::run(
         consumer::Binding::HttpSse,
         async |endpoint, _, session| {
@@ -58,27 +88,17 @@ async fn shared_prompt_resumes_http_after_confirmed_part_without_resubmitting() 
                 reply.value.content.as_slice(),
                 &[ContentPart::Text(consumer::REPLY.into())]
             );
-            verify(
-                &trace
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                session,
-                &reply.execution,
-                &reply.value.id,
-            )?;
+            let (execution, message) = tap.observed(session)?;
+            assert_eq!(execution, reply.execution);
+            assert_eq!(message, reply.value.id);
             Ok(reply.value.id)
         },
-        |app| app.layer(from_fn_with_state(tap, intercept)),
+        |app| tap.install(app),
     )
     .await
 }
 
-fn verify(
-    log: &[Mark],
-    session: &SessionId,
-    execution: &ExecutionId,
-    message: &MessageId,
-) -> Result<()> {
+fn verify(log: &[Mark], session: &SessionId) -> Result<(ExecutionId, MessageId)> {
     use Mark::{
         Accepted, Attach, Closed, Completed, Confirmed, Negotiated, Part, Reader, Released, Submit,
     };
@@ -104,11 +124,10 @@ fn verify(
     assert_eq!(first, session);
     assert_eq!(second, session);
     assert_eq!(prefix, after);
-    for id in [receipt, original, resumed, settled] {
-        assert_eq!(id, execution);
+    for id in [original, resumed, settled] {
+        assert_eq!(id, receipt);
     }
-    assert_eq!(part, message);
-    assert_eq!(end, message);
+    assert_eq!(part, end);
     for (before, next) in [(prefix, closed), (closed, terminal)] {
         assert_eq!(before.stream, next.stream);
         assert_eq!(
@@ -116,20 +135,28 @@ fn verify(
             Some(next.sequence.get())
         );
     }
-    Ok(())
+    Ok((receipt.clone(), end.clone()))
 }
 
 async fn intercept(
-    State(trace): State<Trace>,
+    State(tap): State<Tap>,
     request: Request,
     next: Next,
 ) -> std::result::Result<Response, StatusCode> {
+    tap.requests.fetch_add(1, Ordering::SeqCst);
+    let trace = tap.trace;
     let path = request.uri().path();
     if request.method() == Method::POST && path == "/raep/v2/commands" {
         return command(trace, request, next).await;
     }
     let release = request.method() == Method::DELETE && path == "/raep/v2/connection";
-    let events = request.method() == Method::GET && path.ends_with("/events");
+    let events = request.method() == Method::GET
+        && path.starts_with("/raep/v2/sessions/")
+        && path.ends_with("/events");
+    let hello = request.method() == Method::GET && path == "/raep/v2/info";
+    if !hello && !release && !events {
+        record(&trace, Mark::UnexpectedRoute);
+    }
     let response = next.run(request).await;
     if release && response.status() == StatusCode::NO_CONTENT {
         record(&trace, Mark::Released);

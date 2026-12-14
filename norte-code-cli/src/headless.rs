@@ -4,6 +4,9 @@ use norte_code_client::RestClient;
 use std::io::Read;
 use std::process::ExitCode;
 
+#[path = "prompt/pilot.rs"]
+mod pilot;
+
 const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 
 #[derive(clap::Args)]
@@ -20,6 +23,10 @@ pub(super) struct AgentSource {
 }
 
 pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
+    let route = match pilot::load(&cli, norte_code_config::user_cli_path().as_deref()) {
+        Ok(route) => route,
+        Err(reason) => return error("configuration", reason),
+    };
     if cli.agent_source.review_tools && !super::prompt::review::available() {
         return error(
             "configuration",
@@ -67,7 +74,7 @@ pub(super) fn invoke(prompt: String, cli: Cli) -> ExitCode {
         provider: cli.provider,
         model: cli.model,
     };
-    match prompt::run(&prompt, mode, &options) {
+    match route.run(&prompt, mode, &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             eprintln!("{}", failure.to_json());

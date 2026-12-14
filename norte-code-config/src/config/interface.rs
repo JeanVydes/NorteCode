@@ -20,6 +20,9 @@ pub struct CliConfig {
     pub interactive_tool_review: bool,
     /// Install the built-in Norte Code operations skill on CLI startup.
     pub norte_code_skill: bool,
+    /// User-only protocol for `-p`. The local RAEP 2 pilot requires an existing session and an authenticated HTTP loopback endpoint.
+    #[serde(deserialize_with = "PromptProtocol::from_string")]
+    pub prompt_protocol: PromptProtocol,
     /// The service endpoint used by the CLI.
     pub service_url: String,
     /// Whether lifecycle commands may manage the local service process.
@@ -37,6 +40,31 @@ pub struct CliConfig {
     pub diff_style: DiffStyle,
     /// Configuration shared by the terminal's halftone charts.
     pub charts: ChartConfig,
+}
+
+/// The protocol for a headless prompt, independent of service lifecycle.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptProtocol {
+    /// Preserve the existing REST and streaming client.
+    #[default]
+    Legacy,
+    /// One text answer via RAEP 2 HTTP/SSE, with no legacy fallback.
+    #[serde(rename = "raep2_http_sse_local")]
+    Raep2HttpSseLocal,
+}
+
+impl PromptProtocol {
+    /// Read the selector strictly as a string, not an externally tagged object.
+    ///
+    /// # Errors
+    /// Rejects non-string values and unknown protocol names.
+    pub fn from_string<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(source)?;
+        Self::deserialize(serde::de::value::StringDeserializer::<D::Error>::new(name))
+    }
 }
 
 /// The service type configured for the CLI.
@@ -63,7 +91,8 @@ pub struct LoadedCli {
 
 impl CliConfig {
     /// Loads client settings from a user file and an optional
-    /// project overlay. The project file wins for every key it sets.
+    /// project overlay. The project cannot select the prompt protocol.
+    /// For other keys, the project file wins.
     ///
     /// Unlike [`crate::Config::load`], this function never reads `service.json`.
     ///
@@ -77,12 +106,19 @@ impl CliConfig {
         {
             merge(&mut value, read_value(path)?);
         }
+        let mut warnings = Vec::new();
         if let Some(path) = project
             && path.exists()
         {
-            merge(&mut value, read_value(path)?);
+            let mut overlay = read_value(path)?;
+            let fields = overlay.as_object_mut().ok_or_else(|| {
+                super::loading::invalid("cli.json", "project settings must be an object")
+            })?;
+            if fields.remove("prompt_protocol").is_some() {
+                warnings.push("prompt_protocol".to_owned());
+            }
+            merge(&mut value, overlay);
         }
-        let mut warnings = Vec::new();
         let config: CliConfig = serde_ignored::deserialize(value, |path| {
             warnings.push(path.to_string());
         })
@@ -118,6 +154,7 @@ impl Default for CliConfig {
         Self {
             interactive_tool_review: false,
             norte_code_skill: true,
+            prompt_protocol: PromptProtocol::default(),
             service_url: "http://127.0.0.1:8787".to_owned(),
             service_type: ServiceType::Local,
             service_auth: None,
@@ -191,3 +228,7 @@ impl DiffStyle {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/prompt_protocol.rs"]
+mod prompt_protocol;

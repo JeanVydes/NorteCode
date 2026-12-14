@@ -1,6 +1,8 @@
 //! A pure RAEP client against the real configured Norte Code runtime on loopback.
 mod adapter;
 mod admission;
+#[cfg(unix)]
+mod cli;
 mod consumer;
 mod fixture;
 mod reconnect;
@@ -53,6 +55,26 @@ async fn run(
     ) -> consumer::Result<raep_types_v2::MessageId>,
     decorate: impl FnOnce(axum::Router) -> axum::Router,
 ) -> consumer::Result<()> {
+    run_at(
+        binding,
+        async |origin, session| {
+            let endpoint = raep_net::Endpoint::new(origin, TOKEN)?;
+            round_trip(&endpoint, binding, session).await
+        },
+        decorate,
+    )
+    .await
+}
+
+// The binary receives only the bound loopback origin, not an in-process carrier.
+async fn run_at(
+    binding: consumer::Binding,
+    round_trip: impl AsyncFnOnce(
+        &str,
+        &raep_types_v2::SessionId,
+    ) -> consumer::Result<raep_types_v2::MessageId>,
+    decorate: impl FnOnce(axum::Router) -> axum::Router,
+) -> consumer::Result<()> {
     // A fresh one-owner directory for each carrier, with no runtime tools,
     // title generation, compaction, plugins, retries or provider network.
     let storage = storage::open(storage::Backend::Memory, None).await?;
@@ -68,8 +90,7 @@ async fn run(
     .await?;
     let session = fixture::provision(&runtime, &config, storage.uploads.as_ref(), TOKEN).await?;
     let app = adapter::loopback_router(&runtime, config, storage.uploads)?;
-    let reply =
-        fixture::exercise(decorate(app), TOKEN, &model, binding, &session, round_trip).await?;
+    let reply = fixture::exercise(decorate(app), &model, binding, &session, round_trip).await?;
     runtime.service.shutdown().await?;
     check_directory(storage.directory.as_ref(), &session, &reply).await
 }

@@ -54,7 +54,9 @@ pub use delegation::{
 };
 pub use engine::{CompactionConfig, ReasoningConfig, RetryConfig};
 pub use error::{ConfigError, Loaded};
-pub use interface::{ChartConfig, ChartDotSize, CliConfig, DiffStyle, LoadedCli, ServiceType};
+pub use interface::{
+    ChartConfig, ChartDotSize, CliConfig, DiffStyle, LoadedCli, PromptProtocol, ServiceType,
+};
 pub use key::ApiKey;
 pub use mcp::McpServerConfig;
 pub use mcp_limits::{DEFAULT_MCP_REQUEST_TIMEOUT_MS, McpLimitsConfig};

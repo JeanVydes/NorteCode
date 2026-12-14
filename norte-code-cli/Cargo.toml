@@ -33,6 +33,8 @@ norte-code-extension-inference-policy = { path = "../extensions/inference-policy
 norte-code-extension-review-tools = { path = "../extensions/review-tools" }
 norte-code-extension-context-recall = { path = "../extensions/context-recall" }
 norte-code-extension-prompt-guidance = { path = "../extensions/prompt-guidance" }
+raep-net = { workspace = true }
+raep-types-v2 = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
