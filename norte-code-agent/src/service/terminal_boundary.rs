@@ -61,6 +61,9 @@ impl Service {
                     .input_receipts
                     .accept(token, ordinal)
                     .map_err(|_| ServiceError::TurnGateClosed)?;
+                stats.archived = false;
+                let now = chrono::Utc::now().timestamp_millis();
+                stats.last_interaction_at_ms = stats.last_interaction_at_ms.max(Some(now));
                 (None, Some((id, retain)))
             }
         };
@@ -77,6 +80,12 @@ impl Service {
         self.sessions.require_mut(key, |r| {
             if execution.is_some() {
                 r.durable.input_receipts = saved.input_receipts;
+                r.durable.archived = saved.archived;
+                // An attach can touch the live record while its writer waits.
+                r.live.last_interaction_at_ms = r
+                    .live
+                    .last_interaction_at_ms
+                    .max(saved.last_interaction_at_ms);
             }
             r.durable.pending_terminal_turn = Some(turn);
             r.durable.pending_public_id = Some(name);

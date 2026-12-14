@@ -41,7 +41,10 @@ impl Service {
             .filter(|spec| !spec.model.trim().is_empty())
             .ok_or_else(|| self.missing_model_error_for_session(&key))?;
         let cancellation = admission.cancellation();
-        self.touch_session(&key).await?;
+        // A reserved input records the interaction with its accepted intent.
+        if reserved.is_none() {
+            self.touch_session(&key).await?;
+        }
         let mut leading = Vec::new();
         if let Some(changed) = self.apply_pending_model(request_id, &key).await? {
             leading.push(changed);

@@ -5,6 +5,8 @@ use futures_util::FutureExt;
 use norte_code_core::session_stats::input_receipts::{InputAdmission, InputError};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
+mod pause;
+use pause::{Pause, Stage, assert_untouched, seed_interaction};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -43,56 +45,6 @@ async fn fixture(store: &Arc<SqliteStore>, model: &Arc<ScriptedModel>) -> Servic
     .expect("open exclusive fixture")
 }
 
-struct Pause {
-    inner: Arc<dyn SessionDirectory>,
-    at: Stage,
-    writing: Notify,
-    release: Notify,
-    armed: AtomicBool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Reserve,
-    Accept,
-    FailAcceptance,
-}
-
-#[async_trait]
-impl SessionDirectory for Pause {
-    async fn sessions(&self) -> norte::Result<Vec<StoredSession>> {
-        self.inner.sessions().await
-    }
-
-    async fn save_session(&self, row: &StoredSession) -> norte::Result<()> {
-        let hit = row.stats.as_ref().is_some_and(|s| {
-            !s.input_receipts.is_empty()
-                && match self.at {
-                    Stage::Reserve => s.pending_terminal_turn.is_none(),
-                    Stage::Accept | Stage::FailAcceptance => s.pending_terminal_turn == Some(1),
-                }
-        });
-        if hit && self.armed.swap(false, Ordering::SeqCst) {
-            self.writing.notify_one();
-            self.release.notified().await;
-            if self.at == Stage::FailAcceptance {
-                return Err(norte::Error::Other("injected intent failure".into()));
-            }
-        }
-        self.inner.save_session(row).await
-    }
-
-    async fn delete_session(&self, key: &str) -> norte::Result<()> {
-        self.inner.delete_session(key).await
-    }
-    async fn clear_data(&self) -> norte::Result<()> {
-        self.inner.clear_data().await
-    }
-    async fn repair_interrupted(&self) -> norte::Result<usize> {
-        self.inner.repair_interrupted().await
-    }
-}
-
 async fn retry(service: &Arc<Service>, key: &SessionKey) -> Result<uuid::Uuid, SubmitError> {
     service
         .submit_text_input(key.clone(), "same".into(), identity(), |_, _| {
@@ -121,16 +73,21 @@ async fn receipt(store: &SqliteStore, key: &SessionKey) -> InputAdmission {
 async fn abandoned_waiter(
     service: &Arc<Service>,
     key: &SessionKey,
-    pause: &Pause,
+    pause: &Arc<Pause>,
+    model: &Arc<ScriptedModel>,
 ) -> oneshot::Receiver<(uuid::Uuid, ObservedTurn)> {
     let (sender, receiver) = oneshot::channel();
     let waiter = tokio::spawn({
         let service = service.clone();
         let key = key.clone();
+        let intent = pause.clone();
+        let model = model.clone();
         async move {
             let owner = service.clone();
             service
                 .submit_text_input(key.clone(), "same".into(), identity(), move |id, window| {
+                    intent.assert_retained(&owner, &key);
+                    assert!(model.requests().is_empty());
                     assert!(
                         owner
                             .sessions
@@ -164,17 +121,12 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
         let model =
             Arc::new(ScriptedModel::new(scripted_model().reference().clone()).turn_text("done"));
         let mut service = fixture(&store, &model).await;
-        let pause = Arc::new(Pause {
-            inner: service.directory.clone(),
-            at: stage,
-            armed: AtomicBool::new(true),
-            writing: Notify::new(),
-            release: Notify::new(),
-        });
-        service.directory = pause.clone();
+        let pause = Pause::install(&mut service, stage);
         let service = Arc::new(service);
         let key = service.start_session(Some("named".into())).await.unwrap();
-        let receiver = abandoned_waiter(&service, &key, &pause).await;
+        seed_interaction(&service, &key).await;
+        let receiver = abandoned_waiter(&service, &key, &pause, &model).await;
+        assert_untouched(&service, &store, &key).await;
         assert!(model.requests().is_empty());
         if stage == Stage::Reserve {
             assert!(matches!(
@@ -194,6 +146,7 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
             .unwrap()
             .unwrap();
         let accepted = if stage == Stage::FailAcceptance {
+            assert_untouched(&service, &store, &key).await;
             assert!(retained.is_err());
             assert!(matches!(
                 retry(&service, &key).await,
@@ -233,10 +186,13 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
         drop(service);
         let reopened = Arc::new(fixture(&store, &model).await);
         match accepted {
-            None => assert!(matches!(
-                retry(&reopened, &key).await,
-                Err(SubmitError::OutcomeUnknown)
-            )),
+            None => {
+                assert_untouched(&reopened, &store, &key).await;
+                assert!(matches!(
+                    retry(&reopened, &key).await,
+                    Err(SubmitError::OutcomeUnknown)
+                ));
+            }
             Some(id) => assert_eq!(retry(&reopened, &key).await.unwrap(), id),
         }
         assert_eq!(model.requests().len(), usize::from(accepted.is_some()));
