@@ -1,5 +1,6 @@
 //! Foreground local HTTP/SSE. No daemon discovery, environment defaults,
 //! project configuration, logging setup or alternate serving path.
+pub(super) mod client;
 mod snapshot;
 
 use super::ServeArgs;
@@ -17,17 +18,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-/// Admit a single explicitly configured root. Never forward diagnostics
-/// from the parser, transport or host (they can contain private values).
-pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
-    let (Some(bind), Some(Backend::Sqlite), Some(base)) =
-        (args.bind, args.backend, args.data_dir.as_deref())
-    else {
-        return Err("local RAEP 2 requires --bind, --backend sqlite and --data-dir");
-    };
-    if !bind.ip().is_loopback() || !base.is_absolute() || !path.is_absolute() {
-        return Err("expected explicit loopback bind and absolute paths");
-    }
+fn isolated() -> Result<()> {
     // The native model transport can honor system proxy settings. Keep the
     // loopback-only profile closed rather than inheriting an outbound proxy.
     if [
@@ -44,6 +35,21 @@ pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
     {
         return Err("local RAEP 2 requires an isolated environment");
     }
+    Ok(())
+}
+
+/// Admit a single explicitly configured root. Never forward diagnostics
+/// from the parser, transport or host (they can contain private values).
+pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
+    let (Some(bind), Some(Backend::Sqlite), Some(base)) =
+        (args.bind, args.backend, args.data_dir.as_deref())
+    else {
+        return Err("local RAEP 2 requires --bind, --backend sqlite and --data-dir");
+    };
+    if !bind.ip().is_loopback() || !base.is_absolute() || !path.is_absolute() {
+        return Err("expected explicit loopback bind and absolute paths");
+    }
+    isolated()?;
     let config = snapshot::load(path, base, bind)
         .map_err(|_| "invalid private local RAEP 2 configuration")?;
     let ready = match env::var_os("NORTE_CODE_READY_FILE") {

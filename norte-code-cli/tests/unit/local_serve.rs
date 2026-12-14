@@ -74,3 +74,39 @@ fn managed_lifecycle_never_claims_a_standalone_process() {
         assert!(!cmdline_is_service(&args));
     }
 }
+
+#[test]
+fn terminal_raep_is_explicit_and_has_no_root_or_headless_selector() {
+    for args in [&["norte"][..], &["norte", "tui"], &["norte", "-p", "hello"]] {
+        let args = Cli::try_parse_from(args).expect("existing entry");
+        assert!(!matches!(
+            args.command,
+            Some(Command::Tui {
+                local_raep2: Some(_)
+            })
+        ));
+    }
+    let selected = Cli::try_parse_from(["norte", "tui", "--local-raep2=/private/client.json"])
+        .expect("explicit terminal entry");
+    assert!(matches!(
+        selected.command,
+        Some(Command::Tui { local_raep2: Some(path) })
+            if path == std::path::Path::new("/private/client.json")
+    ));
+    for invalid in [
+        &["norte", "--local-raep2", "snapshot"][..],
+        &["norte", "tui", "--local-raep2"],
+        &["norte", "tui", "--local-raep2=a", "--local-raep2=b"],
+    ] {
+        assert!(Cli::try_parse_from(invalid).is_err());
+    }
+}
+
+#[test]
+fn terminal_entry_refuses_relative_snapshot_without_opening_a_screen() {
+    let error = super::local_prompt(std::path::Path::new("relative-private-snapshot"))
+        .expect_err("must never open a terminal");
+    assert!(!error.contains("relative-private-snapshot"));
+    #[cfg(not(all(unix, feature = "local-raep2")))]
+    assert!(error.contains("does not support"));
+}

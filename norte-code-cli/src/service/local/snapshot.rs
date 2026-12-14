@@ -90,7 +90,7 @@ fn regular(dir: &File, name: &OsStr) -> io::Result<File> {
     Ok(file)
 }
 
-fn read(path: &Path) -> io::Result<Snapshot> {
+pub(super) fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     let (dir, name) = parent(path)?;
     let file = regular(&dir, name)?;
     let before = file.metadata()?;
@@ -106,7 +106,7 @@ fn read(path: &Path) -> io::Result<Snapshot> {
     {
         return Err(INVALID.into());
     }
-    decode(&bytes)
+    Ok(bytes)
 }
 
 fn decode(bytes: &[u8]) -> io::Result<Snapshot> {
@@ -135,12 +135,7 @@ fn catalog(providers: Providers, models: Models, profile: &Agent) -> io::Result<
     let [wire] = provider.wires.as_slice() else {
         return Err(INVALID.into());
     };
-    let endpoint: SocketAddr = wire
-        .api
-        .strip_prefix("http://")
-        .ok_or(INVALID)?
-        .parse()
-        .map_err(|_| INVALID)?;
+    endpoint(&wire.api)?;
     if providers.providers.len() != 1
         || !provider.environment_keys.is_empty()
         || !wire.headers.is_empty()
@@ -148,9 +143,6 @@ fn catalog(providers: Providers, models: Models, profile: &Agent) -> io::Result<
         || wire.schema != WireSchema::OpenAI
         || !wire.quirks.is_empty()
         || !model.quirks.is_empty()
-        || !endpoint.ip().is_loopback()
-        || endpoint.port() == 0
-        || wire.api != format!("http://{endpoint}")
         || profile.default_provider.as_ref() != Some(&model.provider_id)
         || profile.default_model.as_ref() != Some(&model.id)
         || model.id.trim().is_empty()
@@ -165,13 +157,30 @@ fn catalog(providers: Providers, models: Models, profile: &Agent) -> io::Result<
     Ok(catalog)
 }
 
-pub(super) fn load(path: &Path, base: &Path, bind: SocketAddr) -> io::Result<LocalConfig> {
-    let input = read(path)?;
+pub(super) fn endpoint(origin: &str) -> io::Result<SocketAddr> {
+    let address: SocketAddr = origin
+        .strip_prefix("http://")
+        .ok_or(INVALID)?
+        .parse()
+        .map_err(|_| INVALID)?;
+    if !address.ip().is_loopback() || address.port() == 0 || origin != format!("http://{address}") {
+        return Err(INVALID.into());
+    }
+    Ok(address)
+}
+
+pub(super) fn workspace(path: &Path) -> io::Result<()> {
     let cwd = env::current_dir()?.canonicalize()?;
-    if cwd.as_os_str() != input.workspace.as_os_str() {
+    if cwd.as_os_str() != path.as_os_str() {
         return Err(INVALID.into());
     }
     private_dir(&cwd)?;
+    Ok(())
+}
+
+pub(super) fn load(path: &Path, base: &Path, bind: SocketAddr) -> io::Result<LocalConfig> {
+    let input = decode(&read_bytes(path)?)?;
+    workspace(&input.workspace)?;
     let catalog = catalog(input.providers, input.models, &input.profile)?;
     private_dir(base)?;
     let root = base.join("norte-code");

@@ -1,4 +1,4 @@
-"""Drive one isolated libtest, returning only a status code, never terminal bytes."""
+"""Drive one isolated TUI, returning only a status code, never terminal bytes."""
 import errno
 import fcntl
 import json
@@ -24,14 +24,13 @@ def controlling_tty():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
-def interact(master, prompt, reply, credential):
+def interact(master, prompt, reply, credential, released):
     deadline = time.monotonic() + 15
     # Ratatui may move past unchanged blanks rather than writing a space.
     gap = rb"(?: |\x1b\[[0-9;?]*[mH])+"
     answer = re.compile(gap.join(re.escape(word) for word in reply.split()))
     output = bytearray()
     sent = None
-    released = False
     quit_sent = False
     while len(output) < LIMIT:
         remaining = deadline - time.monotonic()
@@ -70,20 +69,26 @@ def interact(master, prompt, reply, credential):
     return 19
 
 
-def main(binary, prompt, reply):
-    config = Path(os.environ["XDG_CONFIG_HOME"]) / "norte-code/cli.json"
+def main(binary, prompt, reply, snapshot=None):
+    if snapshot is None:
+        config = Path(os.environ["XDG_CONFIG_HOME"]) / "norte-code/cli.json"
+        args = [binary, "--ignored", "--exact", CASE, "--nocapture", "--test-threads=1"]
+    else:
+        config = Path(snapshot)
+        args = [binary, "tui", "--local-raep2", snapshot]
     credential = json.loads(config.read_bytes())["service_auth"].encode()
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 0, 0))
         child = subprocess.Popen(
-            [binary, "--ignored", "--exact", CASE, "--nocapture", "--test-threads=1"],
+            args,
             stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty,
         )
     finally:
         os.close(slave)
     try:
-        code = interact(master, prompt.encode(), reply.encode(), credential)
+        # Only the libtest waits on the Tap control pipe. Both must render the reply.
+        code = interact(master, prompt.encode(), reply.encode(), credential, snapshot is not None)
         if code:
             return code
         return 0 if child.wait(timeout=2) == 0 else 20

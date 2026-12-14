@@ -1,4 +1,4 @@
-//! Drive the opt-in TUI test binary against the same isolated HTTP/SSE host.
+//! Drive the opt-in TUI libtest and executable on isolated HTTP/SSE hosts.
 use super::{
     Binding, Home, OpenOptions, OpenOptionsExt, PROMPT, Path, REPLY, Result, SessionId, Tap, run_at,
 };
@@ -32,16 +32,7 @@ async fn drive(home: &Home, binary: &Path, session: &SessionId, tap: &Tap) -> Re
         .mode(0o600)
         .open(config.join("norte-code/session"))?
         .write_all(session.as_str().as_bytes())?;
-    let mut driver = home
-        .command(Path::new("/usr/bin/python3"), &config)
-        .env("TERM", "xterm-256color")
-        .args(["-I", "-B", "-S", "-X", "utf8", "-c", include_str!("pty.py")])
-        .arg(binary)
-        .args([PROMPT, REPLY])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut driver = driver(home, binary).stdin(Stdio::piped()).spawn()?;
     // The driver owns the PTY and a shorter deadline to kill and reap libtest.
     if let Ok(result) = timeout(
         Duration::from_secs(23),
@@ -79,6 +70,51 @@ async fn supervise(driver: &mut Child, tap: &Tap, session: &SessionId) -> Result
     assert_eq!(tap.requests(), requests);
     if !status.success() {
         return Err(format!("PTY driver failed: {status}").into());
+    }
+    Ok(())
+}
+
+fn driver(home: &Home, binary: &Path) -> tokio::process::Command {
+    let config = home.0.join("config");
+    let mut command = home.command(Path::new("/usr/bin/python3"), &config);
+    command
+        .env("TERM", "xterm-256color")
+        .args(["-I", "-B", "-S", "-X", "utf8", "-c", include_str!("pty.py")])
+        .arg(binary)
+        .args([PROMPT, REPLY])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+/// No fault injection or Tap here. A visible answer proves rendering, not ACK.
+pub(super) async fn drive_local(
+    home: &Home,
+    binary: &Path,
+    session: &SessionId,
+    origin: &str,
+) -> Result<()> {
+    let snapshot = home.0.join("config/norte-code/tui.json");
+    serde_json::to_writer(
+        super::new_private(&snapshot)?,
+        &serde_json::json!({
+            "workspace": home.0.join("work"),
+            "endpoint": origin,
+            "session": session.as_str(),
+            "service_auth": super::TOKEN,
+        }),
+    )?;
+    let mut child = driver(home, binary)
+        .arg(snapshot)
+        .stdin(Stdio::null())
+        .spawn()?;
+    let Ok(status) = timeout(Duration::from_secs(23), child.wait()).await else {
+        child.kill().await?;
+        return Err("local TUI driver timed out".into());
+    };
+    let status = status?;
+    if !status.success() {
+        return Err(format!("local TUI driver failed: {status}").into());
     }
     Ok(())
 }

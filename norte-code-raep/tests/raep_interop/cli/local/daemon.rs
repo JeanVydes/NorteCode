@@ -16,12 +16,31 @@ const SNAPSHOT: &str = "config/norte-code/snapshot.json";
 #[tokio::test]
 #[ignore = "requires the verified local-raep2 norte executable in NORTE_TEST_CLI_BIN"]
 async fn real_service_serve_and_prompt_share_one_root() -> Result<()> {
+    serve_one(Frontend::Prompt).await
+}
+
+#[tokio::test]
+#[ignore = "requires /usr/bin/python3 and the local-raep2 executable in NORTE_TEST_CLI_BIN"]
+async fn real_service_serve_and_tui_share_one_root() -> Result<()> {
+    serve_one(Frontend::Tui).await
+}
+
+#[derive(Clone, Copy)]
+enum Frontend {
+    Prompt,
+    Tui,
+}
+
+async fn serve_one(frontend: Frontend) -> Result<()> {
     let binary = artifact("NORTE_TEST_CLI_BIN")?;
     let home = Home::private()?;
     let model = provider();
     let session = prepare(&home, &model.base).await?;
     let snapshot = snapshot(&home)?;
-    denied_starts(&home, &binary, &snapshot).await?;
+    match frontend {
+        Frontend::Prompt => denied_starts(&home, &binary, &snapshot).await?,
+        Frontend::Tui => serde_json::to_writer(new_private(&home.0.join(SNAPSHOT))?, &snapshot)?,
+    }
     assert!(model.recorded().is_empty());
 
     let mut host = command(&home, &binary, "sqlite").spawn()?;
@@ -31,8 +50,17 @@ async fn real_service_serve_and_prompt_share_one_root() -> Result<()> {
         assert_eq!(path.symlink_metadata()?.permissions().mode() & 0o777, 0o600);
         timeout(WAIT, check_gate(&origin)).await??;
         assert!(model.recorded().is_empty());
-        home.configure(&origin)?;
-        home.submit(&binary, &session).await
+        match frontend {
+            Frontend::Prompt => {
+                home.configure(&origin)?;
+                home.submit(&binary, &session).await
+            }
+            Frontend::Tui => {
+                super::super::pty::drive_local(&home, &binary, &session, &origin).await?;
+                // Ctrl-Q leaves the separately owned, authenticated service live.
+                timeout(WAIT, check_gate(&origin)).await?
+            }
+        }
     }
     .await;
     if host.try_wait()?.is_some() {

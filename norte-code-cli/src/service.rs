@@ -12,6 +12,13 @@ mod config_page;
 mod diagnostics;
 #[cfg(all(unix, feature = "local-raep2"))]
 mod local;
+#[cfg(all(unix, feature = "local-raep2"))]
+pub(crate) use local::client::local_prompt;
+#[cfg(not(all(unix, feature = "local-raep2")))]
+pub(crate) fn local_prompt(_: &std::path::Path) -> Result<(), String> {
+    Err("this build does not support the isolated local RAEP 2 prompt".into())
+}
+
 mod process;
 mod server;
 mod status;

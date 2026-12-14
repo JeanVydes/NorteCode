@@ -92,7 +92,11 @@ enum Command {
         json: bool,
     },
     /// Run only the terminal interface.
-    Tui,
+    Tui {
+        /// Open one text prompt using a private local RAEP 2 client snapshot.
+        #[arg(long, value_name = "SNAPSHOT")]
+        local_raep2: Option<std::path::PathBuf>,
+    },
     /// Manage the background service.
     Service {
         #[command(subcommand)]
@@ -174,11 +178,14 @@ fn main() -> ExitCode {
         }
     };
 
-    // A standalone host must not read client settings or install skills,
-    // even for an unsupported build or an invalid invocation.
-    let standalone = matches!(&cli.command, Some(Command::Service {
-        command: ServiceCommand::Serve(args),
-    }) if args.local_raep2.is_some());
+    // Standalone invocations never read managed settings or install skills.
+    let standalone = match &cli.command {
+        Some(Command::Service {
+            command: ServiceCommand::Serve(args),
+        }) => args.local_raep2.is_some(),
+        Some(Command::Tui { local_raep2 }) => local_raep2.is_some(),
+        _ => false,
+    };
     if standalone && (cli.force || cli.prompt.is_some()) {
         return report(Err(
             "local RAEP 2 cannot be combined with --force or --prompt".into(),
@@ -207,29 +214,12 @@ fn main() -> ExitCode {
 
     match cli.command {
         Some(Command::Agents { json }) => headless::list(json),
-        None => {
-            if let Err(error) = norte_code_tui::lifecycle::run_with_lifecycle(
-                |active| service::prepare_for_tui(active, cli.force).map_err(std::io::Error::other),
-                || {
-                    if cli.force {
-                        service::stop_after_tui().map_err(std::io::Error::other)
-                    } else {
-                        Ok(())
-                    }
-                },
-            ) {
-                eprintln!("{} {}", output::red("✗"), error);
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
+        Some(Command::Tui {
+            local_raep2: Some(path),
+        }) => report(service::local_prompt(&path)),
+        None | Some(Command::Tui { local_raep2: None }) => {
+            report(tui::run(cli.force).map_err(|error| error.to_string()))
         }
-        Some(Command::Tui) => match tui::run(cli.force) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{} {}", output::red("✗"), error);
-                ExitCode::FAILURE
-            }
-        },
         Some(Command::Service { command }) => match command {
             ServiceCommand::Up => report(service::up()),
             ServiceCommand::Down => report(service::down()),

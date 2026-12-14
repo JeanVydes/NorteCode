@@ -18,7 +18,7 @@ name = "norte-schema"
 path = "src/bin/schema.rs"
 
 [features]
-local-raep2 = ["norte-code-raep/local-raep2", "rustix/fs", "rustix/process"]
+local-raep2 = ["norte-code-raep/local-raep2", "norte-code-tui/local-prompt", "rustix/fs", "rustix/process"]
 
 [dependencies]
 norte-code-config = { path = "../norte-code-config" }
