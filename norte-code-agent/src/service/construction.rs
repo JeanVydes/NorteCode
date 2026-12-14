@@ -2,6 +2,8 @@
 
 mod closed_media;
 mod interceptors;
+mod submitted_text;
+pub(super) use submitted_text::SubmittedText;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -294,14 +296,8 @@ impl Service {
         )
     }
 
-    /// Rebuilds the in-memory session map from the durable directory.
-    #[allow(clippy::too_many_lines)]
-    /// Builds an engine for one spec over the shared stores.
-    ///
-    /// The session is what decides which tools the engine is built with: the
-    /// withheld list is the session's own snapshot, not the configuration's
-    /// current value, because the declarations are part of the prompt's prefix
-    /// and moving them under a live conversation throws away its cache.
+    /// Tool declarations follow the session snapshot: changing the withheld
+    /// list underneath a live conversation would invalidate its cached prefix.
     pub(super) fn engine(
         &self,
         spec: &ModelSpec,
@@ -317,9 +313,9 @@ impl Service {
         spec: &ModelSpec,
         key: Option<&SessionKey>,
         compaction: Option<Arc<CompactionGate>>,
-        max_iterations: Option<usize>,
+        submitted: Option<SubmittedText>,
     ) -> Result<Harness, ServiceError> {
-        self.engine_with_model(spec, key, compaction, max_iterations, None)
+        self.engine_with_model(spec, key, compaction, submitted, None)
     }
 
     pub(super) fn engine_with_model(
@@ -327,7 +323,7 @@ impl Service {
         spec: &ModelSpec,
         key: Option<&SessionKey>,
         compaction: Option<Arc<CompactionGate>>,
-        max_iterations: Option<usize>,
+        submitted: Option<SubmittedText>,
         model: Option<Arc<dyn Model>>,
     ) -> Result<Harness, ServiceError> {
         let configuration = self.configuration.active();
@@ -337,10 +333,11 @@ impl Service {
             None => configuration.default_profile().clone(),
         };
         let (fixed, model, media) =
-            self.execution_ports(key, &profile, spec, model, compaction.is_some())?;
+            self.execution_ports(key, &profile, spec, model, compaction.is_some(), submitted)?;
         let (tools, identities) =
             self.registered_tools_in(&self.tool_selection_for(key), key, &profile, &configuration)?;
         closed_media::check_tools(fixed, tools.is_empty())?;
+        let limit = profile.max_iterations.unwrap_or(usize::MAX);
         let mut builder = HarnessBuilder::new()
             .store(Arc::clone(&self.store))
             .blobs(Arc::clone(&self.blobs))
@@ -367,9 +364,7 @@ impl Service {
                 )),
             ))
             .config(HarnessConfig {
-                max_iterations: max_iterations
-                    .or(profile.max_iterations)
-                    .unwrap_or(usize::MAX),
+                max_iterations: submitted.map_or(limit, |_| limit.min(1)),
                 ..HarnessConfig::default()
             })
             .tool_metadata({
@@ -423,6 +418,9 @@ impl Service {
             profile.tools.confinement.sandbox.enabled,
             profile.tools.confinement.sandbox.network,
         )));
+        if let Some(layer) = submitted {
+            layers.push(Arc::new(layer));
+        }
         builder = builder.layers(LayerStack::new(layers));
         Ok(builder.build()?)
     }

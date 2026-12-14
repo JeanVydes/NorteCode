@@ -2,7 +2,7 @@
 //! mutation of durable transcript nodes or of a previously offered executor.
 use super::{
     Service, ServiceError, compaction_mechanism::CompactionGate,
-    configuration::RuntimeConfiguration,
+    configuration::RuntimeConfiguration, construction::SubmittedText,
 };
 use crate::{ModelSpec, runtime::Harness};
 use norte::{
@@ -185,8 +185,9 @@ impl Service {
             spec.capabilities.reasoning(),
         )?);
         apply_wire_extensions(&mut options, &profile)?;
+        let text_only = submitted.map(|_| SubmittedText);
         let engine = self
-            .engine_with_layers(&spec, Some(key), gate.clone(), None)?
+            .engine_with_layers(&spec, Some(key), gate.clone(), text_only)?
             .with_prompt_override(self.bound_prompt(key))
             .with_projection(
                 self.sessions

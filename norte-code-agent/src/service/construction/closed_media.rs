@@ -1,4 +1,4 @@
-//! A fixed text operation has no media transport, even if the model returns media.
+//! Fixed and submitted text operations have no media transport, even on replay.
 use norte::{BlobStore, MediaAdapter, MediaPart};
 pub(super) struct ClosedMedia;
 #[async_trait::async_trait]
@@ -70,6 +70,7 @@ impl Service {
         spec: &ModelSpec,
         model: Option<Arc<dyn Model>>,
         compaction: bool,
+        submitted: Option<super::SubmittedText>,
     ) -> Result<Ports, ServiceError> {
         let fixed = self.check_fixed_ports(key, profile, model.is_some() || compaction)?;
         let original = key
@@ -101,7 +102,7 @@ impl Service {
         // reaches the provider as a blob id it has never heard of. The engine
         // resolves it here, and always the same way, so a cached prefix does not
         // move (FR-RECON-4).
-        let media: Arc<dyn MediaAdapter> = if fixed {
+        let media: Arc<dyn MediaAdapter> = if fixed || submitted.is_some() {
             Arc::new(ClosedMedia)
         } else {
             Arc::new(HttpMedia::new(Arc::new(HttpClient::new()?)))
