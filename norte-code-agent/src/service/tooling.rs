@@ -209,7 +209,7 @@ impl AnyFunction for RecordingFunction {
         self.inner.description()
     }
 
-    fn parameters_schema(&self) -> &schemars::Schema {
+    fn parameters_schema(&self) -> &serde_json::Value {
         self.inner.parameters_schema()
     }
 

@@ -41,9 +41,9 @@ impl NorteCodeRaepHost {
             let row = IndexedOrigin::of(&item.origin).and_then(|origin| {
                 preferred.get(&(item.blob_id.clone(), item.mime_type.clone(), origin))
             });
-            if let Some(row) = row {
-                if inventory[*row].name.is_none() {
-                    inventory[*row].name = item.name;
+            if let Some(entry) = row.and_then(|row| inventory.get_mut(*row)) {
+                if entry.name.is_none() {
+                    entry.name = item.name;
                 }
             } else if seen_history.insert((
                 item.blob_id.clone(),

@@ -7,17 +7,15 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use norte_code_client::config::RetentionConfig;
+use norte_code_config::cli_runtime::RetentionConfig;
 use ratatui::style::Style;
 
-use crate::client::{ClientEvent, UiCommand, start};
-use crate::config::ClientConfig;
+use crate::client::ClientEvent;
 use crate::frame_limiter::FrameLimiter;
 use crate::metrics::{Metrics, Phase};
 use crate::terminal::TerminalSession;
-use crate::theme::{CustomTheme, ThemeCatalog};
 use crate::ui;
-use crate::ui_model::{SessionAttachmentState, TurnState, UiModel};
+use crate::ui_model::{TurnState, UiModel};
 
 /// Save the conversation being left and bring in the one being entered.
 ///
@@ -51,9 +49,6 @@ pub(crate) fn swap_session_workspace(
 }
 
 pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut UiModel) {
-    if let Some(overlay) = tree.find_mut::<ui::PlanOverlay>("plan_overlay") {
-        overlay.close();
-    }
     let saved = model
         .registry
         .focused()
@@ -91,14 +86,21 @@ pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut
     }
 }
 
+pub(crate) fn operation_notice(tree: &mut terminalui::Tree, text: &str) {
+    event_fold::toast(tree, text, ui::Tone::Warn);
+}
+
 mod chrome;
+mod connect;
 mod drain;
 mod event_fold;
 mod input;
 
 use chrome::{sync_chrome, sync_debug_overlay};
+pub(crate) use connect::preferences;
 use event_fold::drain_server_events;
-use input::poll_event;
+pub(crate) use event_fold::{fold_older_history, show_frontier};
+use input::{InputKind, poll_event};
 
 /// Idle waits block this long, so an untouched TUI does not spin a core.
 const IDLE_POLL_MS: u64 = 250;
@@ -123,14 +125,6 @@ enum PollOutcome {
     Quit,
 }
 
-/// Which terminal event woke the loop.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum InputKind {
-    Key,
-    Mouse,
-    Other,
-}
-
 /// Borrowed state shared by the per-frame helpers.
 struct FrameContext<'a> {
     tree: &'a mut terminalui::Tree,
@@ -138,17 +132,18 @@ struct FrameContext<'a> {
     model: &'a UiModel,
 }
 
-/// Entry point. `run` renders the Norte star until the user quits.
-///
-/// # Errors
-/// Returns the error the loop reported.
-pub(super) fn run() -> Result<(), crate::TuiError> {
+// All entry points share terminal setup, input, application, paint and teardown.
+// A supplementary fold reports dirty state, never a request to draw synchronously.
+pub(crate) fn run_with(
+    attach: impl FnOnce(&mut UiModel) -> connect::Channels,
+    mut fold_pending: impl FnMut(&mut UiModel, &mut terminalui::Tree) -> io::Result<bool>,
+) -> Result<(), crate::TuiError> {
     let mut session = TerminalSession::enter()?;
     #[cfg(unix)]
     crate::terminal::watch_exit_signals();
 
     let mut model = UiModel::detached();
-    let (config, mut commands, mut events) = attach_client(&mut model);
+    let (config, mut commands, mut events) = attach(&mut model);
     let mut plugin_rail = crate::plugin_widgets::Subscription::default();
     let retention = config
         .as_ref()
@@ -169,7 +164,9 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
         }
 
         let drain_started = Instant::now();
-        let drained = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+        let mut drained = drain_server_events(&mut events, &mut commands, &mut tree, &mut model);
+        drained.changed |= fold_pending(&mut model, &mut tree)?;
+        redraw |= crate::private_review::expire(&mut model);
         metrics.record(Phase::Drain, drain_started.elapsed());
         metrics.server_events(drained.events);
         if drained.changed {
@@ -206,12 +203,18 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
             now,
             &mut redraw,
         )?;
-        tick_tree(&mut tree, &mut metrics, now, &mut last_tick);
+        let demand = tick_tree(&mut tree, &mut metrics, now, &mut last_tick);
+        redraw |= demand.redraw;
 
         let timeout = if events.as_ref().is_some_and(|events| !events.is_empty()) {
             Duration::ZERO
         } else {
-            poll_timeout(animating, redraw, &frame_limiter, now)
+            {
+                let timeout = poll_timeout(animating, redraw, &frame_limiter, now);
+                demand
+                    .wake_after
+                    .map_or(timeout, |delay| delay.min(timeout))
+            }
         };
         let poll_started = Instant::now();
         let outcome = poll_event(
@@ -239,72 +242,6 @@ pub(super) fn run() -> Result<(), crate::TuiError> {
 
     session.leave();
     Ok(())
-}
-
-fn attach_client(
-    model: &mut UiModel,
-) -> (
-    Option<ClientConfig>,
-    Option<tokio::sync::mpsc::Sender<UiCommand>>,
-    Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
-) {
-    match ClientConfig::load() {
-        Ok(loaded) => {
-            model.preferences.catalog = ThemeCatalog {
-                custom: loaded
-                    .ui
-                    .themes
-                    .iter()
-                    .cloned()
-                    .map(CustomTheme::from_config)
-                    .collect(),
-            };
-            model.preferences.theme = model.preferences.catalog.choose(loaded.ui.theme.as_deref());
-            model.preferences.rail_position = loaded.ui.rail_position.unwrap_or_default();
-            model.preferences.debug = loaded.ui.debug.into();
-            model.preferences.show_tool_output = loaded.ui.show_tool_output;
-            model.preferences.tool_verbosity = loaded.ui.tool_verbosity;
-            if let Some(value) = loaded.ui.reasoning {
-                model.preferences.reasoning = value;
-            }
-            if let Some(value) = loaded.ui.send_mode {
-                model.preferences.send_mode = value;
-            }
-            if let Some(value) = loaded.ui.diff_mode {
-                model.preferences.diff_mode = value;
-            }
-            model.preferences.chart_density = loaded.ui.chart_density.clamp(2, 6);
-            model.preferences.chart_contrast = contrast_quarters(loaded.ui.chart_contrast);
-            model.preferences.chart_dot_size = match loaded.ui.chart_dot_size {
-                terminalui::components::presentation::DotSize::Small => 0,
-                terminalui::components::presentation::DotSize::Large => 2,
-                _ => 1,
-            };
-            model.service_url.clone_from(&loaded.service.url);
-            let (commands, events) = start(loaded.clone());
-            model.session_mut().attachment = SessionAttachmentState::Connecting;
-            (Some(loaded), Some(commands), Some(events))
-        }
-        Err(error) => {
-            model.session_mut().attachment = SessionAttachmentState::Failed {
-                reason: format!("{error}"),
-            };
-            (None, None, None)
-        }
-    }
-}
-
-fn contrast_quarters(value: f32) -> u8 {
-    const CUTS: &[f32] = &[
-        0.375, 0.625, 0.875, 1.125, 1.375, 1.625, 1.875, 2.125, 2.375, 2.625, 2.875, 3.125, 3.375,
-        3.625, 3.875,
-    ];
-    let value = value.clamp(0.25, 4.0);
-    let step = CUTS
-        .iter()
-        .position(|cut| value < *cut)
-        .unwrap_or(CUTS.len());
-    u8::try_from(step + 1).unwrap_or(4)
 }
 
 fn prepare_debug(
@@ -344,7 +281,11 @@ fn draw_if_needed(
         draw_frame
             .buffer_mut()
             .set_style(area, Style::default().bg(theme.background));
-        frame.tree.render(area, draw_frame.buffer_mut(), &theme);
+        if let Some(page) = &frame.model.review {
+            page.draw(draw_frame);
+        } else {
+            frame.tree.render(area, draw_frame.buffer_mut(), &theme);
+        }
     })?;
     if let Some(graphics) = session.graphics.as_mut() {
         let next = frame
@@ -363,11 +304,12 @@ fn tick_tree(
     metrics: &mut Metrics,
     now: Instant,
     last_tick: &mut Instant,
-) {
+) -> terminalui::TickReport {
     let started = Instant::now();
-    tree.tick(now.duration_since(*last_tick));
+    let demand = tree.tick_report(now.duration_since(*last_tick));
     metrics.record(Phase::Tick, started.elapsed());
     *last_tick = now;
+    demand
 }
 
 fn poll_timeout(
@@ -391,34 +333,10 @@ fn poll_timeout(
 /// Whether anything on screen moves on its own.
 fn animating(tree: &terminalui::Tree, model: &UiModel) -> bool {
     model.session().turn != TurnState::Idle
-        || tree
-            .find::<ui::ClearDataOverlay>("clear_data_overlay")
-            .is_some_and(ui::ClearDataOverlay::is_open)
         || (model.tab == crate::ui_model::Tab::Chat
             && tree
                 .find::<ui::CommandDock>("command_dock")
                 .is_some_and(ui::CommandDock::is_active))
-        || tree
-            .find::<ui::HostOverlay>("host_overlay")
-            .is_some_and(ui::HostOverlay::is_open)
-        || tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .is_some_and(ui::PlanOverlay::is_open)
-        // Every overlay fades in, so every open one must keep the frame loop
-        // alive: without a redraw the fade never advances and the overlay stays
-        // at progress 0, painted as background.
-        || tree
-            .find::<ui::McpOverlay>("mcp_overlay")
-            .is_some_and(ui::McpOverlay::is_open)
-        || tree
-            .find::<ui::ArtifactsOverlay>("artifacts_overlay")
-            .is_some_and(ui::ArtifactsOverlay::is_open)
-        || tree
-            .find::<ui::TodoOverlay>("todo_overlay")
-            .is_some_and(ui::TodoOverlay::is_open)
-        || tree
-            .find::<ui::PluginListOverlay>("plugin_list_overlay")
-            .is_some_and(ui::PluginListOverlay::is_open)
         || (model.tab == crate::ui_model::Tab::Sessions
             && tree
                 .find::<ui::SessionsPage>("sessions")

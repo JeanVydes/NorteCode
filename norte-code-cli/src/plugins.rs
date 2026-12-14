@@ -4,10 +4,60 @@
 
 use clap::Subcommand;
 
-use norte_code_raep::plugin_manager;
+use norte_code_plugin_host as plugin_manager;
+
+mod live;
+mod plan;
+#[derive(clap::Args)]
+pub(crate) struct Options {
+    /// Administer the configured running host instead of editing local installation files.
+    #[arg(long, global = true)]
+    live: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+pub(crate) fn dispatch(options: Options) -> std::process::ExitCode {
+    let result = if options.live && matches!(options.command, Some(Command::Plan { .. })) {
+        Err("plan checks local declarations only; omit --live".to_owned())
+    } else if options.live {
+        live::run(options.command.unwrap_or(Command::List))
+    } else {
+        run(options.command)
+    };
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{} {error}", crate::output::red("✗"));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Validate a complete candidate of manifest JSON files, without loading or changing plugins.
+    Plan {
+        /// Files of the candidate plugins, in any order.
+        #[arg(required = true)]
+        manifests: Vec<std::path::PathBuf>,
+        /// Choose an agent profile; defaults to the configured default.
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Run a declared action as the authenticated controller of an existing session (--live only).
+    Run {
+        /// Existing logical session ID. This command never takes over another controller.
+        #[arg(long)]
+        session: String,
+        /// Session's agent when different from cli.json's agent_id.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Registered command name without its leading slash.
+        command: String,
+        /// Positional action arguments, passed without interpreting their contents.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
+    },
     /// Show installed plugins.
     List,
     /// Install a plugin from a git repository.
@@ -40,6 +90,10 @@ pub(crate) enum Command {
 
 pub(crate) fn run(command: Option<Command>) -> Result<(), String> {
     match command.unwrap_or(Command::List) {
+        Command::Plan { manifests, agent } => plan::run(&manifests, agent.as_deref()),
+        Command::Run { .. } => {
+            Err("run needs --live and an authenticated controller; no action was sent".into())
+        }
         Command::List => list(),
         Command::Add {
             url,

@@ -1,0 +1,12 @@
+{
+  "model": "subq-savant-1.4",
+  "seed": 20741,
+  "binary_sha256": "62a9aef72d1de2f08a55ccde9fc77f75133b53dffc55dac852f01993005e8136",
+  "host": "x86_64",
+  "kernel": "7.3.6-1-liquorix-amd64",
+  "cpu_affinity": 12,
+  "git": "3cbfd02485fa58b2874bdb4005900736215bfdaa",
+  "max_turns": 14,
+  "max_iterations": 2,
+  "max_attempts": 1
+}

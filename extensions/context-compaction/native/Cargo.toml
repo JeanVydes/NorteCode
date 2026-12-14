@@ -1,0 +1,16 @@
+[package]
+name = "context-compaction-native"
+description = "Trusted native adapter for the independent context-compaction extension"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+norte-code-extension-context-compaction = { path = ".." }
+# The existing public plugin ABI, never the running service, graph, or loader internals.
+norte-code-plugin-host = { path = "../../../norte-code-plugin-host" }

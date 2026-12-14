@@ -25,12 +25,12 @@ pub fn media_part(media: &MediaPart) -> Option<norte_code_wire::MediaPart> {
     let source = match &media.source {
         MediaSource::Blob(id) => norte_code_wire::MediaSource::Blob(id.to_string()),
         MediaSource::Url(url) => norte_code_wire::MediaSource::Url(url.clone()),
-        MediaSource::ProviderFile(reference) => {
+        MediaSource::ProviderFile(file) => {
             norte_code_wire::MediaSource::ProviderFile(norte_code_wire::ProviderFileRef {
-                provider: reference.provider.to_string(),
-                file_id: reference.file_id.clone(),
-                expires_at: reference.expires_at.map(|at| at.to_rfc3339()),
-                blob: reference.blob.map(|blob| blob.to_string()),
+                provider: file.reference.provider.to_string(),
+                file_id: file.reference.id.clone(),
+                expires_at: file.expires_at.map(|at| at.to_string()),
+                blob: file.blob.map(|blob| blob.to_string()),
             })
         }
         MediaSource::Inline(bytes) => norte_code_wire::MediaSource::Inline(bytes.clone()),

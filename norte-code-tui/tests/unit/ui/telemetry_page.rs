@@ -634,3 +634,26 @@ fn missing_timings_still_paint_a_plot_in_the_grid() {
     assert!(rows.iter().any(|line| line.contains("No data")), "{rows:?}");
     assert!(rows.iter().any(|line| line.contains('└')));
 }
+
+#[test]
+fn rankings_table_renders_both_reported_models_not_just_the_selected_caption() {
+    let (mut tree, _, theme) = leaderboard_tree();
+    let viewport = Rect::new(0, 0, 140, 45);
+    let mut frame = Buffer::empty(viewport);
+    tree.render(viewport, &mut frame, &theme);
+    let panel = tree
+        .find::<TelemetryPage>("telemetry")
+        .unwrap()
+        .leaderboard_area();
+    let mut rows = String::new();
+    for y in panel.y.saturating_add(4)..panel.bottom() {
+        for x in panel.x..panel.right() {
+            rows.push_str(frame[(x, y)].symbol());
+        }
+        rows.push('\n');
+    }
+    assert!(
+        rows.contains("nvidia/model") && rows.contains("openrouter/model"),
+        "{rows}"
+    );
+}

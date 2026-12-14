@@ -16,13 +16,13 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
                 norte::StreamEvent::ToolCallStart {
                     index: 0,
                     call_id: call,
-                    name: "todo".to_owned(),
+                    name: "manage_jobs".to_owned(),
                 },
                 norte::StreamEvent::ToolCallDelta {
                     index: 0,
                     call_id: call,
                     name: None,
-                    arguments: serde_json::json!({"todos": []}).to_string(),
+                    arguments: serde_json::json!({}).to_string(),
                 },
                 norte::StreamEvent::Finish(FinishReason::ToolCalls),
             ])
@@ -93,6 +93,25 @@ async fn eager_compaction_restarts_a_tool_turn_at_a_safe_point() {
     assert_eq!(stored.norte.to_string(), norte);
     let old = stored.compacted_from.expect("compacted from");
     assert!(store.load(old).await.is_ok());
+    let replay = service
+        .session_history_with_turns(&key)
+        .await
+        .expect("eager history");
+    let owner = service.public_turn_id(&key, 1).expect("originating turn");
+    for marker in ["work", "done"] {
+        let originals = replay
+            .iter()
+            .filter(|row| row.3 == marker)
+            .collect::<Vec<_>>();
+        assert_eq!(originals.len(), 1, "{marker}");
+        assert_eq!(
+            originals[0]
+                .0
+                .and_then(|turn| service.public_turn_id(&key, turn))
+                .as_ref(),
+            Some(&owner)
+        );
+    }
 }
 #[tokio::test]
 
@@ -107,13 +126,13 @@ async fn a_failed_eager_summary_stops_at_the_safe_point() {
         norte::StreamEvent::ToolCallStart {
             index: 0,
             call_id: call,
-            name: "todo".to_owned(),
+            name: "manage_jobs".to_owned(),
         },
         norte::StreamEvent::ToolCallDelta {
             index: 0,
             call_id: call,
             name: None,
-            arguments: serde_json::json!({"todos": []}).to_string(),
+            arguments: serde_json::json!({}).to_string(),
         },
         norte::StreamEvent::Finish(FinishReason::ToolCalls),
     ]));
@@ -185,7 +204,7 @@ fn a_recent_suffix_never_orphans_tool_results() {
         assistant,
         tool,
     ];
-    assert_eq!(recent_start(&messages, 1), 2);
+    assert_eq!(recent_start(&messages, 1, |m| m.role), 2);
 }
 #[tokio::test]
 

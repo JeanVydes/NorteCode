@@ -8,32 +8,53 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+otel = ["norte-code-agent/otel", "norte/otel"]
+
+[[example]]
+name = "otel_bench_host"
+required-features = ["otel"]
+
 [dependencies]
+raep-types-v2 = { workspace = true }
+raep-ports = { workspace = true }
+raep-server = { workspace = true }
+raep-http = { workspace = true }
+schemars = { workspace = true }
+serde_ignored = { workspace = true }
+norte-code-config = { path = "../norte-code-config" }
 axum = { workspace = true }
 base64 = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
 norte-code-agent = { path = "../norte-code-agent" }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-code-store-memory = { path = "../norte-code-store-memory" }
-norte-code-store-sqlite = { path = "../norte-code-store-sqlite" }
+norte-code-store-sqlite = { path = "../norte-code-store-sqlite", features = ["session-journal"] }
 norte-code-wire = { path = "../norte-code-wire" }
+norte-code-plugin-api = { path = "../norte-code-plugin-api" }
 norte-code-plugin-host = { path = "../norte-code-plugin-host" }
 norte = { workspace = true }
-raep-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tokio-util = { workspace = true }
 tower-http = { workspace = true, features = ["cors"] }
 tracing = { workspace = true }
 uuid = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
+raep-client = { workspace = true }
+raep-net = { workspace = true }
+raep-transport = { workspace = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 tower = { workspace = true }
 norte-testing = { workspace = true }
 reqwest = { workspace = true }

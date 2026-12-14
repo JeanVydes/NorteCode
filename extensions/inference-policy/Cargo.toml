@@ -1,0 +1,16 @@
+[package]
+name = "norte-code-extension-inference-policy"
+description = "Replaceable routing, bounded recovery and result acceptance policies for Norte Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+norte = { workspace = true }
+norte-code-plugin-api = { path = "../../norte-code-plugin-api" }
+
+[lints]
+workspace = true

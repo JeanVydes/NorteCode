@@ -8,9 +8,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use terminalui::Theme;
 use terminalui::components::console::Console;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
-use super::{SPINNER_FRAMES, ToolState};
+use super::{ToolState, spinner};
 
 /// Columns a tool header gives up before its name and status glyph.
 const HEADER_LEAD: u16 = 2;
@@ -18,8 +18,6 @@ const HEADER_LEAD: u16 = 2;
 const NAME_GAP: u16 = 2;
 /// Narrowest target worth a column of its own.
 const MIN_TARGET: u16 = 6;
-/// A tab advances to the next stop of this many columns.
-const TAB_STOP: usize = 4;
 /// The hint a running, backgroundable call shows: how to let it go.
 const DETACH_HINT: &str = "^G background";
 
@@ -136,7 +134,7 @@ impl ToolLayout {
             meta_width,
             command_rows: command.map_or(0, |command| rows(&command_line(command))),
             diff_rows: body.diff.map_or(0, |diff| {
-                u16::try_from(diff.rows(diff_mode) + 2).unwrap_or(u16::MAX)
+                u16::try_from(diff.rows(diff_mode).saturating_add(2)).unwrap_or(u16::MAX)
             }),
             output_rows: body.output.as_deref().map_or(0, rows),
             error_rows: body.error.as_deref().map_or(0, rows),
@@ -202,10 +200,7 @@ pub(super) fn paint_tool(
     } = *paint;
     let (mark, mark_color) = match header.state {
         ToolState::Done => ("✓", theme.success),
-        ToolState::Running | ToolState::Detached => (
-            SPINNER_FRAMES[header.frame % SPINNER_FRAMES.len()],
-            theme.accent,
-        ),
+        ToolState::Running | ToolState::Detached => (spinner(header.frame), theme.accent),
         ToolState::Failed => ("!", theme.destructive),
         ToolState::Interrupted => ("-", theme.muted),
     };
@@ -275,48 +270,9 @@ pub(super) fn paint_tool(
     }
 }
 
-/// Soft-wrap keeping each logical line's leading indentation, inner runs of
-/// spaces and tabs. A tab expands to the next [`TAB_STOP`] column.
-pub(super) fn wrap_preserving(text: &str, width: usize) -> Vec<String> {
-    if width == 0 {
-        return Vec::new();
-    }
-    let mut lines = Vec::new();
-    for logical in text.split('\n') {
-        let logical = logical.strip_suffix('\r').unwrap_or(logical);
-        let mut current = String::new();
-        let mut cells = 0_usize;
-        for character in logical.chars() {
-            let size = if character == '\t' {
-                TAB_STOP - cells % TAB_STOP
-            } else {
-                UnicodeWidthChar::width(character).unwrap_or(0)
-            };
-            if cells + size > width && !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-                cells = 0;
-            }
-            if character == '\t' {
-                let size = TAB_STOP - cells % TAB_STOP;
-                current.push(' ');
-                cells += 1;
-                for _ in 1..size {
-                    if cells >= width {
-                        break;
-                    }
-                    current.push(' ');
-                    cells += 1;
-                }
-            } else {
-                current.push(character);
-                cells += size;
-            }
-        }
-        lines.push(current);
-    }
-    lines
-}
-
+#[path = "tool_wrap.rs"]
+mod tool_wrap;
+pub(super) use tool_wrap::wrap_preserving;
 fn paint_wrapped(buf: &mut Buffer, area: Rect, text: &str, style: Style, clip: u16) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -423,7 +379,10 @@ pub(super) fn paint_header(
     // The hint sits at the right, where the reader looks for a key, and only
     // while the call runs and no marker owns that edge.
     let hint_width = if header.backgroundable && marker.is_none() {
-        cell_width(DETACH_HINT).min(area.width.saturating_sub(HEADER_LEAD + name_room))
+        cell_width(DETACH_HINT).min(
+            area.width
+                .saturating_sub(HEADER_LEAD.saturating_add(name_room)),
+        )
     } else {
         0
     };

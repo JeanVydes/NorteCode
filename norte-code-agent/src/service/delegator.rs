@@ -12,6 +12,9 @@
 //! returns and the same value the RAEP stream carries as `child_session_id`.
 //! There is no second id to keep in sync.
 
+mod queue;
+use queue::claim_queued_message;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -37,12 +40,15 @@ pub(super) enum RunEnd {
     Stopped,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum QueueMessageError {
     NotFound,
     Terminal,
     MessageLimit,
     ByteLimit,
+    FullBacklogResumed,
+    ReviewRequired,
+    Admission(String),
 }
 
 impl RunEnd {
@@ -78,7 +84,7 @@ pub(super) struct Child {
     /// Messages held while suspended, oldest first. Flushed on release.
     pub(super) held: Vec<String>,
     /// Messages accepted with `delivery: queue` or `interrupt`.
-    pub(super) pending_messages: Vec<String>,
+    pub(super) pending_messages: Vec<norte_code_core::supervised_work::QueuedMessage>,
     pub(super) turn_scoped: bool,
     /// Current lifecycle state.
     pub(super) state: ChildState,
@@ -131,18 +137,6 @@ impl Child {
     pub(super) fn is_failed(&self) -> bool {
         self.state == ChildState::Failed
     }
-}
-
-/// Claims the next queued message, marking the child running while it runs.
-///
-/// Shared by the two paths that start a queued turn (a run ending and an
-/// interrupt), so both leave the child in the same state.
-fn claim_queued_message(child: &mut Child) -> Option<String> {
-    if child.state.is_terminal() || child.pending_messages.is_empty() {
-        return None;
-    }
-    child.state = ChildState::Running;
-    Some(child.pending_messages.remove(0))
 }
 
 /// The children the service has spawned, by parent.
@@ -254,7 +248,7 @@ impl ChildRegistry {
         id: &SessionKey,
         ended: RunEnd,
         keep_turn_scoped_open: bool,
-    ) -> Option<String> {
+    ) -> Option<norte_code_core::supervised_work::QueuedMessage> {
         let (changed, message) = {
             let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
             let child = children
@@ -276,7 +270,9 @@ impl ChildRegistry {
                     };
             }
             let message = if child.state.is_terminal() {
-                child.pending_messages.clear();
+                child
+                    .pending_messages
+                    .retain(norte_code_core::supervised_work::QueuedMessage::is_quarantined);
                 None
             } else {
                 claim_queued_message(child)
@@ -295,63 +291,6 @@ impl ChildRegistry {
             changed.notify_waiters();
         }
         message
-    }
-
-    /// Queues a child message. Returns true when the child was idle and the
-    /// caller should start the queue worker.
-    pub(super) fn queue_message(
-        &self,
-        parent: &SessionKey,
-        id: &SessionKey,
-        message: String,
-    ) -> Result<bool, QueueMessageError> {
-        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        let child = children
-            .get_mut(parent)
-            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
-            .ok_or(QueueMessageError::NotFound)?;
-        if child.state.is_terminal() {
-            return Err(QueueMessageError::Terminal);
-        }
-        if child.pending_messages.len() >= MAX_PENDING_CHILD_MESSAGES {
-            return Err(QueueMessageError::MessageLimit);
-        }
-        let pending_bytes = child
-            .pending_messages
-            .iter()
-            .map(String::len)
-            .fold(0_usize, usize::saturating_add);
-        if pending_bytes.saturating_add(message.len()) > MAX_PENDING_CHILD_MESSAGE_BYTES {
-            return Err(QueueMessageError::ByteLimit);
-        }
-        let start = child.state == ChildState::Idle && child.pending_messages.is_empty();
-        child.pending_messages.push(message);
-        if start {
-            child.state = ChildState::Running;
-        }
-        Ok(start)
-    }
-
-    pub(super) fn pending_messages(&self, parent: &SessionKey, id: &SessionKey) -> Vec<String> {
-        let children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        children
-            .get(parent)
-            .and_then(|list| list.iter().find(|child| child.child == *id))
-            .map_or_else(Vec::new, |child| child.pending_messages.clone())
-    }
-
-    /// Takes the next queued message for a child whose current run just ended.
-    pub(super) fn take_queued_message(
-        &self,
-        parent: &SessionKey,
-        id: &SessionKey,
-    ) -> Option<String> {
-        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        claim_queued_message(
-            children
-                .get_mut(parent)
-                .and_then(|list| list.iter_mut().find(|child| child.child == *id))?,
-        )
     }
 
     /// Where a child stands, without cloning its queues.
@@ -386,7 +325,7 @@ impl ChildRegistry {
                 .and_then(|list| list.iter_mut().find(|child| child.child == *id))
                 .map(|child| {
                     child.state = RunEnd::Stopped.into_state();
-                    child.pending_messages.clear();
+                    child.discard_runnable_messages();
                     Arc::clone(&child.changed)
                 })
         };
@@ -395,37 +334,6 @@ impl ChildRegistry {
             true
         } else {
             false
-        }
-    }
-
-    /// Discards messages queued behind a run that is being stopped.
-    pub(super) fn clear_pending_messages(&self, parent: &SessionKey, id: &SessionKey) {
-        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(child) = children
-            .get_mut(parent)
-            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
-        {
-            child.pending_messages.clear();
-        }
-    }
-
-    /// Removes the message whose persistence failed without dropping earlier
-    /// queued work.
-    pub(super) fn rollback_queued_message(
-        &self,
-        parent: &SessionKey,
-        id: &SessionKey,
-        was_running: bool,
-    ) {
-        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(child) = children
-            .get_mut(parent)
-            .and_then(|list| list.iter_mut().find(|child| child.child == *id))
-        {
-            child.pending_messages.pop();
-            if !was_running && child.state == ChildState::Running {
-                child.state = ChildState::Idle;
-            }
         }
     }
 

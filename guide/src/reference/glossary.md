@@ -14,9 +14,6 @@ footer names it.
 **Effect journal** — Intent/finish records for effectful tools. A call
 still at intent on startup is refused rather than replayed.
 
-**Plan** — A Markdown proposal saved in the session's plans directory,
-marked pending or canceled by a person. See [Plans](../plans.md).
-
 **Prompt** — The base system prompt plus the workspace's `AGENTS.md`,
 appended. The latter is untrusted and capped at 64 KiB.
 

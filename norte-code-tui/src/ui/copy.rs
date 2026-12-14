@@ -10,8 +10,6 @@ use serde::Serialize;
 use terminalui::components::kbd::Kbd;
 use terminalui::{Context, InputEvent, Node, Outcome, Text, TextStyle, Theme, View, node};
 
-pub(crate) const READY: &str = "● ready";
-
 pub(crate) const TAB_HINT: &str = "tabs";
 pub(crate) const SEND: &str = "send";
 pub(crate) const NEWLINE: &str = "newline";
@@ -19,12 +17,7 @@ pub(crate) const COPY: &str = "copy";
 pub(crate) const QUIT: &str = "quit";
 
 pub(crate) const CONTEXT: &str = "CONTEXT";
-pub(crate) const PLANS: &str = "PLANS";
-pub(crate) const TODOS: &str = "TODOS";
 pub(crate) const SUBAGENTS: &str = "SUBAGENTS";
-pub(crate) const TODO_PENDING: &str = "○";
-pub(crate) const TODO_IN_PROGRESS: &str = "◐";
-pub(crate) const TODO_COMPLETED: &str = "●";
 pub(crate) const SESSION: &str = "SESSION";
 pub(crate) const CONNECTION: &str = "CONNECTION";
 pub(crate) const COMPACT_AT: &str = "compact at";
@@ -169,14 +162,24 @@ impl View for ShortcutHint {
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut Context, theme: &Theme) {
         let mut x = area.x;
-        for child in &mut self.children {
-            let width = child.view.measure().map_or(0, |(width, _)| width);
-            if x >= area.x + area.width || width == 0 {
+        // Never leave half a key/action pair at the edge of a split terminal.
+        for pair in self.children.as_chunks_mut::<2>().0 {
+            let width = pair
+                .iter()
+                .map(|n| n.view.measure().map_or(0, |(w, _)| w))
+                .fold(0u16, u16::saturating_add);
+            if width > area.right().saturating_sub(x) {
                 break;
             }
-            let cell = Rect::new(x, area.y, width.min(area.x + area.width - x), 1);
-            child.view.render(cell, buf, cx, theme);
-            x += width;
+            for child in pair {
+                let width = child.view.measure().map_or(0, |(width, _)| width);
+                if x >= area.right() || width == 0 {
+                    break;
+                }
+                let cell = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+                child.view.render(cell, buf, cx, theme);
+                x = x.saturating_add(width);
+            }
         }
     }
 

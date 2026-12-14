@@ -14,6 +14,9 @@ pub(crate) fn label(
     arguments: &serde_json::Value,
     default_agent: Option<&str>,
 ) -> Option<String> {
+    if !arguments.is_object() {
+        return None;
+    }
     match tool {
         "spawn_agent" => {
             let agent = arguments

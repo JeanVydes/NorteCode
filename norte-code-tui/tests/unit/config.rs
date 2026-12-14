@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use norte_code_client::config::{ReconnectConfig, RetentionConfig};
+use norte_code_config::cli_runtime::{ReconnectConfig, RetentionConfig};
 
 use super::{ClientConfig, ConfigError, UiConfig, parse_runtime};
 

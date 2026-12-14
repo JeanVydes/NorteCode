@@ -21,11 +21,15 @@ enum Phase {
 }
 
 impl OverlayMotion {
-    pub(crate) fn tick(&mut self, delta: Duration) {
+    pub(crate) fn tick(&mut self, delta: Duration, cx: &mut terminalui::Context) {
         let Some(animation) = &mut self.animation else {
             return;
         };
+        if !delta.is_zero() {
+            cx.request_redraw();
+        }
         if animation.tick(delta) {
+            cx.wake_after(Duration::from_millis(16));
             return;
         }
         self.animation = None;
@@ -45,6 +49,17 @@ impl OverlayMotion {
         theme: &Theme,
         mut render: impl FnMut(&mut Buffer),
     ) {
+        if self
+            .previous_layer
+            .as_ref()
+            .is_some_and(|layer| layer.area != base.area)
+        {
+            self.previous_layer = None;
+            self.changed = None;
+            self.phase = None;
+            self.animation = None;
+            self.previous_open = false;
+        }
         let mut overlay = base.clone();
         render(&mut overlay);
         let changed = changed_rect(base, &overlay, area);
@@ -121,10 +136,20 @@ fn changed_rect(base: &Buffer, overlay: &Buffer, area: Rect) -> Option<Rect> {
             bottom = bottom.max(y.saturating_add(1));
         }
     }
-    (left < right && top < bottom).then(|| Rect::new(left, top, right - left, bottom - top))
+    (left < right && top < bottom).then(|| {
+        Rect::new(
+            left,
+            top,
+            right.saturating_sub(left),
+            bottom.saturating_sub(top),
+        )
+    })
 }
 
 fn copy_area(source: &Buffer, destination: &mut Buffer, area: Rect) {
+    let area = area
+        .intersection(source.area)
+        .intersection(destination.area);
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
             destination[(x, y)] = source[(x, y)].clone();

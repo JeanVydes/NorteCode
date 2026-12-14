@@ -29,7 +29,7 @@ fn build_tabs(short: bool) -> Tabs {
             };
             node(
                 format!("tab-{index}"),
-                TabView::with_title(format!("{} {label}", index + 1)),
+                TabView::with_title(format!("{} {label}", index.saturating_add(1))),
             )
         })
         .collect();
@@ -57,6 +57,9 @@ pub(crate) struct Header {
     pub(crate) tab: Tab,
     /// Number of jobs still doing work, shown as a spinner.
     pub(crate) jobs: usize,
+    /// Static indication for a point-in-time snapshot, never a live spinner.
+    #[serde(skip)]
+    pub(crate) job_snapshot: crate::session_state::JobSnapshot,
     #[serde(skip)]
     spinner: Spinner,
     #[serde(skip)]
@@ -76,6 +79,7 @@ impl Header {
             theme_name,
             tab: Tab::Chat,
             jobs: 0,
+            job_snapshot: crate::session_state::JobSnapshot::NotRequested,
             spinner: Spinner::new(),
             tabs: build_tabs(false),
             short_tabs: false,
@@ -114,7 +118,10 @@ impl Header {
 
     fn state_width(&self, area_width: u16) -> u16 {
         let text = self.state_text();
-        (3 + u16::try_from(text.chars().count()).unwrap_or(u16::MAX)).min(area_width)
+        u16::try_from(text.chars().count())
+            .unwrap_or(u16::MAX)
+            .saturating_add(3)
+            .min(area_width)
     }
 
     fn paint_tabs(
@@ -128,15 +135,19 @@ impl Header {
         let available = status_x.saturating_sub(ACTIVITY_WIDTH);
         let full_width: u16 = Tab::ALL
             .iter()
-            .map(|tab| 4 + u16::try_from(tab.label().chars().count()).unwrap_or(0))
+            .map(|tab| {
+                u16::try_from(tab.label().chars().count())
+                    .unwrap_or(0)
+                    .saturating_add(4)
+            })
             .sum();
-        let short = area.x + 3 + full_width > available;
+        let short = area.x.saturating_add(3).saturating_add(full_width) > available;
         if short != self.short_tabs {
             self.short_tabs = short;
             self.tabs = build_tabs(short);
         }
         self.tabs.set_selected(self.tab.index());
-        let x = area.x + 3;
+        let x = area.x.saturating_add(3);
         let width = available.saturating_sub(x);
         let mut tab_cx = cx.clone();
         self.tabs
@@ -151,6 +162,16 @@ impl Header {
         theme: &Theme,
         status_x: u16,
     ) {
+        if let Some(label) = self.job_snapshot.label() {
+            buf.set_stringn(
+                status_x.saturating_sub(ACTIVITY_WIDTH),
+                area.y,
+                label,
+                usize::from(ACTIVITY_WIDTH.saturating_sub(1)),
+                Style::default().fg(theme.accent).bg(theme.secondary),
+            );
+            return;
+        }
         if self.jobs == 0 {
             return;
         }
@@ -168,7 +189,7 @@ impl Header {
         );
         let count = job_count(self.jobs);
         buf.set_stringn(
-            jobs_x + 2,
+            jobs_x.saturating_add(2),
             area.y,
             &count,
             count.chars().count(),
@@ -199,8 +220,8 @@ impl Header {
         let _ = available_text;
         let state = self.state_text();
         let state_width = u16::try_from(state.chars().count()).unwrap_or(u16::MAX);
-        let width = (3 + state_width).min(area.width);
-        let x = area.x + area.width.saturating_sub(width);
+        let width = state_width.saturating_add(3).min(area.width);
+        let x = area.x.saturating_add(area.width.saturating_sub(width));
         buf.set_stringn(
             x,
             area.y,
@@ -238,7 +259,7 @@ impl View for Header {
         buf.set_style(area, Style::default().bg(theme.secondary));
         let mark = "◈";
         buf.set_stringn(
-            area.x + 1,
+            area.x.saturating_add(1),
             area.y,
             mark,
             mark.chars().count(),
@@ -248,14 +269,22 @@ impl View for Header {
                 .add_modifier(Modifier::BOLD),
         );
 
-        let status_x = area.x + area.width.saturating_sub(self.state_width(area.width));
+        let status_x = area
+            .x
+            .saturating_add(area.width.saturating_sub(self.state_width(area.width)));
         self.paint_tabs(area, buf, cx, theme, status_x);
         self.paint_activity(area, buf, cx, theme, status_x);
         self.paint_state(area, buf, theme);
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        self.spinner.tick(delta, cx);
+        if matches!(
+            self.job_snapshot,
+            crate::session_state::JobSnapshot::NotRequested
+        ) && self.jobs != 0
+        {
+            self.spinner.tick(delta, cx);
+        }
     }
 
     fn handle_event(&mut self, event: &InputEvent, cx: &mut Context) -> Outcome {

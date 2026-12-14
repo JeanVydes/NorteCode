@@ -18,16 +18,6 @@ impl SettingsSection {
         Self::Agents,
         Self::Data,
     ];
-
-    fn index(self) -> usize {
-        match self {
-            Self::Host => 0,
-            Self::Plugins => 1,
-            Self::Preferences => 2,
-            Self::Agents => 3,
-            Self::Data => 4,
-        }
-    }
 }
 
 /// The vertical span of one section in the virtual page.
@@ -77,12 +67,13 @@ impl SettingsLayout {
                 .saturating_add(rows(agents)),
             SettingsSection::Data => 1_u16.saturating_add(rows(data_actions)),
         });
-        let mut sections = [SectionRect { y: 0, height: 0 }; 5];
-        let mut y = 0;
-        for (section, height) in SettingsSection::ALL.into_iter().zip(heights) {
-            sections[section.index()] = SectionRect { y, height };
+        let mut y = 0u16;
+        let sections = heights.map(|height| {
+            let rect = SectionRect { y, height };
             y = y.saturating_add(height).saturating_add(Self::GAP);
-        }
+            rect
+        });
+        let [_, plugins, prefs, _, _] = sections;
         let content = width.saturating_sub(Self::MARGIN.saturating_mul(2));
         let label_width = if content >= 22 {
             (content / 3).clamp(14, 24)
@@ -92,10 +83,8 @@ impl SettingsLayout {
         let value_x = Self::MARGIN.saturating_add(label_width).saturating_add(2);
         Self {
             sections,
-            pref_rows_y: sections[SettingsSection::Preferences.index()]
-                .y
-                .saturating_add(1),
-            plugin_rows_y: sections[SettingsSection::Plugins.index()]
+            pref_rows_y: prefs.y.saturating_add(1),
+            plugin_rows_y: plugins
                 .y
                 .saturating_add(1)
                 .saturating_add(Self::TABLE_HEADER),
@@ -106,7 +95,14 @@ impl SettingsLayout {
     }
 
     pub(crate) fn section(&self, section: SettingsSection) -> SectionRect {
-        self.sections[section.index()]
+        let [host, plugins, prefs, agents, data] = self.sections;
+        match section {
+            SettingsSection::Host => host,
+            SettingsSection::Plugins => plugins,
+            SettingsSection::Preferences => prefs,
+            SettingsSection::Agents => agents,
+            SettingsSection::Data => data,
+        }
     }
 
     pub(crate) fn total_height(&self) -> u16 {
@@ -151,3 +147,23 @@ fn rows(len: usize) -> u16 {
 #[cfg(test)]
 #[path = "../../tests/unit/ui/settings_layout.rs"]
 mod tests;
+
+pub(super) fn tool_output_label(expanded: bool) -> &'static str {
+    if expanded {
+        "expanded by default"
+    } else {
+        "collapsed by default"
+    }
+}
+
+pub(super) fn tool_verbosity_label(grouped: bool) -> &'static str {
+    if grouped { "grouped" } else { "standard" }
+}
+
+pub(super) fn dot_size_label(size: u8) -> &'static str {
+    match size {
+        0 => "small",
+        2.. => "large",
+        _ => "medium",
+    }
+}

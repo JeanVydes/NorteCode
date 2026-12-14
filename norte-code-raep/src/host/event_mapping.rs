@@ -7,6 +7,8 @@ use serde_json::Value;
 pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
     match kind {
         ServerEventKind::TurnStarted(started) => Some(started.turn),
+        ServerEventKind::TurnPhase(phase) => Some(phase.turn),
+        ServerEventKind::SessionPhaseChanged(phase) => phase.turn,
         ServerEventKind::Delta(delta) => Some(delta.turn),
         ServerEventKind::MediaPartCompleted(completed) => Some(completed.turn),
         ServerEventKind::ToolStarted(started) => Some(started.turn),
@@ -14,6 +16,7 @@ pub(crate) fn turn_id_for_event(kind: &ServerEventKind) -> Option<u64> {
         ServerEventKind::ToolFinished(finished) => Some(finished.turn),
         ServerEventKind::RequestReconstructed(request) => Some(request.turn),
         ServerEventKind::TurnFinished(finished) => Some(finished.turn),
+        ServerEventKind::TurnStopped(stopped) => stopped.turn,
         ServerEventKind::RetryScheduled(retry) => Some(retry.turn),
         ServerEventKind::RetryStarted(retry) => Some(retry.turn),
         _ => None,
@@ -46,6 +49,11 @@ pub(crate) fn frame_type_for_event(kind: &ServerEventKind) -> FrameType {
         | ServerEventKind::TurnStopped { .. } => standard(StandardFrameType::TurnStateChanged),
         ServerEventKind::JobList { .. } => standard(StandardFrameType::JobListResult),
         ServerEventKind::MessageReplayed { .. } => standard(StandardFrameType::HistoryPage),
+        ServerEventKind::HistoryPage(page)
+            if page.earlier_history_unavailable && page.items.is_empty() =>
+        {
+            standard(StandardFrameType::HistoryPage)
+        }
         ServerEventKind::Error { .. } => standard(StandardFrameType::Error),
         ServerEventKind::SteerApplied { .. } => standard(StandardFrameType::UserInputAccepted),
         ServerEventKind::ChildSessionStarted { .. } => {
@@ -86,7 +94,6 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::StopJobs { session, .. }
         | ClientRequestKind::DetachTurn { session }
         | ClientRequestKind::ListJobs { session }
-        | ClientRequestKind::ListPlans { session }
         | ClientRequestKind::Resume { session, .. }
         | ClientRequestKind::SetModel { session, .. }
         | ClientRequestKind::SetReasoning { session, .. }
@@ -100,7 +107,8 @@ pub(crate) fn session_for_request(kind: &ClientRequestKind) -> Option<&SessionKe
         | ClientRequestKind::SessionRewind { session, .. }
         | ClientRequestKind::HistoryGet { session, .. }
         | ClientRequestKind::SessionExport { session, .. }
-        | ClientRequestKind::RunCommand { session, .. } => Some(session),
+        | ClientRequestKind::RunCommand { session, .. }
+        | ClientRequestKind::ActivatePluginAction { session, .. } => Some(session),
         ClientRequestKind::SendMessage { session, .. }
         | ClientRequestKind::CostReport { session } => session.as_ref(),
         ClientRequestKind::CreateSession { .. }
@@ -144,8 +152,40 @@ pub(crate) fn is_read_only_request(kind: &ClientRequestKind) -> bool {
             | ClientRequestKind::ListSkills
             | ClientRequestKind::ListMcp
             | ClientRequestKind::ListTools { .. }
-            | ClientRequestKind::ListPlans { .. }
             | ClientRequestKind::ListSessions
+    )
+}
+
+/// Raw commands with host-wide effects, unfiltered cross-session reads, or no
+/// owner binding. Ordinary clients use the principal-aware resource routes.
+pub(super) fn requires_admin(kind: &ClientRequestKind) -> bool {
+    use ClientRequestKind as K;
+    matches!(
+        kind,
+        K::CreateSession { .. }
+            | K::ForkSession { .. }
+            | K::ListSessions
+            | K::SendMessage { session: None, .. }
+            | K::SessionImport { .. }
+            | K::RefreshCatalog
+            | K::CatalogUpsertProvider { .. }
+            | K::CatalogRemoveProvider { .. }
+            | K::CatalogUpsertModel { .. }
+            | K::CatalogRemoveModel { .. }
+            | K::RefreshSkills
+            | K::RefreshMcp
+            | K::ConfigureAgent { .. }
+            | K::InstallPlugin { .. }
+            | K::UpdatePlugins { .. }
+            | K::RemovePlugin { .. }
+            | K::SetPluginEnabled { .. }
+            | K::RunCommand { .. }
+            | K::ActivatePluginAction { .. }
+            | K::SaveSecret { .. }
+            | K::DeleteSecret { .. }
+            | K::CostReport { session: None }
+            | K::ListTelemetry { .. }
+            | K::ListTelemetryOverview { .. }
     )
 }
 
@@ -154,6 +194,7 @@ pub(crate) fn is_plugin_request(kind: &ClientRequestKind) -> bool {
         kind,
         ClientRequestKind::ListPlugins
             | ClientRequestKind::RunCommand { .. }
+            | ClientRequestKind::ActivatePluginAction { .. }
             | ClientRequestKind::InstallPlugin { .. }
             | ClientRequestKind::UpdatePlugins { .. }
             | ClientRequestKind::RemovePlugin { .. }

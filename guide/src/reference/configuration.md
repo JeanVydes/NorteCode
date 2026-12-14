@@ -118,7 +118,7 @@ Compaction uses the session's provider, model and effective reasoning.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `max_attempts` | `4` | Retries after the first failure; `0` disables. |
+| `max_attempts` | `4` | Retries after the first failure (0–10 inclusive); `0` disables. |
 | `max_delay_ms` | `60000` | Upper bound for one wait. |
 | `backoff_ms` | `5000` | First wait; doubles. |
 
@@ -140,7 +140,7 @@ underneath the call; the two policies are separate.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `max_depth` | `3` | Deepest chain of child sessions. |
-| `max_concurrent` | `3` | Child sessions that may run at once. |
+| `max_concurrent` | `3` | Concurrent direct children per parent (1–64). Disable delegation with an empty `delegates` list. |
 | `max_held_messages` | `20` | Delegate queue size: parent messages held for a running child. |
 | `child_idle_ttl_s` | `172800` | Archive an idle child after this many seconds since its last attach or work interaction (48 hours; `60..=31536000`). The transcript remains available and a later attach or message reactivates it. |
 
@@ -321,3 +321,28 @@ limits.
 
 Keys are `<wire-family>:<dotted.path>`, values are JSON. A key whose wire
 family does not match the active model is ignored.
+
+
+### Offline startup check and delegation budgets
+
+Run `norte service config validate` **from the service workspace**, or pass
+`--workspace DIR`. The command reads the user and workspace service files plus the
+catalogue, using startup defaults for absent files. It neither starts the daemon
+nor writes or migrates files. The report lists the sources, selected profile,
+agent IDs and effective numeric settings, not credential values or prompts.
+Pass a positional file instead to validate just one host service document.
+Objects merge; a workspace `agents` array replaces the entire user array.
+Each entry in the effective array requires its own explicit `id`; `name` is not
+an identity. The legacy flat single-agent form can still omit its ID.
+
+An empty `delegates` list disables delegation. `delegation.max_concurrent` bounds
+direct children of **one parent**, not the service. Omit it rather than setting
+zero. Set `raep_limits.max_concurrent_subagents_global` only in the host's user
+service file if a separate cap across all parents is needed. This does not
+change the RAEP job limit. The two child-admission refusal codes identify
+`PARENT_SUBAGENT_LIMIT_EXCEEDED` and `GLOBAL_SUBAGENT_LIMIT_EXCEEDED`.
+
+In a persisted model's `supported_params` only, historic `max_tokens` and
+`stop` decode as `max_output_tokens` and `stop_sequences`. Use the latter
+spellings in new catalogues. Reading a legacy document never rewrites it;
+unknown parameter names are rejected, not guessed.

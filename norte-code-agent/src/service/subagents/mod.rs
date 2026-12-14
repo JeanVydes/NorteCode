@@ -16,23 +16,19 @@
 //! can find later, an end reported to a model that has no call left to answer
 //!: is the host's business, and the engine knows nothing about it.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use norte::{CallId, Cancellation, FnExecutor, SessionId, ToolContext, ToolOutput};
 use norte_code_wire::{ChildState, SessionKey};
-use norte_code_wire::{ServerEvent, ServerEventKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::Service;
-use super::delegator::SharedChildren;
+use super::delegation::ports::{Slot, connected};
 use super::detach::DetachRegistry;
 use super::jobs::JobRegistry;
-use super::steering::Steering;
 use super::subagent_views::ChildResult;
-use super::turn_helpers::clip_report;
+use super::turn::parts::clip_report;
 
 /// How much of a child's answer the parent reads at once.
 const REPORT_LIMIT: usize = 4000;
@@ -109,139 +105,36 @@ pub(super) trait SubagentRunner: Send + Sync {
     /// Runs one turn of `prompt` on a fresh child session.
     ///
     /// `label` is what the job registry prints for the run; `cancel` stops it.
-    async fn run(&self, request: SubagentRequest, cancel: Arc<Cancellation>) -> SubagentOutcome;
-}
-
-/// A gate that enforces a cap on concurrent subagents.
-pub(super) struct Gate {
-    cap: usize,
-    running: AtomicUsize,
-}
-
-impl Gate {
-    pub(super) fn new(cap: usize) -> Self {
-        Self {
-            cap: cap.max(1),
-            running: AtomicUsize::new(0),
-        }
-    }
-
-    /// Takes a slot, or reports that there is none.
-    pub(super) fn acquire(&self) -> std::result::Result<(), String> {
-        let mut running = self.running.load(Ordering::Acquire);
-        loop {
-            if running >= self.cap {
-                return Err(format!(
-                    "too many subagents running ({} at once); stop one with manage_jobs or wait",
-                    self.cap
-                ));
-            }
-            match self.running.compare_exchange_weak(
-                running,
-                running + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(observed) => running = observed,
-            }
-        }
-    }
-
-    /// Gives a slot back when a run ends.
-    pub(super) fn release_slot(&self) {
-        // `load` followed by `fetch_sub` can underflow if two callers release
-        // the last slot concurrently. Update atomically and keep the count
-        // valid even if a caller accidentally releases twice.
-        let mut running = self.running.load(Ordering::Acquire);
-        while running > 0 {
-            match self.running.compare_exchange_weak(
-                running,
-                running - 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => break,
-                Err(observed) => running = observed,
-            }
-        }
-    }
-}
-
-impl std::fmt::Debug for Gate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Gate")
-            .field("cap", &self.cap)
-            .finish_non_exhaustive()
-    }
+    async fn run(
+        self: Arc<Self>,
+        request: SubagentRequest,
+        cancel: Arc<Cancellation>,
+    ) -> SubagentOutcome;
 }
 
 /// The tool itself: a runner, plus where its jobs and its detach tokens live.
 pub(super) struct SubagentTool {
     runner: Arc<dyn SubagentRunner>,
     jobs: Arc<JobRegistry>,
-    steering: Arc<Steering>,
     detaches: Arc<DetachRegistry>,
-    /// The children this service has spawned, by parent (RFC 8.2).
-    children: SharedChildren,
     /// The service, so a finished subagent can start a turn of its own when
     /// the flag is on.
-    service: Arc<RwLock<Option<Arc<Service>>>>,
-    gate: Arc<Gate>,
+    control: Slot<dyn SpawnControl>,
 }
 
-#[cfg(test)]
 impl SubagentTool {
-    /// A tool backed by `runner`, capped at `max_concurrent` runs.
     pub(super) fn new(
         runner: Arc<dyn SubagentRunner>,
         jobs: Arc<JobRegistry>,
-        steering: Arc<Steering>,
         detaches: Arc<DetachRegistry>,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-        max_concurrent: usize,
-    ) -> Self {
-        Self::with_children(
-            runner,
-            jobs,
-            steering,
-            detaches,
-            Arc::new(super::delegator::ChildRegistry::new()),
-            service,
-            Arc::new(Gate::new(max_concurrent)),
-        )
-    }
-}
-
-impl SubagentTool {
-    /// A tool backed by `runner` and a shared child registry, capped at
-    /// `max_concurrent` runs. The registry is what the delegating tools
-    /// (inspect, message, stop, wait, list) read, so `spawn_agent` and the
-    /// rest have to share it.
-    pub(super) fn with_children(
-        runner: Arc<dyn SubagentRunner>,
-        jobs: Arc<JobRegistry>,
-        steering: Arc<Steering>,
-        detaches: Arc<DetachRegistry>,
-        children: SharedChildren,
-        service: Arc<RwLock<Option<Arc<Service>>>>,
-        gate: Arc<Gate>,
+        control: Slot<dyn SpawnControl>,
     ) -> Self {
         Self {
             runner,
             jobs,
-            steering,
             detaches,
-            children,
-            service,
-            gate,
+            control,
         }
-    }
-
-    /// The gate, for tests.
-    #[cfg(test)]
-    pub(super) fn gate_for_test(&self) -> &Gate {
-        &self.gate
     }
 
     /// RAEP delegation equivalent: `spawn_agent`.
@@ -258,154 +151,6 @@ impl SubagentTool {
             norte_code_prompts::TOOL_SPAWN_AGENT,
             Arc::new(SpawnTool::new(self)),
         )
-    }
-}
-
-fn emit_child_update(
-    children: &SharedChildren,
-    service_slot: &Arc<RwLock<Option<Arc<Service>>>>,
-    parent: SessionId,
-    outcome: &SubagentOutcome,
-) {
-    if let Some(child) = &outcome.child
-        && let Some(service) = service_of(service_slot)
-        && let Some(parent_key) = parent_key(&service, parent)
-    {
-        let was_terminal = children
-            .get(&parent_key, child)
-            .is_some_and(|registered| registered.is_terminal());
-        if was_terminal {
-            return;
-        }
-        let awaiting_parent_answer = service
-            .lock_sessions()
-            .get(child)
-            .is_some_and(|record| record.pending_delegator_question_id.is_some());
-        // The detail the parent reads in `reason`: the provider error kept by
-        // the last run, when it failed. In memory only.
-        if outcome.is_error {
-            children.record_error(&parent_key, child, outcome.text.clone());
-        }
-        children.record_result(
-            &parent_key,
-            child,
-            clip_report(&outcome.text, REPORT_LIMIT).0,
-        );
-        let next_message = children.finish_and_take_message(
-            &parent_key,
-            child,
-            if outcome.is_error {
-                super::delegator::RunEnd::Failed
-            } else {
-                super::delegator::RunEnd::Idle
-            },
-            awaiting_parent_answer,
-        );
-        let service_for_persist = Arc::clone(&service);
-        let parent_for_persist = parent_key.clone();
-        let child_for_persist = child.clone();
-        tokio::spawn(async move {
-            if let Err(error) = service_for_persist
-                .persist_pending_child_messages(&parent_for_persist, &child_for_persist)
-                .await
-            {
-                tracing::warn!(%error, child = %child_for_persist, "could not persist child message queue");
-            }
-        });
-        let registered = children.get(&parent_key, child);
-        // The run that just ended decides the report, not the state a queued
-        // message may already have moved to `Running`: a failure is reported
-        // as failed even when its next turn has started.
-        let (state, reason) = child_end_state(registered.as_ref(), outcome);
-        if let Some(child) = registered.filter(super::delegator::Child::is_terminal) {
-            persist_child_terminal(&service, &child.child, child.is_failed());
-        }
-        service.emit_delegation(ServerEvent::new(
-            0,
-            Some(parent_key),
-            ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
-                child_session_id: child.as_str().to_owned(),
-                state,
-                phase: phase_of(&service, child),
-                reason,
-                result: Some(child_result(outcome)),
-                output_schema_valid: outcome.output_schema_valid,
-            }),
-        ));
-        if let Some(message) = next_message {
-            schedule_child_turn(
-                service,
-                Arc::clone(service_slot),
-                Arc::clone(children),
-                parent,
-                child.clone(),
-                message,
-            );
-        }
-    }
-}
-
-fn child_end_state(
-    registered: Option<&super::delegator::Child>,
-    outcome: &SubagentOutcome,
-) -> (ChildState, norte_code_wire::ChildStateReason) {
-    use norte_code_wire::ChildStateReason as Reason;
-    match registered.and_then(|child| child.last_end) {
-        Some(super::delegator::RunEnd::Failed) => (ChildState::Failed, Reason::TurnFailed),
-        Some(super::delegator::RunEnd::Stopped) => (ChildState::Stopped, Reason::StateChange),
-        Some(super::delegator::RunEnd::Idle)
-            if registered.is_some_and(|child| child.turn_scoped && child.is_terminal()) =>
-        {
-            (ChildState::Stopped, Reason::TurnFinished)
-        }
-        Some(super::delegator::RunEnd::Idle)
-            if registered.is_some_and(|child| !child.is_finished()) =>
-        {
-            (ChildState::Running, Reason::TurnFinished)
-        }
-        // The registry may disappear on restart; preserve the real run outcome.
-        None if outcome.is_error => (ChildState::Failed, Reason::TurnFailed),
-        Some(super::delegator::RunEnd::Idle) | None => (ChildState::Idle, Reason::TurnFinished),
-    }
-}
-
-fn persist_child_terminal(service: &Arc<Service>, child: &SessionKey, failed: bool) {
-    if let Some(record) = service.lock_sessions().get_mut(child) {
-        record.child_terminal = Some(if failed {
-            super::session_record::ChildTerminalState::Failed
-        } else {
-            super::session_record::ChildTerminalState::Stopped
-        });
-    }
-    let service = Arc::clone(service);
-    let child = child.clone();
-    tokio::spawn(async move {
-        if let Err(error) = service.persist(&child).await {
-            tracing::warn!(%error, session = %child, "could not persist child terminal state");
-        }
-    });
-}
-
-fn emit_child_state(
-    service_slot: &Arc<RwLock<Option<Arc<Service>>>>,
-    parent_key: &SessionKey,
-    child: &SessionKey,
-    state: ChildState,
-    reason: norte_code_wire::ChildStateReason,
-) {
-    if let Some(service) = service_of(service_slot) {
-        service.emit_delegation(ServerEvent::new(
-            0,
-            Some(parent_key.clone()),
-            ServerEventKind::ChildSessionUpdated(norte_code_wire::ChildSessionUpdated {
-                child_session_id: child.as_str().to_owned(),
-                state,
-                phase: phase_of(&service, child),
-                reason,
-                result: None,
-                output_schema_valid: None,
-            }),
-        ));
     }
 }
 
@@ -607,51 +352,33 @@ pub(super) fn child_result(outcome: &SubagentOutcome) -> serde_json::Value {
 
 /// How much of a child's answer a result keeps.
 pub(super) const CHILD_RESULT_LIMIT: usize = 2048;
-
+mod admission;
+pub(super) use admission::{Gate, Permit};
 mod args;
+mod command;
+mod dispatch;
+mod handlers;
+mod plugin_delivery;
+pub(in crate::service) mod plugin_work;
 mod run;
+mod spawn_control;
 mod state;
-mod tools;
+mod updates;
+pub(super) use spawn_control::SpawnControl;
 mod validation;
 
 pub(super) use super::delegator::QueueMessageError;
 pub(super) use args::*;
+pub(super) use command::{
+    AskDelegator, Commands, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent,
+    WaitAgent,
+};
 pub(super) use norte_code_wire::ChildLifetime;
 pub(super) use state::{
     ResolvedChild, child_key, child_not_found, child_state_reason, parent_key, phase_of,
-    registered_child_state, resolve_child, run_session_message, service_of,
+    registered_child_state, resolve_child, run_session_message,
 };
-pub(super) use tools::{
-    AskDelegator, DeleteAgent, InspectAgent, ListAgents, MessageAgent, StopAgent, WaitAgent,
-};
-pub(super) use validation::{clip_chars, output_schema_is_supported, validate_output_schema};
-
-fn schedule_child_turn(
-    service: Arc<Service>,
-    service_slot: Arc<RwLock<Option<Arc<Service>>>>,
-    children: SharedChildren,
-    parent: SessionId,
-    child: SessionKey,
-    message: String,
-) {
-    let cancel = Arc::new(Cancellation::new());
-    if let Some(parent_key) = parent_key(&service, parent) {
-        children.set_cancel(&parent_key, &child, Arc::clone(&cancel));
-    }
-    if let Some(key) = parent_key(&service, parent) {
-        emit_child_state(
-            &service_slot,
-            &key,
-            &child,
-            ChildState::Running,
-            norte_code_wire::ChildStateReason::StateChange,
-        );
-    }
-    tokio::spawn(async move {
-        let outcome = run_session_message(&service, &child, message, Some(&cancel)).await;
-        emit_child_update(&children, &service_slot, parent, &outcome);
-    });
-}
+pub(super) use validation::{output_schema_is_supported, validate_output_schema};
 
 fn answer<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())

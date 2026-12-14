@@ -14,10 +14,10 @@ fn exact_range(
     if search.is_empty() {
         return None;
     }
-    let mut from = 0;
+    let mut from = 0usize;
     let mut matches = std::iter::from_fn(|| {
-        let offset = from + text.get(from..)?.find(search)?;
-        from = offset + text[offset..].chars().next()?.len_utf8();
+        let offset = from.checked_add(text.get(from..)?.find(search)?)?;
+        from = offset.checked_add(text.get(offset..)?.chars().next()?.len_utf8())?;
         Some(offset)
     });
     let offset = if let Some(nth) = occurrence {
@@ -29,7 +29,7 @@ fn exact_range(
         }
         first
     };
-    Some(offset..offset + search.len())
+    Some(offset..offset.saturating_add(search.len()))
 }
 
 /// Normalize the replacement's line endings to the file's.
@@ -37,7 +37,8 @@ fn normalize_eol(text: &str, offset: usize, replacement: &str) -> String {
     let crlf = text[offset..].find('\n').map_or_else(
         || text.matches("\r\n").count() > text.matches('\n').count() / 2,
         |end| {
-            (offset + end)
+            offset
+                .saturating_add(end)
                 .checked_sub(1)
                 .and_then(|index| text.as_bytes().get(index))
                 == Some(&b'\r')

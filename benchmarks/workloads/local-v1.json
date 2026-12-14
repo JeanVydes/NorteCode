@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "seed": 76331,
+  "iterations": 5,
+  "concurrency": 3,
+  "fixture_file": "fixture.txt",
+  "cases": [
+    "plain_turn",
+    "tool_read",
+    "parallel_turns",
+    "cancel_turn",
+    "recovery",
+    "tui_first_frame",
+    "session_fanout",
+    "store_restart",
+    "history_pages",
+    "raep_turn",
+    "repo_repair",
+    "cancel_before_headers"
+  ]
+}

@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::StreamExt;
-use norte_code_protocol::config::ProviderHttpConfig;
+use norte_code_config::ProviderHttpConfig;
 
 struct Next;
 
@@ -45,8 +45,8 @@ async fn an_exhausted_stream_records_an_ok_row() {
         endpoint: "https://example.invalid/v1".to_owned(),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        api_key: norte_code_protocol::config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        api_key: norte_code_config::ApiKey::new("test"),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };
@@ -124,8 +124,8 @@ async fn records_first_output_and_first_visible_text_separately() {
         endpoint: "https://example.invalid/v1".to_owned(),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        api_key: norte_code_protocol::config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        api_key: norte_code_config::ApiKey::new("test"),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };
@@ -162,6 +162,7 @@ async fn records_first_output_and_first_visible_text_separately() {
             resolved_model: Some("test-served".to_owned()),
             provider_request_id: None,
             provider_response_id: None,
+            provider_conversation_id: None,
         },
         StreamEvent::Finish(norte::FinishReason::Stop),
     ];
@@ -185,7 +186,7 @@ async fn records_first_output_and_first_visible_text_separately() {
 async fn cancelled_row(
     event: StreamEvent,
 ) -> (
-    norte_code_protocol::request_record::RequestRecord,
+    norte_code_core::request_record::RequestRecord,
     norte::SessionId,
 ) {
     let telemetry = Arc::new(Telemetry::default());
@@ -196,8 +197,8 @@ async fn cancelled_row(
         endpoint: "https://example.invalid/v1".to_owned(),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        api_key: norte_code_protocol::config::ApiKey::new("test"),
-        capabilities: norte::Capabilities::builder().build(),
+        api_key: norte_code_config::ApiKey::new("test"),
+        capabilities: norte::GenerationCapabilities::default(),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     };

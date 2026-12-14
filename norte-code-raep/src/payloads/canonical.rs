@@ -10,7 +10,10 @@ fn event_payload<T: Serialize>(event: CanonicalEvent, payload: T) -> Value {
 }
 
 #[allow(clippy::too_many_lines)]
-pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
+pub(crate) fn canonical_event_payload(
+    kind: &ServerEventKind,
+    public_id: impl Fn(u64) -> Option<String>,
+) -> Value {
     match kind {
         ServerEventKind::SessionCreated(created) => event_payload(
             CanonicalEvent::SessionCreated,
@@ -56,8 +59,8 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 turn: started.turn,
                 call_id: started.call_id.clone(),
                 tool: started.tool.clone(),
-                arguments: started.arguments.clone(),
-                source: started.source.clone(),
+                arguments: None,
+                source: None,
                 origin: started.origin.clone(),
             },
         ),
@@ -134,8 +137,8 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             },
         ),
         ServerEventKind::JobFinished(finished) => {
-            let new_turn_id = finished.new_turn_id.map(|turn| turn.to_string());
-            let injected_into_turn_id = finished.injected_into_turn_id.map(|turn| turn.to_string());
+            let new_turn_id = finished.new_turn_id.and_then(&public_id);
+            let injected_into_turn_id = finished.injected_into_turn_id.and_then(public_id);
             event_payload(
                 CanonicalEvent::JobFinished,
                 norte_code_wire::CanonicalJobFinished {
@@ -150,7 +153,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
         ServerEventKind::TurnActive(active) => event_payload(
             CanonicalEvent::TurnStateChanged,
             norte_code_wire::CanonicalTurnStateChanged {
-                turn: active.turn.turn_id.parse().ok(),
+                turn: None, // An attach carries a public id, not a runtime ordering key.
                 state: norte_code_wire::CanonicalTurnStateDetail {
                     state: active_turn_state(active.turn.phase),
                     phase: None,
@@ -230,17 +233,28 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
             norte_code_wire::CanonicalTurnStateChanged {
                 turn: Some(finished.turn),
                 state: norte_code_wire::CanonicalTurnStateDetail {
-                    state: norte_code_wire::CanonicalTurnState::Finished,
+                    state: if finished.cancelled
+                        || finished.error.is_some()
+                        || finished.policy_stop.is_some()
+                    {
+                        norte_code_wire::CanonicalTurnState::Stopped
+                    } else {
+                        norte_code_wire::CanonicalTurnState::Finished
+                    },
                     phase: Some(finished.phase),
                     committed: Some(finished.committed),
-                    reason: None,
+                    reason: finished
+                        .cancelled
+                        .then(|| norte_code_wire::TURN_CANCELLED_REASON.to_owned())
+                        .or_else(|| finished.policy_stop.clone())
+                        .or_else(|| finished.error.map(|error| format!("Turn failed: {error}."))),
                 },
             },
         ),
         ServerEventKind::TurnStopped(stopped) => event_payload(
             CanonicalEvent::TurnStateChanged,
             norte_code_wire::CanonicalTurnStateChanged {
-                turn: None,
+                turn: stopped.turn,
                 state: norte_code_wire::CanonicalTurnStateDetail {
                     state: norte_code_wire::CanonicalTurnState::Stopped,
                     phase: None,
@@ -281,12 +295,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 kind: replayed.kind,
                 text: replayed.text.clone(),
                 call_id: replayed.call_id.clone(),
-            },
-        ),
-        ServerEventKind::SessionTodos(todos) => event_payload(
-            CanonicalEvent::SessionTodos,
-            norte_code_wire::CanonicalSessionTodos {
-                todos: todos.todos.clone(),
             },
         ),
         ServerEventKind::CompactionStarted(started) => event_payload(
@@ -343,13 +351,9 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 plugins: listed.plugins.clone(),
             },
         ),
-        ServerEventKind::PluginCommandCompleted(completed) => event_payload(
-            CanonicalEvent::PluginCommandCompleted,
-            norte_code_wire::CanonicalPluginCommandCompleted {
-                command: completed.command.clone(),
-                message: completed.message.clone(),
-            },
-        ),
+        ServerEventKind::PluginCommandCompleted(completed) => {
+            event_payload(CanonicalEvent::PluginCommandCompleted, completed.clone())
+        }
         ServerEventKind::PluginChanged(changed) => event_payload(
             CanonicalEvent::PluginChanged,
             norte_code_wire::CanonicalPluginChanged {
@@ -446,14 +450,6 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                     providers: detail.providers.clone(),
                     models: detail.models.clone(),
                 },
-            },
-        ),
-        ServerEventKind::PlanList(listed) => event_payload(
-            CanonicalEvent::AgentCatalog {
-                kind: CatalogKind::Plans,
-            },
-            norte_code_wire::CanonicalAgentCatalog {
-                entries: listed.plans.clone(),
             },
         ),
         ServerEventKind::ModelList(listed) => event_payload(
@@ -602,13 +598,7 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 media: completed.media.clone(),
             },
         ),
-        ServerEventKind::HistoryPage(page) => event_payload(
-            CanonicalEvent::HistoryPage,
-            norte_code_wire::HistoryPage {
-                items: page.items.clone(),
-                has_more: page.has_more,
-            },
-        ),
+        ServerEventKind::HistoryPage(page) => event_payload(CanonicalEvent::HistoryPage, page),
         ServerEventKind::HistoryRewound(rewound) => event_payload(
             CanonicalEvent::HistoryRewound,
             norte_code_wire::CanonicalHistoryRewound {
@@ -644,22 +634,5 @@ pub(crate) fn canonical_event_payload(kind: &ServerEventKind) -> Value {
                 error: finished.error.clone(),
             },
         ),
-    }
-}
-
-/// The wire turn state a client attached mid-turn is told about.
-fn active_turn_state(
-    phase: norte_code_wire::ActiveTurnPhase,
-) -> norte_code_wire::CanonicalTurnState {
-    use norte_code_wire::ActiveTurnPhase;
-    match phase {
-        ActiveTurnPhase::Accepted => norte_code_wire::CanonicalTurnState::Queued,
-        ActiveTurnPhase::CallingProvider => norte_code_wire::CanonicalTurnState::CallingProvider,
-        ActiveTurnPhase::Reasoning => norte_code_wire::CanonicalTurnState::Reasoning,
-        ActiveTurnPhase::Responding => norte_code_wire::CanonicalTurnState::Responding,
-        ActiveTurnPhase::PreparingTool => norte_code_wire::CanonicalTurnState::PreparingTool,
-        ActiveTurnPhase::ExecutingTool => norte_code_wire::CanonicalTurnState::ExecutingTool,
-        ActiveTurnPhase::Compacting => norte_code_wire::CanonicalTurnState::Compacting,
-        ActiveTurnPhase::Retrying => norte_code_wire::CanonicalTurnState::Retrying,
     }
 }

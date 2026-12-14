@@ -89,3 +89,17 @@ fn wire_parts_only_carry_uploads() {
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].mime_type.as_deref(), Some("image/png"));
 }
+
+#[test]
+fn inserting_before_a_chip_preserves_the_original_upload() {
+    let mut draft = Draft::default();
+    draft.insert_upload(0, Modality::Image, receipt());
+    draft.insert_text_chip(0, OriginalText::new("漢字".to_owned()));
+    assert_eq!(draft.wire_parts().len(), 1);
+    assert_eq!(draft.expanded_range(0, usize::MAX), "漢字[Image #1]");
+    assert_eq!(draft.expanded_range(usize::MAX, usize::MAX), "");
+    assert_eq!(
+        draft.replace_range(usize::MAX, usize::MAX, "é"),
+        draft.len()
+    );
+}

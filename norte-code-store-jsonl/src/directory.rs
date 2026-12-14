@@ -7,28 +7,31 @@
 //! against the others in this process and lands through a rename, so a reader
 //! never sees half a line and two writers never lose each other's rows.
 //!
-//! The filesystem calls are synchronous and run inside the async methods:
-//! a local host writes small files, and the lock is held across no await.
+//! The filesystem work is blocking, so every port method hands it to the
+//! blocking pool: the async executor only waits, and the directory's lock is
+//! taken inside that task, never held across an `.await` of the caller's.
+
+mod cleanup;
+mod effects;
+mod ledger;
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use norte::{CallId, Error, Result, SessionId};
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{PendingEffect, SessionDirectory, StoredSession};
-use norte_code_protocol::request_record::RequestRecord;
+use norte::{Error, Result};
+use norte_code_core::directory::{SessionDirectory, StoredSession};
 use norte_code_wire::Phase;
-
-use norte_code_protocol::request_query_memory::{compare, keeps};
 
 /// A directory backed by JSON Lines files under one root.
 #[derive(Debug)]
 pub struct JsonlDirectory {
     root: PathBuf,
-    /// Serializes every read-modify-write and every file write.
-    lock: Mutex<()>,
+    /// Serializes every read-modify-write and every file write. Shared with
+    /// the blocking task that does the work, hence the `Arc`.
+    lock: Arc<Mutex<()>>,
 }
 
 /// The files the directory keeps, one per kind of row.
@@ -37,22 +40,17 @@ const COSTS: &str = "costs";
 const REQUESTS: &str = "requests";
 const EFFECTS: &str = "effects";
 
-impl JsonlDirectory {
-    /// Opens the directory at `root`, creating it when it does not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the directory cannot be created.
-    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
-        let root = root.into();
-        std::fs::create_dir_all(root.join(SESSIONS))
-            .map_err(|error| Error::Other(format!("jsonl directory: {error}")))?;
-        Ok(Self {
-            root,
-            lock: Mutex::new(()),
-        })
-    }
+/// What a blocking section works on: the root and the lock it must hold.
+///
+/// It is `'static` and `Send`, so the section can run on the blocking pool
+/// while the executor thread is free.
+#[derive(Clone)]
+struct Files {
+    root: PathBuf,
+    lock: Arc<Mutex<()>>,
+}
 
+impl Files {
     /// Runs `work` with the directory locked.
     ///
     /// A poisoned lock is still usable: the files are the state, and a panic in
@@ -81,6 +79,12 @@ impl JsonlDirectory {
         self.root.join(format!("{name}.jsonl"))
     }
 
+    fn save_session(&self, row: &StoredSession) -> Result<()> {
+        let line = serde_json::to_vec(row)
+            .map_err(|error| Error::Other(format!("jsonl session: {error}")))?;
+        write_atomic(&self.session_path(&row.key), &line)
+    }
+
     /// Reads every session record, newest first.
     fn read_sessions(&self) -> Result<Vec<StoredSession>> {
         let dir = self.root.join(SESSIONS);
@@ -92,6 +96,9 @@ impl JsonlDirectory {
         let mut sessions = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| Error::Other(format!("jsonl sessions: {error}")))?;
+            if entry.path().extension().is_none_or(|ext| ext != "jsonl") {
+                continue;
+            }
             let text = std::fs::read_to_string(entry.path())
                 .map_err(|error| Error::Other(format!("jsonl sessions: {error}")))?;
             for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -123,7 +130,10 @@ impl JsonlDirectory {
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let row: T = decode(line, name)?;
             if let Some(&index) = positions.get(&key(&row)) {
-                rows[index] = row;
+                let stored = rows
+                    .get_mut(index)
+                    .ok_or_else(|| Error::Other(format!("jsonl {name}: invalid row position")))?;
+                *stored = row;
             } else {
                 positions.insert(key(&row), rows.len());
                 rows.push(row);
@@ -137,28 +147,73 @@ impl JsonlDirectory {
         if rows.is_empty() {
             return Ok(());
         }
-        let mut text = String::new();
-        for row in rows {
-            text.push_str(
-                &serde_json::to_string(row)
-                    .map_err(|error| Error::Other(format!("jsonl {name}: {error}")))?,
-            );
-            text.push('\n');
-        }
-        append(&self.ledger_path(name), text.as_bytes())
+        append(&self.ledger_path(name), &lines(name, rows)?)
     }
 
     /// Rewrites one ledger with the given rows.
     ///
     /// Only a delete or a compaction needs it; ordinary writes append.
     fn write_ledger<T: serde::Serialize>(&self, name: &str, rows: &[T]) -> Result<()> {
-        let text = rows
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|error| Error::Other(format!("jsonl {name}: {error}")))?
-            .join("\n");
-        write_atomic(&self.ledger_path(name), text.as_bytes())
+        write_atomic(&self.ledger_path(name), &lines(name, rows)?)
+    }
+}
+
+/// Rows as the text of a ledger: every row ends with a newline, the last one
+/// included, because the next append writes straight after it.
+fn lines<T: serde::Serialize>(name: &str, rows: &[T]) -> Result<Vec<u8>> {
+    let mut text = String::new();
+    for row in rows {
+        text.push_str(
+            &serde_json::to_string(row)
+                .map_err(|error| Error::Other(format!("jsonl {name}: {error}")))?,
+        );
+        text.push('\n');
+    }
+    Ok(text.into_bytes())
+}
+
+impl JsonlDirectory {
+    /// Opens the directory at `root`, creating it when it does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        std::fs::create_dir_all(root.join(SESSIONS))
+            .map_err(|error| Error::Other(format!("jsonl directory: {error}")))?;
+        Ok(Self {
+            root,
+            lock: Arc::new(Mutex::new(())),
+        })
+    }
+
+    /// The blocking section's view of this directory.
+    fn files(&self) -> Files {
+        Files {
+            root: self.root.clone(),
+            lock: Arc::clone(&self.lock),
+        }
+    }
+
+    /// Runs `work` with the directory locked, on the blocking pool.
+    ///
+    /// The lock is taken inside the pool's task, so no executor thread waits
+    /// on a file read, and no write runs without it.
+    async fn blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        F: FnOnce(&Files) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let files = self.files();
+        norte_code_core::offload::offload(move || {
+            files.locked(|| {
+                files.recover()?;
+                work(&files)
+            })
+        })
+        .await
+        .map_err(|error| Error::Other(format!("jsonl directory: {error}")))?
     }
 }
 
@@ -170,8 +225,6 @@ fn decode<T: serde::de::DeserializeOwned>(line: &str, what: &str) -> Result<T> {
 
 /// Appends `bytes` to `path`, creating it when it does not exist.
 fn append(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write as _;
-
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| Error::Other(format!("jsonl directory: {error}")))?;
@@ -182,6 +235,7 @@ fn append(path: &Path, bytes: &[u8]) -> Result<()> {
         .open(path)
         .map_err(|error| Error::Other(format!("jsonl append: {error}")))?;
     file.write_all(bytes)
+        .and_then(|()| file.sync_data())
         .map_err(|error| Error::Other(format!("jsonl append: {error}")))
 }
 
@@ -204,8 +258,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&temporary, bytes)
-        .map_err(|error| Error::Other(format!("jsonl write: {error}")))?;
+    let file = std::fs::File::create(&temporary).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    if let Err(error) = file {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(Error::Other(format!("jsonl write: {error}")));
+    }
     std::fs::rename(&temporary, path).map_err(|error| {
         let _ = std::fs::remove_file(&temporary);
         Error::Other(format!("jsonl rename: {error}"))
@@ -215,209 +275,38 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[async_trait]
 impl SessionDirectory for JsonlDirectory {
     async fn sessions(&self) -> Result<Vec<StoredSession>> {
-        self.locked(|| self.read_sessions())
+        self.blocking(Files::read_sessions).await
     }
 
     async fn save_session(&self, session: &StoredSession) -> Result<()> {
-        let line = serde_json::to_string(session)
-            .map_err(|error| Error::Other(format!("jsonl session: {error}")))?;
-        self.locked(|| write_atomic(&self.session_path(&session.key), line.as_bytes()))
+        let row = session.clone();
+        self.blocking(move |files| files.save_session(&row)).await
     }
 
     async fn delete_session(&self, key: &str) -> Result<()> {
-        self.locked(|| {
-            match std::fs::remove_file(self.session_path(key)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(Error::Other(format!("jsonl delete: {error}"))),
-            }
-            let costs: Vec<CostRecord> = self
-                .read_ledger::<CostRecord>(COSTS, |row| format!("{}#{}", row.session, row.index))?
-                .into_iter()
-                .filter(|record| record.session != key)
-                .collect();
-            self.write_ledger(COSTS, &costs)?;
-            let requests: Vec<RequestRecord> = self
-                .read_ledger::<RequestRecord>(REQUESTS, |row| row.id.clone())?
-                .into_iter()
-                .filter(|record| record.session != key)
-                .collect();
-            self.write_ledger(REQUESTS, &requests)
-        })
+        let intent = cleanup::Cleanup::Delete(key.to_owned());
+        self.blocking(move |files| files.cleanup(&intent)).await
     }
 
     async fn clear_data(&self) -> Result<()> {
-        self.locked(|| {
-            let sessions = self.root.join(SESSIONS);
-            match std::fs::read_dir(&sessions) {
-                Ok(entries) => {
-                    for entry in entries {
-                        let entry = entry
-                            .map_err(|error| Error::Other(format!("jsonl sessions: {error}")))?;
-                        std::fs::remove_file(entry.path())
-                            .map_err(|error| Error::Other(format!("jsonl delete: {error}")))?;
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(Error::Other(format!("jsonl sessions: {error}"))),
-            }
-            for name in [COSTS, REQUESTS, EFFECTS] {
-                match std::fs::remove_file(self.ledger_path(name)) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(Error::Other(format!("jsonl clear: {error}"))),
-                }
-            }
-            Ok(())
-        })
+        self.blocking(|files| files.cleanup(&cleanup::Cleanup::Clear))
+            .await
     }
 
     async fn repair_interrupted(&self) -> Result<usize> {
-        let interrupted: Vec<StoredSession> = self
-            .locked(|| self.read_sessions())?
-            .into_iter()
-            .filter(|session| session.phase == Phase::Running)
-            .collect();
-        for mut session in interrupted.iter().cloned() {
-            session.phase = Phase::Idle;
-            self.save_session(&session).await?;
-        }
-        Ok(interrupted.len())
-    }
-
-    async fn record_cost(&self, record: &CostRecord) -> Result<()> {
-        self.locked(|| self.append_ledger(COSTS, std::slice::from_ref(record)))
-    }
-
-    async fn costs(&self, session: Option<&str>) -> Result<Vec<CostRecord>> {
-        let mut rows = self.locked(|| {
-            self.read_ledger::<CostRecord>(COSTS, |row| format!("{}#{}", row.session, row.index))
-        })?;
-        rows.retain(|record| session.is_none_or(|key| record.session == key));
-        rows.sort_by(|left, right| {
-            (left.recorded_at, left.session.as_str(), left.index).cmp(&(
-                right.recorded_at,
-                right.session.as_str(),
-                right.index,
-            ))
-        });
-        Ok(rows)
-    }
-
-    async fn record_request(&self, record: &RequestRecord) -> Result<()> {
-        self.locked(|| self.append_ledger(REQUESTS, std::slice::from_ref(record)))
-    }
-
-    async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
-        let mut rows =
-            self.locked(|| self.read_ledger::<RequestRecord>(REQUESTS, |row| row.id.clone()))?;
-        rows.retain(|record| session.is_none_or(|key| record.session == key));
-        rows.sort_by(|left, right| {
-            (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
-        });
-        Ok(rows)
-    }
-
-    async fn requests_since(&self, since: Option<&str>) -> Result<Vec<RequestRecord>> {
-        let mut rows =
-            self.locked(|| self.read_ledger::<RequestRecord>(REQUESTS, |row| row.id.clone()))?;
-        rows.retain(|record| {
-            since.is_none_or(|since| record.started_at.to_rfc3339().as_str() >= since)
-        });
-        rows.sort_by(|left, right| {
-            (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
-        });
-        Ok(rows)
-    }
-
-    async fn requests_query(
-        &self,
-        query: &norte_code_wire::request_query::RequestQuery,
-    ) -> Result<Vec<RequestRecord>> {
-        let mut rows =
-            self.locked(|| self.read_ledger::<RequestRecord>(REQUESTS, |row| row.id.clone()))?;
-        rows.retain(|record| query.filters.iter().all(|filter| keeps(record, filter)));
-        rows.sort_by(|left, right| {
-            let mut order = std::cmp::Ordering::Equal;
-            for rule in &query.order {
-                order = order.then_with(|| compare(left, right, rule));
-            }
-            order.then_with(|| {
-                (left.started_at, left.id.as_str()).cmp(&(right.started_at, right.id.as_str()))
-            })
-        });
-        let start = usize::try_from(query.offset.unwrap_or(0)).unwrap_or(usize::MAX);
-        let rows = rows.into_iter().skip(start);
-        Ok(match query.limit {
-            Some(limit) => rows
-                .take(usize::try_from(limit).unwrap_or(usize::MAX))
-                .collect(),
-            None => rows.collect(),
-        })
-    }
-
-    async fn effect_started(
-        &self,
-        session: SessionId,
-        call_id: CallId,
-        tool: &str,
-        epoch: &str,
-    ) -> Result<()> {
-        let row = EffectRow {
-            session,
-            call_id,
-            tool: tool.to_owned(),
-            epoch: epoch.to_owned(),
-            done: false,
-            is_error: None,
-        };
-        self.locked(|| self.append_ledger(EFFECTS, std::slice::from_ref(&row)))
-    }
-
-    async fn effect_finished(
-        &self,
-        session: SessionId,
-        call_id: CallId,
-        is_error: bool,
-    ) -> Result<()> {
-        self.locked(|| {
-            let mut rows: Vec<EffectRow> = self.read_ledger::<EffectRow>(EFFECTS, |row| {
-                format!("{}#{}", row.session, row.call_id)
-            })?;
-            for row in rows
-                .iter_mut()
-                .filter(|row| row.session == session && row.call_id == call_id)
+        self.blocking(|files| {
+            let mut count = 0_usize;
+            for mut session in files
+                .read_sessions()?
+                .into_iter()
+                .filter(|row| row.phase == Phase::Running)
             {
-                row.done = true;
-                row.is_error = Some(is_error);
+                session.phase = Phase::Idle;
+                files.save_session(&session)?;
+                count = count.saturating_add(1);
             }
-            self.write_ledger(EFFECTS, &rows)
+            Ok(count)
         })
+        .await
     }
-
-    async fn unfinished_effects(&self) -> Result<Vec<PendingEffect>> {
-        let rows: Vec<EffectRow> = self.locked(|| {
-            self.read_ledger::<EffectRow>(EFFECTS, |row| format!("{}#{}", row.session, row.call_id))
-        })?;
-        Ok(rows
-            .into_iter()
-            .filter(|row| !row.done)
-            .map(|row| PendingEffect {
-                session: row.session,
-                call_id: row.call_id,
-                tool: row.tool,
-            })
-            .collect())
-    }
-}
-
-/// One journaled effect, as the file holds it.
-#[derive(serde::Deserialize, serde::Serialize)]
-struct EffectRow {
-    session: SessionId,
-    call_id: CallId,
-    tool: String,
-    epoch: String,
-    done: bool,
-    is_error: Option<bool>,
 }

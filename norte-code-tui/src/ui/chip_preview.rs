@@ -94,8 +94,8 @@ impl Preview {
         let x = self
             .pointer
             .map_or(composer.x, |p| p.0)
-            .min(screen.right() - width);
-        let area = Rect::new(x, composer.y - height, width, height);
+            .min(screen.right().saturating_sub(width));
+        let area = Rect::new(x, composer.y.saturating_sub(height), width, height);
         let thumb = self.images.get(&id);
         let title = thumb.map_or_else(
             || " Preview ".to_owned(),
@@ -110,7 +110,7 @@ impl Preview {
         block.render(area, buf);
         if let Some(t) = thumb {
             let scale = (f64::from(inner.width) / f64::from(t.pixels.width()))
-                .min(f64::from(inner.height * 2) / f64::from(t.pixels.height()));
+                .min(f64::from(inner.height.saturating_mul(2)) / f64::from(t.pixels.height()));
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let (w, h) = (
                 (f64::from(t.pixels.width()) * scale) as u16,
@@ -121,13 +121,16 @@ impl Preview {
                 for x in 0..rect.width {
                     let color = |dy: u32| {
                         let pixel = t.pixels.get_pixel(
-                            u32::from(x) * t.pixels.width() / u32::from(rect.width),
-                            (2 * u32::from(y) + dy) * t.pixels.height()
-                                / (2 * u32::from(rect.height)),
+                            sample(u32::from(x), t.pixels.width(), u32::from(rect.width)),
+                            sample(
+                                u32::from(y).saturating_mul(2).saturating_add(dy),
+                                t.pixels.height(),
+                                u32::from(rect.height).saturating_mul(2),
+                            ),
                         );
                         Color::Rgb(pixel[0], pixel[1], pixel[2])
                     };
-                    buf[(rect.x + x, rect.y + y)]
+                    buf[(rect.x.saturating_add(x), rect.y.saturating_add(y))]
                         .set_char('▀')
                         .set_fg(color(0))
                         .set_bg(color(1));
@@ -164,7 +167,12 @@ impl KittyPlacement {
         }
         if let Some((rect, png)) = &next {
             let encoded = base64::engine::general_purpose::STANDARD.encode(png.as_slice());
-            write!(out, "\x1b7\x1b[{};{}H", rect.y + 1, rect.x + 1)?;
+            write!(
+                out,
+                "\x1b7\x1b[{};{}H",
+                rect.y.saturating_add(1),
+                rect.x.saturating_add(1)
+            )?;
             let mut chunks = encoded.as_bytes().chunks(4096).peekable();
             let mut first = true;
             while let Some(chunk) = chunks.next() {
@@ -186,4 +194,15 @@ impl KittyPlacement {
         self.0 = next;
         out.flush()
     }
+}
+
+// Work in u64: a large source image times even a u16 terminal coordinate can exceed u32.
+fn sample(cell: u32, source: u32, viewport: u32) -> u32 {
+    let scaled = u64::from(cell)
+        .saturating_mul(u64::from(source))
+        .checked_div(u64::from(viewport))
+        .unwrap_or(0);
+    u32::try_from(scaled)
+        .unwrap_or(u32::MAX)
+        .min(source.saturating_sub(1))
 }

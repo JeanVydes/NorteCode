@@ -1,40 +1,21 @@
 //! Plugin declarations, commands and widgets.
 
-use std::collections::BTreeMap;
+mod catalogue;
+mod commands;
+mod tool_list;
+pub use catalogue::Catalogue;
 use std::fmt;
 use std::sync::Arc;
 
 use crate::{CommandExecutionError, CommandName, CommandOutput, CommandRegistry};
 use norte::AnyFunction;
 use norte_code_wire::ContextUsage;
-use norte_code_wire::catalog::{Model, Provider};
 use norte_code_wire::plugin_widgets::{
     PluginSelection, WidgetId, WidgetKey, WidgetRegistration, WidgetView,
 };
 
-/// The version of the plugin interface a plugin was built against.
-///
-/// A plugin is a shared library loaded into a process that is already running,
-/// and the two sides have to agree on the shape of what they pass to each
-/// other. They cannot agree at compile time — the plugin is built on its own,
-/// against its own copy of this crate — so the version is a number both sides
-/// carry and the host refuses a plugin whose number is not its own.
-///
-/// Changes to the [`Plugin`] vtable or the layout of its argument and return
-/// types require every plugin to be rebuilt. The host rejects a different version before constructing the
-/// trait object, because calling an old vtable can crash the process.
-///
-/// The check is an exact match on purpose: a plugin built against another
-/// version is a plugin whose method table this host cannot call safely, so it
-/// is refused with the two numbers named rather than loaded on a guess.
-pub const PLUGIN_ABI_VERSION: u32 = 5;
-
-/// The symbol a plugin exports to say which version it was built against.
-///
-/// The name is part of the interface: the host looks it up by this exact
-/// spelling, and a plugin that does not export it is refused rather than
-/// loaded on a guess.
-pub const PLUGIN_ABI_SYMBOL: &[u8] = b"norte_plugin_abi_version\0";
+mod abi;
+pub use abi::{PLUGIN_ABI_SYMBOL, PLUGIN_ABI_VERSION};
 
 /// What a plugin produces, in the places the host draws.
 ///
@@ -45,6 +26,58 @@ pub trait Plugin: Send + Sync {
     /// The name the host reports it by, in `/plugins` and in an error.
     fn name(&self) -> &str;
 
+    /// Versioned declaration; legacy plugins request no session capabilities.
+    fn manifest(&self) -> norte_code_plugin_api::PluginManifest {
+        norte_code_plugin_api::PluginManifest::new(norte_code_wire::PluginId::new(self.name()))
+    }
+
+    /// A scoped action for a declared command. Older synchronous commands get no new powers.
+    fn session_action(
+        &self,
+        _name: &CommandName,
+    ) -> Option<Arc<dyn norte_code_plugin_api::SessionAction>> {
+        None
+    }
+
+    /// Declare model tools that receive bounded operations for one admitted turn.
+    ///
+    /// # Errors
+    /// An invalid declaration prevents publication of the candidate registry.
+    fn session_tools(
+        &self,
+    ) -> Result<
+        Vec<norte_code_plugin_api::SessionToolContribution>,
+        norte_code_plugin_api::ExtensionError,
+    > {
+        Ok(Vec::new())
+    }
+
+    /// Optional metadata-only gate which can restrict, never authorize, a registered tool.
+    fn tool_gate(&self) -> Option<Arc<dyn norte_code_plugin_api::tool_gate::ToolChoiceGate>> {
+        None
+    }
+    /// Metadata-only nomination; distinct from reading or editing prepared requests.
+    fn retention_policy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::retention::RetentionPolicy>> {
+        None
+    }
+    /// A data-only automatic strategy. The host binds its session and bounds.
+    fn context_strategy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::context_projection::ContextStrategy>> {
+        None
+    }
+    /// Optional full-request layer, independently authorized.
+    fn inference_layer(&self) -> Option<Arc<dyn norte::Layer>> {
+        None
+    }
+    /// A data-only policy; cannot invoke a model or read session history.
+    fn inference_policy(
+        &self,
+    ) -> Option<Arc<dyn norte_code_plugin_api::inference_policy::InferencePolicy>> {
+        None
+    }
     /// The tools this plugin adds to the tool registry.
     ///
     /// The host registers each one with `ToolRegistry`, so a plugin tool has the
@@ -98,21 +131,6 @@ pub trait Plugin: Send + Sync {
     ) -> Result<CommandOutput, CommandExecutionError> {
         Err(CommandExecutionError::UnknownCommand)
     }
-}
-
-/// What a plugin offers the catalogue.
-///
-/// The same two shapes `providers.json` and `models.json` carry, so a plugin
-/// that has them as JSON deserializes them and hands them over: the format a
-/// person writes is the format a plugin speaks.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct Catalogue {
-    /// The providers, by id.
-    #[serde(default)]
-    pub providers: BTreeMap<String, Provider>,
-    /// The models, in the order the plugin listed them.
-    #[serde(default)]
-    pub models: Vec<Model>,
 }
 
 /// Request-scoped session information provided by the host to a plugin.
@@ -196,13 +214,25 @@ impl fmt::Debug for PluginContext {
 
 /// Every plugin this client loaded.
 ///
-/// It is a plain collection with no interior mutability: plugins are loaded
-/// once, at startup, and nothing adds one while a turn runs. A registry that
-/// could change under a frame would need a lock in the drawing path, which is
-/// how a plugin ends up able to stall the interface.
+/// Entries can be shared between immutable active views. Only rebinding the
+/// generation-scoped host context takes an individual plugin write lock.
 #[derive(Default)]
 pub struct Plugins {
-    loaded: Vec<Box<dyn Plugin>>,
+    loaded: Vec<Arc<Resident>>,
+}
+pub(crate) struct Resident {
+    name: String,
+    plugin: std::sync::RwLock<Box<dyn Plugin>>,
+}
+impl Resident {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn read(&self) -> std::sync::RwLockReadGuard<'_, Box<dyn Plugin>> {
+        self.plugin
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl Plugins {
@@ -219,9 +249,31 @@ impl Plugins {
     /// the person is looking for. What a repeat breaks is the reporting, and
     /// the report says both.
     pub fn add(&mut self, plugin: Box<dyn Plugin>) {
-        self.loaded.push(plugin);
+        self.loaded.push(Arc::new(Resident {
+            name: plugin.name().to_owned(),
+            plugin: std::sync::RwLock::new(plugin),
+        }));
     }
 
+    pub(crate) fn select(&self, active: impl Fn(&str) -> bool) -> Self {
+        Self {
+            loaded: self
+                .loaded
+                .iter()
+                .filter(|p| active(p.name()))
+                .cloned()
+                .collect(),
+        }
+    }
+    pub(crate) fn rebind(&self, name: &str, context: PluginContext) {
+        if let Some(resident) = self.loaded.iter().find(|p| p.name() == name) {
+            resident
+                .plugin
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .set_context(context);
+        }
+    }
     /// Whether any plugin was loaded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -240,6 +292,13 @@ impl Plugins {
         self.loaded.iter().map(|plugin| plugin.name()).collect()
     }
 
+    pub(crate) fn resident(&self, name: &str) -> Option<&Resident> {
+        self.loaded
+            .iter()
+            .find(|plugin| plugin.name() == name)
+            .map(Arc::as_ref)
+    }
+
     /// Every tool every plugin adds, in load order.
     ///
     /// The host registers these with `ToolRegistry`, which rejects duplicate
@@ -249,7 +308,7 @@ impl Plugins {
     pub fn tools(&self) -> Vec<Arc<dyn AnyFunction>> {
         self.loaded
             .iter()
-            .flat_map(|plugin| plugin.tools())
+            .flat_map(|plugin| plugin.read().tools())
             .collect()
     }
 
@@ -261,6 +320,7 @@ impl Plugins {
             .iter()
             .flat_map(|plugin| {
                 plugin
+                    .read()
                     .widgets()
                     .into_iter()
                     .map(|definition| WidgetRegistration {
@@ -284,22 +344,8 @@ impl Plugins {
         self.loaded
             .iter()
             .find(|plugin| plugin.name() == key.plugin)?
+            .read()
             .widget(&key.widget, invocation)
-    }
-
-    /// Every tool paired with the name of the plugin that declared it.
-    #[must_use]
-    pub fn tools_named(&self) -> Vec<(String, Arc<dyn AnyFunction>)> {
-        self.loaded
-            .iter()
-            .flat_map(|plugin| {
-                let name = plugin.name().to_owned();
-                plugin
-                    .tools()
-                    .into_iter()
-                    .map(move |tool| (name.clone(), tool))
-            })
-            .collect()
     }
 
     /// Builds the command registry from every loaded plugin.
@@ -308,7 +354,7 @@ impl Plugins {
         let mut registry = CommandRegistry::default();
         for (index, plugin) in self.loaded.iter().enumerate() {
             registry.set_registration_owner(index, plugin.name().to_owned());
-            plugin.register_commands(&mut registry);
+            plugin.read().register_commands(&mut registry);
             registry.clear_registration_owner();
         }
         registry
@@ -327,105 +373,14 @@ impl Plugins {
         arguments: &[String],
         invocation: Option<&PluginInvocation>,
     ) -> Result<CommandOutput, CommandExecutionError> {
-        let registered = registry
-            .get(command)
-            .ok_or(CommandExecutionError::UnknownCommand)?;
-        let plugin = registered
-            .owner_index
-            .and_then(|index| self.loaded.get(index))
-            .or_else(|| {
-                self.loaded
-                    .iter()
-                    .find(|plugin| plugin.name() == registered.plugin)
-            })
-            .ok_or(CommandExecutionError::UnknownCommand)?;
-        let argument_count = arguments.len();
-        if argument_count > registered.spec.arguments.len()
-            || registered
-                .spec
-                .arguments
-                .iter()
-                .take(argument_count)
-                .zip(arguments)
-                .any(|(spec, value)| !spec.choices.is_empty() && !spec.choices.contains(value))
-            || registered
-                .spec
-                .arguments
-                .iter()
-                .skip(argument_count)
-                .any(|spec| spec.required)
-        {
-            return Err(CommandExecutionError::Rejected(
-                "arguments do not match the registered command".to_owned(),
-            ));
-        }
-        plugin.execute_command(command, arguments, invocation)
+        self.command_owner(registry, command, arguments)?
+            .read()
+            .execute_command(command, arguments, invocation)
     }
-
-    /// one thing and meaning another.
+    /// Aggregates the first offering for each distinct provider or model key.
     #[must_use]
     pub fn catalogue(&self) -> Catalogue {
-        let mut catalogue = Catalogue::default();
-        let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for plugin in &self.loaded {
-            let plugin_name = plugin.name();
-            let started_at = std::time::Instant::now();
-            tracing::info!(plugin = plugin_name, "loading plugin catalogue");
-            let offered = plugin.catalogue();
-            let providers_offered = offered.providers.len();
-            let models_offered = offered.models.len();
-            let mut providers_added = 0;
-            let mut models_added = 0;
-            for (id, provider) in offered.providers {
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    catalogue.providers.entry(id)
-                {
-                    entry.insert(provider);
-                    providers_added += 1;
-                }
-            }
-            for model in offered.models {
-                let key = model.key();
-                if !keys.insert(key) {
-                    continue;
-                }
-                catalogue.models.push(model);
-                models_added += 1;
-            }
-            let elapsed_ms = started_at.elapsed().as_millis();
-            if providers_offered > 0 && models_added == 0 {
-                tracing::warn!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue added no models"
-                );
-            } else if providers_offered == 0 && models_offered == 0 {
-                tracing::info!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue returned no entries"
-                );
-            } else {
-                tracing::info!(
-                    plugin = plugin_name,
-                    providers_offered,
-                    models_offered,
-                    providers_added,
-                    models_added,
-                    elapsed_ms,
-                    "plugin catalogue loaded"
-                );
-            }
-        }
-        catalogue
+        Catalogue::merge(self.loaded.iter().map(|plugin| plugin.read().catalogue()))
     }
 }
 

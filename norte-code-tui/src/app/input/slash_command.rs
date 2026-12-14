@@ -5,7 +5,7 @@ use norte_code_wire::{Reasoning, ReasoningInfo};
 
 use crate::ui_model::SendMode;
 
-pub(super) const COMMANDS: [CommandDefinition; 22] = [
+pub(super) const COMMANDS: [CommandDefinition; 21] = [
     CommandDefinition {
         name: CommandName::PluginManager,
         usage: "/plugin",
@@ -59,10 +59,6 @@ pub(super) const COMMANDS: [CommandDefinition; 22] = [
         usage: "/artifacts",
     },
     CommandDefinition {
-        name: CommandName::Plans,
-        usage: "/plans",
-    },
-    CommandDefinition {
         name: CommandName::Compact,
         usage: "/compact",
     },
@@ -111,7 +107,6 @@ pub(super) enum CommandName {
     ChartContrast,
     ChartDotSize,
 
-    Plans,
     Artifacts,
     Agent,
     Compact,
@@ -138,7 +133,6 @@ impl CommandName {
             Self::ChartDensity => "/charts-density",
             Self::ChartContrast => "/charts-contrast",
             Self::ChartDotSize => "/charts-dot-size",
-            Self::Plans => "/plans",
             Self::Artifacts => "/artifacts",
             Self::Compact => "/compact",
             Self::Agent => "/agent",
@@ -168,7 +162,6 @@ impl CommandName {
             Self::ChartDensity => Builtin::ChartsDensity,
             Self::ChartContrast => Builtin::ChartsContrast,
             Self::ChartDotSize => Builtin::ChartsDotSize,
-            Self::Plans => Builtin::Plans,
             Self::Artifacts => Builtin::Artifacts,
             Self::Agent => Builtin::Agent,
             Self::Compact => Builtin::Compact,
@@ -233,11 +226,11 @@ impl ReasoningEffort {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum SlashCommand {
     ManagePlugin(crate::client::PluginOp),
+    PrivateAction(crate::private_actions::Input),
     ListPlugins,
     Host,
     ClearData,
     Preference(super::preferences::PreferenceCommand),
-    Plans,
     Artifacts,
     Compact,
     SetCompaction(norte_code_wire::CompactionSetting),
@@ -317,17 +310,11 @@ pub(super) fn parse(
             .map_err(|()| SlashCommandError::InvalidArguments);
     }
     match CommandName::parse(label) {
-        Some(CommandName::PluginManager) if args.as_slice() == ["list"] => {
-            Ok(SlashCommand::ListPlugins)
-        }
-        Some(CommandName::PluginManager) => super::plugin_command::parse(&args)
-            .map(SlashCommand::ManagePlugin)
-            .map_err(|()| SlashCommandError::InvalidArguments),
+        Some(CommandName::PluginManager) => super::plugin_command::parse_manager(input, &args),
         Some(CommandName::Host) if args.is_empty() => Ok(SlashCommand::Host),
         Some(CommandName::Agent) => parse_agent(&args),
         Some(CommandName::ClearData) if args.is_empty() => Ok(SlashCommand::ClearData),
         Some(CommandName::Artifacts) if args.is_empty() => Ok(SlashCommand::Artifacts),
-        Some(CommandName::Plans) if args.is_empty() => Ok(SlashCommand::Plans),
         Some(CommandName::Compact) => parse_compact(&args),
         Some(CommandName::Debug) if args.is_empty() => Ok(SlashCommand::ToggleDebug),
         Some(CommandName::New) => parse_new(&args, models),
@@ -338,7 +325,6 @@ pub(super) fn parse(
         Some(
             CommandName::Host
             | CommandName::Debug
-            | CommandName::Plans
             | CommandName::Artifacts
             | CommandName::ClearData
             | CommandName::Theme

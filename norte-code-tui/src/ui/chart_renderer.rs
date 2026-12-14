@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use terminalui::Theme;
 
-use crate::ui::telemetry_page::{CHART_ROWS, CHART_SLOT, LINE_AXIS_WIDTH};
+use crate::ui::telemetry_page::{CHART_SLOT, LINE_AXIS_WIDTH};
 
 /// Paint one chart slot's title at `layout_y`, returning the body rect the
 /// caller should render the chart into.
@@ -31,7 +31,7 @@ pub(super) fn paint_slot_title(
             .bg(theme.secondary)
             .add_modifier(Modifier::BOLD),
     );
-    let body_y = layout_y + 1;
+    let body_y = layout_y.saturating_add(1);
     Rect {
         x: 0,
         y: body_y,
@@ -84,26 +84,28 @@ pub(super) fn paint_time_labels_at(
 /// Copy `area` from the composed `page` buffer into the real frame at
 /// vertical scroll `offset`.
 pub(super) fn blit_rows(page: &Buffer, buf: &mut Buffer, area: Rect, offset: u16) {
-    let inside = u32::from(area.x) >= u32::from(buf.area.x)
-        && u32::from(area.y) >= u32::from(buf.area.y)
-        && u32::from(area.x) + u32::from(area.width)
-            <= u32::from(buf.area.x) + u32::from(buf.area.width)
-        && u32::from(area.y) + u32::from(area.height)
-            <= u32::from(buf.area.y) + u32::from(buf.area.height);
-    if !inside {
+    let viewport = area.intersection(buf.area);
+    let x = usize::from(viewport.x.saturating_sub(area.x));
+    let width = usize::from(viewport.width).min(usize::from(page.area.width).saturating_sub(x));
+    if width == 0 {
         return;
     }
-    let stride = usize::from(buf.area.width);
-    let left = usize::from(area.x - buf.area.x);
-    let top = usize::from(area.y - buf.area.y);
-    let width = usize::from(area.width);
-    for row in 0..area.height {
-        let source = usize::from(row.saturating_add(offset));
-        if source >= usize::from(CHART_ROWS) {
+    for y in viewport.y..viewport.bottom() {
+        let row = usize::from(y.saturating_sub(area.y)).saturating_add(usize::from(offset));
+        if row >= usize::from(page.area.height) {
             break;
         }
-        let target = (top + usize::from(row)) * stride + left;
-        let origin = source * width;
-        buf.content[target..target + width].clone_from_slice(&page.content[origin..origin + width]);
+        let origin = row
+            .saturating_mul(usize::from(page.area.width))
+            .saturating_add(x);
+        let target = usize::from(y.saturating_sub(buf.area.y))
+            .saturating_mul(usize::from(buf.area.width))
+            .saturating_add(usize::from(viewport.x.saturating_sub(buf.area.x)));
+        if let (Some(src), Some(dst)) = (
+            page.content.get(origin..origin.saturating_add(width)),
+            buf.content.get_mut(target..target.saturating_add(width)),
+        ) {
+            dst.clone_from_slice(src);
+        }
     }
 }

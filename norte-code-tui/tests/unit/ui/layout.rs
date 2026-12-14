@@ -58,3 +58,40 @@ fn bottom_rail_draws_the_session_header_below_the_stream() {
     let (_, y) = session_origin(RailPosition::Bottom).expect("SESSION");
     assert!(y >= 24, "SESSION at {y}");
 }
+
+#[test]
+fn small_windows_preserve_the_conversation_and_restore_the_selected_rail() {
+    use crate::ui::{Item, Transcript};
+    let mut model = UiModel::detached();
+    model.preferences.rail_position = RailPosition::Right;
+    let theme = model.preferences.catalog.theme(&model.preferences.theme);
+    let mut tree = build_tree(&model);
+    tree.find_mut::<Transcript>("stream")
+        .unwrap()
+        .push(Item::Assistant {
+            text: "hello world".into(),
+            turn: None,
+        });
+    for (width, height) in [(80, 24), (40, 12), (20, 8), (4, 2), (1, 1), (80, 24)] {
+        let area = Rect::new(0, 0, width, height);
+        let mut buffer = Buffer::empty(area);
+        tree.render(area, &mut buffer, &theme);
+        if width >= 20 {
+            let painted = (0..height)
+                .map(|y| {
+                    (0..width)
+                        .filter_map(|x| buffer.cell((x, y)).map(ratatui::buffer::Cell::symbol))
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                painted.contains("hello world"),
+                "{width}×{height}: {painted}"
+            );
+            if width == 40 {
+                assert!(!painted.contains("SESSION"), "rail cannot crowd out chat");
+            }
+        }
+    }
+}

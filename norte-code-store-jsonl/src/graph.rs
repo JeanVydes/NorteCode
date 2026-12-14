@@ -1,31 +1,60 @@
 //! The conversation graph kept in JSON Lines.
 //!
-//! Every session and node is one line, appended as it changes and replayed
-//! when the store opens, so the last line for an id wins. The store answers
-//! from memory after that, and writes are serialized against each other in
-//! this process.
+//! Every commit is one line, appended as it happens and replayed when the
+//! store opens, so the last line for an id wins. The store answers from memory
+//! after that.
 //!
-//! A node is never rewritten and a session only moves forward, so the append
-//! is the whole change: the commit is validated and applied to the in-memory
-//! state first, and the records it produced are written before it answers.
+//! A commit is one step: it is checked against the graph, the line it produced
+//! is written and synced, and only then is the new state published. The lock is
+//! held across all of them, so what the file holds and what memory answers with
+//! cannot disagree, and a commit that failed before touching the file leaves no
+//! trace.
+//!
+//! A failure that may have reached the file is different: the line could be
+//! there, whole or torn, and the caller was told the commit failed. The store
+//! refuses every later write rather than append to a file whose last line it
+//! does not know, and the file is read again by reopening it. A torn line is
+//! corrupt, and the next open says so instead of silently dropping it.
+//!
+//! The lock is this process's. Two processes on one file would still race.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+mod log;
+mod persistence;
+use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
-use norte::{Error, Message, NodeId, Result, SessionId};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte::{Error, NodeId, Result, SessionId};
+use norte_code_core::store::{Commit, Node, Session, StoreError, StoreResult};
 use serde::{Deserialize, Serialize};
 
 /// One recorded change to the graph.
+///
+/// A commit is one line, not one line per node and one more for the session:
+/// the unit the store persists has to be the unit it promises, or a process
+/// that dies between two lines leaves a valid file with half a commit in it.
+/// The tag is not `kind`: a node carries its own `kind` field, and two of them
+/// on one line is a file that cannot be read back.
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "record", rename_all = "snake_case")]
 enum Record {
-    /// A session as it stood after a commit.
-    Session(Box<Session>),
-    /// One node.
-    Node(Box<Node>),
+    /// A whole commit: the nodes it added and the session after it.
+    Commit {
+        /// The session as the commit left it.
+        session: Box<Session>,
+        /// The nodes it appended, in the order it appended them.
+        nodes: Vec<Node>,
+    },
+}
+
+/// A commit checked against the graph, and the work it leaves to do.
+///
+/// Nothing in the graph has changed yet: the caller writes the record and only
+/// then applies this. That is what keeps a failed write from being visible, and
+/// what keeps the store from copying the whole graph to get it.
+struct Prepared {
+    session: Session,
+    nodes: Vec<Node>,
 }
 
 /// The graph as the file has it.
@@ -42,14 +71,8 @@ impl Graph {
         self.sessions.insert(session.id, session);
     }
 
-    /// Adds a node the first time it is seen.
-    ///
-    /// A replayed file may hold the same node twice if a crash happened
-    /// between the write and the answer; the second line is the same node.
-    fn put_node(&mut self, node: Node) {
-        if self.nodes.contains_key(&node.id) {
-            return;
-        }
+    /// Applies a node the prepared commit already validated.
+    fn apply_node(&mut self, node: Node) {
         self.children.entry(node.id).or_default();
         if let Some(parent) = node.parent {
             self.children.entry(parent).or_default().push(node.id);
@@ -86,7 +109,11 @@ impl Graph {
 #[derive(Debug)]
 pub struct JsonlStore {
     path: PathBuf,
-    graph: Mutex<Graph>,
+    graph: Arc<Mutex<Graph>>,
+    /// Set when a write may have reached the file without being published: the
+    /// store then refuses every later write until it is reopened. Shared with
+    /// the blocking task that performs the write.
+    poisoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl JsonlStore {
@@ -100,27 +127,49 @@ impl JsonlStore {
         let path = path.into();
         let store = Self {
             path,
-            graph: Mutex::new(Graph::default()),
+            graph: Arc::new(Mutex::new(Graph::default())),
+            poisoned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         store.replay()?;
         Ok(store)
     }
 
     /// Loads the file into the graph.
+    ///
+    /// The file must end with a newline: a last record without one is a write
+    /// that did not finish, and appending after it would glue two records into
+    /// a line that is not JSON. It is refused rather than repaired, because a
+    /// process that died there cannot say whether the record was meant.
     fn replay(&self) -> Result<()> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(Error::Other(format!("jsonl graph: {error}"))),
         };
+        if !text.is_empty() && !text.ends_with('\n') {
+            return Err(Error::Other(format!(
+                "jsonl graph {} is corrupt: its last record has no newline, so the write that made \
+                 it did not finish",
+                self.path.display()
+            )));
+        }
         let mut graph = self
             .graph
             .lock()
             .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             match serde_json::from_str::<Record>(line) {
-                Ok(Record::Session(session)) => graph.put_session(*session),
-                Ok(Record::Node(node)) => graph.put_node(*node),
+                Ok(Record::Commit { session, nodes }) => {
+                    for node in nodes {
+                        // A replayed file may hold the same node twice if a
+                        // crash landed between the write and the answer; the
+                        // second line is the same node.
+                        if !graph.nodes.contains_key(&node.id) {
+                            graph.apply_node(node);
+                        }
+                    }
+                    graph.put_session(*session);
+                }
                 Err(error) => {
                     return Err(Error::Other(format!("jsonl graph is corrupt: {error}")));
                 }
@@ -129,143 +178,82 @@ impl JsonlStore {
         Ok(())
     }
 
-    /// Appends records, one line each.
-    fn append(&self, records: &[Record]) -> Result<()> {
-        use std::io::Write as _;
+    /// Appends one record as one line.
+    /// Checks one commit against `graph`, returning what it would change.
+    ///
+    /// Nothing is changed when it returns an error, and nothing is changed at
+    /// all: the caller writes the record and only then applies it.
+    fn prepare(graph: &Graph, commit: Commit) -> StoreResult<Prepared> {
+        let session_id = commit.session_id;
+        let mut session = match commit.expected_version {
+            None => {
+                if let Some(existing) = graph.sessions.get(&session_id) {
+                    return Err(StoreError::Conflict {
+                        session: session_id,
+                        expected: None,
+                        actual: existing.version,
+                    });
+                }
+                let mut session = Session::new();
+                session.id = session_id;
+                session
+            }
+            Some(expected) => {
+                let existing = graph
+                    .sessions
+                    .get(&session_id)
+                    .cloned()
+                    .ok_or(StoreError::SessionNotFound(session_id))?;
+                if existing.version != expected {
+                    return Err(StoreError::Conflict {
+                        session: session_id,
+                        expected: Some(expected),
+                        actual: existing.version,
+                    });
+                }
+                existing
+            }
+        };
+        for node in &commit.nodes {
+            if graph.nodes.contains_key(&node.id) {
+                return Err(StoreError::InvalidInput(format!(
+                    "node {} already exists",
+                    node.id
+                )));
+            }
+        }
+        // A parent is an older node, shared by a fork, or one this commit
+        // brings: anything else is an id that never existed. The cycle among
+        // the commit's own nodes is already refused by `validate`.
+        commit
+            .check_parents(|parent| graph.nodes.contains_key(&parent))
+            .map_err(StoreError::from)?;
+        let nodes = commit.nodes.clone();
+        commit.apply(&mut session);
+        Ok(Prepared { session, nodes })
+    }
 
-        if records.is_empty() {
-            return Ok(());
+    /// The graph after `prepared`, in one step.
+    fn apply(graph: &mut Graph, prepared: Prepared) {
+        for node in prepared.nodes {
+            graph.apply_node(node);
         }
-        let mut text = String::new();
-        for record in records {
-            text.push_str(
-                &serde_json::to_string(record)
-                    .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?,
-            );
-            text.push('\n');
-        }
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?;
-        file.write_all(text.as_bytes())
-            .map_err(|error| Error::Other(format!("jsonl graph: {error}")))
+        graph.put_session(prepared.session);
     }
 
     /// Runs `work` on the graph with it locked.
-    fn locked<T>(&self, work: impl FnOnce(&mut Graph) -> T) -> Result<T> {
-        let mut graph = self
-            .graph
-            .lock()
-            .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
-        Ok(work(&mut graph))
-    }
-}
-
-#[async_trait]
-impl Store for JsonlStore {
-    async fn commit(&self, commit: Commit) -> StoreResult<Session> {
-        commit.validate().map_err(StoreError::from)?;
-        let mut records = Vec::new();
-        let session = self
-            .locked(|graph| {
-                let session_id = commit.session_id;
-                let mut session = match commit.expected_version {
-                    None => {
-                        if let Some(existing) = graph.sessions.get(&session_id) {
-                            return Err(StoreError::Conflict {
-                                session: session_id,
-                                expected: None,
-                                actual: existing.version,
-                            });
-                        }
-                        let mut session = Session::new();
-                        session.id = session_id;
-                        session
-                    }
-                    Some(expected) => {
-                        let existing = graph
-                            .sessions
-                            .get(&session_id)
-                            .cloned()
-                            .ok_or(StoreError::SessionNotFound(session_id))?;
-                        if existing.version != expected {
-                            return Err(StoreError::Conflict {
-                                session: session_id,
-                                expected: Some(expected),
-                                actual: existing.version,
-                            });
-                        }
-                        existing
-                    }
-                };
-                for node in &commit.nodes {
-                    if graph.nodes.contains_key(&node.id) {
-                        return Err(StoreError::InvalidInput(format!(
-                            "node {} already exists",
-                            node.id
-                        )));
-                    }
-                }
-                let nodes = commit.nodes.clone();
-                commit.apply(&mut session);
-                for node in nodes {
-                    graph.put_node(node.clone());
-                    records.push(Record::Node(Box::new(node)));
-                }
-                graph.put_session(session.clone());
-                records.push(Record::Session(Box::new(session.clone())));
-                Ok(session)
-            })
-            .map_err(StoreError::from)??;
-        self.append(&records).map_err(StoreError::from)?;
-        Ok(session)
-    }
-
-    async fn load(&self, session: SessionId) -> StoreResult<Session> {
-        self.locked(|graph| graph.sessions.get(&session).cloned())
-            .map_err(StoreError::from)?
-            .ok_or(StoreError::SessionNotFound(session))
-    }
-
-    async fn node(&self, id: NodeId) -> StoreResult<Node> {
-        self.locked(|graph| graph.nodes.get(&id).cloned())
-            .map_err(StoreError::from)?
-            .ok_or(StoreError::NodeNotFound(id))
-    }
-
-    async fn ancestors(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        self.locked(|graph| graph.ancestors(id))
-            .map_err(StoreError::from)?
-    }
-
-    async fn children(&self, id: NodeId) -> StoreResult<Vec<NodeId>> {
-        self.locked(|graph| graph.children.get(&id).cloned().unwrap_or_default())
-            .map_err(StoreError::from)
-    }
-
-    async fn history(&self, head: Option<NodeId>) -> StoreResult<Vec<Message>> {
-        let Some(head) = head else {
-            return Ok(Vec::new());
-        };
-        self.locked(|graph| {
-            let chain = graph.ancestors(head)?;
-            chain
-                .into_iter()
-                .map(|id| {
-                    graph
-                        .nodes
-                        .get(&id)
-                        .map(|node| node.message.clone())
-                        .ok_or(StoreError::NodeNotFound(id))
-                })
-                .collect::<StoreResult<Vec<_>>>()
+    async fn locked<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Graph) -> T + Send + 'static,
+    ) -> Result<T> {
+        let graph = Arc::clone(&self.graph);
+        norte_code_core::offload::offload(move || {
+            let graph = graph
+                .lock()
+                .map_err(|_| Error::Other("jsonl graph lock is poisoned".to_owned()))?;
+            Ok(work(&graph))
         })
-        .map_err(StoreError::from)?
+        .await
+        .map_err(|error| Error::Other(format!("jsonl graph: {error}")))?
     }
 }

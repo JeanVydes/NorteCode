@@ -356,3 +356,44 @@ fn clicking_the_disclosure_expands_without_opening_or_paging() {
     assert!(page.expanded.contains("parent"));
     assert_eq!(page.offset, 0);
 }
+
+#[test]
+fn narrow_session_list_owns_its_columns_and_never_bleeds_into_neighbor() {
+    let canvas = Rect::new(0, 0, 80, 12);
+    let viewport = Rect::new(3, 1, 34, 9);
+    let mut buffer = ratatui::buffer::Buffer::empty(canvas);
+    let mut tree = Tree::new(node(
+        "sessions",
+        page_with(vec![session("one", Some("Quarterly planning"))]),
+    ));
+    tree.render(viewport, &mut buffer, &Theme::default());
+    assert_eq!(
+        tree.find_mut::<SessionsPage>("sessions").unwrap().list_area,
+        viewport
+    );
+    let rendered: String = (viewport.x..viewport.right())
+        .map(|x| buffer[(x, 2)].symbol())
+        .collect();
+    assert!(rendered.contains("Quarterly planning"));
+    for y in viewport.y..viewport.bottom() {
+        for x in viewport.right()..canvas.right() {
+            assert_eq!(buffer[(x, y)].symbol(), " ");
+        }
+    }
+}
+
+#[test]
+fn deeply_nested_sessions_remain_reachable_without_recursive_walk() {
+    let mut page = SessionsPage::new();
+    let mut previous = None;
+    for i in 0..2048 {
+        let id = format!("s{i}");
+        let mut s = session(&id, None);
+        s.parent_session_id = previous.replace(id.clone());
+        page.expanded.insert(id);
+        page.sessions.push(s);
+    }
+    let rows = page.visible_rows();
+    assert_eq!(rows.len(), 2048);
+    assert_eq!(rows.last().unwrap().depth, 2047);
+}

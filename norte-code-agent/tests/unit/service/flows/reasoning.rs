@@ -3,33 +3,28 @@ use super::super::*;
 #[test]
 
 fn the_implicit_default_prefers_medium() {
-    let capabilities = ReasoningCapability {
-        supported: true,
-        can_disable: false,
-        efforts: BTreeSet::from([ReasoningEffort::Low, ReasoningEffort::Medium]),
-        supports_budget: false,
-        max_budget: None,
-    };
+    let low = ReasoningCapability::builder()
+        .supported(true)
+        .effort(ReasoningEffort::Low);
+    let capabilities = low
+        .clone()
+        .effort(ReasoningEffort::Medium)
+        .build()
+        .expect("low and medium efforts");
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &capabilities)
             .expect("medium is declared"),
         ReasoningRequest::Effort(ReasoningEffort::Medium)
     );
 
-    let without_medium = ReasoningCapability {
-        efforts: BTreeSet::from([ReasoningEffort::Low]),
-        ..capabilities
-    };
+    let without_medium = low.build().expect("only low effort");
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &without_medium)
             .expect("fall back to the closest lower effort"),
         ReasoningRequest::Effort(ReasoningEffort::Low)
     );
 
-    let unsupported = ReasoningCapability {
-        supported: false,
-        ..without_medium
-    };
+    let unsupported = ReasoningCapability::default();
     assert_eq!(
         resolve_reasoning(None, &serde_json::json!("auto"), &unsupported)
             .expect("a non-reasoning model stays automatic"),
@@ -143,16 +138,20 @@ async fn reasoning_and_steering_survive_a_restart() {
     // A steer waiting for the next turn survives the restart the same way the
     // reasoning setting it rides with does.
     {
-        let mut sessions = first.lock_sessions();
-        let record = sessions.get_mut(&key).expect("session record");
-        record
-            .pending_steers
-            .push(super::super::super::steering::Steered::new(
-                "t-steered".to_owned(),
-                "steered".to_owned(),
-                Vec::new(),
-                Vec::new(),
-            ));
+        first
+            .sessions
+            .edit(&key, |record| {
+                record
+                    .live
+                    .pending_steers
+                    .push(super::super::super::steering::Steered::new(
+                        "t-steered".to_owned(),
+                        "steered".to_owned(),
+                        Vec::new(),
+                        Vec::new(),
+                    ));
+            })
+            .expect("record");
     }
     first.persist(&key).await.expect("steer persisted");
     drop(first);

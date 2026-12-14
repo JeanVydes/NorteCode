@@ -1,18 +1,10 @@
-//! The cost ledger, the request telemetry, the client-facing session list and
-//! the housekeeping around it, and the effect journal.
-//!
-//! They share one `impl SessionDirectory` block because a Rust trait is
-//! implemented for a type once, and the trait is one: splitting the methods
-//! into a block per module would be several implementations of the same trait.
-
+//! Provider request and cost ledgers on SQLite.
 use super::{
-    CallId, CostRecord, Error, Fault, PendingEffect, RequestQuerySql, RequestRecord, RequestStatus,
-    Result, SessionDirectory, SessionId, SqliteStore, StoredSession, Utc, async_trait, decode,
-    encode, request_columns, rust_u64, sqlite_u64,
+    CostRecord, Error, Fault, RequestLedger, RequestQuerySql, RequestRecord, RequestStatus, Result,
+    SqliteStore, Utc, async_trait, decode, encode, request_columns, rust_u64, sqlite_u64,
 };
 use crate::encode_text;
-use crate::entity::{costs, effects, logical_sessions, requests, session_compactions};
-use crate::schema as assets;
+use crate::entity::{costs, requests};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, Set,
@@ -44,12 +36,24 @@ fn request_record(row: requests::Model) -> Result<RequestRecord> {
         first_token_ms: token(row.first_token_ms, "first token")?,
         first_text_ms: token(row.first_text_ms, "first text")?,
         last_token_ms: token(row.last_token_ms, "last token")?,
-        http_status: u16::try_from(row.http_status.unwrap_or_default())
-            .ok()
-            .filter(|_| row.http_status.is_some()),
-        retry_count: u32::try_from(row.retry_count.unwrap_or_default())
-            .ok()
-            .filter(|_| row.retry_count.is_some()),
+        http_status: row
+            .http_status
+            .map(|n| {
+                u16::try_from(n).map_err(|error| Fault::Corrupt {
+                    what: "HTTP status".into(),
+                    reason: error.to_string(),
+                })
+            })
+            .transpose()?,
+        retry_count: row
+            .retry_count
+            .map(|n| {
+                u32::try_from(n).map_err(|error| Fault::Corrupt {
+                    what: "retry count".into(),
+                    reason: error.to_string(),
+                })
+            })
+            .transpose()?,
         stream_chunk_count: token(row.stream_chunk_count, "stream chunk count")?,
         max_inter_chunk_gap_ms: token(row.max_inter_chunk_gap_ms, "maximum stream gap")?,
         resolved_model: row.resolved_model,
@@ -85,7 +89,10 @@ fn request_record(row: requests::Model) -> Result<RequestRecord> {
 }
 
 /// Reads an RFC 3339 column.
-fn parse_time(text: &str, what: &str) -> std::result::Result<chrono::DateTime<Utc>, Fault> {
+pub(super) fn parse_time(
+    text: &str,
+    what: &str,
+) -> std::result::Result<chrono::DateTime<Utc>, Fault> {
     text.parse()
         .map_err(|error: chrono::ParseError| Fault::Corrupt {
             what: what.to_owned(),
@@ -117,151 +124,7 @@ impl SqliteStore {
 }
 
 #[async_trait]
-#[allow(clippy::too_many_lines)]
-impl SessionDirectory for SqliteStore {
-    async fn sessions(&self) -> Result<Vec<StoredSession>> {
-        let rows = logical_sessions::Entity::find()
-            .order_by_desc(logical_sessions::Column::CreatedAt)
-            .all(&self.db)
-            .await
-            .map_err(Fault::from)?;
-        rows.into_iter()
-            .map(|row| {
-                let phase = row.phase().map_err(|error| {
-                    Error::from(Fault::Corrupt {
-                        what: "stored session phase".to_owned(),
-                        reason: error.to_string(),
-                    })
-                })?;
-                let extra: StoredSession = decode(&row.data, "stored session")?;
-                Ok(StoredSession {
-                    key: row.key,
-                    norte: row.norte.parse()?,
-                    title: row.title,
-                    title_source: extra.title_source,
-                    provider: row.provider,
-                    model: row.model,
-                    created_at: parse_time(&row.created_at, "stored session")
-                        .map_err(Error::from)?,
-                    phase,
-                    stats: decode(&row.stats, "session stats")?,
-                    denied_tools: extra.denied_tools,
-                    allowed_tools: extra.allowed_tools,
-                    compacted_from: extra.compacted_from,
-                    workdir: extra.workdir,
-                })
-            })
-            .collect()
-    }
-
-    async fn save_session(&self, session: &StoredSession) -> Result<()> {
-        let session = session.clone();
-        self.transact_async(async |transaction| {
-            let session = session.clone();
-            if let Some(old) = session.compacted_from {
-                session_compactions::Entity::insert(session_compactions::ActiveModel {
-                    session_id: Set(session.norte.to_string()),
-                    previous_session_id: Set(old.to_string()),
-                })
-                .on_conflict(OnConflict::new().do_nothing().to_owned())
-                .exec(transaction)
-                .await
-                .map(|_| ())
-                .or_else(|error| match error {
-                    // `do nothing` reports no rows when the pair is already
-                    // recorded, which is the point of the insert.
-                    sea_orm::DbErr::RecordNotInserted => Ok(()),
-                    error => Err(Fault::from(error)),
-                })?;
-            }
-            let data = encode(&session, "stored session")?;
-            logical_sessions::Entity::insert(logical_sessions::ActiveModel {
-                key: Set(session.key),
-                norte: Set(session.norte.to_string()),
-                title: Set(session.title),
-                provider: Set(session.provider),
-                model: Set(session.model),
-                created_at: Set(session.created_at.to_rfc3339()),
-                phase: Set(session.phase.to_string()),
-                stats: Set(encode(&session.stats, "session stats")?),
-                data: Set(data),
-            })
-            .on_conflict(
-                OnConflict::column(logical_sessions::Column::Key)
-                    .update_columns([
-                        logical_sessions::Column::Norte,
-                        logical_sessions::Column::Title,
-                        logical_sessions::Column::Provider,
-                        logical_sessions::Column::Model,
-                        logical_sessions::Column::CreatedAt,
-                        logical_sessions::Column::Phase,
-                        logical_sessions::Column::Stats,
-                        logical_sessions::Column::Data,
-                    ])
-                    .to_owned(),
-            )
-            .exec(transaction)
-            .await
-            .map(|_| ())
-            .or_else(|error| match error {
-                // The update changed nothing because the row already held
-                // these values, which is not a failure.
-                sea_orm::DbErr::RecordNotInserted => Ok(()),
-                error => Err(Fault::from(error)),
-            })?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn delete_session(&self, key: &str) -> Result<()> {
-        let key = key.to_owned();
-        // The delete recurses through JSON columns, which is raw SQL.
-        self.transact_async(async |transaction| {
-            assets::delete_session(transaction, &key)
-                .await
-                .map_err(Fault::from)
-        })
-        .await
-    }
-
-    async fn clear_data(&self) -> Result<()> {
-        self.transact_async(async |transaction| {
-            transaction
-                .execute_unprepared(
-                    "DROP TABLE IF EXISTS questions;
-                     DELETE FROM effects;
-                     DELETE FROM costs;
-                     DELETE FROM requests;
-                     DELETE FROM logical_sessions;
-                     DELETE FROM sessions;
-                     DELETE FROM session_compactions;
-                     DELETE FROM raep_session_owners;
-                     DELETE FROM nodes;
-                     DELETE FROM raep_uploads;
-                     DELETE FROM raep_global_artifacts;
-                     DELETE FROM blobs;",
-                )
-                .await
-                .map_err(Fault::from)?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn repair_interrupted(&self) -> Result<usize> {
-        let result = logical_sessions::Entity::update_many()
-            .col_expr(
-                logical_sessions::Column::Phase,
-                sea_orm::sea_query::Expr::value(norte_code_wire::Phase::Idle.to_string()),
-            )
-            .filter(logical_sessions::Column::Phase.eq(norte_code_wire::Phase::Running.to_string()))
-            .exec(&self.db)
-            .await
-            .map_err(Fault::from)?;
-        Ok(usize::try_from(result.rows_affected).unwrap_or(usize::MAX))
-    }
-
+impl RequestLedger for SqliteStore {
     async fn requests(&self, session: Option<&str>) -> Result<Vec<RequestRecord>> {
         self.requests_filtered(session.map(str::to_owned), None)
             .await
@@ -469,87 +332,5 @@ impl SessionDirectory for SqliteStore {
             Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
             Err(error) => Err(Fault::from(error).into()),
         }
-    }
-
-    async fn unfinished_effects(&self) -> Result<Vec<PendingEffect>> {
-        let rows = effects::Entity::find()
-            .filter(effects::Column::Status.eq(effects::EffectStatus::Intent))
-            .order_by_asc(effects::Column::UpdatedAt)
-            .all(&self.db)
-            .await
-            .map_err(Fault::from)?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(PendingEffect {
-                    session: row.session.parse()?,
-                    call_id: row.call_id.parse()?,
-                    tool: row.tool,
-                })
-            })
-            .collect()
-    }
-
-    async fn effect_started(
-        &self,
-        session: SessionId,
-        call_id: CallId,
-        tool: &str,
-        epoch: &str,
-    ) -> Result<()> {
-        let model = effects::ActiveModel {
-            session: Set(session.to_string()),
-            call_id: Set(call_id.to_string()),
-            tool: Set(tool.to_owned()),
-            status: Set(effects::EffectStatus::Intent),
-            epoch: Set(epoch.to_owned()),
-            is_error: Set(None),
-            updated_at: Set(Utc::now().to_rfc3339()),
-        };
-        let result = effects::Entity::insert(model)
-            .on_conflict(
-                OnConflict::columns([effects::Column::Session, effects::Column::CallId])
-                    .update_columns([
-                        effects::Column::Tool,
-                        effects::Column::Status,
-                        effects::Column::Epoch,
-                        effects::Column::IsError,
-                        effects::Column::UpdatedAt,
-                    ])
-                    .to_owned(),
-            )
-            .exec(&self.db)
-            .await;
-        match result {
-            // The row already holds these values, which is not a failure.
-            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
-            Err(error) => Err(Fault::from(error).into()),
-        }
-    }
-
-    async fn effect_finished(
-        &self,
-        session: SessionId,
-        call_id: CallId,
-        is_error: bool,
-    ) -> Result<()> {
-        effects::Entity::update_many()
-            .col_expr(
-                effects::Column::Status,
-                sea_orm::sea_query::Expr::value(effects::EffectStatus::Done),
-            )
-            .col_expr(
-                effects::Column::IsError,
-                sea_orm::sea_query::Expr::value(is_error),
-            )
-            .col_expr(
-                effects::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::value(Utc::now().to_rfc3339()),
-            )
-            .filter(effects::Column::Session.eq(session.to_string()))
-            .filter(effects::Column::CallId.eq(call_id.to_string()))
-            .exec(&self.db)
-            .await
-            .map(|_| ())
-            .map_err(|error| norte::Error::from(Fault::from(error)))
     }
 }

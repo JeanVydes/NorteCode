@@ -5,18 +5,48 @@
 //! key the schema does not define, a value of the wrong type or a setting out of
 //! range is refused with the same message the service would give at startup.
 //!
-//! Paths name the document as JSON does: `agents.0.tools.disabled`, or
-//! `agents.norte-code.tools.disabled` to pick an agent by name instead of by
-//! position. Array indexes are numbers and object keys are names.
+//! Paths name the document as JSON does: `agents.0.tools.disabled` selects
+//! the first profile. Array indexes are numbers and object keys are names.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use norte_code_protocol::config::{
+use norte_code_config::{
     ServiceConfig, atomic_write_with, ensure_user_service_config, user_config_path,
 };
 
+/// Read, change and check `service.json`.
+#[derive(clap::Subcommand)]
+pub(crate) enum ConfigCommand {
+    /// Print one value by path, such as `agents.0.tools.disabled`.
+    Get {
+        /// The path to read.
+        path: String,
+    },
+    /// Set values by path; the file is written only when it still loads.
+    ///
+    /// Each argument is `PATH=VALUE`, so a pair that is only valid together
+    /// can be set in one call.
+    Set {
+        /// One or more `PATH=VALUE` assignments.
+        #[arg(value_name = "PATH=VALUE", num_args = 1..)]
+        assignments: Vec<String>,
+    },
+    /// Check the merged startup configuration and catalogue offline, or one standalone service file.
+    Validate {
+        /// Optional standalone service file (instead of checking startup sources).
+        file: Option<std::path::PathBuf>,
+        /// Workspace whose service overlay is applied; defaults to the working directory.
+        #[arg(long, conflicts_with = "file")]
+        workspace: Option<std::path::PathBuf>,
+    },
+}
+
+mod diagnostic;
+mod diff;
 use crate::output;
+pub(crate) use diagnostic::validate_file;
+use diff::diff;
 
 /// One step of a path: a key, or an index into an array.
 enum Step {
@@ -59,38 +89,7 @@ fn read_document(path: &Path) -> Result<serde_json::Value, String> {
 /// A key the schema does not define is refused too: the loader ignores it, so
 /// a typo would otherwise be written and silently change nothing.
 fn validate(value: &serde_json::Value) -> Result<ServiceConfig, String> {
-    if let Some(key) = unknown_key(value)? {
-        return Err(format!("`{key}` is not a field the service reads"));
-    }
-    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
-    let path = std::env::temp_dir().join(format!(
-        "norte-service-candidate-{}.json",
-        std::process::id()
-    ));
-    fs::write(&path, raw).map_err(|error| error.to_string())?;
-    let result = ServiceConfig::load(Some(&path), None);
-    let _ = fs::remove_file(&path);
-    result.map_err(|error| error.to_string())
-}
-
-/// The first key of a document that the loader would ignore.
-fn unknown_key(document: &serde_json::Value) -> Result<Option<String>, String> {
-    let mut unknown = Vec::new();
-    if document.get("agents").is_some() {
-        let _: ServiceConfig = serde_ignored::deserialize(document.clone(), |path| {
-            unknown.push(path.to_string());
-        })
-        .map_err(|error| error.to_string())?;
-    } else {
-        let mut single = document.clone();
-        if let Some(object) = single.as_object_mut() {
-            object.remove("raep_limits");
-        }
-        let _: norte_code_protocol::config::Agent =
-            serde_ignored::deserialize(single, |path| unknown.push(path.to_string()))
-                .map_err(|error| error.to_string())?;
-    }
-    Ok(unknown.into_iter().next())
+    ServiceConfig::from_user_document(value.clone()).map_err(|error| error.to_string())
 }
 
 /// Resolves a path against the document, naming the step that failed.
@@ -107,8 +106,9 @@ fn resolve<'a>(
         current = next.ok_or_else(|| {
             format!(
                 "no value at `{}`",
-                steps[..=position]
+                steps
                     .iter()
+                    .take(position.saturating_add(1))
                     .map(render_step)
                     .collect::<Vec<_>>()
                     .join(".")
@@ -234,8 +234,9 @@ fn resolve_mut<'a>(
         current = next.ok_or_else(|| {
             format!(
                 "no value at `{}`",
-                steps[..=position]
+                steps
                     .iter()
+                    .take(position.saturating_add(1))
                     .map(render_step)
                     .collect::<Vec<_>>()
                     .join(".")
@@ -243,21 +244,6 @@ fn resolve_mut<'a>(
         })?;
     }
     Ok(current)
-}
-
-/// Validates a file without touching anything.
-pub(crate) fn validate_file(file: Option<&Path>) -> Result<(), String> {
-    let path = match file {
-        Some(path) => path.to_path_buf(),
-        None => user_config_path().ok_or("could not resolve service.json path")?,
-    };
-    let document = read_document(&path)?;
-    let config = validate(&document)?;
-    output::print_kv("file", &path.display().to_string());
-    output::print_kv("agents", &config.agents.len().to_string());
-    output::print_kv("default agent", &config.default_agent);
-    println!("  {} the file is valid", output::ok("✓"));
-    Ok(())
 }
 
 fn print_diff(before: &str, after: &str) {
@@ -271,32 +257,6 @@ fn text(document: &serde_json::Value) -> String {
     let mut body = serde_json::to_string_pretty(document).unwrap_or_default();
     body.push('\n');
     body
-}
-
-/// The lines that changed, marked with their sign.
-fn diff(before: &str, after: &str) -> Vec<String> {
-    let before: Vec<&str> = before.lines().collect();
-    let after: Vec<&str> = after.lines().collect();
-    let common_start = before
-        .iter()
-        .zip(&after)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let common_end = before
-        .iter()
-        .rev()
-        .zip(after.iter().rev())
-        .take(before.len().min(after.len()).saturating_sub(common_start))
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut lines = Vec::new();
-    for line in &before[common_start..before.len() - common_end] {
-        lines.push(format!("{} {line}", output::red("-")));
-    }
-    for line in &after[common_start..after.len() - common_end] {
-        lines.push(format!("{} {line}", output::ok("+")));
-    }
-    lines
 }
 
 #[cfg(test)]

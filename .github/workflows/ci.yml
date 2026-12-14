@@ -12,12 +12,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  architecture:
+    name: dependency boundaries and source quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Cargo dependency boundaries
+        run: |
+          python3 -B tools/test_architecture_checks.py
+          python3 -B benchmarks/live-storage/test_route.py
+          python3 -B tools/architecture_check.py --raep2-only
+      - name: Source size and duplicate blocks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -eu
+          base="$BASE_SHA"
+          if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then base=HEAD^; fi
+          python3 -B tools/source_quality.py --base "$base"
+
   check:
     name: fmt, clippy, test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -40,8 +61,32 @@ jobs:
       - name: Test without default features
         run: cargo test --workspace --no-default-features --locked
 
+      - name: Host telemetry (opt-in)
+        run: cargo test --locked -p norte-code-agent --features otel host_telemetry_observes_an_http_failure_once_without_propagation
+
+      - name: Documentation warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
       - name: Build the CLI
         run: cargo build --locked --bin norte
+
+      # The previous PTY and /raep/v1 fixtures remain in Git as historical
+      # controls; they cannot certify this RAEP 2-only headless binary.
+      - name: Managed RAEP 2 daemon and headless CLI acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p norte-code-cli --test managed_plugins -- --test-threads=1
+          cargo build --locked --manifest-path benchmarks/extensions/bookmark-fixture/Cargo.toml --lib --target-dir target
+          export NC_BOOKMARK_FIXTURE="$PWD/target/debug/libpublic_bookmark_fixture.so"
+          export NC_BOOKMARK_SHA256="$(sha256sum "$NC_BOOKMARK_FIXTURE" | cut -d' ' -f1)"
+          log="$RUNNER_TEMP/norte-bookmark-managed.log"
+          cargo test --locked -p norte-code-cli --test managed_plugins \
+            bookmark::managed_external_bookmark_requires_separate_read_state_grant -- --exact --ignored \
+            | tee "$log"
+          grep -Fq '1 passed; 0 failed' "$log"
 
       - name: Configuration tables
         run: python3 tools/config_docs.py --check
@@ -54,11 +99,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.88"
+          toolchain: "1.94"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -76,7 +121,7 @@ jobs:
       matrix:
         runner: [macos-15-intel, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -92,22 +137,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny@0.22.3,cargo-machete@0.10.1
 
       # cargo audit itself: the action that published its result as a check
       # run needed a write permission this repository does not grant.
       - run: cargo audit
+      - name: Dependency policy
+        run: cargo deny --all-features --locked --config .github/deny.toml check
+      - name: Unused dependencies
+        run: cargo machete --skip-target-dir --skip-patterns terminal-bench-adapter
+
+  browser-client:
+    name: browser client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-client
+      - run: cargo check -p norte-code-client --target wasm32-unknown-unknown --no-default-features --locked
 
   coverage:
     name: coverage
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -124,7 +186,7 @@ jobs:
       - name: Measure
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: lcov.info

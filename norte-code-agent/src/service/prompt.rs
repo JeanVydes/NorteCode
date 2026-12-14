@@ -65,11 +65,12 @@ pub(super) fn load_project_instructions(root: &Path) -> Option<ProjectInstructio
     let truncated = bytes.len() > MAX_PROJECT_INSTRUCTIONS_BYTES;
     let mut end = bytes.len().min(MAX_PROJECT_INSTRUCTIONS_BYTES);
     if end < bytes.len() {
-        while end > 0 && (bytes[end] & 0xC0) == 0x80 {
-            end -= 1;
+        // Back off to a character boundary: a continuation byte is 0b10xx_xxxx.
+        while end > 0 && bytes.get(end).is_some_and(|byte| byte & 0xC0 == 0x80) {
+            end = end.saturating_sub(1);
         }
     }
-    let mut text = String::from_utf8_lossy(&bytes[..end]).into_owned();
+    let mut text = String::from_utf8_lossy(bytes.get(..end).unwrap_or_default()).into_owned();
     if truncated {
         text.push_str("\n\n[project instructions truncated at 64 KiB]");
     }
@@ -98,7 +99,7 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     }
     let mut block = String::from(norte_code_prompts::SKILLS_PREAMBLE);
     block.push('\n');
-    let mut listed = 0;
+    let mut listed = 0usize;
     // The count line is written after the loop and its length varies, so
     // reserve enough room for the largest count it could report.
     let total_skills = skills.len().to_string();
@@ -110,14 +111,14 @@ pub(super) fn skills_block(skills: &[String]) -> String {
     let mut block_chars = block.chars().count();
     for name in skills {
         let line = format!("- `{name}`\n");
-        if block_chars + line.chars().count() > budget {
+        if block_chars.saturating_add(line.chars().count()) > budget {
             break;
         }
-        block_chars += line.chars().count();
+        block_chars = block_chars.saturating_add(line.chars().count());
         block.push_str(&line);
-        listed += 1;
+        listed = listed.saturating_add(1);
     }
-    let skipped = skills.len() - listed;
+    let skipped = skills.len().saturating_sub(listed);
     if skipped > 0 {
         let skipped = skipped.to_string();
         block.push_str(&norte_code_prompts::fill(

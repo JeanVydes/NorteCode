@@ -8,14 +8,15 @@ fn decodes_a_standard_payload() {
         "session-1",
         serde_json::json!({"delta": "canonical", "index": 2, "channel": "text"}),
     );
-    frame.turn_id = raep_types::TurnId::new("7").ok();
+    frame.turn_id = raep_types::TurnId::new("opaque-client-id").ok();
+    norte_code_wire::set_runtime_turn(&mut frame.ext, 7);
     let event = server_event_from_frame(&frame)
         .expect("standard token delta")
         .expect("standard token delta event");
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::Delta(norte_code_wire::DeltaEvent {
-            turn: 7,
+            turn: Some(7),
             delta: norte_code_wire::Delta::Text { index: 2, ref text }
         }) if text == "canonical"
     ));
@@ -173,7 +174,7 @@ fn decodes_a_standard_tool_start() {
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::ToolStarted(ref started)
-            if started.turn == 3 && started.call_id == "call-1" && started.tool == "shell"
+            if started.turn.is_none() && started.call_id == "call-1" && started.tool == "shell"
     ));
 }
 #[test]
@@ -433,64 +434,57 @@ fn surfaces_unsupported_bare_extension_as_protocol_error() {
 }
 #[test]
 
-fn decodes_the_plans_the_host_sends_as_an_agent_catalog() {
-    // The host answers LIST_PLANS with the same `agent_catalog` envelope the
-    // other catalogues use, with `kind: plans`. A decoder that refused it left
-    // the plans page permanently empty.
-    let frame = frame(
-        FrameType::Extension("norte_code.plan_list".to_owned()),
-        "session-1",
-        serde_json::json!({
-            "event": "agent_catalog",
-            "kind": "plans",
-            "entries": [
-                {
-                    "id": "plan-1",
-                    "content": "# The plan",
-                    "status": "pending",
-                    "title": "The plan",
-                    "revision": 0,
-                    "model": null
-                }
-            ]
-        }),
-    );
-
-    let event = server_event_from_frame(&frame)
-        .expect("plans decode")
-        .expect("a plans event");
-
-    match event.kind {
-        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
-            let plans = &listed.plans;
-            assert_eq!(plans.len(), 1);
-            assert_eq!(plans[0].id, "plan-1");
-        }
-        other => panic!("expected a plan list, got {other:?}"),
+fn retired_panel_frames_are_skipped_but_historical_tool_transcripts_survive() {
+    for (tag, payload) in [
+        (
+            "norte_code",
+            serde_json::json!({"event":"session_todos","todos":[]}),
+        ),
+        (
+            "norte_code",
+            serde_json::json!({"event":"agent_catalog","kind":"plans","entries":[]}),
+        ),
+        ("norte_code.session_todos", serde_json::json!({"todos": []})),
+        (
+            "norte_code.plan_list",
+            serde_json::json!({"event":"plan_list","plans":[]}),
+        ),
+        (
+            "norte_code.plan_list",
+            serde_json::json!({"event":"agent_catalog","kind":"plans","entries":[]}),
+        ),
+    ] {
+        let retired = frame(FrameType::Extension(tag.to_owned()), "session-1", payload);
+        assert!(server_event_from_frame(&retired).unwrap().is_none());
     }
-}
-#[test]
 
-fn an_empty_plan_list_still_decodes() {
-    let frame = frame(
-        FrameType::Extension("norte_code.plan_list".to_owned()),
-        "session-1",
-        serde_json::json!({"event": "agent_catalog", "kind": "plans", "entries": []}),
-    );
-
-    let event = server_event_from_frame(&frame)
-        .expect("plans decode")
-        .expect("a plans event");
-
-    match event.kind {
-        norte_code_wire::ServerEventKind::PlanList(ref listed) => {
-            assert!(
-                listed.plans.is_empty(),
-                "expected no plans, got {:?}",
-                listed.plans
+    for name in ["todo", "plan"] {
+        for (kind, role, expected) in [
+            (
+                "tool_call",
+                "assistant",
+                norte_code_wire::ReplayedKind::ToolCall,
+            ),
+            (
+                "tool_result",
+                "tool",
+                norte_code_wire::ReplayedKind::ToolResult,
+            ),
+        ] {
+            let text = format!("{name}: original {kind}");
+            let saved = frame(
+                FrameType::Extension("norte_code.history_message".to_owned()),
+                "session-1",
+                serde_json::json!({"event":"history_message","index":3,"role":role,"kind":kind,"text":text,"call_id":"original-id"}),
             );
+            let event = server_event_from_frame(&saved).unwrap().unwrap();
+            let norte_code_wire::ServerEventKind::MessageReplayed(message) = event.kind else {
+                panic!("expected a generic transcript message")
+            };
+            assert_eq!(message.kind, expected);
+            assert_eq!(message.text, text);
+            assert_eq!(message.call_id.as_deref(), Some("original-id"));
         }
-        other => panic!("expected a plan list, got {other:?}"),
     }
 }
 #[test]
@@ -599,8 +593,87 @@ fn a_canonical_turn_state_row_decodes_as_the_host_writes_it() {
     assert!(matches!(
         event.kind,
         norte_code_wire::ServerEventKind::TurnPhase(norte_code_wire::TurnPhase {
-            turn: 3,
+            turn: Some(3),
             phase: norte_code_wire::TurnPhaseName::Reasoning,
         })
     ));
+}
+
+#[test]
+fn unhandled_and_malformed_payloads_have_different_replay_contracts() {
+    let mut input = concat!(
+        "data: {\"seq\":3,\"payload\":{\"event\":\"output_part_started\",\"turn\":1,\"part_id\":\"p1\",\"index\":0,\"modality\":\"image\",\"streamed\":true}}\n\n",
+        "data: {\"seq\":4,\"payload\":{\"event\":\"session_stats\",\"input_tokens\":\"invalid\"}}\n\n",
+        "data: {\"seq\":5,\"payload\":{\"event\":\"session_deleted\"}}\n\n",
+    ).as_bytes().to_vec();
+    let events = take_sse_events(&mut input);
+    assert_eq!(events.len(), 2);
+    assert!(
+        matches!(&events[0].event.kind, norte_code_wire::ServerEventKind::Error(e) if e.code == norte_code_wire::ErrorCode::Internal)
+    );
+    assert_eq!(
+        events[0].seq,
+        Some(3),
+        "an unsupported but recognized event does not wedge replay"
+    );
+    assert!(
+        matches!(&events[1].event.kind, norte_code_wire::ServerEventKind::Error(e) if e.code == norte_code_wire::ErrorCode::ReplayUnavailable)
+    );
+    assert_eq!(
+        events[1].seq, None,
+        "a malformed payload cannot advance replay"
+    );
+}
+
+#[test]
+fn stopped_turns_keep_numeric_execution_identity_without_guessing_legacy_ids() {
+    for (id, expected) in [("17", None), ("turn_17", None), ("client-request-a", None)] {
+        let mut stop = frame(
+            FrameType::Standard(StandardFrameType::TurnStateChanged),
+            "s",
+            serde_json::json!({"state":"CANCELLED", "stop_reason":"cancelled"}),
+        );
+        stop.turn_id = raep_types::TurnId::new(id).ok();
+        let event = server_event_from_frame(&stop)
+            .expect("standard stop")
+            .expect("event");
+        assert!(
+            matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == expected)
+        );
+    }
+    let mut policy = frame(
+        FrameType::Standard(StandardFrameType::TurnStateChanged),
+        "s",
+        serde_json::json!({"state":"CANCELLED","stop_reason":"cancelled"}),
+    );
+    norte_code_wire::FrameExtension::set_policy_stop(&mut policy.ext, "review needed");
+    assert!(
+        matches!(server_event_from_frame(&policy).expect("decode").expect("event").kind,
+        norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.reason == "review needed")
+    );
+    let stopped = frame(
+        FrameType::Extension("norte_code.turn_state_changed".to_owned()),
+        "s",
+        serde_json::json!({"event":"turn_state_changed","turn":21,"state":{"state":"stopped","reason":"cancelled"}}),
+    );
+    let event = server_event_from_frame(&stopped)
+        .expect("canonical stop")
+        .expect("event");
+    assert!(
+        matches!(event.kind, norte_code_wire::ServerEventKind::TurnStopped(stopped) if stopped.turn == Some(21))
+    );
+}
+
+#[test]
+fn strict_private_command_body_decodes_after_the_canonical_tag_is_consumed() {
+    let payload = serde_json::json!({"event":"plugin_command_completed","command":"task-show","message":"found",
+        "presentation":{"view":{"title":"future","content":[{"kind":"future"}]}}});
+    let mut reply = frame(FrameType::Extension("norte_code".into()), "s", payload);
+    assert!(
+        matches!(server_event_from_frame(&reply).expect("known event").expect("private result").kind,
+        norte_code_wire::ServerEventKind::PluginCommandCompleted(result) if result.command == "task-show" &&
+        result.presentation.as_ref().is_some_and(|p| p.view.is_none()))
+    );
+    reply.payload["unrecognized_body_field"] = serde_json::json!(true);
+    assert!(server_event_from_frame(&reply).is_err());
 }

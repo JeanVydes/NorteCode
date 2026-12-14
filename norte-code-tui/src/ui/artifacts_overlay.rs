@@ -1,5 +1,3 @@
-use std::any::Any;
-
 use crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use norte_code_wire::{ArtifactOrigin, SessionArtifact, SessionKey};
 use ratatui::{
@@ -9,9 +7,9 @@ use ratatui::{
     widgets::{Clear, Widget},
 };
 use serde::Serialize;
+use std::any::Any;
 use terminalui::components::chrome::{Border, BorderSet, Chrome, Padding, Radius, draw_box};
 use terminalui::{Context, InputEvent, Outcome, Theme, View};
-
 #[derive(Default, Serialize)]
 pub(crate) struct ArtifactsOverlay {
     open: bool,
@@ -23,7 +21,6 @@ pub(crate) struct ArtifactsOverlay {
     #[serde(skip)]
     list: Rect,
 }
-
 #[derive(Default)]
 enum Inventory {
     #[default]
@@ -32,7 +29,6 @@ enum Inventory {
     Loaded(Vec<SessionArtifact>),
     Failed(String),
 }
-
 impl ArtifactsOverlay {
     pub(crate) fn open(&mut self, session: Option<SessionKey>) {
         let state = if session.is_some() {
@@ -114,7 +110,7 @@ impl ArtifactsOverlay {
             .min(self.selected)
             .max(self.selected.saturating_add(1).saturating_sub(visible));
         for (row, item) in (0..self.list.height).zip(items.iter().skip(self.offset)) {
-            let selected = self.selected == self.offset + usize::from(row);
+            let selected = self.selected == self.offset.saturating_add(usize::from(row));
             let marker = if selected { ">" } else { " " };
             let color = if selected {
                 theme.accent
@@ -192,7 +188,7 @@ fn line(buf: &mut Buffer, area: Rect, row: u16, text: &str, color: ratatui::styl
     if row < area.height {
         buf.set_stringn(
             area.x,
-            area.y + row,
+            area.y.saturating_add(row),
             text,
             usize::from(area.width),
             Style::default().fg(color),
@@ -219,8 +215,9 @@ impl View for ArtifactsOverlay {
         let width = area.width.saturating_sub(2).min(94);
         let height = area.height.saturating_sub(2).min(26);
         let frame = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
+            area.x.saturating_add(area.width.saturating_sub(width) / 2),
+            area.y
+                .saturating_add(area.height.saturating_sub(height) / 2),
             width,
             height,
         );
@@ -245,14 +242,19 @@ impl View for ArtifactsOverlay {
         line(buf, inner, 0, &title, theme.accent);
         if inner.height >= 3 {
             self.paint_body(
-                Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 2),
+                Rect::new(
+                    inner.x,
+                    inner.y.saturating_add(1),
+                    inner.width,
+                    inner.height.saturating_sub(2),
+                ),
                 buf,
                 theme,
             );
             line(
                 buf,
                 inner,
-                inner.height - 1,
+                inner.height.saturating_sub(1),
                 "Up/Down select  |  PgUp/PgDn scroll  |  Esc close",
                 theme.muted,
             );
@@ -271,7 +273,7 @@ impl View for ArtifactsOverlay {
                 KeyCode::Esc => *self = Self::default(),
                 KeyCode::Up | KeyCode::Char('k') => self.advance(-1),
                 KeyCode::Down | KeyCode::Char('j') => self.advance(1),
-                KeyCode::PageUp => self.advance(-page),
+                KeyCode::PageUp => self.advance(page.saturating_neg()),
                 KeyCode::PageDown => self.advance(page),
                 KeyCode::Home => self.selected = 0,
                 KeyCode::End => self.selected = self.count().saturating_sub(1),
@@ -283,7 +285,9 @@ impl View for ArtifactsOverlay {
                 MouseEventKind::Down(MouseButton::Left)
                     if self.list.contains(Position::new(mouse.column, mouse.row)) =>
                 {
-                    self.selected = (self.offset + usize::from(mouse.row - self.list.y))
+                    self.selected = self
+                        .offset
+                        .saturating_add(usize::from(mouse.row.saturating_sub(self.list.y)))
                         .min(self.count().saturating_sub(1));
                 }
                 _ => {}

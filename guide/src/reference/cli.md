@@ -1,51 +1,42 @@
 # CLI
 
-The binary is `norte`. It is the only entry point for Norte Code: it
-manages the background service and, when asked, opens the terminal
-interface. The service is what owns sessions, execution, catalogues and
-plugins; `norte` talks to it over HTTP.
+The binary is `norte`. It manages the daemon and runs noninteractive prompts.
+The daemon owns sessions, execution and plugins. The CLI connects over RAEP 2
+HTTP/SSE. The previous TUI and its subcommand are outside this candidate.
 
 ```text
 norte [OPTIONS] [COMMAND]
 ```
 
-## Global options
+## Headless prompts
 
 | Option | Meaning |
 | --- | --- |
-| `-p`, `--prompt PROMPT` | One prompt, printed, then exit: no interface. |
-| `--transcript` | With `--prompt`, print the conversation as JSON when the turn ends. |
-| `--persists` | With `--prompt`, keep the session. Without it the session is deleted. |
-| `--session-id SESSION` | With `--prompt`, send to this session instead of creating one. |
-| `--stream` | With `--prompt`, print as the turn goes: tokens for the answer, one item per line for the transcript, one frame per line for the raw stream. |
-| `--raw` | With `--prompt`, print every RAEP frame as JSON. |
-| `--timeout SECONDS` | With `--prompt`, give up after this long without an event. The clock restarts on every event, so it bounds silence. Absent is 300 seconds; `0` waits as long as it takes. |
-| `--agent AGENT` | With `--prompt`, run as this agent: it picks the agent of a new session and must match an existing one. |
-| `--thinking SETTING` | With `--prompt`, the reasoning: `auto`, `off`, an effort name, or `budget:<tokens>`. |
-| `--provider PROVIDER`, `--model MODEL` | With `--prompt`, switch the session's model first. Either alone works when the session already knows the other half. |
-| `--version`, `-V` | Print the version and exit. |
-| `--help`, `-h` | Show this help. |
+| `-p`, `--prompt PROMPT` | Run one prompt; use `-p -` to read it from stdin. |
+| `--persists` | Explicitly allow a new durable session. Its ID is printed to stderr. |
+| `--session-id SESSION` | Target an existing session instead of creating one. |
+| `--timeout SECONDS` | Bound the time without an event: 1 to 3600 seconds, default 300. |
+| `--agent AGENT` | Select the agent for a new session, or assert it matches an existing one. |
 
-A headless run prints the model's answer on stdout and nothing else. A failure
-is one JSON object on stderr (`kind`, `message`, `session`) with exit status 1,
-so a caller never mistakes an error for an answer:
+The current daemon/CLI path returns a settled text answer. It rejects unsupported
+prompt modes and overrides before submission rather than accepting them silently.
 
 ```sh
-norte -p "Summarize this crate" --agent explorer --stream --timeout 60
+norte --persists --prompt "Summarize this crate" --timeout 60
 ```
 
 ## Subcommands
 
-### `norte` (no subcommand)
+### `norte operations`
 
-Starts the service if it is not already running (detached, in the
-background) and then opens the terminal interface in the current terminal.
-Ctrl-C in that terminal closes the interface; the service keeps running.
+Prints compatible read-only session operation descriptors as JSON. Discovery
+does not grant access to a particular session.
 
-### `norte tui`
+### `norte read-operation --name NAME --version VERSION --session-id SESSION`
 
-Opens only the terminal interface in the current terminal, without touching
-the service.
+Reads one JSON object from stdin (up to 16 KiB) and prints the result as JSON.
+Uses the exact contract advertised by discovery, not a client-side table of
+plugin names. It never acquires control or invokes a mutating contract.
 
 ### `norte service up`
 
@@ -119,7 +110,7 @@ When the service is running, the catalogue is refreshed in place; otherwise
 the files are written and picked up on the next start.
 
 Key resolution is environment first, then `secrets.json` beside the config
-(mode 0600). Selecting a model in the TUI checks both; if the provider's key
+(mode 0600). Model execution checks both; if the provider's key
 is missing, it opens a prompt to paste it and saves it under the provider id.
 Press Ctrl+D on a model or provider to erase its saved key after a
 confirmation; Ctrl+Delete also works when the terminal reports it. An
@@ -156,7 +147,7 @@ arguments in dimmed text, and Tab accepts.
 | `/compact [set KEY VALUE]` | Compact now, or change `enabled`, `threshold`, `trigger` or `keep_recent`. |
 | `/agent [approve\|deny\|forget TOOL]` | Open the agent overlay, or edit one approval rule (`--agent=NAME` targets another profile). |
 | `/agent mcp [SERVER [enable\|disable]]` | List, toggle or edit one MCP server. |
-| `/plans`, `/artifacts` | Open the session's plans or artifacts. |
+| `/artifacts` | Open the session's artifacts. |
 | `/plugin ...` | Plugin commands, same as `norte service plugins`. |
 | `/host`, `/clear-data` | Show the host details, or erase operational data. |
 | `/theme`, `/diff`, `/rail` | Change the theme, the diff layout or the rail position. |

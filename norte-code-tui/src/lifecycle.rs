@@ -115,25 +115,21 @@ fn lock(file: &File, shared: bool) -> io::Result<()> {
 ///
 /// # Errors
 /// Returns an error if coordination, the terminal, or a lifecycle action fails.
-pub fn run_with_lifecycle<P, S>(prepare: P, stop: S) -> io::Result<()>
+pub fn run_with_lifecycle<P, R, S>(prepare: P, run: R, stop: S) -> io::Result<()>
 where
     P: FnOnce(bool) -> io::Result<()>,
+    R: FnOnce() -> io::Result<()>,
     S: FnOnce() -> io::Result<()>,
 {
-    let path = norte_code_protocol::config::user_cli_path();
-    let config = norte_code_protocol::config::CliConfig::load(path.as_deref(), None)
+    let path = norte_code_config::user_cli_path();
+    let config = norte_code_config::CliConfig::load(path.as_deref(), None)
         .map_err(io::Error::other)?
         .config;
-    if config.service_type == norte_code_protocol::config::ServiceType::Remote {
+    if config.service_type == norte_code_config::ServiceType::Remote {
         prepare(false)?;
-        return crate::app::run().map_err(io::Error::other);
+        return run();
     }
-    run_at(
-        &state_dir()?,
-        prepare,
-        || crate::app::run().map_err(io::Error::other),
-        stop,
-    )
+    run_at(&state_dir()?, prepare, run, stop)
 }
 
 fn run_at<P, R, S>(dir: &Path, prepare: P, run: R, stop: S) -> io::Result<()>

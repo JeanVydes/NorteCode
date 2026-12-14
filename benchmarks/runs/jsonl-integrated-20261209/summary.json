@@ -1,0 +1,23 @@
+{
+  "recovery": {
+    "passed": 3,
+    "attempts": 3,
+    "p50_ms": 594.456,
+    "p95_ms": 634.956,
+    "turns_per_second": 3.3
+  },
+  "repo_repair": {
+    "passed": 3,
+    "attempts": 3,
+    "p50_ms": 328.559,
+    "p95_ms": 330.357,
+    "turns_per_second": 3.091
+  },
+  "history_pages": {
+    "passed": 3,
+    "attempts": 3,
+    "p50_ms": 777.316,
+    "p95_ms": 822.757,
+    "turns_per_second": 3.79
+  }
+}

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use norte_code_client::config::ServiceLifecycleConfig;
+use norte_code_config::cli_runtime::ServiceLifecycleConfig;
 
 /// Environment the daemon needs before glibc creates its per-thread arenas.
 #[cfg(target_os = "linux")]
@@ -140,7 +140,7 @@ fn process_cmdline(pid: i32) -> Option<Vec<String>> {
 
 /// Whether argument list `args` is the daemon, not the TUI or another binary.
 pub(super) fn cmdline_is_service(args: &[String]) -> bool {
-    args.iter().any(|arg| arg == "serve") && args.iter().any(|arg| arg == "service")
+    matches!(args, [_, service, serve] if service == "service" && serve == "serve")
 }
 
 fn is_service_process(pid: i32) -> bool {
@@ -181,9 +181,10 @@ pub(super) fn stop_service_process(pid: i32, lifecycle: &ServiceLifecycleConfig)
     }
 
     kill_pid(pid, 15);
-    let deadline = Instant::now() + Duration::from_millis(lifecycle.stop_wait_ms);
+    let started = Instant::now();
+    let budget = Duration::from_millis(lifecycle.stop_wait_ms);
     let poll_interval = Duration::from_millis(lifecycle.stop_poll_ms);
-    while pid_alive(pid) && Instant::now() < deadline {
+    while pid_alive(pid) && started.elapsed() < budget {
         thread::sleep(poll_interval);
     }
     if pid_alive(pid) && is_service_process(pid) {

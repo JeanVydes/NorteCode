@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use norte::{CallId, SessionId};
-use norte_code_protocol::directory::SessionDirectory;
+use norte_code_core::directory::EffectLog;
 
 use crate::ServiceError;
 
@@ -25,14 +25,18 @@ fn is_journaled(tool: &str) -> bool {
 /// written by the engine's tool-metadata callback immediately before the
 /// executor runs; a row still at `intent` when the process starts means a crash
 /// may have happened mid-effect.
+///
+/// The journal fails closed: when the intent cannot be written, the call is
+/// refused instead of run. Running it would leave an effect that a restart can
+/// neither see nor refuse, which is the replay the journal exists to prevent.
 pub(super) struct EffectJournal {
-    directory: Arc<dyn SessionDirectory>,
+    directory: Arc<dyn EffectLog>,
     epoch: String,
     suspects: Mutex<BTreeSet<(SessionId, CallId)>>,
 }
 
 impl EffectJournal {
-    pub(super) fn new(directory: Arc<dyn SessionDirectory>) -> Self {
+    pub(super) fn new(directory: Arc<dyn EffectLog>) -> Self {
         Self {
             directory,
             epoch: uuid::Uuid::new_v4().to_string(),
@@ -50,17 +54,19 @@ impl EffectJournal {
         Ok(())
     }
 
-    pub(super) async fn intent(&self, session: SessionId, call_id: CallId, tool: &str) {
+    pub(super) async fn intent(
+        &self,
+        session: SessionId,
+        call_id: CallId,
+        tool: &str,
+    ) -> Result<(), ServiceError> {
         if !is_journaled(tool) {
-            return;
+            return Ok(());
         }
-        if let Err(error) = self
-            .directory
+        self.directory
             .effect_started(session, call_id, tool, &self.epoch)
-            .await
-        {
-            tracing::warn!(%error, %call_id, "could not journal a tool intent");
-        }
+            .await?;
+        Ok(())
     }
 
     pub(super) async fn finished(
@@ -73,6 +79,9 @@ impl EffectJournal {
         if !is_journaled(tool) {
             return;
         }
+        // A result that cannot be written leaves the row at `intent`, which the
+        // next start reads as a suspect: the conservative reading, so it is a
+        // warning and not a hidden success.
         if let Err(error) = self
             .directory
             .effect_finished(session, call_id, is_error)
@@ -96,6 +105,9 @@ impl EffectJournal {
 /// the context, so the gate belongs beside the call rather than in a rule the
 /// engine evaluates before it: a call that started before a restart is a fact
 /// about *this* call, not a property of the tool.
+///
+/// The intent is written here, immediately before the inner executor runs, and
+/// a call whose intent cannot be written does not run: see [`EffectJournal`].
 pub(super) fn journalled<A>(
     declaration: norte::ToolDeclaration<A>,
     journal: Arc<EffectJournal>,
@@ -139,14 +151,22 @@ where
     ) -> norte::Result<norte::ToolOutput> {
         if let (Some(session), Some(call_id)) = (context.session, context.call_id)
             && is_journaled(self.name)
-            && self.journal.is_suspect(session, call_id)
         {
-            return Ok(norte::ToolOutput::error(format!(
-                "`{}` call {call_id} started before a restart and may already have taken \
-                 effect, so it is not run again. Inspect the workspace; to retry, ask in a \
-                 new turn so the model gets a fresh call.",
-                self.name
-            )));
+            if self.journal.is_suspect(session, call_id) {
+                return Ok(norte::ToolOutput::error(format!(
+                    "`{}` call {call_id} started before a restart and may already have taken \
+                     effect, so it is not run again. Inspect the workspace; to retry, ask in a \
+                     new turn so the model gets a fresh call.",
+                    self.name
+                )));
+            }
+            if let Err(error) = self.journal.intent(session, call_id, self.name).await {
+                return Ok(norte::ToolOutput::error(format!(
+                    "`{}` call {call_id} could not be journaled, so it is not run: a crash could \
+                     not tell a replay from a first attempt. {error}",
+                    self.name
+                )));
+            }
         }
         self.inner.call_with_context(context, args).await
     }

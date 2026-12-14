@@ -28,7 +28,7 @@ impl ChipLabel {
                 if seen == PREVIEW_CHARS {
                     break;
                 }
-                seen += 1;
+                seen = seen.saturating_add(1);
             }
             preview.push(ch);
         }

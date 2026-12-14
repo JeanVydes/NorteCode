@@ -1,285 +1,154 @@
-//! The rules that decide whether a tool call may run.
-//!
-//! A rule is a static gate, applied where the call runs: a tool named in `deny`
-//! is refused before it does anything, and the refusal reaches the model as a
-//! tool result it reads exactly like a failure, so it can adapt. There is no
-//! prompt and no parked turn: the engine has no phase to wait for a person in -
-//! and therefore no grant to issue either: what a person allows is written down
-//! as a rule, and a rule outlives the turn that asked for it.
-//!
-//! The gate is an interceptor the engine consults immediately before a call
-//! runs, which is the one place every tool passes through, so a rule and the
-//! list a client draws cannot disagree: both read the same [`ApprovalRules`].
+//! One policy authority for declarations, host inspection and actual dispatch.
+//! Configured policy comes directly from the current published configuration;
+//! session decisions and pending human responses have independent lifetimes.
+mod control;
+mod evaluation;
+mod identity;
+mod invocation;
+mod pending;
+mod turn;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::runtime::{ConsultationPoint, Interception, InterceptionContext, TurnInterceptor};
-use norte::{Result, SessionId};
-use norte_code_protocol::config::ApprovalsConfig;
+use super::configuration::ConfigAuthority;
+use norte::SessionId;
 
-use super::tooling::ToolActivity;
-
-/// Where a rule comes from.
-///
-/// It is the wire's own scope: the tool list travels with it, so the host and
-/// the client cannot disagree about the set. `Default` is the one every
-/// session starts with, which is the whole reason the list is worth asking for.
+pub use evaluation::{ApprovalDecision, ApprovalEvaluation, ApprovalSource};
+use evaluation::{ApprovalDecision as Rule, Subject};
+pub(super) use identity::{ToolIdentities, ToolIdentity};
+pub(super) use invocation::SessionPolicy;
 pub use norte_code_wire::RuleScope;
+pub use pending::PendingApproval;
+pub use turn::TurnRestriction;
 
-/// How a tool is decided, and by which rule.
-///
-/// The client asks for this rather than reading the rules itself: `deny` wins
-/// over `allow`, and which of the two applies is the whole question a person
-/// opening the tool list is asking.
+/// The host's effective view, not an authorization token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolStatus {
-    /// The name the model calls it by.
+    /// Name shown to the model.
     pub name: String,
-    /// Whether a call to it runs.
+    /// Whether policy permits the invocation without asking.
     pub allowed: bool,
-    /// Where the rule comes from.
+    /// Source of the effective rule.
     pub scope: RuleScope,
+    /// Exact observed decision, source and revision (legacy scope is a projection).
+    pub evaluation: ApprovalEvaluation,
 }
 
-/// Global and per-session rules.
-///
-/// Global rules live in the config file; session rules are mirrored into the
-/// logical session, so a restart keeps them.
-#[derive(Debug, Default)]
+impl ToolIdentity {
+    fn matches(&self, selector: &str, name: &str, allow: bool) -> bool {
+        selector == self.key || (selector == name && (!allow || self.builtin))
+    }
+
+    fn restricts(&self, policy: &norte_code_config::ApprovalsConfig, name: &str) -> Option<Rule> {
+        if policy.deny.iter().any(|s| self.matches(s, name, false)) {
+            Some(Rule::Deny)
+        } else if policy.ask.iter().any(|s| self.matches(s, name, false)) {
+            Some(Rule::Ask)
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) struct ApprovalRules {
-    global_allow: Mutex<BTreeSet<String>>,
-    global_deny: Mutex<BTreeSet<String>>,
-    session_allow: Mutex<BTreeMap<SessionId, BTreeSet<String>>>,
-    session_deny: Mutex<BTreeMap<SessionId, BTreeSet<String>>>,
+    config: Arc<ConfigAuthority>,
+    dynamic: Mutex<DynamicRules>,
+    pending: pending::Pending,
+}
+
+#[derive(Default)]
+struct DynamicRules {
+    sessions: BTreeMap<SessionId, BTreeMap<String, Rule>>,
+    revision: u64,
+    turns: turn::TurnRules,
 }
 
 impl ApprovalRules {
-    pub(super) fn new(config: &ApprovalsConfig) -> Self {
+    pub(super) fn from_authority(config: Arc<ConfigAuthority>) -> Self {
         Self {
-            global_allow: Mutex::new(config.allow.iter().cloned().collect()),
-            global_deny: Mutex::new(config.deny.iter().cloned().collect()),
-            session_allow: Mutex::new(BTreeMap::new()),
-            session_deny: Mutex::new(BTreeMap::new()),
+            config,
+            dynamic: Mutex::default(),
+            pending: pending::Pending::default(),
         }
     }
 
-    /// Whether a rule refuses this tool.
-    ///
-    /// Denial wins, and a deny in either list is a deny: a tool named in both
-    /// is a tool somebody changed their mind about, and refusing is the answer
-    /// that cannot surprise anyone.
-    pub(super) fn denies(&self, session: SessionId, tool: &str) -> bool {
-        // A session rule overrides a global one for that session: a tool allowed
-        // in this session runs even when it is denied globally, and a tool
-        // denied here is refused even when it is allowed globally.
-        let (session_allow, session_deny) = self.session(session);
-        if session_allow.contains(tool) {
-            return false;
-        }
-        if session_deny.contains(tool) {
-            return true;
-        }
-        let global_deny = self
-            .global_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if global_deny.contains(tool) {
-            return true;
-        }
-        let global_allow = self
-            .global_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if global_allow.contains(tool) {
-            return false;
-        }
-        false
+    fn dynamic(&self) -> MutexGuard<'_, DynamicRules> {
+        self.dynamic.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn allow_global(&self, tool: &str) {
-        self.global_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(tool);
-        self.global_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(tool.to_owned());
+    fn evaluate(&self, subject: &Subject<'_>) -> ApprovalEvaluation {
+        let dynamic = self.dynamic();
+        subject.evaluate(&self.config.active(), &dynamic)
     }
 
-    pub(super) fn deny_global(&self, tool: &str) {
-        self.global_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(tool);
-        self.global_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(tool.to_owned());
+    pub(super) fn status(
+        &self,
+        session: SessionId,
+        turn: Option<u64>,
+        name: &str,
+        identity: &ToolIdentity,
+        profile: Option<&str>,
+        overlay: Option<&norte_code_config::ApprovalsConfig>,
+    ) -> ToolStatus {
+        let evaluation = self.evaluate(&Subject {
+            session,
+            turn,
+            name,
+            identity,
+            profile,
+            overlay,
+            arguments: None,
+        });
+        ToolStatus {
+            name: name.to_owned(),
+            allowed: evaluation.decision == Rule::Allow,
+            scope: evaluation.source.legacy(),
+            evaluation,
+        }
     }
 
-    /// Forgets every global rule a tool has.
-    ///
-    /// Both lists, because a tool with an allow and a deny is a tool somebody
-    /// changed their mind about: forgetting one and leaving the other is a rule
-    /// nobody wrote.
-    pub(super) fn forget_global(&self, tool: &str) {
-        self.global_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(tool);
-        self.global_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(tool);
+    #[cfg(test)]
+    pub(super) fn denies(&self, session: SessionId, name: &str) -> bool {
+        !self
+            .status(
+                session,
+                None,
+                name,
+                &ToolIdentity::builtin(name),
+                None,
+                None,
+            )
+            .allowed
     }
 
-    /// The session's rules for a tool, forgotten.
-    pub(super) fn forget_session(&self, session: SessionId, tool: &str) {
-        self.session_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .remove(tool);
-        self.session_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .remove(tool);
+    fn edit(&self, session: SessionId, change: impl FnOnce(&mut BTreeMap<String, Rule>)) {
+        let mut dynamic = self.dynamic();
+        let rules = dynamic.sessions.entry(session).or_default();
+        change(rules);
+        if rules.is_empty() {
+            dynamic.sessions.remove(&session);
+        }
+        dynamic.revision = dynamic.revision.saturating_add(1);
     }
 
     pub(super) fn allow_session(&self, session: SessionId, tool: &str) {
-        self.session_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .remove(tool);
-        self.session_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .insert(tool.to_owned());
+        self.edit(session, |rules| {
+            rules.insert(tool.to_owned(), Rule::Allow);
+        });
     }
 
     pub(super) fn deny_session(&self, session: SessionId, tool: &str) {
-        self.session_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .remove(tool);
-        self.session_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(session)
-            .or_default()
-            .insert(tool.to_owned());
+        self.edit(session, |rules| {
+            rules.insert(tool.to_owned(), Rule::Deny);
+        });
     }
 
-    /// The global rules, as the lists the config file holds.
-    pub(super) fn global(&self) -> (BTreeSet<String>, BTreeSet<String>) {
-        (
-            self.global_allow
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-            self.global_deny
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
-        )
-    }
-
-    /// The rules that belong to one session, as the tools they name.
-    pub(super) fn session(&self, session: SessionId) -> (BTreeSet<String>, BTreeSet<String>) {
-        let allows = self
-            .session_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&session)
-            .cloned()
-            .unwrap_or_default();
-        let denies = self
-            .session_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&session)
-            .cloned()
-            .unwrap_or_default();
-        (allows, denies)
-    }
-
-    /// Replaces a session's rules with what was persisted for it.
     pub(super) fn load_session(&self, session: SessionId, denied: &[String], allowed: &[String]) {
-        self.session_deny
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, denied.iter().cloned().collect());
-        self.session_allow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, allowed.iter().cloned().collect());
-    }
-
-    /// Where a tool's rule comes from, and what it says.
-    pub(super) fn status(&self, session: SessionId, tool: &str) -> (bool, RuleScope) {
-        let (session_allow, session_deny) = self.session(session);
-        if session_deny.contains(tool) {
-            return (false, RuleScope::Session);
-        }
-        if session_allow.contains(tool) {
-            return (true, RuleScope::Session);
-        }
-        let (global_allow, global_deny) = self.global();
-        if global_deny.contains(tool) {
-            return (false, RuleScope::Global);
-        }
-        if global_allow.contains(tool) {
-            return (true, RuleScope::Global);
-        }
-        (true, RuleScope::Default)
-    }
-}
-
-/// An interceptor that consults approval rules before any tool call runs.
-#[derive(Debug)]
-pub(super) struct ToolRuleInterceptor {
-    rules: Arc<ApprovalRules>,
-    activity: Arc<ToolActivity>,
-}
-
-impl ToolRuleInterceptor {
-    pub(super) fn new(rules: Arc<ApprovalRules>, activity: Arc<ToolActivity>) -> Self {
-        Self { rules, activity }
-    }
-}
-
-#[async_trait::async_trait]
-impl TurnInterceptor for ToolRuleInterceptor {
-    fn name(&self) -> &'static str {
-        "rules"
-    }
-
-    async fn intercept(&self, context: &InterceptionContext<'_>) -> Result<Interception> {
-        let ConsultationPoint::ToolCall { call } = &context.point else {
-            return Ok(Interception::Continue);
-        };
-        if self.rules.denies(context.session, call.name.as_str()) {
-            let reason = format!(
-                "`{}` is denied by the approval rules; change the rule before calling it",
-                call.name
-            );
-            // The engine reports the call finished as a failure, and this is
-            // the text that failure carries: no executor ran, so nothing else
-            // records it.
-            self.activity.refused(call.call_id, &reason);
-            return Ok(Interception::RefuseCall { reason });
-        }
-        Ok(Interception::Continue)
+        self.edit(session, |rules| {
+            rules.clear();
+            rules.extend(allowed.iter().cloned().map(|s| (s, Rule::Allow)));
+            rules.extend(denied.iter().cloned().map(|s| (s, Rule::Deny)));
+        });
     }
 }

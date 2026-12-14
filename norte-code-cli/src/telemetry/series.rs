@@ -18,12 +18,13 @@ pub(crate) fn sparkline(values: &[f64]) -> String {
     if peak <= 0.0 {
         return LEVELS[0].to_string().repeat(values.len());
     }
+    let highest = LEVELS.len().saturating_sub(1);
     values
         .iter()
         .map(|value| {
             let share = (value / peak).clamp(0.0, 1.0);
-            let level = (share * (LEVELS.len() - 1) as f64).round() as usize;
-            LEVELS[level.min(LEVELS.len() - 1)]
+            let level = (share * highest as f64).round() as usize;
+            LEVELS.get(level.min(highest)).copied().unwrap_or(' ')
         })
         .collect()
 }

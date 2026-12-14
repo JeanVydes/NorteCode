@@ -61,3 +61,21 @@ pub struct ModelOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
 }
+
+/// A typed request to bind a non-global agent to a new session. The caller
+/// supplies its canonical configuration types, keeping the I/O-free wire crate
+/// independent of the config loader and secret store.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefinedSessionRequest<S> {
+    /// Registered authority profile, required for a patch; absent selects the host default for a full definition.
+    pub agent_id: Option<String>,
+    /// Full definition or explicit patch, as described by the shared config schema.
+    pub agent_selection: S,
+    /// Title of the new session, if any.
+    pub title: Option<String>,
+    /// Highest-precedence provider override, resolved by the host.
+    pub provider: Option<String>,
+    /// Highest-precedence model override, resolved by the host.
+    pub model: Option<String>,
+}

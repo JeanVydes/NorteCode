@@ -72,20 +72,20 @@ impl View for ModalPane {
         }
         if self.visible == 0 {
             if let Some(child) = self.children.first_mut() {
-                child.view.render(area, buf, cx, theme);
+                child.render(area, buf, cx, theme);
             }
             self.motion.paint(area, buf, false, 0, theme, |_| {});
         } else if let Some(child) = self.children.get_mut(self.visible) {
             self.motion
                 .paint(area, buf, true, self.visible, theme, |layer| {
-                    child.view.render(area, layer, cx, theme);
+                    child.render(area, layer, cx, theme);
                 });
         }
     }
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        self.motion.tick(delta);
+        self.motion.tick(delta, cx);
         for child in &mut self.children {
-            child.view.tick(delta, cx);
+            child.tick(delta, cx);
         }
     }
     fn handle_event(&mut self, _: &InputEvent, _: &mut Context) -> Outcome {

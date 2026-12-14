@@ -1,399 +1,23 @@
-//! The client layer: how the interface talks to the raep server.
-//!
-//! One task owns the connection; attaching, streaming and sending all
-//! happen there. Commands come in on one channel, events go out on
-//! another. The behavior is deliberately stricter than a best-effort loop:
-//! a failed attach reports its reason and stops, waiting for an explicit
-//! retry; a stream that keeps dying gives up after a few attempts instead
-//! of retrying forever.
+//! Presentation types are shared by the managed and standalone terminal.
+//! The active entry is run_prompt → app::run_with; the former background
+//! launcher below does not participate in that path.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use norte_code_client::config::ReconnectConfig;
 use norte_code_client::{AgentClient, EventStream, RemoteClient, RestClient};
+use norte_code_config::cli_runtime::ReconnectConfig;
 use norte_code_wire::UserInputPart;
-use norte_code_wire::{SessionKey, SessionSummary, UploadReceipt};
+use norte_code_wire::{SessionKey, UploadReceipt};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use crate::attachment::{AttachmentSource, PreparedAttachment};
 use crate::client_error::ClientError;
 use crate::config::ClientConfig;
-use crate::shared_telemetry::SharedTelemetry;
-use serde::Serialize;
 
-/// Events the connection reports to the interface.
-#[derive(Clone, Debug)]
-pub(crate) enum ClientEvent {
-    /// Something that happened to one particular session.
-    Session {
-        /// The session it is about.
-        target: SessionKey,
-        /// What happened.
-        event: Box<ClientEvent>,
-    },
-    /// Mount the session workspace before its stream starts.
-    Attached {
-        /// The session the interface is now attached to.
-        session: norte_code_wire::SessionSummary,
-        /// Keep the optimistic first message while the new session attaches.
-        preserve_transcript: bool,
-    },
-    /// The service is reachable, but no session has been created yet.
-    Ready,
-    /// The user started a new empty draft without creating a session.
-    DraftStarted {
-        /// Optional model to use when this draft creates its first session.
-        model: Option<NewSessionModel>,
-    },
-    /// The connection is down; contains the reason.
-    Detached {
-        /// What went wrong, in words a person can act on.
-        reason: ClientError,
-    },
-    /// The session lost its stream and is retrying.
-    Reconnecting,
-    /// The session stream is connected.
-    Reconnected,
-    /// A server event arrived.
-    Server(Box<norte_code_wire::ServerEvent>),
-    /// A model selection was persisted for one session.
-    ModelSelection {
-        /// Session whose model changed.
-        session: SessionKey,
-        /// Provider id.
-        provider: String,
-        /// Model id.
-        model: String,
-    },
-    /// The session list changed.
-    Sessions(Vec<SessionSummary>),
-    /// The service cleared its operational data.
-    DataCleared,
-    /// The MCP servers and their state, for the MCP overlay.
-    McpLoaded(norte_code_client::McpCatalog),
-    /// Asking for the MCP servers failed.
-    McpFailed(ClientError),
-    /// The catalogue of models, grouped by provider.
-    Models(Vec<norte_code_wire::ModelInfo>),
-    /// The plan list of the attached session.
-    Plans(Vec<norte_code_wire::PlanSummary>),
-    /// The job list of the attached session.
-    Jobs(Vec<norte_code_wire::JobInfo>),
-    /// The child sessions the attached session has spawned.
-    Children(Vec<norte_code_wire::ChildSessionSummary>),
-    /// Telemetry for the whole fleet.
-    Telemetry(SharedTelemetry),
-    /// The fleet-wide cost total.
-    CostGlobal(norte_code_client::CostReport),
-    /// The list of installed plugins.
-    Plugins(Vec<norte_code_client::PluginSummary>),
-    /// A fresh plugin list requested by the command overlay.
-    PluginListLoaded(Vec<norte_code_client::PluginSummary>),
-    /// The requested plugin list could not be loaded.
-    PluginListFailed(ClientError),
-    /// The inventory returned for a specific session.
-    Artifacts(
-        SessionKey,
-        Result<Vec<norte_code_wire::SessionArtifact>, String>,
-    ),
-    PluginWidgets(
-        crate::plugin_widgets::Scope,
-        Vec<norte_code_wire::plugin_widgets::WidgetUpdate>,
-    ),
-    /// The catalogue detail (providers, models) for the HOST view.
-    Catalog(norte_code_client::CatalogDetail),
-    /// The server-reported agents.
-    Agents(Vec<norte_code_wire::AgentSummary>),
-    /// What the server says about itself.
-    ServerInfo(norte_code_client::ServerInfo),
-    /// The liveness probe answer.
-    Liveness(norte_code_client::Liveness),
-    /// The readiness probe answer.
-    Readiness(norte_code_client::Readiness),
-    /// The tenant's quota report.
-    Quota(norte_code_wire::QuotaReport),
-    /// A fork completed; the host should open this session.
-    Forked {
-        /// The new session, as listed by the host.
-        session: Box<norte_code_wire::SessionSummary>,
-    },
-    /// A command failed; carry the reason for the transcript.
-    SendFailed {
-        /// What went wrong, in words a person can act on.
-        reason: ClientError,
-    },
-    /// The full history of the attached session, newest first.
-    History(Vec<norte_code_wire::HistoryItem>),
-    /// An older page, to put above what is shown.
-    OlderHistory(Vec<norte_code_wire::HistoryItem>),
-    /// Something the host did, worth telling the reader.
-    Notice {
-        /// The words.
-        text: String,
-    },
-    /// The session's history could not be fetched; carry the reason.
-    HistoryFailed {
-        /// The transport or server error.
-        reason: ClientError,
-    },
-    /// The host stored the bytes; the composer can add its chip.
-    Uploaded {
-        /// The attachment the chip belongs to.
-        attachment: PreparedAttachment,
-        /// The host's receipt.
-        receipt: UploadReceipt,
-    },
-    /// The bytes never reached the host.
-    UploadFailed {
-        /// What went wrong, in words a person can act on.
-        reason: ClientError,
-    },
-    /// The host stored a provider key.
-    SecretSaved {
-        /// The provider the key belongs to.
-        provider: String,
-    },
-    /// The host refused to store a provider key.
-    SecretSaveFailed {
-        /// What went wrong, in words a person can act on.
-        reason: ClientError,
-    },
-    /// The host removed a provider key.
-    SecretDeleted {
-        /// The provider the key belonged to.
-        provider: String,
-    },
-    /// The host refused to remove a provider key.
-    SecretDeleteFailed {
-        /// What went wrong, in words a person can act on.
-        reason: ClientError,
-    },
-}
-
-/// Events that belong to one session travel wrapped, so a multi-stream
-/// client can route them without guessing which session they came from.
-impl ClientEvent {
-    /// Stamp this event with the session it belongs to.
-    pub(crate) fn for_session(self, target: &SessionKey) -> Self {
-        match self {
-            Self::Session { .. } => self,
-            other => Self::Session {
-                target: target.clone(),
-                event: Box::new(other),
-            },
-        }
-    }
-}
-
-/// Provider and model selected for a session that has not been created yet.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct NewSessionModel {
-    /// Provider id.
-    pub(crate) provider: String,
-    /// Model id from that provider.
-    pub(crate) model: String,
-}
-
-/// Commands the interface sends to the connection task.
-#[derive(Clone, Debug)]
-pub(crate) enum UiCommand {
-    /// Send a user message on the session's stream.
-    Send {
-        /// The session to send on.
-        session: Option<SessionKey>,
-        /// The text of the message.
-        text: String,
-        /// Uploaded parts that travel with the message.
-        parts: Vec<UserInputPart>,
-        /// Attachments queued before the first session existed.
-        attachments: Vec<PreparedAttachment>,
-        /// `steer` or `queue`; forwarded to the host.
-        queue_mode: String,
-        /// Model to apply if this send creates the first session.
-        new_session_model: Option<NewSessionModel>,
-        /// Reasoning to apply if this send creates the first session.
-        new_session_reasoning: Option<norte_code_wire::Reasoning>,
-    },
-    /// Store an attachment's bytes before it can be sent.
-    Upload {
-        /// The session that will own the bytes.
-        session: SessionKey,
-        /// The attachment to upload.
-        attachment: PreparedAttachment,
-    },
-    /// Refetch the session list.
-    Refresh,
-    /// Start a blank draft without creating a session.
-    NewDraft {
-        /// Optional model selection to defer until the first message.
-        model: Option<NewSessionModel>,
-    },
-    /// Set the session's model.
-    SetModel {
-        /// The session to change.
-        session: SessionKey,
-        /// The provider the model lives in.
-        provider: String,
-        /// The model id.
-        model: String,
-    },
-    /// Set the session's reasoning effort.
-    SetReasoning {
-        /// The session to change.
-        session: SessionKey,
-        /// The reasoning mode or model-specific setting.
-        reasoning: norte_code_wire::Reasoning,
-    },
-    /// Refetch the catalogue views for the current session.
-    RefreshViews,
-    /// Refetch the telemetry overview for a window.
-    RefreshTelemetry(norte_code_wire::TelemetryWindow),
-    /// Fetch installed plugins for the plugin list overlay.
-    RefreshPlugins,
-    /// Fetch the MCP servers for the MCP overlay.
-    RefreshMcp,
-    /// Loads a session inventory.
-    FetchArtifacts(SessionKey),
-    /// Refetch the plans, jobs and subagents shown in the rail.
-    RefreshRail(SessionKey),
-    /// Fetch the page of history before a turn, for a reader who scrolled up.
-    FetchOlderHistory {
-        /// The session.
-        session: SessionKey,
-        /// The first turn on screen; the older page ends before it.
-        before_turn_id: String,
-    },
-    /// Release the stream owned by a closed tab.
-    CloseSessionTab(SessionKey),
-    RetrySessionStream(SessionKey),
-    /// Reconnect the session stream and take controller ownership.
-    TakeControl(SessionKey),
-    WatchPluginWidgets(crate::plugin_widgets::WatchSet),
-    /// Attach to an existing session, leaving the current stream behind.
-    OpenSession {
-        /// The session to attach to.
-        session: Box<norte_code_wire::SessionSummary>,
-    },
-    /// Run a plugin operation on the host; completion re-lists the plugins.
-    Plugin(PluginOp),
-    /// Rename a session in the host's list.
-    RenameSession {
-        /// The session to rename.
-        session: norte_code_wire::SessionKey,
-        /// The new title.
-        title: String,
-    },
-    /// Delete a session in the host's list.
-    DeleteSession {
-        /// The session to delete.
-        session: norte_code_wire::SessionKey,
-    },
-    /// Erase all operational data from the connected service.
-    ClearData,
-    /// Ask the host to stop waiting for the running call; the turn and any
-    /// child keep going as a job.
-    DetachTurn {
-        /// The session running the call.
-        session: norte_code_wire::SessionKey,
-    },
-    /// Ask the host to cancel the running turn.
-    CancelTurn {
-        /// The session running the turn.
-        session: norte_code_wire::SessionKey,
-        /// The turn the host assigned.
-        turn_id: String,
-    },
-    /// Compact the attached session now.
-    Compact {
-        /// The session to compact.
-        session: norte_code_wire::SessionKey,
-    },
-    /// Change one agent setting through the host.
-    ConfigureAgent {
-        /// The agent, empty for the default one.
-        agent: String,
-        /// What to change.
-        change: norte_code_wire::AgentEdit,
-    },
-    /// Run a registered plugin slash command.
-    RunCommand {
-        /// The session that supplies the plugin context.
-        session: norte_code_wire::SessionKey,
-        /// Globally unique slash command name.
-        command: String,
-        /// Parsed argument values.
-        arguments: Vec<String>,
-    },
-    /// Fork the session, optionally at a turn.
-    Fork {
-        /// The session to fork.
-        session: norte_code_wire::SessionKey,
-        /// The turn to fork from, when known.
-        turn: Option<u64>,
-    },
-    /// Rewind the session to a turn.
-    Rewind {
-        /// The session to rewind.
-        session: norte_code_wire::SessionKey,
-        /// The turn to rewind to, when known.
-        turn: Option<u64>,
-    },
-    /// Store a provider key on the host.
-    SaveSecret {
-        /// The provider the key belongs to.
-        provider: String,
-        /// The secret value.
-        key: String,
-    },
-    /// Remove a provider key from the host.
-    DeleteSecret {
-        /// The provider the key belongs to.
-        provider: String,
-    },
-}
-
-/// A plugin operation the host can do for us.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum PluginOp {
-    /// Install a plugin from a git repository, optionally one package of it.
-    Install {
-        /// The repository URL.
-        url: String,
-        /// One workspace package to install instead of the whole workspace.
-        package: Option<String>,
-    },
-    /// Install every plugin package from a workspace.
-    InstallAll {
-        /// The repository URL.
-        url: String,
-    },
-    /// Install selected workspace packages sequentially.
-    InstallMany {
-        /// The repository URL.
-        url: String,
-        /// Workspace packages to install.
-        packages: Vec<String>,
-    },
-    /// Update one plugin, or every plugin with a recorded source.
-    Update {
-        /// The plugin to update; `None` updates all.
-        name: Option<String>,
-    },
-    /// Remove one plugin.
-    Remove {
-        /// The plugin to remove.
-        name: String,
-    },
-    /// Enable or disable one plugin.
-    SetEnabled {
-        /// The plugin to toggle.
-        name: String,
-        /// What it should be after the change.
-        enabled: bool,
-    },
-}
+mod presentation;
+pub(crate) use presentation::{ClientEvent, NewSessionModel, PluginOp, UiCommand};
 
 /// Ask the host to cancel the running turn.
 async fn cancel_turn(
@@ -402,7 +26,7 @@ async fn cancel_turn(
     target: &SessionKey,
     turn_id: String,
 ) {
-    let result = match norte_code_client::TurnId::new(&turn_id) {
+    let result = match norte_code_client::PublicTurnId::new(&turn_id) {
         Ok(turn) => api
             .cancel_turn(target.as_str(), &turn)
             .await
@@ -585,16 +209,6 @@ async fn delete_session(
 
 /// Run one plugin operation and re-list the plugins afterwards.
 async fn run_plugin_op(api: &Arc<RestClient>, op: PluginOp, events: &Sender<ClientEvent>) {
-    if let PluginOp::InstallMany { url, packages } = &op {
-        for package in packages {
-            let outcome = api.install_plugin(url, Some(package), false).await;
-            report_plugin_outcome(outcome, events).await;
-        }
-        if let Ok(plugins) = api.plugins().await {
-            let _ = events.send(ClientEvent::Plugins(plugins)).await;
-        }
-        return;
-    }
     let outcome = match &op {
         PluginOp::Install { url, package } => {
             api.install_plugin(url, package.as_deref(), false).await
@@ -603,36 +217,28 @@ async fn run_plugin_op(api: &Arc<RestClient>, op: PluginOp, events: &Sender<Clie
         PluginOp::Update { name } => api.update_plugin(name.as_deref()).await,
         PluginOp::Remove { name } => api.remove_plugin(name).await,
         PluginOp::SetEnabled { name, enabled } => api.set_plugin_enabled(name, *enabled).await,
-        PluginOp::InstallMany { .. } => unreachable!("multiple packages are handled above"),
+        PluginOp::InstallMany { url, packages } => {
+            for package in packages {
+                let outcome = api.install_plugin(url, Some(package), false).await;
+                let _ = events
+                    .send(ClientEvent::plugin_outcome(
+                        outcome.map_err(ClientError::plugin),
+                    ))
+                    .await;
+            }
+            if let Ok(plugins) = api.plugins().await {
+                let _ = events.send(ClientEvent::Plugins(plugins)).await;
+            }
+            return;
+        }
     };
-    report_plugin_outcome(outcome, events).await;
+    let _ = events
+        .send(ClientEvent::plugin_outcome(
+            outcome.map_err(ClientError::plugin),
+        ))
+        .await;
     if let Ok(plugins) = api.plugins().await {
         let _ = events.send(ClientEvent::Plugins(plugins)).await;
-    }
-}
-
-async fn report_plugin_outcome(
-    outcome: Result<norte_code_client::PluginChange, norte_code_client::ApiError>,
-    events: &Sender<ClientEvent>,
-) {
-    match outcome {
-        Ok(change) => {
-            let _ = events
-                .send(ClientEvent::Notice {
-                    text: format!(
-                        "plugin {} · {} · restart the service to load changes",
-                        change.name, change.operation
-                    ),
-                })
-                .await;
-        }
-        Err(error) => {
-            let _ = events
-                .send(ClientEvent::SendFailed {
-                    reason: ClientError::plugin(error),
-                })
-                .await;
-        }
     }
 }
 
@@ -701,18 +307,12 @@ async fn fetch_global_views(api: &Arc<RestClient>, events: &Sender<ClientEvent>)
     }
 }
 
-/// Refetch the session's plans, jobs and children.
+/// Refetch the session's jobs and children.
 async fn refresh_rail(api: &RestClient, session: &SessionKey, events: &Sender<ClientEvent>) {
-    let (plans, jobs, children) = tokio::join!(
-        api.plans(session.as_str()),
+    let (jobs, children) = tokio::join!(
         api.list_jobs(session.as_str()),
         api.child_sessions(session.as_str())
     );
-    if let Ok(plans) = plans {
-        let _ = events
-            .send(ClientEvent::Plans(plans).for_session(session))
-            .await;
-    }
     if let Ok(jobs) = jobs {
         let _ = events
             .send(ClientEvent::Jobs(jobs).for_session(session))
@@ -752,7 +352,7 @@ async fn connection(
     events: Sender<ClientEvent>,
 ) {
     let reconnect = config.reconnect;
-    let client_id = raep_types::FrameId::generate().to_string();
+    let client_id = raep_types_v2::FrameId::generate().to_string();
     let client = match RemoteClient::new(
         config.service.url.clone(),
         config.service.token.as_deref(),
@@ -802,8 +402,12 @@ async fn connection(
     let command_events = events.clone();
     let (rail_selection, rail_requests) =
         tokio::sync::watch::channel::<crate::plugin_widgets::WatchSet>(Vec::new());
+    let rail_api = Arc::clone(&api);
     let rail_task = tokio::spawn(crate::plugin_widgets::follow(
-        Arc::clone(&api),
+        move |request| {
+            let api = Arc::clone(&rail_api);
+            async move { api.plugin_widgets(&request).await }
+        },
         rail_requests,
         events.clone(),
     ));
@@ -843,7 +447,16 @@ async fn connection(
                 continue;
             }
             StreamOutcome::TakeControl(session) => {
-                hub.take_control(&session);
+                if !hub.take_control(&session) {
+                    let _ = events
+                        .send(
+                            ClientEvent::ControlRejected {
+                                reason: "no active session connection; reconnect first".into(),
+                            }
+                            .for_session(&session),
+                        )
+                        .await;
+                }
                 continue;
             }
             StreamOutcome::CloseTab(session) => {
@@ -865,7 +478,7 @@ async fn connection(
         };
         let session = attach_shared(&client, &events, summary, pending.is_some()).await;
         let client = Arc::clone(&client);
-        let mounted = hub.mount(&session, events.clone(), {
+        hub.mount(&session, events.clone(), {
             let api = Arc::clone(&api);
             move |target, stream_events, retry, take_control| {
                 Box::pin(run_session_stream(
@@ -877,16 +490,12 @@ async fn connection(
                     pending,
                     retry,
                     take_control,
+                    config.interactive_tool_review,
                 ))
             }
         });
-        // A session whose stream is already open was switched to, not
-        // remounted: its stream keeps running, so the history on screen is
-        // refreshed here instead of waiting for a primed stream that will not
-        // come again.
-        if !mounted {
-            fetch_history(&api, session.as_str(), &events).await;
-        }
+        // A mounted session has a continuously updated parked view. Reopening
+        // its tab must not replace a paged or scrolled transcript.
     }
     command_task.abort();
     rail_task.abort();
@@ -922,37 +531,6 @@ async fn wait_for_sessions(
 
 /// Largest attachment the client will read before asking the host to store it.
 const MAX_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Send a user message on the session's stream.
-async fn send_prompt(
-    api: &Arc<RestClient>,
-    events: &Sender<ClientEvent>,
-    target: &SessionKey,
-    text: String,
-    parts: Vec<UserInputPart>,
-    queue_mode: String,
-) {
-    let content = (!parts.is_empty()).then_some(parts);
-    if let Err(error) = api
-        .send_prompt(
-            target.as_str(),
-            (!text.is_empty()).then_some(text.as_str()),
-            content,
-            None,
-            &queue_mode,
-        )
-        .await
-    {
-        let _ = events
-            .send(
-                ClientEvent::SendFailed {
-                    reason: ClientError::send_prompt(error),
-                }
-                .for_session(target),
-            )
-            .await;
-    }
-}
 
 /// Store one attachment and report the receipt the chip will carry.
 async fn upload_attachment(
@@ -1043,11 +621,17 @@ async fn fork_session(
     client: &RemoteClient,
     api: &RestClient,
     session: &norte_code_wire::SessionKey,
-    turn: Option<u64>,
+    turn: Option<norte_code_wire::PublicTurnId>,
     events: &Sender<ClientEvent>,
 ) {
-    let id = turn.map(turn_id);
-    match api.fork(session.as_str(), id.as_deref(), None).await {
+    match api
+        .fork(
+            session.as_str(),
+            turn.as_ref().map(norte_code_wire::PublicTurnId::as_str),
+            None,
+        )
+        .await
+    {
         Ok(forked) => {
             // The fork is a real session in the host's list; find its summary
             // so the app can attach to it instead of leaving us on the original.
@@ -1084,7 +668,7 @@ async fn fork_session(
 async fn rewind_session(
     api: &RestClient,
     session: &norte_code_wire::SessionKey,
-    turn: Option<u64>,
+    turn: Option<norte_code_wire::PublicTurnId>,
     events: &Sender<ClientEvent>,
 ) {
     let Some(turn) = turn else {
@@ -1098,7 +682,7 @@ async fn rewind_session(
             .await;
         return;
     };
-    match api.rewind(session.as_str(), &turn_id(turn), true).await {
+    match api.rewind(session.as_str(), turn.as_str(), true).await {
         Ok(rewound) => {
             let _ = events
                 .send(
@@ -1140,56 +724,9 @@ async fn attach_shared(
     session
 }
 
-/// Fetch the session's history; best effort, failure is reported.
-async fn fetch_history(api: &Arc<RestClient>, session: &str, events: &Sender<ClientEvent>) {
-    let target = SessionKey::new(session);
-    match api.history(session).await {
-        Ok(items) => {
-            let _ = events
-                .send(ClientEvent::History(items).for_session(&target))
-                .await;
-        }
-        Err(error) => {
-            let _ = events
-                .send(
-                    ClientEvent::HistoryFailed {
-                        reason: ClientError::history(error),
-                    }
-                    .for_session(&target),
-                )
-                .await;
-        }
-    }
-}
-
-/// Fetch the page of history before a turn; best effort, failure is reported.
-async fn fetch_older_history(
-    api: &Arc<RestClient>,
-    session: &SessionKey,
-    before_turn_id: &str,
-    events: &Sender<ClientEvent>,
-) {
-    match api
-        .history_before(session.as_str(), Some(before_turn_id))
-        .await
-    {
-        Ok(page) => {
-            let _ = events
-                .send(ClientEvent::OlderHistory(page.items).for_session(session))
-                .await;
-        }
-        Err(error) => {
-            let _ = events
-                .send(
-                    ClientEvent::HistoryFailed {
-                        reason: ClientError::history(error),
-                    }
-                    .for_session(session),
-                )
-                .await;
-        }
-    }
-}
+#[path = "client/history.rs"]
+mod history;
+use history::{fetch_history, fetch_older_history, send_prompt};
 
 fn retry_delay(reconnect: &ReconnectConfig, attempt: u32) -> Duration {
     Duration::from_millis((reconnect.retry_base_ms << attempt.min(6)).min(reconnect.retry_max_ms))
@@ -1210,6 +747,7 @@ enum StreamOutcome {
 }
 
 struct PendingMessage {
+    ticket: u64,
     text: String,
     parts: Vec<UserInputPart>,
     attachments: Vec<PreparedAttachment>,
@@ -1253,6 +791,7 @@ async fn send_pending_message(
         api,
         events,
         session,
+        message.ticket,
         message.text,
         parts,
         message.queue_mode,
@@ -1270,6 +809,7 @@ async fn run_session_stream(
     pending: Option<PendingMessage>,
     retry: Arc<tokio::sync::Notify>,
     take_control: Arc<std::sync::atomic::AtomicBool>,
+    review_enabled: bool,
 ) {
     let mut pending = pending;
     let healthy_stream = Duration::from_secs(reconnect.healthy_stream_s);
@@ -1279,28 +819,11 @@ async fn run_session_stream(
     let mut recovery = StreamRecovery::default();
     while !events.is_closed() {
         let force_control = take_control.swap(false, std::sync::atomic::Ordering::AcqRel);
-        let attachment = match client
-            .open_events_with_mode(
-                session.as_str(),
-                Some(raep_types::AttachMode::Controller),
-                Some(force_control),
-            )
-            .await
-        {
-            Ok(stream) => Ok(stream),
-            Err(error) if !force_control && error.is_session_busy() => {
-                client
-                    .open_events_with_mode(
-                        session.as_str(),
-                        Some(raep_types::AttachMode::Observer),
-                        Some(false),
-                    )
-                    .await
-            }
-            Err(error) => Err(error),
-        };
+        let attachment =
+            crate::private_review::attachment(&client, &session, review_enabled, force_control)
+                .await;
         let reason = match attachment {
-            Ok(mut stream) => {
+            Ok((mut stream, review)) => {
                 if !primed && pending.is_none() {
                     fetch_history(&api, session.as_str(), &events).await;
                 }
@@ -1314,36 +837,25 @@ async fn run_session_stream(
                     primed = true;
                 }
                 let opened_at = std::time::Instant::now();
-                let pump =
-                    drive_stream(&mut stream, &events, &session, &api, &mut recovery, &retry);
-                tokio::pin!(pump);
-                let requested_takeover = if let Some(message) = pending.take() {
-                    let submission = tokio::spawn({
-                        let api = Arc::clone(&api);
-                        let events = events.clone();
-                        let session = session.clone();
-                        async move { send_pending_message(&api, &events, &session, message).await }
-                    });
-                    // Read during uploads and submission, and announce readiness only
-                    // while this connection still owns the stream.
-                    tokio::select! {
-                        takeover = &mut pump => takeover,
-                        _ = submission => {
-                            if events.send(ClientEvent::Reconnected.for_session(&session)).await.is_ok() {
-                                pump.await
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                } else if events
+                if events
                     .send(ClientEvent::Reconnected.for_session(&session))
                     .await
-                    .is_ok()
+                    .is_err()
                 {
-                    pump.await
-                } else {
-                    false
+                    return;
+                }
+                let driving = drive_stream(
+                    &mut stream,
+                    &events,
+                    &session,
+                    &api,
+                    &mut recovery,
+                    &retry,
+                    &mut pending,
+                );
+                let requested_takeover = tokio::select! {
+                    result = driving => result,
+                    () = crate::private_review::service(review, &session, &events) => false,
                 };
                 if requested_takeover {
                     attempt = 0;
@@ -1362,7 +874,19 @@ async fn run_session_stream(
                     .await;
                 ClientError::unstable_stream()
             }
-            Err(error) => ClientError::lost_stream(error),
+            Err(error) => {
+                if force_control {
+                    let _ = events
+                        .send(
+                            ClientEvent::ControlRejected {
+                                reason: error.to_string(),
+                            }
+                            .for_session(&session),
+                        )
+                        .await;
+                }
+                ClientError::lost_stream(error)
+            }
         };
         attempt = attempt.saturating_add(1);
         if attempt >= reconnect.give_up_attempts && !announced {
@@ -1571,6 +1095,7 @@ async fn apply_command(
             rewind_session(api, &session, turn, events).await;
         }
         UiCommand::Send {
+            ticket,
             session,
             text,
             mut parts,
@@ -1589,7 +1114,7 @@ async fn apply_command(
                         parts.push(UserInputPart::upload(kind, receipt.upload_id, mime));
                     }
                 }
-                send_prompt(api, events, &session, text, parts, queue_mode).await;
+                send_prompt(api, events, &session, ticket, text, parts, queue_mode).await;
             } else {
                 let idempotency_key = RemoteClient::create_session_key();
                 match client
@@ -1606,6 +1131,7 @@ async fn apply_command(
                         return Some(StreamOutcome::SwitchWithMessage(
                             Box::new(summary),
                             PendingMessage {
+                                ticket,
                                 text,
                                 parts,
                                 attachments,
@@ -1674,14 +1200,12 @@ async fn apply_command(
                 async move { refresh_rail(&api, &session, &events).await }
             });
         }
-        UiCommand::FetchOlderHistory {
-            session,
-            before_turn_id,
-        } => {
+        UiCommand::ReloadHistory(session) => fetch_history(api, session.as_str(), events).await,
+        UiCommand::FetchOlderHistory { session, query } => {
             tokio::spawn({
                 let api = Arc::clone(api);
                 let events = events.clone();
-                async move { fetch_older_history(&api, &session, &before_turn_id, &events).await }
+                async move { fetch_older_history(&api, &session, query, &events).await }
             });
         }
         UiCommand::CloseSessionTab(session) => return Some(StreamOutcome::CloseTab(session)),
@@ -1727,11 +1251,8 @@ async fn apply_command(
     None
 }
 
-#[derive(Default)]
-struct StreamRecovery {
-    turn_running: bool,
-    history_needed: bool,
-}
+mod recovery;
+use recovery::StreamRecovery;
 
 async fn drive_stream(
     stream: &mut EventStream,
@@ -1740,6 +1261,7 @@ async fn drive_stream(
     api: &Arc<RestClient>,
     recovery: &mut StreamRecovery,
     retry: &tokio::sync::Notify,
+    pending: &mut Option<PendingMessage>,
 ) -> bool {
     loop {
         let event = tokio::select! {
@@ -1748,20 +1270,31 @@ async fn drive_stream(
             event = stream.next() => event,
         };
         let Some(event) = event else { return false };
-        match &event.kind {
-            norte_code_wire::ServerEventKind::TurnStarted { .. }
-            | norte_code_wire::ServerEventKind::InputAccepted { .. }
-            | norte_code_wire::ServerEventKind::TurnPhase { .. }
-            | norte_code_wire::ServerEventKind::Delta { .. } => recovery.turn_running = true,
-            norte_code_wire::ServerEventKind::TurnFinished { .. }
-            | norte_code_wire::ServerEventKind::TurnStopped { .. } => recovery.turn_running = false,
-            norte_code_wire::ServerEventKind::Error(error)
-                if error.code == norte_code_wire::ErrorCode::ReplayUnavailable =>
-            {
-                recovery.history_needed = true;
+        // A successful HTTP stream is not yet a grant. The first queued prompt
+        // is submitted only after the host's attachment snapshot says controller.
+        if let norte_code_wire::ServerEventKind::AttachmentState(state) = &event.kind
+            && !state.revoked
+            && let Some(message) = pending.take()
+        {
+            if state.mode == norte_code_wire::ControlRole::Controller {
+                let (api, events, target) = (Arc::clone(api), events.clone(), target.clone());
+                tokio::spawn(async move {
+                    send_pending_message(&api, &events, &target, message).await;
+                });
+            } else {
+                let _ = events
+                    .send(
+                        ClientEvent::SendFailed {
+                            reason: ClientError::send_prompt(
+                                "host granted read-only access; message not sent",
+                            ),
+                        }
+                        .for_session(target),
+                    )
+                    .await;
             }
-            _ => {}
         }
+        let reload_history = recovery.observe(&event);
         if events
             .send(ClientEvent::Server(Box::new(event)).for_session(target))
             .await
@@ -1769,9 +1302,8 @@ async fn drive_stream(
         {
             return false;
         }
-        if recovery.history_needed && !recovery.turn_running {
+        if reload_history {
             fetch_history(api, target.as_str(), events).await;
-            recovery.history_needed = false;
         }
     }
 }
@@ -1779,7 +1311,3 @@ async fn drive_stream(
 #[cfg(test)]
 #[path = "../tests/unit/client.rs"]
 mod tests;
-
-fn turn_id(turn: u64) -> String {
-    format!("turn_{turn}")
-}

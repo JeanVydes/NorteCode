@@ -24,8 +24,6 @@ pub enum CatalogKind {
     Skills,
     /// The editable providers catalogue.
     Providers,
-    /// The session's plans.
-    Plans,
 }
 
 /// What kind of data a `service_data` payload carries.
@@ -122,8 +120,6 @@ pub enum CanonicalEvent {
     SessionCreated,
     /// The current session list.
     SessionList,
-    /// The current session plans, in the legacy standalone form.
-    PlanList,
     /// A session was deleted.
     SessionDeleted,
     /// A session was renamed.
@@ -142,8 +138,6 @@ pub enum CanonicalEvent {
     Committed,
     /// A replayed history message.
     HistoryMessage,
-    /// The current session todos.
-    SessionTodos,
     /// A tool call began.
     ToolCallStarted,
     /// A detached call's output.
@@ -241,14 +235,6 @@ impl CanonicalEvent {
     pub const fn catalog_providers() -> Self {
         Self::AgentCatalog {
             kind: CatalogKind::Providers,
-        }
-    }
-
-    /// The session's plans.
-    #[must_use]
-    pub const fn plan_list() -> Self {
-        Self::AgentCatalog {
-            kind: CatalogKind::Plans,
         }
     }
 

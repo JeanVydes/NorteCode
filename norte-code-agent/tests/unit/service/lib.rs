@@ -1,9 +1,8 @@
 use super::background::ShellCalls;
-use super::compaction::recent_start;
+use super::compaction_mechanism::recent_start;
 use super::jobs::{JOB_BUFFER_BYTES, JobRegistry, JobState};
 use super::mapping::retry_plan;
 use super::mapping::token_rate;
-use super::models::parse_configured_reasoning;
 #[cfg(test)]
 use super::prompt::MAX_SKILLS_BLOCK_CHARS;
 use super::prompt::skills_block;
@@ -11,9 +10,10 @@ use super::prompt::{MAX_PROJECT_INSTRUCTIONS_BYTES, PROJECT_INSTRUCTIONS_FILE};
 use super::prompt::{compose_system_prompt, load_project_instructions};
 use super::sandbox::{macos_profile, sandbox_command};
 use super::*;
+use crate::runtime::reasoning::parse_configured_reasoning;
 use norte::Model;
 use norte::{FinishReason, Role};
-use norte_code_protocol::directory::SessionDirectory;
+use norte_code_core::directory::{DirectoryBackend, EffectLog, RequestLedger, SessionDirectory};
 use norte_code_store_memory::InMemoryDirectory;
 use norte_code_wire::events::*;
 use std::collections::BTreeSet;
@@ -24,12 +24,12 @@ use crate::runtime::{Interception, InterceptionContext, TurnInterceptor};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use norte::{
-    CallId, Capabilities, FnExecutor, Message, ModelId, ModelRef, ModelRequest, ModelStream,
-    ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
+    CallId, FnExecutor, GenerationCapabilities, Message, ModelId, ModelRef, ModelRequest,
+    ModelStream, ProviderErrorKind, ProviderId, Reasoning as ReasoningCapability, ReasoningEffort,
     ReasoningRequest, SessionId, ToolContext, ToolName, Usage, VendorExtensionKey,
 };
-use norte_code_protocol::config::{ApiKey, ProviderHttpConfig, RetryConfig};
-use norte_code_protocol::request_record::RequestStatus;
+use norte_code_config::{ApiKey, ProviderHttpConfig, RetryConfig};
+use norte_code_core::request_record::RequestStatus;
 use norte_code_store_memory::InMemoryStore;
 use norte_code_store_sqlite::SqliteStore;
 use norte_code_wire::catalog::WireSchema;
@@ -50,7 +50,7 @@ impl ModelFactory for ScriptedFactory {
     fn build(
         &self,
         _spec: &ModelSpec,
-        _capabilities: &Capabilities,
+        _capabilities: &GenerationCapabilities,
     ) -> Result<Arc<dyn Model>, ServiceError> {
         Ok(Arc::clone(&self.model) as Arc<dyn Model>)
     }
@@ -63,7 +63,7 @@ struct DelayedSubagentRunner;
 /// provider error, then delegates to the scripted model.
 impl super::subagents::SubagentRunner for DelayedSubagentRunner {
     async fn run(
-        &self,
+        self: Arc<Self>,
         request: super::subagents::SubagentRequest,
         _cancel: Arc<norte::Cancellation>,
     ) -> super::subagents::SubagentOutcome {
@@ -85,6 +85,7 @@ struct FlakyModel {
     failures: std::sync::atomic::AtomicUsize,
     retry_after: Option<Duration>,
     kind: ProviderErrorKind,
+    failure_usage: Option<Usage>,
 }
 
 impl FlakyModel {
@@ -99,6 +100,7 @@ impl FlakyModel {
             failures: std::sync::atomic::AtomicUsize::new(failures),
             retry_after,
             kind,
+            failure_usage: None,
         }
     }
 }
@@ -114,7 +116,7 @@ impl Model for FlakyModel {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -126,12 +128,19 @@ impl Model for FlakyModel {
         let left = self.failures.load(std::sync::atomic::Ordering::SeqCst);
         if left > 0 {
             self.failures
-                .store(left - 1, std::sync::atomic::Ordering::SeqCst);
+                .store(left.saturating_sub(1), std::sync::atomic::Ordering::SeqCst);
             let mut error = norte::ProviderError::new(self.kind, "slow down");
             if let Some(after) = self.retry_after {
                 error = error.with_retry_after(after);
             }
-            return Err(norte::Error::provider(error));
+            let error = norte::Error::provider(error);
+            if let Some(usage) = &self.failure_usage {
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(norte::StreamEvent::Usage(usage.clone())),
+                    Err(error),
+                ])));
+            }
+            return Err(error);
         }
         self.inner.stream(request).await
     }
@@ -163,9 +172,9 @@ impl FailsPerRequest {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let left = plan.get(*seen).copied().unwrap_or(0);
         if left > 0 {
-            plan[*seen] -= 1;
+            plan[*seen] = plan[*seen].saturating_sub(1);
         } else {
-            *seen += 1;
+            *seen = seen.saturating_add(1);
         }
         left
     }
@@ -179,7 +188,7 @@ impl Model for FailsPerRequest {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -217,7 +226,7 @@ impl Model for StallingModel {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -228,8 +237,7 @@ impl Model for StallingModel {
     async fn stream(&self, _request: ModelRequest) -> norte::Result<ModelStream> {
         let _probe = DropProbe(Arc::clone(&self.dropped));
         self.started.notify_one();
-        std::future::pending::<()>().await;
-        unreachable!("a pending future never resolves")
+        std::future::pending().await
     }
 }
 
@@ -260,7 +268,7 @@ fn catalog() -> Arc<Catalog> {
                         "supported_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
                         "budget_supported": true
                     },
-                    "supported_params": ["tools", "temperature"],
+                    "supported_params": ["tools", "temperature", "max_output_tokens"],
                     "modalities": {"input": ["text"], "output": ["text"]},
                     "limit": {"context": 1000, "output": 100}
                 },
@@ -268,7 +276,7 @@ fn catalog() -> Arc<Catalog> {
                     "id": "other",
                     "provider_id": "test",
                     "name": "Other",
-                    "supported_params": ["tools"],
+                    "supported_params": ["tools", "max_output_tokens"],
                     "modalities": {"input": ["text"], "output": ["text"]},
                     "limit": {"context": 2000, "output": 200}
                 }
@@ -290,14 +298,15 @@ fn spec(model: &str) -> ModelSpec {
     let catalog = catalog();
     let entry = catalog.find("test", model).expect("model");
     ModelSpec {
-        quirks: std::collections::BTreeSet::new(),
+        quirks: BTreeSet::new(),
         provider: "test".to_owned(),
         model: model.to_owned(),
         endpoint: "https://example.invalid/v1".to_owned(),
         api_key: ApiKey::new("test"),
         schema: norte_code_wire::catalog::WireSchema::OpenAI,
         auth: None,
-        capabilities: norte_code_protocol::catalog::capabilities(entry, WireSchema::OpenAI),
+        capabilities: norte_code_core::catalog::capabilities(entry, WireSchema::OpenAI)
+            .expect("valid catalogue capabilities"),
         headers: std::collections::BTreeMap::new(),
         http: ProviderHttpConfig::default(),
     }
@@ -494,7 +503,7 @@ mod streaming_regressions {
             self.inner.reference()
         }
 
-        fn capabilities(&self) -> &Capabilities {
+        fn capabilities(&self) -> &GenerationCapabilities {
             self.inner.capabilities()
         }
 
@@ -597,10 +606,13 @@ mod streaming_regressions {
                 std::future::pending::<Option<(norte::Result<StreamEvent>, DropProbe)>>().await
             }
         });
-        let provider = futures_util::stream::iter([Ok(StreamEvent::TextDelta {
-            index: 0,
-            text: "first".to_owned(),
-        })])
+        let provider = futures_util::stream::iter([
+            Ok(StreamEvent::Usage(cached_usage(40, 6, 10, Some(0.125)))),
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "first".to_owned(),
+            }),
+        ])
         .chain(pending);
         (
             OneShotStreamModel::model(Box::pin(provider)),
@@ -612,7 +624,7 @@ mod streaming_regressions {
     #[tokio::test]
     async fn service_delivers_the_first_delta_while_the_provider_is_pending_and_cancels() {
         let (model, parked, dropped) = pending_text_model();
-        let service = streaming_service(model);
+        let (service, store) = persistent_service_with_config(config(), model).await;
 
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut events = service
@@ -691,6 +703,22 @@ mod streaming_regressions {
             assert_eq!(
                 answer.origin.as_ref().expect("origin").finish_reason,
                 FinishReason::Cancelled
+            );
+            let rows = store.requests(Some(key.as_str())).await.expect("requests");
+            assert_eq!(
+                rows.len(),
+                1,
+                "an interrupted origin is not a second request"
+            );
+            assert_eq!(rows[0].status, RequestStatus::Cancelled);
+            assert_eq!(rows[0].input_tokens, Some(40));
+            let costs = store.costs(Some(key.as_str())).await.expect("costs");
+            assert_eq!(costs.len(), 1);
+            assert_eq!(costs[0].cost_usd, Some(0.125));
+            let stats = service.stats(&key, 1);
+            assert_eq!(
+                (stats.requests, stats.input_tokens, stats.output_tokens),
+                (1, 40, 6)
             );
         })
         .await
@@ -1036,15 +1064,27 @@ async fn parked_before_a_tool(
 
 async fn release_and_finish(gate: &PauseBeforeTool, mut stream: EventStream) -> bool {
     gate.release.notify_one();
-    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
-        if matches!(
-            event.kind,
-            ServerEventKind::TurnFinished(TurnFinished { .. })
-        ) {
-            return true;
+    // The turn's task may hold the session's turn gate until it ends, so the
+    // wait is on the stream's terminal event with a bound, not on a timeout
+    // that would read a slow turn as a lost one.
+    let deadline = tokio::time::Instant::now()
+        .checked_add(Duration::from_secs(30))
+        .expect("test deadline");
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, stream.next()).await {
+            Ok(Some(event))
+                if matches!(
+                    event.kind,
+                    ServerEventKind::TurnFinished(TurnFinished { .. })
+                ) =>
+            {
+                return true;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return false,
         }
     }
-    false
 }
 
 /// A symlink inside the workspace must not become a way out of it, even
@@ -1060,7 +1100,7 @@ async fn sqlite_service(
     let store = Arc::new(SqliteStore::open(path).await.expect("open"));
     let session_store: Arc<dyn Store> = store.clone();
     let blobs: Arc<dyn BlobStore> = store.clone();
-    let directory: Arc<dyn SessionDirectory> = store.clone();
+    let directory: Arc<dyn DirectoryBackend> = store.clone();
     let service = Service::with_directory(
         config(),
         catalog(),
@@ -1097,9 +1137,7 @@ fn registry_with_job() -> (Arc<JobRegistry>, SessionId, CallId, String) {
     (registry, session, call, id)
 }
 
-async fn recv_job_events_until_finished(
-    receiver: &mut tokio::sync::broadcast::Receiver<ServerEvent>,
-) -> Vec<ServerEventKind> {
+async fn recv_job_events_until_finished(receiver: &mut DelegationReceiver) -> Vec<ServerEventKind> {
     tokio::time::timeout(Duration::from_secs(2), async {
         let mut events = Vec::new();
         loop {
@@ -1229,8 +1267,9 @@ fn plugin_message_config(enabled: bool) -> Config {
     config.tools.plugin_messages.enabled = enabled;
     config.plugins.insert(
         norte_code_wire::PluginId::new("browser"),
-        norte_code_protocol::config::PluginPolicyConfig {
+        norte_code_config::PluginPolicyConfig {
             allow_user_messages: true,
+            ..norte_code_config::PluginPolicyConfig::default()
         },
     );
     config
@@ -1277,7 +1316,7 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     let model = Arc::new(ScriptedModel::new(reference).turn_text("ok"));
     let mut child_config = subagent_config();
     child_config.system_prompt = Some("child instructions".to_owned());
-    child_config.tools.disabled = vec!["write".to_owned(), "todo".to_owned()];
+    child_config.tools.disabled = vec!["write".to_owned()];
     let service = Arc::new(
         Service::new(
             child_config,
@@ -1295,12 +1334,15 @@ async fn service_with_child_session() -> (Arc<Service>, SessionKey, SessionKey) 
     service.install_subagent_runner();
 
     let parent = service.create_session(None).await.expect("parent session");
-    let settings = service
+    let mut settings = service
         .subagent_settings(&parent, None)
         .expect("child settings");
+    // The parent lists its children; that does not give the child the same tool.
+    settings.tool_selection.disable("list_agents");
     let child = service
         .create_session_child(
             super::session_record::ChildSessionMetadata {
+                fixed: None,
                 parent: parent.clone(),
                 tool_call_id: "call-1".to_owned(),
                 title: None,
@@ -1326,14 +1368,14 @@ async fn asked_delegator_question() -> (
 ) {
     let (service, parent, child) = service_with_child_session().await;
     let child_session = service
-        .lock_sessions()
-        .get(&child)
-        .expect("child record")
-        .id;
+        .sessions
+        .read(&child, SessionRecord::id)
+        .expect("record");
     let child_context = ToolContext::new()
         .with_session(child_session)
         .with_call(CallId::new());
-    let asker = super::subagents::AskDelegator::new(Arc::clone(&service.job_host));
+    let asker =
+        super::subagents::AskDelegator::new(Arc::clone(&service.delegation_ports.commands.ask));
     let question_output = asker
         .call_with_context(
             &child_context,
@@ -1354,9 +1396,13 @@ async fn asked_delegator_question() -> (
     let question_id = question["question_id"].as_str().expect("question id");
     assert_eq!(
         service
-            .lock_sessions()
-            .get(&child)
-            .and_then(|record| record.pending_delegator_question_id.as_deref()),
+            .sessions
+            .read(&child, |record| record
+                .live
+                .pending_delegator_question_id
+                .clone())
+            .flatten()
+            .as_deref(),
         Some(question_id)
     );
     (service, parent, child, question_id.to_owned())
@@ -1386,4 +1432,9 @@ async fn wait_for_title(service: &Arc<Service>, key: &SessionKey) -> Option<Stri
 }
 
 mod confined_file_system;
+mod explicit_context_owner;
 mod flows;
+mod summary_budget;
+
+#[path = "cancellation.rs"]
+mod watchdog;

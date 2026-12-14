@@ -1,14 +1,13 @@
-//! The single entry point for Norte Code.
-//!
-//! `norte` prepares the local service and then opens the
-//! terminal interface. `norte service …` manages the background server, and
-//! `norte tui` only runs the terminal interface. Everything else is a thin
-//! wrapper over the host's HTTP API.
+//! Norte Code: headless prompts and service management over RAEP 2.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::all, clippy::pedantic)]
 
+mod checkpoint;
 mod config;
+mod connection;
+mod distribution;
+mod headless;
 mod mcps;
 mod output;
 mod plugins;
@@ -17,29 +16,30 @@ mod providers;
 mod service;
 mod skill_install;
 mod telemetry;
-mod tui;
 
 use clap::{Parser, Subcommand};
+use config::ConfigCommand;
 use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
     name = "norte",
     version,
-    about = "The single entry point for Norte Code"
+    arg_required_else_help = true,
+    about = "Run headless prompts and manage the Norte Code service"
 )]
 struct Cli {
-    /// One prompt, printed and exit: no interface.
+    /// Run one prompt; use -p - to read it from stdin.
     #[arg(short = 'p', long = "prompt", value_name = "PROMPT")]
     prompt: Option<String>,
     /// With `--prompt`, print the transcript as JSON when the turn ends.
     #[arg(long, requires = "prompt")]
     transcript: bool,
-    /// With `--prompt`, keep the session when the run ends.
+    /// Permit creation of a durable session for a new prompt.
     #[arg(long, requires = "prompt")]
     persists: bool,
-    /// With `--prompt`, send to this session instead of creating one.
-    #[arg(long, value_name = "SESSION", requires = "prompt")]
+    /// Target an existing session with --prompt or read-operation.
+    #[arg(long, value_name = "SESSION", global = true)]
     session_id: Option<String>,
     /// With `--prompt`, print as the turn goes: tokens for the answer, one item
     /// per line for the transcript, one frame per line for the raw stream.
@@ -51,13 +51,15 @@ struct Cli {
     /// Give up after this many seconds without an event.
     ///
     /// The clock restarts on every event, so it bounds silence, not the whole
-    /// run. Absent waits 300 seconds; `0` waits as long as it takes.
+    /// run. Use 1 to 3600 seconds; the default is 300.
     #[arg(long, value_name = "SECONDS", requires = "prompt")]
     timeout: Option<u64>,
     /// With `--prompt`, run as this agent: it picks the agent of a new session
     /// and must match the agent of an existing one.
-    #[arg(long, value_name = "AGENT", requires = "prompt")]
+    #[arg(short = 'a', long, value_name = "AGENT", requires = "prompt")]
     agent: Option<String>,
+    #[command(flatten)]
+    agent_source: headless::AgentSource,
     /// With `--prompt`, the reasoning setting: `auto`, `off`, an effort name,
     /// or `budget:<tokens>`.
     #[arg(long, value_name = "SETTING", requires = "prompt")]
@@ -68,20 +70,29 @@ struct Cli {
     /// With `--prompt`, the model to switch the session to.
     #[arg(long, value_name = "MODEL", requires = "prompt")]
     model: Option<String>,
-    /// Take the running local service down before starting this one.
-    ///
-    /// Without it the service already running is reused, wherever it was
-    /// started; with it, it is stopped and a new one starts in this directory.
-    #[arg(long)]
-    force: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run only the terminal interface.
-    Tui,
+    /// List agent IDs available to -a/--agent, without starting a session.
+    Agents {
+        /// Emit a JSON array of IDs instead of one ID per line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the available RAEP operation descriptors as JSON.
+    Operations,
+    /// Read a session operation as JSON. Supply a JSON object on stdin (up to 16 KiB).
+    ReadOperation {
+        /// Exact operation name from operations.
+        #[arg(long)]
+        name: String,
+        /// Exact contract version from operations.
+        #[arg(long)]
+        version: String,
+    },
     /// Manage the background service.
     Service {
         #[command(subcommand)]
@@ -118,10 +129,7 @@ enum ServiceCommand {
     /// Check paths, files and the service.
     Doctor,
     /// Manage plugins.
-    Plugins {
-        #[command(subcommand)]
-        command: Option<plugins::Command>,
-    },
+    Plugins(plugins::Options),
     /// Manage providers.
     Providers {
         #[command(subcommand)]
@@ -137,54 +145,31 @@ enum ServiceCommand {
     Telemetry(telemetry::OverviewArgs),
     /// Run the RAEP server in this process (internal).
     #[command(hide = true)]
-    Serve {
-        /// The address to listen on, such as `127.0.0.1:8799`; the
-        /// `NORTE_CODE_BIND` variable or `127.0.0.1:8787` when omitted.
-        #[arg(long, value_name = "ADDR")]
-        bind: Option<std::net::SocketAddr>,
-        /// Where state is kept: `sqlite`, `jsonl` or `memory`.
-        #[arg(long, value_name = "KIND", default_value = "sqlite")]
-        backend: norte_code_raep::storage::Backend,
-        /// Store state under this directory instead of `$XDG_DATA_HOME`.
-        /// `memory` ignores it.
-        #[arg(long, value_name = "DIR")]
-        data_dir: Option<std::path::PathBuf>,
-    },
+    Serve(service::ServeArgs),
 }
 
-/// Read, change and check `service.json`.
-#[derive(Subcommand)]
-enum ConfigCommand {
-    /// Print one value by path, such as `agents.0.tools.disabled`.
-    Get {
-        /// The path to read.
-        path: String,
-    },
-    /// Set values by path; the file is written only when it still loads.
-    ///
-    /// Each argument is `PATH=VALUE`, so a pair that is only valid together
-    /// can be set in one call.
-    Set {
-        /// One or more `PATH=VALUE` assignments.
-        #[arg(value_name = "PATH=VALUE", num_args = 1..)]
-        assignments: Vec<String>,
-    },
-    /// Check that a file loads, without changing anything.
-    Validate {
-        /// The file to check; the user `service.json` when omitted.
-        file: Option<std::path::PathBuf>,
-    },
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{} {}", output::red("✗"), error);
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e)
             if e.kind() == clap::error::ErrorKind::DisplayHelp
                 || e.kind() == clap::error::ErrorKind::DisplayVersion =>
         {
-            print!("{e}");
-            return ExitCode::SUCCESS;
+            return match e.print() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
         }
         Err(e) => {
             eprintln!("{} {}", output::red("✗"), e);
@@ -192,101 +177,69 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Err(error) = skill_install::sync() {
+    let standalone = matches!(
+        &cli.command,
+        Some(Command::Service {
+            command: ServiceCommand::Serve(_)
+        })
+    );
+    if standalone && cli.prompt.is_some() {
+        return report(Err("service serve cannot be combined with --prompt".into()));
+    }
+    if cli.session_id.is_some()
+        && !matches!(cli.command, Some(Command::ReadOperation { .. }))
+        && (cli.prompt.is_none() || cli.command.is_some())
+    {
+        return report(Err(
+            "--session-id requires --prompt or read-operation".into()
+        ));
+    }
+    if let Some(prompt) = cli.prompt.take() {
+        return headless::invoke(prompt, cli);
+    }
+    if !standalone
+        && !matches!(
+            &cli.command,
+            Some(
+                Command::Agents { .. }
+                    | Command::Operations
+                    | Command::ReadOperation { .. }
+                    | Command::Service {
+                        command: ServiceCommand::Config {
+                            command: Some(ConfigCommand::Validate { .. })
+                        }
+                    }
+            )
+        )
+        && let Err(error) = skill_install::sync()
+    {
         eprintln!("norte: could not update the built-in skill: {error}");
         return ExitCode::FAILURE;
     }
 
-    if let Some(prompt) = cli.prompt {
-        let mode = if cli.raw {
-            prompt::Mode::Raw
-        } else if cli.transcript {
-            prompt::Mode::Transcript
-        } else {
-            prompt::Mode::Answer
-        };
-        let options = prompt::Options {
-            persists: cli.persists,
-            session_id: cli.session_id,
-            stream: cli.stream,
-            timeout_s: cli.timeout,
-            agent: cli.agent,
-            thinking: cli.thinking,
-            provider: cli.provider,
-            model: cli.model,
-        };
-        return match prompt::run(&prompt, mode, &options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(failure) => {
-                eprintln!("{}", failure.to_json());
-                ExitCode::FAILURE
-            }
-        };
-    }
     match cli.command {
-        None => {
-            if let Err(error) = norte_code_tui::lifecycle::run_with_lifecycle(
-                |active| service::prepare_for_tui(active, cli.force).map_err(std::io::Error::other),
-                || {
-                    if cli.force {
-                        service::stop_after_tui().map_err(std::io::Error::other)
-                    } else {
-                        Ok(())
-                    }
-                },
-            ) {
-                eprintln!("{} {}", output::red("✗"), error);
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
+        Some(Command::Agents { json }) => headless::list(json),
+        Some(Command::Operations) => headless::operations(),
+        Some(Command::ReadOperation { name, version }) => {
+            headless::read_operation(cli.session_id, name, version)
         }
-        Some(Command::Tui) => match tui::run(cli.force) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{} {}", output::red("✗"), error);
-                ExitCode::FAILURE
-            }
-        },
+        None => report(Err("use --prompt or a subcommand; see --help".into())),
         Some(Command::Service { command }) => match command {
-            ServiceCommand::Up => match service::up() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
-            ServiceCommand::Down => match service::down() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
-            ServiceCommand::Restart => match service::down().and_then(|()| service::up()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Up => report(service::up()),
+            ServiceCommand::Down => report(service::down()),
+            ServiceCommand::Restart => report(service::restart()),
             ServiceCommand::Status => {
                 service::status();
                 ExitCode::SUCCESS
             }
-            ServiceCommand::Catalog => match providers::run(None) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Catalog => report(providers::run(None)),
             ServiceCommand::Config { command } => {
                 let result = match command {
                     None => service::config(),
                     Some(ConfigCommand::Get { path }) => config::get(&path),
                     Some(ConfigCommand::Set { assignments }) => config::set(&assignments),
-                    Some(ConfigCommand::Validate { file }) => {
-                        config::validate_file(file.as_deref())
+                    Some(ConfigCommand::Validate { file, workspace }) => {
+                        config::validate_file(file.as_deref(), workspace.as_deref())
                     }
                 };
                 match result {
@@ -310,20 +263,8 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            ServiceCommand::Doctor => match service::doctor() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
-            ServiceCommand::Plugins { command } => match plugins::run(command) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Doctor => report(service::doctor()),
+            ServiceCommand::Plugins(options) => plugins::dispatch(options),
             ServiceCommand::Providers { command } => match providers::run(command) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
@@ -345,17 +286,7 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Serve {
-                bind,
-                backend,
-                data_dir,
-            } => match service::serve(bind, backend, data_dir) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Serve(args) => report(service::serve(args)),
         },
     }
 }

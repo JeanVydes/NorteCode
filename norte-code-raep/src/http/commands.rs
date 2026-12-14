@@ -3,10 +3,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-use crate::host::{
-    ServiceFailure, attachments::AttachmentLifetime, turn_admission::TurnAdmission,
-    turn_handles::TurnKey,
-};
+use crate::host::{ServiceFailure, attachments::AttachmentLifetime, turn_admission::TurnAdmission};
 
 pub(super) async fn commands(
     State(host): State<Arc<NorteCodeRaepHost>>,
@@ -63,9 +60,12 @@ pub(super) async fn commands(
     }
     let request_id = frame.id.clone();
     let request_session_id = frame.session_id.clone();
+    let Ok(proof) = controller_proof(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let result = tokio::time::timeout(
         host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
+        host.handle_controlled(frame, Some(&principal), proof),
     )
     .await;
     command_reply(result, request_id, request_session_id)
@@ -78,22 +78,11 @@ async fn start_http_turn(
 ) -> Response {
     let request_id = frame.id.clone();
     let session = frame.session_id.clone();
-    let key = TurnKey::new(session.clone(), request_id.clone());
-    let cleanup_key = key.clone();
     let (reply, admission) = tokio::sync::oneshot::channel();
-    let (start, registered) = tokio::sync::oneshot::channel();
-    let handle = tokio::spawn({
+    host.spawn_http_turn({
         let host = Arc::clone(&host);
-        async move {
-            // The task must be registered before it can finish and remove itself.
-            if registered.await.is_ok() {
-                run_http_turn(&host, frame, &principal, TurnAdmission::new(reply)).await;
-                host.finish_tracked_turn(&cleanup_key);
-            }
-        }
+        async move { run_http_turn(&host, frame, &principal, TurnAdmission::new(reply)).await }
     });
-    host.track_turn(key, handle);
-    let _ = start.send(());
     let result = tokio::time::timeout(host.command_timeout(), admission)
         .await
         .map(|reply| {
@@ -119,8 +108,10 @@ async fn run_http_turn(
         .dispatch(
             frame,
             Some(principal),
+            None,
             AttachmentLifetime::Standalone,
             &mut admission,
+            None,
         )
         .await;
     if let Err(error) = &outcome {
@@ -152,12 +143,30 @@ pub(super) async fn agent_commands(
     };
     let request_id = frame.id.clone();
     let request_session_id = frame.session_id.clone();
+    let Ok(proof) = controller_proof(&headers) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
     let result = tokio::time::timeout(
         host.command_timeout(),
-        host.handle_as(frame, Some(&principal)),
+        host.handle_controlled(frame, Some(&principal), proof),
     )
     .await;
     command_reply(result, request_id, request_session_id)
+}
+
+// A controller credential is private transport metadata: never attach it to a RAEP
+// envelope, a command fingerprint, a journal, or the plugin invocation itself.
+fn controller_proof(headers: &HeaderMap) -> Result<Option<uuid::Uuid>, ()> {
+    headers
+        .get(norte_code_wire::approval::CONTROLLER_HEADER)
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or(())
+        })
+        .transpose()
 }
 
 fn command_reply(

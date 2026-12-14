@@ -37,18 +37,17 @@ received in `set_context()` and call `request_widget_update(&id)` when a
 registered widget changes. The host wakes only subscriptions to that widget.
 Slash command execution receives the invoking session's selection.
 
-## What a plugin cannot do
+## Which code do you trust?
 
-A plugin cannot write to the terminal. The API does not give it a terminal, so
-it cannot clear a line it does not own or fight the frame for a row.
+The public extension interfaces do not hand out a terminal, raw service handle,
+database, or controller credential. Plugins describe their contributions and the
+host chooses whether to activate them. A scoped action can use only the
+operations its invocation offers. See [configuration and session actions](plugin-configuration.md).
 
-A plugin cannot block. Trait methods return data, and a tool's `execute`
-future is created by the plugin and polled by the host. Any timer or I/O that
-depends on the plugin's own runtime belongs in a task the plugin owns.
-
-A plugin cannot register tools itself, change approval rules, edit prompts or
-configuration, or remove built-in tools. It only declares data, and the host
-decides what to do with it.
+These are guarantees about **host-mediated operations**, not process isolation. A
+native library runs as the service user, in the host process. It can block a
+thread or call operating-system APIs directly. Install only trusted, matching
+native builds; a manifest is not a sandbox or a security review.
 
 ## Plugin user messages
 
@@ -91,20 +90,33 @@ image when the model has no image input. This stays off until an agent opts in:
 
 A plugin that fails to load is reported and skipped. The server starts either
 way. The host checks the library's `norte_plugin_abi_version` against its own
-before loading it. The current interface is ABI version 4. A mismatch is
-refused with both numbers named, never loaded on a guess.
+before it calls the factory. Build the library with the host's matching ABI,
+Rust toolchain, target and dependency versions. The manifest's interface
+version is independent of this binary check.
 
-Plugins are loaded once at server startup. Tools, commands and catalogue entries are registered then. Widgets are evaluated on demand. Install, update, remove, enable and disable
-change files and emit `PluginChanged`, but they do not load or unload a shared
-library in the running process. Restart the service to apply any of them:
+Use the connected TUI or the explicit live CLI to administer the configured
+running service through its existing authenticated admin API:
 
 ```text
-norte service restart
+norte service plugins --live list
+norte service plugins --live disable <name>
+norte service plugins --live enable <name>
 ```
 
-Until a restart, a plugin disabled after it loaded still reports as loaded,
-and its tools and views can still be supplied by that process. There is
-no explicit plugin reload request.
+Disabling or removing a native plugin through the host withdraws its tools,
+commands, widgets, callbacks and catalogue entries. The next inference reads
+the new catalogue/declarations. A call already admitted can finish, but an old
+tool or callback cannot start new work, even after re-enabling the plugin.
+Unchanged resident binaries can be re-enabled with a fresh host context.
+Plugin-contributed routes never become entries in your on-disk catalogue.
+
+New or replaced native libraries require `norte service restart`. The host
+does not unload old libraries while their Rust objects or in-flight calls may
+still exist. The plugin list distinguishes physical residency (`loaded`) from
+availability, and reports enabled files that require a restart. The CLI without
+`--live` administers local files only. It does not notify a daemon or watch for
+filesystem changes; restart to apply such offline edits. A live request that
+is rejected never falls back to modifying files.
 
 ## The catalogue plugin, in detail
 

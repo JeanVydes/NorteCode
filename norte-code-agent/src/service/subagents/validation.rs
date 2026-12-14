@@ -106,17 +106,18 @@ fn nested_schemas_supported(
     let properties_valid = object.get("properties").is_none_or(|value| {
         value.as_object().is_some_and(|properties| {
             properties.len() <= MAX_SCHEMA_ENTRIES
-                && properties
-                    .values()
-                    .all(|schema| output_schema_is_supported_at(schema, depth + 1, nodes))
+                && properties.values().all(|schema| {
+                    output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
+                })
         })
     });
     properties_valid
-        && object
-            .get("items")
-            .is_none_or(|schema| output_schema_is_supported_at(schema, depth + 1, nodes))
+        && object.get("items").is_none_or(|schema| {
+            output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
+        })
         && object.get("additionalProperties").is_none_or(|schema| {
-            schema.is_boolean() || output_schema_is_supported_at(schema, depth + 1, nodes)
+            schema.is_boolean()
+                || output_schema_is_supported_at(schema, depth.saturating_add(1), nodes)
         })
 }
 
@@ -318,7 +319,8 @@ fn validate_number(schema: &serde_json::Map<String, Value>, value: &Value) -> bo
                 "maximum" => number <= limit,
                 "exclusiveMinimum" => number > limit,
                 "exclusiveMaximum" => number < limit,
-                _ => unreachable!(),
+                // Every other keyword was filtered before this match.
+                _ => false,
             };
             if !valid {
                 return false;
@@ -336,14 +338,4 @@ fn validate_number(schema: &serde_json::Map<String, Value>, value: &Value) -> bo
 fn count_in_range(count: usize, min: Option<&Value>, max: Option<&Value>) -> bool {
     min.is_none_or(|value| value.as_u64().is_some_and(|min| count as u64 >= min))
         && max.is_none_or(|value| value.as_u64().is_some_and(|max| count as u64 <= max))
-}
-
-/// Shortens text to at most `max` characters for a bounded summary.
-pub(crate) fn clip_chars(text: &str, max: usize) -> String {
-    let clipped: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        format!("{clipped}…")
-    } else {
-        clipped
-    }
 }

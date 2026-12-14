@@ -12,7 +12,7 @@
 
 use super::*;
 use norte::{CallId, Message};
-use norte_code_protocol::costs::CostRecord;
+use norte_code_core::costs::CostRecord;
 use norte_code_wire::{Phase as NortePhase, SessionTitleSource};
 use sea_orm::ConnectionTrait;
 
@@ -155,7 +155,10 @@ async fn seed(path: &Path) {
             model: "gpt".to_owned(),
             created_at: Utc::now(),
             phase: NortePhase::Idle,
-            stats: serde_json::json!({"cost": 0.5}),
+            stats: Some(norte_code_core::session_stats::StoredStats {
+                cost: 0.5,
+                ..Default::default()
+            }),
             denied_tools: vec!["command".to_owned()],
             allowed_tools: vec!["write".to_owned()],
             compacted_from: Some(SessionId::new()),

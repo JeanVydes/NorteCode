@@ -17,7 +17,7 @@ fn ended_sink() -> (
         engine: None,
         jobs: Arc::clone(&jobs),
         steering: Arc::clone(&steering),
-        service: Arc::new(RwLock::new(None)),
+        reports: Arc::default(),
         session,
         call_id,
         script: "echo hi".to_owned(),
@@ -30,8 +30,7 @@ fn ended_sink() -> (
         reported: AtomicBool::new(false),
         terminal_result: Mutex::new(Some((Some(0), false))),
         detach_error: Mutex::new(None),
-        foreground_stdout: Mutex::new(String::new()),
-        foreground_stderr: Mutex::new(String::new()),
+        foreground: Foreground::default(),
         job: Mutex::new(Some(id)),
     });
     (sink, jobs, steering, session)
@@ -64,17 +63,17 @@ fn detached_job_limits_report_the_effective_shell_bounds() {
         max_output_bytes: 4096,
         ..ShellLimits::default()
     };
-    let default_request: ShellRequest =
+    let mut default_request: ShellRequest =
         serde_json::from_value(serde_json::json!({"script": "echo hi"})).expect("request");
     assert_eq!(
-        job_limits(limits, &default_request),
+        job_limits(limits, &mut default_request),
         JobLimits {
             timeout_s: Some(12),
             max_output_bytes: Some(8192),
         }
     );
 
-    let bounded_request: ShellRequest = serde_json::from_value(serde_json::json!({
+    let mut bounded_request: ShellRequest = serde_json::from_value(serde_json::json!({
         "script": "echo hi",
         "timeout_ms": 5_000,
         "max_output_bytes": 100,
@@ -82,7 +81,7 @@ fn detached_job_limits_report_the_effective_shell_bounds() {
     }))
     .expect("request");
     assert_eq!(
-        job_limits(limits, &bounded_request),
+        job_limits(limits, &mut bounded_request),
         JobLimits {
             timeout_s: Some(5),
             max_output_bytes: Some(100),
@@ -133,34 +132,8 @@ fn a_job_adopted_after_its_process_ended_still_reports() {
     // gone. Without the end being attempted again here, that job would never
     // be reported at all, and the model would wait forever for a result that
     // had already been produced.
-    let jobs = Arc::new(JobRegistry::default());
-    let steering = Arc::new(Steering::default());
-    let session = SessionId::new();
-    let call_id = CallId::new();
-    let sink = Arc::new(ShellProgress {
-        engine: None,
-        jobs: Arc::clone(&jobs),
-        steering: Arc::clone(&steering),
-        service: Arc::new(RwLock::new(None)),
-        session,
-        call_id,
-        script: "echo hi".to_owned(),
-        job_limits: JobLimits::default(),
-        detach: Cancellation::new(),
-        cancel: Arc::new(Cancellation::new()),
-        eager: false,
-        open: AtomicU8::new(0),
-        // The streams closed while this was not yet a job, so nothing was
-        // reported then.
-        closed: AtomicBool::new(true),
-        reported: AtomicBool::new(false),
-        terminal_result: Mutex::new(Some((None, false))),
-        detach_error: Mutex::new(None),
-        foreground_stdout: Mutex::new(String::new()),
-        foreground_stderr: Mutex::new(String::new()),
-        job: Mutex::new(None),
-    });
-
+    let sink = unadopted_sink();
+    let (jobs, steering, session) = (&sink.jobs, &sink.steering, sink.session);
     sink.adopt().expect("job is within the default limit");
 
     let job = jobs.get("job-1").expect("the job was registered");
@@ -185,4 +158,55 @@ fn nothing_is_reported_before_the_streams_close() {
         steering.take(session).is_empty(),
         "a job that is still running reports nothing"
     );
+}
+
+fn unadopted_sink() -> Arc<ShellProgress> {
+    let jobs = Arc::new(JobRegistry::default());
+    let steering = Arc::new(Steering::default());
+    let session = SessionId::new();
+    let call_id = CallId::new();
+    Arc::new(ShellProgress {
+        engine: None,
+        jobs: Arc::clone(&jobs),
+        steering: Arc::clone(&steering),
+        reports: Arc::default(),
+        session,
+        call_id,
+        script: "echo hi".to_owned(),
+        job_limits: JobLimits::default(),
+        detach: Cancellation::new(),
+        cancel: Arc::new(Cancellation::new()),
+        eager: false,
+        open: AtomicU8::new(0),
+        // The streams closed while this was not yet a job, so nothing was
+        // reported then.
+        closed: AtomicBool::new(true),
+        reported: AtomicBool::new(false),
+        terminal_result: Mutex::new(Some((None, false))),
+        detach_error: Mutex::new(None),
+        foreground: Foreground::default(),
+        job: Mutex::new(None),
+    })
+}
+
+#[test]
+fn detach_splits_observed_chunks_once_in_order_between_answer_and_job() {
+    let sink = unadopted_sink();
+    sink.closed.store(false, Ordering::Release);
+    let send = |chunk: &[u8]| {
+        sink.send(ToolProgress {
+            stream: norte::ToolStream::Stdout,
+            bytes: chunk.to_vec(),
+            last: false,
+        });
+    };
+    send(b"first;");
+    send(b"second;");
+    sink.detach.cancel();
+    sink.adopt().unwrap();
+    let answer = sink.foreground.take();
+    send(b"third;");
+    send(b"fourth;");
+    assert_eq!(answer, "first;second;");
+    assert_eq!(sink.jobs.get("job-1").unwrap().output, "third;fourth;");
 }

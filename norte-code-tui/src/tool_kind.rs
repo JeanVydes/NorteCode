@@ -1,5 +1,12 @@
 //! The tools whose display the interface specialises.
 
+/// None of a private call's payload is available to synthesize a path, target or diff.
+pub(crate) fn private_note(arguments: Option<&serde_json::Value>) -> Option<String> {
+    arguments
+        .is_none_or(serde_json::Value::is_null)
+        .then(|| "arguments private".into())
+}
+
 /// A tool the transcript renders in a way of its own.
 ///
 /// The interface matched the tool's name in several places (`"edit"`,

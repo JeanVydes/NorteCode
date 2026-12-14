@@ -37,37 +37,26 @@ use crate::runtime::{Harness, HarnessConfig, Store};
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
+/// use std::sync::Arc;
+/// use norte::{InMemoryBlobStore, Message};
+/// use norte_code_agent::runtime::HarnessBuilder;
+/// use norte_code_store_memory::InMemoryStore;
+/// use norte_testing::ScriptedModel;
 ///
-/// use norte::{Capabilities, Message, Modality, ToolRegistry};
-/// /// use norte_openai::presets::openai;
-///
-/// let capabilities = Capabilities::builder()
-///     .input(Modality::Text)
-///     .output(Modality::Text)
-///     .build();
-///
-/// // Built once, at the edge of the program; nothing above the `Model` port
-/// // learns which vendor answered.
-/// let key = std::env::var("OPENAI_API_KEY").expect("key");
-/// let model = Arc::new(openai("gpt-5", key, capabilities).expect("model"));
-///
-/// let engine = HarnessBuilder::new()
-///     .store(Arc::new(InMemoryStore::new()))
-///     .blobs(Arc::new(InMemoryBlobStore::new()))
-///     .model(model)
-///     .tools(ToolRegistry::new())
-///     .build()
-///     .expect("engine");
-///
-/// let session = engine.create().await.expect("session");
-///
-/// // The outcome carries the turn's parts, its usage and why it stopped.
-/// let outcome = engine
-///     .send(session.id, Message::user("Hello!"))
-///     .finish()
-///     .await
-///     .expect("turn");
+/// #[tokio::main]
+/// async fn main() -> norte::Result<()> {
+///     let reference = norte_testing::model("test/scripted");
+///     let model = ScriptedModel::new(reference).turn_text("Hello!");
+///     let engine = HarnessBuilder::new()
+///         .store(Arc::new(InMemoryStore::new()))
+///         .blobs(Arc::new(InMemoryBlobStore::new()))
+///         .model(Arc::new(model))
+///         .build()?;
+///     let session = engine.create().await?;
+///     engine.send(session.id, Message::user("Hello!")).finish().await?;
+///     Ok(())
+/// }
 /// ```
 #[derive(Default)]
 pub struct HarnessBuilder {
@@ -77,6 +66,7 @@ pub struct HarnessBuilder {
     tools: ToolRegistry,
     layers: LayerStack,
     interceptors: Vec<Arc<dyn TurnInterceptor>>,
+    authorization: Option<Arc<dyn super::authorization::ExecutionPolicy>>,
     observers: Vec<Arc<dyn Observer>>,
     transforms: Vec<Arc<dyn StreamTransform>>,
     config: HarnessConfig,
@@ -324,7 +314,7 @@ impl HarnessBuilder {
 
     /// Sets the session store: sessions, nodes, messages and approval records.
     ///
-    /// Required. [`InMemoryStore`](crate::runtime::InMemoryStore) is the reference
+    /// Required. [`InMemoryStore`](norte_code_store_memory::InMemoryStore) is the reference
     /// implementation; a host whose sessions outlive the process implements
     /// [`Store`] over its own database.
     #[must_use]
@@ -351,6 +341,14 @@ impl HarnessBuilder {
     #[must_use]
     pub fn model(mut self, model: Arc<dyn Model>) -> Self {
         self.model = Some(model);
+        self
+    }
+
+    pub(crate) fn authorization(
+        mut self,
+        policy: Arc<dyn super::authorization::ExecutionPolicy>,
+    ) -> Self {
+        self.authorization = Some(policy);
         self
     }
 
@@ -384,11 +382,11 @@ impl HarnessBuilder {
         self
     }
 
-    /// Sets the observers that see every [`EngineEvent`].
+    /// Sets the observers that see every [`EngineEvent`](crate::runtime::event::EngineEvent).
     ///
     /// Empty by default. A slow observer never stalls a turn: the set buffers
     /// events and drops what does not fit, and
-    /// [`ObserverSet::dropped`](norte::ObserverSet::dropped) counts the drops.
+    /// [`ObserverSet::dropped`](crate::runtime::observer::ObserverSet::dropped) counts the drops.
     #[must_use]
     pub fn observers(mut self, observers: Vec<Arc<dyn Observer>>) -> Self {
         self.observers = observers;
@@ -422,7 +420,7 @@ impl HarnessBuilder {
     ///
     /// The callback runs immediately before each tool execution, including one
     /// that resumes a parked call, and its values land in
-    /// [`ToolContext::metadata`]. Nothing is persisted.
+    /// [`norte::ToolContext::metadata`]. Nothing is persisted.
     #[must_use]
     pub fn tool_metadata(
         mut self,
@@ -447,43 +445,6 @@ impl HarnessBuilder {
         self.media_adapter = Some(adapter);
         self
     }
-
-    /// Validates the three required ports and returns the engine.
-    ///
-    /// Everything optional is folded in here: the registry, the policy set and
-    /// the layer stack are shared behind an `Arc`, and the observers and
-    /// transforms become one [`ObserverSet`] bounded by
-    /// [`HarnessConfig::limits`](HarnessConfig::limits).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidInput`] naming the port that is missing.
-    pub fn build(self) -> Result<Harness> {
-        let store = self
-            .store
-            .ok_or_else(|| Error::InvalidInput("engine requires a store".to_owned()))?;
-        let blobs = self
-            .blobs
-            .ok_or_else(|| Error::InvalidInput("engine requires a blob store".to_owned()))?;
-        let model = self
-            .model
-            .ok_or_else(|| Error::InvalidInput("engine requires a model".to_owned()))?;
-        let buffer = self.config.event_buffer_capacity;
-        Ok(Harness {
-            store,
-            blobs,
-            model,
-            tools: Arc::new(self.tools),
-            layers: Arc::new(self.layers),
-            interceptors: Arc::new(InterceptorSet::new(self.interceptors)),
-            observers: Arc::new(ObserverSet::with_transforms(
-                self.observers,
-                self.transforms,
-                buffer,
-            )),
-            config: Arc::new(self.config),
-            media: self.media,
-            media_adapter: self.media_adapter,
-        })
-    }
 }
+
+mod build;

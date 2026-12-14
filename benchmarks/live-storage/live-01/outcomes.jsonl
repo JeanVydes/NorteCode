@@ -1,0 +1,17 @@
+{"backend": "memory", "case": "plain", "elapsed_ms": 1980, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 10, "matched": true}
+{"backend": "memory", "case": "tool_read", "elapsed_ms": 5438, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 17, "matched": true}
+{"backend": "memory", "case": "parallel_0", "elapsed_ms": 1015, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "memory", "case": "parallel_1", "elapsed_ms": 1197, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "memory", "case": "restart_visibility", "passed": true, "restored": false}
+{"backend": "jsonl", "case": "plain", "elapsed_ms": 1123, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 10, "matched": true}
+{"backend": "jsonl", "case": "tool_read", "elapsed_ms": 7268, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 17, "matched": true}
+{"backend": "jsonl", "case": "parallel_0", "elapsed_ms": 1032, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "jsonl", "case": "parallel_1", "elapsed_ms": 1120, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "jsonl", "case": "restart_visibility", "passed": true, "restored": true}
+{"backend": "jsonl", "case": "resume", "elapsed_ms": 1285, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 10, "matched": true}
+{"backend": "sqlite", "case": "plain", "elapsed_ms": 1004, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 10, "matched": true}
+{"backend": "sqlite", "case": "tool_read", "elapsed_ms": 9866, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 17, "matched": true}
+{"backend": "sqlite", "case": "parallel_1", "elapsed_ms": 1225, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "sqlite", "case": "parallel_0", "elapsed_ms": 1242, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 5, "matched": true}
+{"backend": "sqlite", "case": "restart_visibility", "passed": true, "restored": true}
+{"backend": "sqlite", "case": "resume", "elapsed_ms": 1265, "exit": 0, "passed": true, "error_class": null, "stdout_bytes": 10, "matched": true}

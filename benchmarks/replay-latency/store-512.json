@@ -1,0 +1,32 @@
+{
+  "binary_sha256": "c9ddcb10e9d3e5dfc74046d60ee62cb84cb7d34f5fbf8967606b49b500f5a230",
+  "runner_checkout_head": "dc5afeeb38a269f072ea66dd49826fe41ecd11cb",
+  "base_main": "292991c9bad0a40e25b55599653e2a97610b865a",
+  "dirty": true,
+  "binary_profile": "unoptimized test; debug=0; incremental=0; two Cargo jobs",
+  "rustc": "1.100.1 (20ddd0171 2026-11-25)",
+  "platform": "Linux 6.12.117+deb13-amd64 x86_64",
+  "command": "NORTE_BENCH_REPLAY_FRAMES=512 cargo test --locked -j 2 -p norte-code-store-sqlite -p norte-code-store-memory -p norte-code-store-jsonl replay -- --nocapture",
+  "results": {
+    "passed": 12,
+    "failed": 0,
+    "timing_rows": 24,
+    "frames_verified": 6144
+  },
+  "measurement": "One local diagnostic pass; OS caches and host load not controlled. Not a comparison against the base binary.",
+  "freeze_note": "Hashes below identify the subsequent review inputs. The measured executable predates a moved Rust import in JSONL replay/file.rs and equivalent saturating arithmetic in replay_scale.rs. No build from this later freeze is attested by this receipt.",
+  "freeze_inputs_sha256": {
+    "Cargo.lock": "71a0caf7f87503c7ec0a307a2e196259ae0ad0ce309e5016d603e214b02fdb7a",
+    "rust-toolchain.toml": "9499564fd7988135e5d9c59a303274a930d1ebc25b42879b9eea38db76cb7230",
+    "norte-code-store-memory/src/replay.rs": "238e612cd0598eb5724d5a7014ac2049229fb337de21842ecd34298cd91e31e1",
+    "norte-code-store-jsonl/src/replay.rs": "b1e4600048b11c90b872b50157348152698e27e5101a70277396323efcda6f97",
+    "norte-code-store-jsonl/src/replay/locks.rs": "360b29b25b92e69978ddfba7a4135e10d7f526eb37d2aa15a15c4c7b11166674",
+    "norte-code-store-jsonl/src/replay/file.rs": "c4250f964086ac8f7959840c42f273bb7f0d72d415bd5e349fddda42f0e9d015",
+    "norte-code-store-jsonl/tests/unit/replay.rs": "37aac5943131f249453558cc073bfd09a1f33c690c75fca7ab41fbaf61c8de31",
+    "norte-code-store-sqlite/src/replay.rs": "4b31b4b8ef7b5fd79651ef64827e51e205dfe02ed8a92534c00bea2a3bb098b7",
+    "norte-code-store-sqlite/src/schema.rs": "28736db03d0036258478a3ef1b5a9dfb81712b4cdd2fa58ea8ad4d40cc9ffa2d",
+    "norte-code-store-sqlite/tests/unit/replay.rs": "aba7053ad087e4c33200ee9a47d2869e412de6c26d1767db45bb95ff8ceac821",
+    "norte-code-store-sqlite/tests/replay_scale.rs": "c1f90c133745c39d73f6a79f29553541aa1834710ee7c3d4aa9e2b17828bc23d"
+  },
+  "csv_sha256": "53809a37a916833f6af694f6b4fc043a499b49fe1bbb71defe225041f4b404a3"
+}

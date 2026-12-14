@@ -139,7 +139,7 @@ impl Leaderboard {
                 let (metric_value, metric_samples) = match group {
                     LeaderboardGroup::Usage if subject == LeaderboardSubject::Session => {
                         #[allow(clippy::cast_precision_loss)]
-                        let value = (bucket.input_tokens + bucket.output_tokens) as f64;
+                        let value = bucket.input_tokens.saturating_add(bucket.output_tokens) as f64;
                         (value, bucket.requests)
                     }
                     LeaderboardGroup::Usage => {

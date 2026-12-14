@@ -1,0 +1,18 @@
+[package]
+name = "norte-code-extension-session-orchestration"
+description = "Session-scoped child work and scheduling policy for Norte Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+norte-code-plugin-api = { path = "../../norte-code-plugin-api" }
+norte-code-wire = { path = "../../norte-code-wire" }
+schemars.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

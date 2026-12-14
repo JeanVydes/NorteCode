@@ -1,0 +1,23 @@
+{
+  "session_fanout": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 162.459,
+    "p95_ms": 736.961,
+    "turns_per_second": null
+  },
+  "tui_first_frame": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 133.184,
+    "p95_ms": 307.558,
+    "turns_per_second": null
+  },
+  "store_restart": {
+    "passed": 5,
+    "attempts": 5,
+    "p50_ms": 193.289,
+    "p95_ms": 258.049,
+    "turns_per_second": null
+  }
+}

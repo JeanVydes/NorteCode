@@ -13,5 +13,11 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # A compatible update is maintenance: one pull request, one CI run.
+      # A major bump is a migration and arrives alone, ungrouped, so one
+      # dependency that needs real work never holds up the others. A crate
+      # before 1.0 can break in a minor bump too: its pull request is read,
+      # not merged on the version number alone.
       cargo:
         patterns: ["*"]
+        update-types: ["minor", "patch"]

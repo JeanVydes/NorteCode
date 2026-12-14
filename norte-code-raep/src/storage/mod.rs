@@ -10,14 +10,14 @@ use std::str::FromStr;
 /// The persistence backend the server was asked for.
 ///
 /// Each one is an adapter for the same ports: the service is handed
-/// `Store`, `BlobStore`, `SessionDirectory`, `ReplayJournal` and `UploadIndex`
+/// `Store`, `BlobStore`, `SessionDirectory` and `UploadIndex`
 /// and never learns which backend answered them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Backend {
     /// Everything in the process, gone on exit.
     Memory,
     /// One `SQLite` database file, with the session graph, blobs, telemetry,
-    /// replay and upload index in it.
+    /// journal and upload index in it.
     #[default]
     Sqlite,
     /// JSON Lines files: one per session, plus the telemetry ledgers.
@@ -90,3 +90,11 @@ impl std::error::Error for UnknownBackend {}
 #[cfg(test)]
 #[path = "../../tests/unit/storage.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store_conformance.rs"]
+mod conformance;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store_conformance_runs.rs"]
+mod conformance_runs;

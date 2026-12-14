@@ -56,7 +56,10 @@ impl TelemetryPage {
 
     /// The session the request table is filtered to.
     pub(super) fn selected_id(&self) -> Option<&str> {
-        let index = self.session_page() * SESSION_PAGE + self.selected_session;
+        let index = self
+            .session_page()
+            .saturating_mul(SESSION_PAGE)
+            .saturating_add(self.selected_session);
         self.session_id(index)
     }
 
@@ -89,7 +92,7 @@ impl TelemetryPage {
             if pager.total_pages != total {
                 pager.set_total_pages(total);
             }
-            pager.go_to(pager.page().min(total - 1));
+            pager.go_to(pager.page().min(total.saturating_sub(1)));
         }
     }
 
@@ -103,9 +106,9 @@ impl TelemetryPage {
             if pager.total_pages != total {
                 pager.set_total_pages(total);
             }
-            pager.go_to(pager.page().min(total - 1));
+            pager.go_to(pager.page().min(total.saturating_sub(1)));
         }
-        let start = self.request_page() * REQUEST_PAGE;
+        let start = self.request_page().saturating_mul(REQUEST_PAGE);
         let rows: Vec<Node> = self
             .report
             .as_ref()
@@ -119,8 +122,10 @@ impl TelemetryPage {
                     .filter_map(|(index, record_index)| {
                         let record = report.recent.get(record_index)?;
                         let time = record.started_at.get(11..16).unwrap_or(&record.started_at);
-                        let tokens =
-                            record.input_tokens.unwrap_or(0) + record.output_tokens.unwrap_or(0);
+                        let tokens = record
+                            .input_tokens
+                            .unwrap_or(0)
+                            .saturating_add(record.output_tokens.unwrap_or(0));
                         Some(node(
                             format!("row-{index}"),
                             TableRow::body(vec![
@@ -167,7 +172,10 @@ impl TelemetryPage {
                 .get(4)
                 .and_then(|node| node.view.as_any_ref().downcast_ref::<Table>())
                 .map_or(0, Table::selected);
-            let index = self.request_page() * REQUEST_PAGE + selected;
+            let index = self
+                .request_page()
+                .saturating_mul(REQUEST_PAGE)
+                .saturating_add(selected);
             self.selected_record(index).map_or_else(
                 || vec![Field::new("no request", "select a row")],
                 request_fields,
@@ -206,7 +214,7 @@ impl TelemetryPage {
     /// highlighted row so they never disagree.
     pub(super) fn select_session(&mut self, absolute: usize) {
         let page = absolute / SESSION_PAGE;
-        self.selected_session = absolute.saturating_sub(page * SESSION_PAGE);
+        self.selected_session = absolute.saturating_sub(page.saturating_mul(SESSION_PAGE));
         self.detail_is_request = false;
         self.view = TelemetryView::Sessions;
         if let Some(pager) = self
@@ -234,7 +242,7 @@ impl TelemetryPage {
     pub(super) fn move_request(&mut self, delta: isize) {
         let total = self.selected_records.len();
         let max = total
-            .saturating_sub(self.request_page() * REQUEST_PAGE)
+            .saturating_sub(self.request_page().saturating_mul(REQUEST_PAGE))
             .min(REQUEST_PAGE);
         if max == 0 {
             return;
@@ -248,7 +256,7 @@ impl TelemetryPage {
         };
         let current = isize::try_from(table.state.selected).unwrap_or(isize::MAX);
         let last = isize::try_from(max.saturating_sub(1)).unwrap_or(isize::MAX);
-        let next = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
+        let next = usize::try_from(current.saturating_add(delta).clamp(0, last)).unwrap_or(0);
         table.state.selected = next;
         self.detail_is_request = true;
         self.view = TelemetryView::Requests;
@@ -285,8 +293,8 @@ impl TelemetryPage {
     }
 
     pub(super) fn paint_sessions(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        let start = self.session_page() * SESSION_PAGE;
-        for (offset, index) in (start..start + SESSION_PAGE)
+        let start = self.session_page().saturating_mul(SESSION_PAGE);
+        for (offset, index) in (start..start.saturating_add(SESSION_PAGE))
             .take(area.height as usize)
             .enumerate()
         {
@@ -294,7 +302,11 @@ impl TelemetryPage {
                 let y = area
                     .y
                     .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-                let selected = index == self.session_page() * SESSION_PAGE + self.selected_session;
+                let selected = index
+                    == self
+                        .session_page()
+                        .saturating_mul(SESSION_PAGE)
+                        .saturating_add(self.selected_session);
                 if selected {
                     buf.set_style(
                         Rect {
@@ -325,7 +337,7 @@ impl TelemetryPage {
                 });
                 let label = format!("{title}  ·  {request_count} requests");
                 buf.set_stringn(
-                    area.x + 1,
+                    area.x.saturating_add(1),
                     y,
                     terminalui::clip(&label, usize::from(area.width.saturating_sub(2))),
                     usize::from(area.width.saturating_sub(2)),
@@ -335,7 +347,7 @@ impl TelemetryPage {
         }
         if self.sessions.is_empty() {
             buf.set_stringn(
-                area.x + 1,
+                area.x.saturating_add(1),
                 area.y,
                 "no sessions in telemetry",
                 24,
@@ -345,66 +357,6 @@ impl TelemetryPage {
     }
 }
 
-fn request_fields(record: &norte_code_wire::RequestSummary) -> Vec<Field> {
-    let stream = record.chunks.map_or_else(
-        || "not measured".to_owned(),
-        |chunks| {
-            let gap = record.max_gap_ms.map_or_else(
-                || "gap not measured".to_owned(),
-                |ms| format!("max gap {ms} ms"),
-            );
-            format!("{chunks} chunks · {gap}")
-        },
-    );
-    vec![
-        Field::new("id", terminalui::clip(&record.id, 34)),
-        Field::new("model", terminalui::clip(&record.model, 34)),
-        Field::new(
-            "served model",
-            record.resolved_model.as_deref().map_or_else(
-                || "same or not reported".to_owned(),
-                |model| terminalui::clip(model, 34),
-            ),
-        ),
-        Field::new("provider", terminalui::clip(&record.provider, 34)),
-        Field::new("status", record.status.as_str()),
-        Field::new("started", record.started_at.clone()),
-        Field::new("duration", format!("{} ms", record.duration_ms)),
-        Field::new(
-            "first output",
-            record
-                .first_token_ms
-                .map_or_else(|| "not measured".to_owned(), |ms| format!("{ms} ms")),
-        ),
-        Field::new(
-            "first text",
-            record
-                .first_text_ms
-                .map_or_else(|| "not measured".to_owned(), |ms| format!("{ms} ms")),
-        ),
-        Field::new("stream", stream),
-        Field::new(
-            "tokens",
-            format!(
-                "{} in / {} out",
-                record.input_tokens.unwrap_or(0),
-                record.output_tokens.unwrap_or(0)
-            ),
-        ),
-        Field::new(
-            "cache",
-            format!("{} read", record.cache_read_tokens.unwrap_or(0)),
-        ),
-        Field::new(
-            "cost",
-            record
-                .cost_usd
-                .map_or_else(|| "not reported".to_owned(), |cost| format!("${cost:.4}")),
-        ),
-        Field::new("tools", record.tool_calls.len().to_string()),
-    ]
-}
-
-fn short_session_id(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
-}
+#[path = "telemetry_request_fields.rs"]
+mod telemetry_request_fields;
+use telemetry_request_fields::{request_fields, short_session_id};

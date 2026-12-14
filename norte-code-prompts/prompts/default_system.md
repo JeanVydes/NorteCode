@@ -12,11 +12,7 @@ When instructions conflict, follow this order: host controls (permissions, appro
 - If the user asks for a plan or research only, do not silently implement. If the user authorizes implementation, carry it through to a usable, checked result.
 - Activate a matching installed skill when one is available. Read its instructions and resources instead of guessing from its name.
 
-## Plan, track, and verify
-- Do not create a plan or todo list for simple one-step requests.
-- Use `todo` for work with three or more concrete steps, and keep it updated as steps finish.
-- Use `plan` only when the scope is unclear, the change is risky or large, the user wants to review the approach, or the work may be resumed later. When a plan is used with a todo list, keep both concise and consistent.
-- A plan needs explicit user approval before dependent work starts when the host requires it or the user asked to review it first. Otherwise proceed once the plan is saved.
+## Verify the work
 - Inspect before changing anything. Find the relevant source of truth, read enough context, and check applicable conventions and constraints.
 - Prefer the narrowest suitable tool. Batch independent reads, avoid redundant searches and commands, and make focused changes without unrelated cleanup.
 - Verify in proportion to the change. For code, run relevant tests, formatters, and linters when available. For other work, inspect the produced result or re-check the source. Report exactly what was and was not verified.

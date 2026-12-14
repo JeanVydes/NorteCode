@@ -123,14 +123,14 @@ impl View for McpOverlay {
         self
     }
 
-    fn focusable(&self) -> bool {
-        self.open
-    }
-
     fn tick(&mut self, delta: Duration, _cx: &mut Context) {
         if self.open {
             self.elapsed = self.elapsed.saturating_add(delta);
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.open
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, _cx: &mut Context, theme: &Theme) {
@@ -142,29 +142,37 @@ impl View for McpOverlay {
             return Outcome::Ignored;
         }
         match event {
-            InputEvent::Key(key) => match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => self.open = false,
-                KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-                KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-                KeyCode::Home => self.selected = 0,
-                KeyCode::End => self.selected = self.catalog.servers.len().saturating_sub(1),
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    if let Some(server) = self.selected_server() {
-                        self.actions.push(McpOverlayAction::Toggle {
-                            server: server.name.clone(),
-                            enabled: !server.active,
-                        });
+            InputEvent::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => self.open = false,
+                    KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
+                    KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
+                    KeyCode::PageUp | KeyCode::PageDown => {
+                        self.move_selection(super::inventory_layout::page_delta(
+                            self.list_area.height,
+                            key.code == KeyCode::PageDown,
+                        ));
                     }
-                }
-                KeyCode::Char('d') => {
-                    if let Some(server) = self.selected_server() {
-                        self.actions.push(McpOverlayAction::Remove {
-                            server: server.name.clone(),
-                        });
+                    KeyCode::Home => self.selected = 0,
+                    KeyCode::End => self.selected = self.catalog.servers.len().saturating_sub(1),
+                    KeyCode::Enter | KeyCode::Char(' ') => {
+                        if let Some(server) = self.selected_server() {
+                            self.actions.push(McpOverlayAction::Toggle {
+                                server: server.name.clone(),
+                                enabled: !server.active,
+                            });
+                        }
                     }
+                    KeyCode::Char('d') => {
+                        if let Some(server) = self.selected_server() {
+                            self.actions.push(McpOverlayAction::Remove {
+                                server: server.name.clone(),
+                            });
+                        }
+                    }
+                    _ => return Outcome::Ignored,
                 }
-                _ => return Outcome::Ignored,
-            },
+            }
             InputEvent::Mouse(mouse)
                 if self.area.contains(Position::new(mouse.column, mouse.row)) =>
             {
@@ -176,8 +184,9 @@ impl View for McpOverlay {
                             .list_area
                             .contains(Position::new(mouse.column, mouse.row)) =>
                     {
-                        let index = self.offset
-                            + usize::from(mouse.row.saturating_sub(self.list_area.y)) / 2;
+                        let index = self.offset.saturating_add(
+                            usize::from(mouse.row.saturating_sub(self.list_area.y)) / 2,
+                        );
                         if index < self.catalog.servers.len() {
                             self.selected = index;
                         }

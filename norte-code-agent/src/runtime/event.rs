@@ -6,7 +6,7 @@ use norte::capability::ReasoningRequest;
 use norte::domain::logprob::TokenLogprob;
 use norte::domain::moderation::SafetyRating;
 use norte::domain::part::Part;
-use norte::id::{CallId, Digest, SessionId, ToolName};
+use norte::id::{CallId, Digest, NodeId, SessionId, ToolName};
 use norte::model::GenerationParams;
 use norte::tool::ToolStream;
 use norte_code_wire::{PluginId, PluginMessageRejection};
@@ -120,12 +120,12 @@ pub enum EngineEvent {
         part: Part,
     },
     /// An assistant generation and any interrupted-call results are durable.
-    ///
-    /// Emitted after the commit, before executing tools or consulting end-of-turn
-    /// interceptors. The stored head may be a tool result on interruption.
+    /// Precedes tools and end-of-turn consultation.
     GenerationCommitted {
         /// The session.
         session: SessionId,
+        /// Exact assistant node, even when interrupted tool results changed the head.
+        assistant: NodeId,
         /// The turn the generation belongs to.
         turn: u64,
     },

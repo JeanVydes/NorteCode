@@ -137,12 +137,11 @@ fn last_word(
     let trimmed = input.trim_end();
     let trailing_space = trimmed.len() != input.len();
     let words: Vec<&str> = trimmed.split_ascii_whitespace().collect();
-    if words.len() < head.len() || words[..head.len()] != *head {
+    let Some(rest) = words.strip_prefix(head) else {
         return Vec::new();
-    }
+    };
     // Only the words after the fixed head matter: the last complete one may
     // select a value set, and the incomplete one is what the choices filter on.
-    let rest = &words[head.len()..];
     let (settled, prefix) = if trailing_space {
         (rest, "")
     } else {
@@ -152,7 +151,7 @@ fn last_word(
         (settled, last)
     };
     let previous = settled.last().copied().unwrap_or_default();
-    let fixed = words[..head.len()]
+    let fixed = head
         .iter()
         .chain(settled)
         .copied()

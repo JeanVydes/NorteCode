@@ -75,8 +75,7 @@ pub(in crate::app) fn drain_palette(
         ui::PaletteAction::CycleTheme => cycle_theme(tree, model),
         ui::PaletteAction::Refresh => {
             if let Some(commands) = commands.as_ref() {
-                let _ = commands.try_send(UiCommand::Refresh);
-                let _ = commands.try_send(UiCommand::RefreshViews);
+                super::refresh(commands, model);
             }
         }
         ui::PaletteAction::NewSession => {

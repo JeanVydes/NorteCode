@@ -76,7 +76,7 @@ impl Service {
         event: &EngineEvent,
         request_id: u64,
         key: &SessionKey,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: Option<&mpsc::Sender<ServerEvent>>,
         cancellation: &CancellationToken,
     ) {
         if !matches!(event, EngineEvent::CommitSucceeded { .. }) {
@@ -86,15 +86,15 @@ impl Service {
             return;
         };
         if self
-            .lock_sessions()
-            .get(key)
-            .is_some_and(|record| record.title.is_some())
+            .sessions
+            .read(key, |record| record.durable.title.is_some())
+            .unwrap_or(false)
         {
             return;
         }
         let service = Arc::clone(self);
         let key = key.clone();
-        let tx = tx.clone();
+        let tx = tx.cloned();
         let cancellation = cancellation.clone();
         tokio::spawn(async move {
             match service
@@ -103,7 +103,7 @@ impl Service {
             {
                 Ok(title) => {
                     service
-                        .apply_generated_title(&key, title, request_id, &tx)
+                        .apply_generated_title(&key, title, request_id, tx.as_ref())
                         .await;
                 }
                 Err(error) => {
@@ -148,7 +148,7 @@ impl Service {
         let reasoning = resolve_reasoning(
             self.session_reasoning(key).as_ref(),
             &self.config().reasoning.default,
-            &spec.capabilities.reasoning,
+            spec.capabilities.reasoning(),
         )?;
         let outcome = engine
             .turn(scratch.id)
@@ -178,30 +178,37 @@ impl Service {
         key: &SessionKey,
         title: SessionTitle,
         request_id: u64,
-        tx: &mpsc::Sender<ServerEvent>,
+        tx: Option<&mpsc::Sender<ServerEvent>>,
     ) {
         {
-            let mut sessions = self.lock_sessions();
-            let Some(record) = sessions.get_mut(key) else {
-                return;
-            };
-            if record.title.is_some() {
+            if !self
+                .sessions
+                .edit(key, |record| {
+                    if record.durable.title.is_some() {
+                        return false;
+                    }
+                    record.durable.title = Some(title.as_str().to_owned());
+                    record.durable.title_source = SessionTitleSource::Derived;
+                    true
+                })
+                .unwrap_or(false)
+            {
                 return;
             }
-            record.title = Some(title.as_str().to_owned());
-            record.title_source = SessionTitleSource::Derived;
         }
         if let Err(error) = self.persist(key).await {
-            let mut sessions = self.lock_sessions();
-            if let Some(record) = sessions.get_mut(key)
-                && record.title.as_deref() == Some(title.as_str())
-            {
-                record.title = None;
-                record.title_source = SessionTitleSource::User;
-            }
+            self.sessions.edit(key, |record| {
+                if record.durable.title.as_deref() == Some(title.as_str()) {
+                    record.durable.title = None;
+                    record.durable.title_source = SessionTitleSource::User;
+                }
+            });
             tracing::warn!(session = %key, %error, "could not persist the session title");
             return;
         }
+        let Some(tx) = tx else {
+            return;
+        };
         let _ = emit(
             tx,
             ServerEvent::new(

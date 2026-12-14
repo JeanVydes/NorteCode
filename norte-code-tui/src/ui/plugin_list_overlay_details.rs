@@ -42,11 +42,11 @@ pub(super) fn paint_details(
     let mut row = 0;
     let origin = plugin.source.as_deref().unwrap_or("not recorded");
     write_wrapped(buf, area, row, "Origin", origin, theme.foreground);
-    row += wrapped_rows(origin, area.width);
+    row = row.saturating_add(wrapped_rows(origin, area.width));
 
     let package = plugin.package.as_deref().unwrap_or("not recorded");
     write_wrapped(buf, area, row, "Package", package, theme.foreground);
-    row += wrapped_rows(package, area.width);
+    row = row.saturating_add(wrapped_rows(package, area.width));
 
     let state = format!(
         "{} / {}",
@@ -64,15 +64,15 @@ pub(super) fn paint_details(
         }
     );
     write_wrapped(buf, area, row, "State", &state, theme.foreground);
-    row += 1;
+    row = row.saturating_add(1);
     if let Some(error) = plugin.load_error.as_deref() {
         write_wrapped(buf, area, row, "Load error", error, theme.destructive);
-        row += wrapped_rows(error, area.width);
+        row = row.saturating_add(wrapped_rows(error, area.width));
     }
 
     let tools = list_or_none(&plugin.tools);
     write_wrapped(buf, area, row, "Tools", &tools, theme.foreground);
-    row += wrapped_rows(&tools, area.width);
+    row = row.saturating_add(wrapped_rows(&tools, area.width));
 
     let commands = plugin
         .commands
@@ -81,7 +81,7 @@ pub(super) fn paint_details(
         .collect::<Vec<_>>();
     let commands = list_or_none(&commands);
     write_wrapped(buf, area, row, "Commands", &commands, theme.foreground);
-    row += wrapped_rows(&commands, area.width);
+    row = row.saturating_add(wrapped_rows(&commands, area.width));
 
     let widgets = plugin
         .widgets
@@ -124,7 +124,7 @@ fn write_wrapped(
     for character in value.chars() {
         if line.chars().count() >= value_width {
             paint_detail_line(buf, area, current_row, label, &line, label_width, color);
-            current_row += 1;
+            current_row = current_row.saturating_add(1);
             line.clear();
         }
         line.push(character);
@@ -147,7 +147,7 @@ fn paint_detail_line(
     if row >= area.height {
         return;
     }
-    let y = area.y + row;
+    let y = area.y.saturating_add(row);
     buf.set_stringn(
         area.x,
         y,
@@ -156,7 +156,8 @@ fn paint_detail_line(
         Style::default().fg(color).add_modifier(Modifier::BOLD),
     );
     buf.set_stringn(
-        area.x + u16::try_from(label_width).unwrap_or(u16::MAX),
+        area.x
+            .saturating_add(u16::try_from(label_width).unwrap_or(u16::MAX)),
         y,
         value,
         usize::from(area.width).saturating_sub(label_width),

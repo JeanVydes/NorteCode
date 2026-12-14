@@ -44,7 +44,7 @@ pub(crate) struct Bucket {
 
 impl Bucket {
     fn merge(&mut self, other: &Self) {
-        self.requests += other.requests;
+        self.requests = self.requests.saturating_add(other.requests);
         self.cost += other.cost;
         self.input += other.input;
         self.output += other.output;
@@ -67,15 +67,18 @@ impl Bucket {
 
 /// Merge adjacent buckets until at most `limit` remain.
 fn downsample(buckets: Vec<(String, Bucket)>, limit: usize) -> Vec<(String, Bucket)> {
-    if limit == 0 || buckets.len() <= limit {
+    let Some(divisor) = std::num::NonZeroUsize::new(limit) else {
+        return buckets;
+    };
+    if buckets.len() <= limit {
         return buckets;
     }
-    let base = buckets.len() / limit;
-    let extra = buckets.len() % limit;
+    let base = buckets.len() / divisor;
+    let extra = buckets.len() % divisor;
     let mut merged = Vec::with_capacity(limit);
     let mut source = buckets.into_iter();
     for group in 0..limit {
-        let size = base + usize::from(group < extra);
+        let size = base.saturating_add(usize::from(group < extra));
         let Some(mut current) = source.next() else {
             break;
         };
@@ -130,7 +133,7 @@ pub(crate) fn series(
         };
         for bucket in source {
             let entry = buckets.entry(bucket.bucket.clone()).or_default();
-            entry.requests += bucket.requests;
+            entry.requests = entry.requests.saturating_add(bucket.requests);
             entry.cost += bucket.cost;
             entry.input += bucket.input as f64;
             entry.prompt += bucket.input as f64;
@@ -138,14 +141,18 @@ pub(crate) fn series(
             entry.output += bucket.output as f64;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             {
-                entry.duration_total += bucket.duration_avg_ms as u64 * bucket.duration_n;
+                entry.duration_total = entry.duration_total.saturating_add(
+                    (bucket.duration_avg_ms as u64).saturating_mul(bucket.duration_n),
+                );
             }
-            entry.duration_samples += bucket.duration_n;
+            entry.duration_samples = entry.duration_samples.saturating_add(bucket.duration_n);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             {
-                entry.first_output_total += bucket.ttft_avg_ms as u64 * bucket.ttft_n;
+                entry.first_output_total = entry
+                    .first_output_total
+                    .saturating_add((bucket.ttft_avg_ms as u64).saturating_mul(bucket.ttft_n));
             }
-            entry.first_output_samples += bucket.ttft_n;
+            entry.first_output_samples = entry.first_output_samples.saturating_add(bucket.ttft_n);
         }
     }
 
@@ -219,7 +226,7 @@ pub(crate) fn chart_window(
     }
     let cell_width = (2.0 * x_zoom).round().clamp(1.0, 16.0) as u16;
     let plot_width = width.saturating_sub(11).max(1);
-    let visible = usize::from(plot_width / cell_width).max(1);
+    let visible = usize::from(plot_width.checked_div(cell_width).unwrap_or(1)).max(1);
     let end = total.saturating_sub(scroll_back).max(1);
     (end.saturating_sub(visible), end)
 }

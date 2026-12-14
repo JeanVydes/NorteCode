@@ -152,22 +152,7 @@ pub(super) async fn download_session_output(
         axum::http::header::ACCEPT_RANGES,
         HeaderValue::from_static("bytes"),
     );
-    match range {
-        Some((start, end)) => {
-            if let Ok(value) =
-                HeaderValue::from_str(&format!("bytes {start}-{end}/{}", bytes.len()))
-            {
-                response_headers.insert(axum::http::header::CONTENT_RANGE, value);
-            }
-            (
-                StatusCode::PARTIAL_CONTENT,
-                response_headers,
-                Bytes::copy_from_slice(&bytes[start..=end]),
-            )
-                .into_response()
-        }
-        None => (StatusCode::OK, response_headers, Bytes::from(bytes)).into_response(),
-    }
+    bytes_response(range, bytes, response_headers)
 }
 
 pub(super) async fn download_artifact(
@@ -240,22 +225,7 @@ pub(super) async fn download_export(
         axum::http::header::ACCEPT_RANGES,
         HeaderValue::from_static("bytes"),
     );
-    match range {
-        Some((start, end)) => {
-            if let Ok(value) =
-                HeaderValue::from_str(&format!("bytes {start}-{end}/{}", bytes.len()))
-            {
-                response_headers.insert(axum::http::header::CONTENT_RANGE, value);
-            }
-            (
-                StatusCode::PARTIAL_CONTENT,
-                response_headers,
-                Bytes::copy_from_slice(&bytes[start..=end]),
-            )
-                .into_response()
-        }
-        None => (StatusCode::OK, response_headers, Bytes::from(bytes)).into_response(),
-    }
+    bytes_response(range, bytes, response_headers)
 }
 
 pub(super) async fn import_bundle(
@@ -316,7 +286,8 @@ pub(crate) fn parse_byte_range(value: &str, total: usize) -> Result<Option<(usiz
     let Some(range) = value.strip_prefix("bytes=") else {
         return Err(());
     };
-    if range.contains(',') || total == 0 {
+    let last = total.checked_sub(1).ok_or(())?;
+    if range.contains(',') {
         return Err(());
     }
     let (start, end) = range.split_once('-').ok_or(())?;
@@ -325,13 +296,13 @@ pub(crate) fn parse_byte_range(value: &str, total: usize) -> Result<Option<(usiz
         if suffix == 0 {
             return Err(());
         }
-        (total.saturating_sub(suffix), total - 1)
+        (total.saturating_sub(suffix), last)
     } else {
         let start = start.parse::<usize>().map_err(|_| ())?;
         let end = if end.is_empty() {
-            total - 1
+            last
         } else {
-            end.parse::<usize>().map_err(|_| ())?.min(total - 1)
+            end.parse::<usize>().map_err(|_| ())?.min(last)
         };
         (start, end)
     };
@@ -384,5 +355,31 @@ pub(super) async fn download_session_artifact(
             tracing::warn!(%error, %session, "could not read session artifact");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+fn bytes_response(
+    range: Option<(usize, usize)>,
+    bytes: Vec<u8>,
+    mut response_headers: HeaderMap,
+) -> Response {
+    match range {
+        Some((start, end)) => {
+            let Some(part) = bytes.get(start..=end) else {
+                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            };
+            if let Ok(value) =
+                HeaderValue::from_str(&format!("bytes {start}-{end}/{}", bytes.len()))
+            {
+                response_headers.insert(axum::http::header::CONTENT_RANGE, value);
+            }
+            (
+                StatusCode::PARTIAL_CONTENT,
+                response_headers,
+                Bytes::copy_from_slice(part),
+            )
+                .into_response()
+        }
+        None => (StatusCode::OK, response_headers, Bytes::from(bytes)).into_response(),
     }
 }

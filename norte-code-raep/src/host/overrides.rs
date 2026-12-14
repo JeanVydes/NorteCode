@@ -12,7 +12,7 @@ use super::HostError;
 /// host cannot honour gets an error naming it rather than a silent no-op.
 pub(crate) type OverrideParts = (Option<norte_code_wire::Reasoning>, Option<(String, String)>);
 
-pub(crate) fn decode_override(decoded: &AgentOverride) -> OverrideParts {
+pub(crate) fn decode_override(decoded: &AgentOverride) -> Result<OverrideParts, HostError> {
     let reasoning = decoded.reasoning.as_ref().map(decode_reasoning_override);
     let model = match (decoded.model.clone(), decoded.provider.clone()) {
         (Some(model), provider) => {
@@ -21,7 +21,8 @@ pub(crate) fn decode_override(decoded: &AgentOverride) -> OverrideParts {
         (None, Some(provider)) => Some((provider, String::new())),
         (None, None) => None,
     };
-    (reasoning, model)
+    validate_override(reasoning.as_ref(), model.as_ref())?;
+    Ok((reasoning, model))
 }
 
 /// Rejects override values this host cannot honour.

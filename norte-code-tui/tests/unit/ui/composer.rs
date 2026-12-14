@@ -61,7 +61,8 @@ fn consecutive_duplicates_are_collapsed() {
     let mut history = History::default();
     history.push("same");
     history.push("same");
-    assert_eq!(history.entries.len(), 1);
+    assert_eq!(history.older("draft").as_deref(), Some("same"));
+    assert_eq!(history.older("same"), None);
 }
 
 #[test]
@@ -71,7 +72,7 @@ fn push_resets_an_active_browse() {
     history.push("two");
     assert_eq!(history.older("draft").as_deref(), Some("two"));
     history.push("three");
-    assert_eq!(history.browse, None);
+    assert_eq!(history.newer(), None);
     assert_eq!(history.older("x").as_deref(), Some("three"));
 }
 

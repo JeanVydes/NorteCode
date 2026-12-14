@@ -1,48 +1,66 @@
-//! Transport-neutral client contract for Norte Code.
-//!
-//! The client is expressed in terms of `norte-code-wire` requests and events,
-//! and it is the only place that turns RAEP frames into those events. Every
-//! client — a native process or a wasm UI — decodes through [`decode_frame`]
-//! and [`take_sse_events`]; only the transport differs, and that is the one
-//! thing a platform has to supply.
-//!
-//! The implementation is split by what it is made of: the frames a server
-//! sends ([`frame`]), the canonical payloads inside them ([`canonical`]), the
-//! mapping onto wire events ([`decode`]), the SSE reader ([`sse`]), the error
-//! type ([`error`]), the trait every adapter implements ([`agent`]), and the
-//! HTTP adapter itself, compiled only with the `native` feature ([`remote`]).
-
+//! Norte Code projections and native RAEP 2 client operations.
+//! Correlation, transport, ACKs and replay are owned by the upstream client.
 #![forbid(unsafe_code)]
 
-pub(crate) mod agent;
+/// Domain summaries shared by presentation clients, not a transport.
+#[path = "api/types.rs"]
 pub mod api;
-pub(crate) mod canonical;
-pub mod config;
-pub(crate) mod decode;
-pub(crate) mod error;
-pub(crate) mod frame;
-pub(crate) mod host_error;
+mod projection;
 #[cfg(feature = "native")]
-pub(crate) mod remote;
-pub(crate) mod sse;
-pub(crate) mod upload;
+pub mod prompt;
+mod received;
+pub use projection::SessionProjection;
+/// Typed validation for private, display-only controller records.
+#[cfg(feature = "native")]
+pub mod review;
+mod upload;
 
-pub use agent::{AgentClient, EventStream, SessionSummary, into_session_info};
 pub use api::{
-    ApiError, CLIENT_NAME, CatalogDetail, CommandResponse, CostReport, CreateSessionRequest,
-    Endpoint, HealthStatus, Liveness, McpCatalog, PluginChange, PluginSummary, ProtocolInfo,
-    Readiness, RemoteError, RenameSessionRequest, RestClient, ServerInfo, ServerLimits,
-    SkillCatalog, TelemetryQuery, ToolRule, now_millis,
+    CatalogDetail, CostReport, HealthStatus, Liveness, McpCatalog, PluginChange, PluginSummary,
+    ProtocolInfo, Readiness, RemoteSessionStats, ServerInfo, ServerLimits, SkillCatalog,
+    TelemetryQuery, ToolRule,
 };
-pub use decode::{DecodedEvent, decode_frame, history_items};
-pub use error::ClientError;
-pub use host_error::HostError;
-pub use raep_types::TurnId;
-#[cfg(feature = "native")]
-pub use remote::{RemoteClient, RemoteSessionStats};
-pub use sse::take_sse_events;
+pub use norte_code_wire::{PublicTurnId, SessionSummary};
+pub use received::{DecodedEvent, ReceivedEvent, ReceivedKind};
 pub use upload::{input_part_kind, mime_of_path, modality_of, modality_word, upload_part};
+/// Converts a session summary into the protocol's session info shape.
+#[must_use]
+pub fn into_session_info(summary: SessionSummary) -> norte_code_wire::SessionInfo {
+    norte_code_wire::SessionInfo {
+        session: norte_code_wire::SessionKey::new(summary.session_id),
+        title: summary.title,
+        title_source: summary.title_source,
+        provider: None,
+        model: None,
+        created_at: None,
+        updated_at: None,
+        last_activity_at: summary.last_activity_at.and_then(|milliseconds| {
+            chrono::DateTime::from_timestamp_millis(milliseconds).map(|moment| moment.to_rfc3339())
+        }),
+        turn_count: None,
+        phase: norte_code_wire::Phase::Idle,
+        reasoning: None,
+        parent: None,
+        archived: summary.archived,
+    }
+}
+
+/// Read domain history from a stored page, preserving every item's provenance.
+/// This does not accept or interpret a protocol envelope.
+///
+/// # Errors
+/// Returns a shape error for a malformed domain page.
+pub fn history_items(
+    payload: &serde_json::Value,
+) -> Result<Vec<norte_code_wire::HistoryItem>, serde_json::Error> {
+    serde_json::from_value::<norte_code_wire::HistoryPagePayload>(payload.clone())
+        .map(|page| page.into_page().items)
+}
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
-mod tests;
+#[path = "../tests/flows/session_creation.rs"]
+mod session_creation;
+
+#[cfg(test)]
+#[path = "../tests/unit/history.rs"]
+mod history_tests;

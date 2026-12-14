@@ -5,6 +5,9 @@ use thiserror::Error;
 /// Errors raised while translating or executing a RAEP frame.
 #[derive(Debug, Error)]
 pub enum HostError {
+    /// The authenticated principal lacks the required host capability.
+    #[error("not authorized for this operation")]
+    Forbidden,
     /// The frame is invalid or cannot be used in the current connection state.
     #[error("invalid frame: {0}")]
     InvalidFrame(String),
@@ -14,6 +17,9 @@ pub enum HostError {
     /// A frame id or turn id was reused for a different request.
     #[error("idempotency conflict: {0}")]
     IdempotencyConflict(String),
+    /// The mutation completed, but its response exceeded the reply-cache limit.
+    #[error("request already completed; its response was too large to retain")]
+    ResponseNotRetained,
     /// A turn was requested while the session was occupied under reject policy.
     #[error("session is busy")]
     SessionBusy,
@@ -21,7 +27,7 @@ pub enum HostError {
     #[error("turn is not active")]
     TurnNotActive,
     /// The Norte Code service rejected a request before streaming it.
-    #[error("service request failed")]
+    #[error("service request failed: {0}")]
     Service(#[source] ServiceFailure),
     /// Replay is unavailable for the requested sequence.
     #[error("replay unavailable: {0}")]
@@ -37,7 +43,7 @@ pub enum HostError {
     Artifact(#[from] crate::host::ArtifactError),
     /// Upload metadata storage failed.
     #[error(transparent)]
-    Upload(#[from] norte_code_protocol::uploads::UploadError),
+    Upload(#[from] norte_code_core::uploads::UploadError),
     /// The session named by the frame does not exist.
     #[error("session not found")]
     SessionNotFound,

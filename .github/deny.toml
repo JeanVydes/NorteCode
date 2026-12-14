@@ -1,0 +1,29 @@
+# Roots outside crates.io must be reviewed explicitly. Cargo.lock fixes each
+# source revision; exceptions below are limited to the named crate or advisory.
+[advisories]
+version = 2
+# Track removal in guide/src/reference/dependency-policy.md; review by 2027-01-09.
+ignore = [{ id = "RUSTSEC-2026-0543", reason = "Temporary migration of existing chrono wire/store/calendar uses, including SQLx and SeaORM" }]
+
+[licenses]
+version = 2
+exceptions = [{ name = "webpki-roots", version = "=1.0.12", allow = ["CDLA-Permissive-2.0"] }]
+allow = [
+    "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+    "BSL-1.0", "CC0-1.0", "ISC", "MIT", "MPL-2.0", "Unicode-3.0", "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+# Cargo reports exact local paths and revision-pinned git URLs as version "*".
+# tools/architecture_check.py rejects floating registry or Git declarations.
+wildcards = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    "https://github.com/JeanVydes/Norte",
+    "https://github.com/JeanVydes/RAEP",
+    "https://github.com/JeanVydes/terminalui",
+]

@@ -34,13 +34,15 @@ impl PluginArtifact {
                     "plugin artifacts require inline bytes".to_owned(),
                 ));
             };
-            if bytes.is_empty() || bytes.len() > remaining {
-                return Err(norte::Error::InvalidInput(
-                    "plugin artifacts exceed the per-call byte limit or contain an empty file"
-                        .to_owned(),
-                ));
-            }
-            remaining -= bytes.len();
+            remaining = remaining
+                .checked_sub(bytes.len())
+                .filter(|_| !bytes.is_empty())
+                .ok_or_else(|| {
+                    norte::Error::InvalidInput(
+                        "plugin artifacts exceed the per-call byte limit or contain an empty file"
+                            .to_owned(),
+                    )
+                })?;
         }
         let mut published = Vec::new();
         for mut media in artifacts {

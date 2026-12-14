@@ -47,7 +47,7 @@ END = "<!-- end generated -->"
 
 def schema() -> dict:
     out = subprocess.run(
-        ["cargo", "run", "-q", "-p", "norte-code-cli", "--bin", "norte-schema"],
+        ["cargo", "run", "--locked", "-q", "-p", "norte-code-cli", "--bin", "norte-schema"],
         cwd=ROOT,
         check=True,
         capture_output=True,

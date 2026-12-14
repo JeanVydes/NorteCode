@@ -26,18 +26,10 @@ impl Service {
         if restore_workspace {
             return Err(ServiceError::History("SNAPSHOT_NOT_FOUND".to_owned()));
         }
-        let to_turn = to_turn_id
-            .strip_prefix("turn_")
-            .unwrap_or(to_turn_id)
-            .parse::<u64>()
-            .map_err(|_| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
-        let (session_id, phase, boundaries) = {
-            let sessions = self.lock_sessions();
-            let record = sessions
-                .get(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            (record.id, record.phase, record.turn_boundaries.clone())
-        };
+        let to_turn = self
+            .history_turn_number(key, to_turn_id)
+            .ok_or_else(|| ServiceError::History("TURN_NOT_FOUND".to_owned()))?;
+        let (_, _, phase) = self.require_record(key)?;
         if phase != ProtocolPhase::Idle {
             if !cancel_pending || !self.cancel_turn(key) {
                 return Err(ServiceError::History(
@@ -60,6 +52,20 @@ impl Service {
                 ServiceError::History("REWIND_BLOCKED: turn cancellation timed out".to_owned())
             })?;
         }
+        // A cancellation's idle notification can precede the runner releasing
+        // its admission. Never move the graph while its final checkpoint is in flight.
+        let _owner = if cancel_pending {
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.turns.admit(key))
+                .await
+                .map_err(|_| ServiceError::SessionBusy)??
+        } else {
+            self.turns.try_admit(key)?
+        };
+        self.recover_pending_terminal(key).await?;
+        let (session_id, boundaries) = self
+            .sessions
+            .read(key, |r| (r.id(), r.durable.turn_boundaries.clone()))
+            .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         if self.jobs.any_running(session_id) {
             if !cancel_pending {
                 return Err(ServiceError::History(
@@ -101,14 +107,24 @@ impl Service {
         }
         let rewound_ids: Vec<String> = rewound
             .iter()
-            .map(|boundary| format!("turn_{}", boundary.turn))
+            .map(|boundary| {
+                boundary
+                    .public_id
+                    .as_ref()
+                    .map_or_else(|| format!("turn_{}", boundary.turn), ToString::to_string)
+            })
             .collect();
         let history = self.session_history_with_turns(key).await?;
         let archived: Vec<_> = history
             .into_iter()
             .filter_map(|(turn, role, kind, text, timestamp, call_id)| {
-                turn.filter(|turn| rewound_ids.contains(&format!("turn_{turn}")))
-                    .map(|turn| (turn, role, kind, text, timestamp, call_id))
+                let n = turn?;
+                let boundary = rewound.iter().find(|b| b.turn == n)?;
+                let mut row = norte_code_core::session_stats::RewoundItem::from((
+                    n, role, kind, text, timestamp, call_id,
+                ));
+                row.public_id.clone_from(&boundary.public_id);
+                Some(row)
             })
             .collect();
         // Tool calls in the removed turns are reported, not refused.
@@ -161,27 +177,26 @@ impl Service {
             })
             .await?;
         {
-            let mut sessions = self.lock_sessions();
-            let record = sessions
-                .get_mut(key)
-                .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
-            record.turn_boundaries = boundaries
-                .iter()
-                .filter(|boundary| boundary.turn <= kept_turn)
-                .filter_map(|boundary| {
-                    let old_head = boundary.head?;
-                    let head = remapped
-                        .iter()
-                        .find_map(|(old, new)| (*old == old_head).then_some(*new))?;
-                    Some(TurnBoundary {
-                        turn: boundary.turn,
-                        session: session_id,
-                        head: Some(head),
+            self.sessions.require_mut(key, |record| {
+                record.durable.turn_boundaries = boundaries
+                    .iter()
+                    .filter(|boundary| boundary.turn <= kept_turn)
+                    .filter_map(|boundary| {
+                        let old_head = boundary.head?;
+                        let head = remapped
+                            .iter()
+                            .find_map(|(old, new)| (*old == old_head).then_some(*new))?;
+                        Some(TurnBoundary {
+                            public_id: boundary.public_id.clone(),
+                            turn: boundary.turn,
+                            session: session_id,
+                            head: Some(head),
+                        })
                     })
-                })
-                .collect();
-            record.rewound_history.extend(archived);
-            record.compacted_from = None;
+                    .collect();
+                record.durable.rewound_history.extend(archived);
+                record.durable.compacted_from = None;
+            })?;
         }
         self.persist(key).await?;
         Ok(rewound_ids)
@@ -200,25 +215,32 @@ impl Service {
         key: &SessionKey,
         turn_ids: &[String],
     ) -> Vec<norte_code_wire::SideEffect> {
-        let sessions = self.lock_sessions();
-        let Some(record) = sessions.get(key) else {
-            return Vec::new();
-        };
-        record
-            .rewound_history
-            .iter()
-            .filter(|(turn, _, kind, _, _, _)| {
-                *kind == norte_code_wire::ReplayedKind::ToolCall
-                    && turn_ids.contains(&format!("turn_{turn}"))
-            })
-            .map(|(_, _, _, text, _, _)| {
-                let (name, arguments) = text.split_once(' ').unwrap_or((text.as_str(), ""));
-                norte_code_wire::SideEffect {
-                    tool_call_id: String::new(),
-                    tool_name: name.trim().to_owned(),
-                    side_effects: arguments.trim().to_owned(),
-                }
-            })
-            .collect()
+        self.sessions.inspect(|sessions| {
+            let Some(record) = sessions.get(key) else {
+                return Vec::new();
+            };
+            record
+                .durable
+                .rewound_history
+                .iter()
+                .filter(|row| {
+                    row.kind == norte_code_wire::ReplayedKind::ToolCall
+                        && turn_ids.contains(
+                            &row.public_id
+                                .as_ref()
+                                .map_or_else(|| format!("turn_{}", row.turn), ToString::to_string),
+                        )
+                })
+                .map(|row| {
+                    let (name, arguments) =
+                        row.text.split_once(' ').unwrap_or((row.text.as_str(), ""));
+                    norte_code_wire::SideEffect {
+                        tool_call_id: String::new(),
+                        tool_name: name.trim().to_owned(),
+                        side_effects: arguments.trim().to_owned(),
+                    }
+                })
+                .collect()
+        })
     }
 }

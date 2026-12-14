@@ -27,6 +27,8 @@ pub(crate) struct HostOverlay {
     #[serde(skip)]
     scroll_limit: usize,
     #[serde(skip)]
+    page_rows: usize,
+    #[serde(skip)]
     elapsed: Duration,
 }
 
@@ -86,15 +88,18 @@ impl View for HostOverlay {
         if !self.open {
             return;
         }
+        let area = area.intersection(buf.area);
         self.area = area;
+        self.page_rows = 0;
         let width = area.width.saturating_sub(4).min(92);
         let height = area.height.saturating_sub(2).min(36);
         if width < 8 || height < 5 {
             return;
         }
         let rect = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
+            area.x.saturating_add(area.width.saturating_sub(width) / 2),
+            area.y
+                .saturating_add(area.height.saturating_sub(height) / 2),
             width,
             height,
         );
@@ -131,10 +136,14 @@ impl View for HostOverlay {
         let value_width = usize::from(inner.width.saturating_sub(label_width));
         let rows = wrap_fields(&self.fields, value_width);
         let visible = usize::from(inner.height.saturating_sub(3));
+        self.page_rows = visible;
         self.scroll_limit = rows.len().saturating_sub(visible.max(1));
         self.scroll = self.scroll.min(self.scroll_limit);
         for (row, (label, value)) in rows.iter().skip(self.scroll).take(visible).enumerate() {
-            let y = inner.y + 1 + u16::try_from(row).unwrap_or(0);
+            let y = inner
+                .y
+                .saturating_add(1)
+                .saturating_add(u16::try_from(row).unwrap_or(0));
             buf.set_stringn(
                 inner.x,
                 y,
@@ -143,7 +152,7 @@ impl View for HostOverlay {
                 Style::default().fg(theme.muted),
             );
             buf.set_stringn(
-                inner.x + label_width,
+                inner.x.saturating_add(label_width),
                 y,
                 value,
                 value_width,
@@ -163,16 +172,23 @@ impl View for HostOverlay {
             return Outcome::Ignored;
         }
         match event {
-            InputEvent::Key(key) => match key.code {
-                KeyCode::Esc => self.open = false,
-                KeyCode::Up | KeyCode::Char('k') => self.move_scroll(-1),
-                KeyCode::Down | KeyCode::Char('j') => self.move_scroll(1),
-                KeyCode::PageUp => self.move_scroll(-10),
-                KeyCode::PageDown => self.move_scroll(10),
-                KeyCode::Home => self.scroll = 0,
-                KeyCode::End => self.scroll = self.scroll_limit,
-                _ => return Outcome::Ignored,
-            },
+            InputEvent::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                match key.code {
+                    KeyCode::Esc => self.open = false,
+                    KeyCode::Up | KeyCode::Char('k') => self.move_scroll(-1),
+                    KeyCode::Down | KeyCode::Char('j') => self.move_scroll(1),
+                    KeyCode::PageUp => self.move_scroll(
+                        isize::try_from(self.page_rows.max(1))
+                            .unwrap_or(isize::MAX)
+                            .saturating_neg(),
+                    ),
+                    KeyCode::PageDown => self
+                        .move_scroll(isize::try_from(self.page_rows.max(1)).unwrap_or(isize::MAX)),
+                    KeyCode::Home => self.scroll = 0,
+                    KeyCode::End => self.scroll = self.scroll_limit,
+                    _ => return Outcome::Ignored,
+                }
+            }
             InputEvent::Mouse(mouse)
                 if self.area.contains(Position::new(mouse.column, mouse.row)) =>
             {
@@ -192,11 +208,11 @@ fn wrap_fields(fields: &[Field], value_width: usize) -> Vec<(&str, String)> {
     let mut rows = Vec::new();
     for field in fields {
         let mut text = String::new();
-        let mut width = 0;
+        let mut width = 0usize;
         let mut first = true;
         for character in field.value.chars() {
             let character_width = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
-            if width + character_width > value_width && !text.is_empty() {
+            if width.saturating_add(character_width) > value_width && !text.is_empty() {
                 rows.push((
                     if first { field.label.as_str() } else { "" },
                     std::mem::take(&mut text),
@@ -206,7 +222,7 @@ fn wrap_fields(fields: &[Field], value_width: usize) -> Vec<(&str, String)> {
             }
             if character_width <= value_width {
                 text.push(character);
-                width += character_width;
+                width = width.saturating_add(character_width);
             }
         }
         rows.push((if first { field.label.as_str() } else { "" }, text));

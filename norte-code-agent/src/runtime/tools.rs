@@ -32,6 +32,7 @@ impl Harness {
         session: &mut Session,
         sender: &mpsc::Sender<EngineEvent>,
         cancellation: &CancellationToken,
+        has_origin: bool,
     ) -> Result<()> {
         let head = session
             .head
@@ -60,6 +61,13 @@ impl Harness {
             for call in &calls {
                 if cancellation.is_cancelled() {
                     break;
+                }
+                if self.authorization.is_some() && !has_origin {
+                    let reason =
+                        "original tool registration unavailable; request a fresh invocation"
+                            .to_owned();
+                    results.push(self.refused_call(session, sender, call, reason).await);
+                    continue;
                 }
                 if let Some(reason) = self
                     .refuse_call(session, sender, history.as_deref(), call)
@@ -182,6 +190,25 @@ impl Harness {
     ) -> Result<()> {
         let tool_name = call.name.clone();
 
+        let claim = if let Some(policy) = &self.authorization {
+            let claim = tokio::select! {
+                biased;
+                () = cancellation.cancelled() => Err(CALL_CANCELLED_REASON.to_owned()),
+                result = policy.prepare(turn.session.id, turn.session.turn, call) => result,
+            };
+            match claim {
+                Ok(claim) => Some(claim),
+                Err(reason) => {
+                    results.push(
+                        self.refused_call(turn.session, turn.sender, call, reason)
+                            .await,
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
         let metadata = self
             .call_metadata(turn.session, call, &tool_name, &call.arguments)
             .await;
@@ -195,9 +222,8 @@ impl Harness {
             },
             PreparedCall {
                 call: call.clone(),
-                tool: tool_name,
-                arguments: call.arguments.clone(),
                 metadata,
+                claim,
             },
             cancellation.clone(),
         )

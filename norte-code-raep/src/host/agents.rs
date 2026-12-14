@@ -2,8 +2,7 @@
 
 use crate::NorteCodeExtension;
 use crate::payloads::payload;
-use norte_code_wire::{ClientRequest, ClientRequestKind};
-use raep_types::{Envelope, FrameType, StandardFrameType, WIRE_VERSION};
+use raep_types::{Envelope, StandardFrameType, WIRE_VERSION};
 use serde_json::Value;
 
 #[allow(clippy::wildcard_imports)]
@@ -18,43 +17,70 @@ use capabilities::{
 use super::NorteCodeRaepHost;
 
 impl NorteCodeRaepHost {
-    /// Returns the `agent_summary` for every agent this host serves.
+    /// The one principal that may administer this host.
+    pub const ADMIN_PRINCIPAL: &'static str = "admin";
+
+    /// Whether a principal may run host-wide operations.
+    ///
+    /// Deleting every session, installing a plugin or changing global
+    /// configuration is not something a session owner can do to the host.
+    /// A host with no authentication has one trust domain - the local user -
+    /// and nothing to distinguish, so everyone is an administrator there.
     #[must_use]
-    pub fn agents(&self) -> Vec<Value> {
-        let mut ids = self.services.keys().cloned().collect::<Vec<_>>();
-        ids.sort();
-        ids.into_iter()
-            .map(|id| {
-                let service = &self.services[&id];
-                let (provider, model) = configured_agent_model_refs(service);
-                let spec = service.default_spec();
-                payload(norte_code_wire::AgentSummary {
-                    id: id.clone(),
-                    version: self.config.server_version.clone(),
-                    capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
-                    provider,
-                    model,
-                    profile: Some(agent_profile_summary(service)),
-                })
-            })
+    pub fn is_administrator(&self, principal: &str) -> bool {
+        !self.authentication_enabled() || principal == Self::ADMIN_PRINCIPAL
+    }
+
+    /// Returns the `agent_summary` for every agent this host serves.
+    ///
+    /// Only the agents the principal may use are listed: an agent the
+    /// configuration restricts to another principal is not advertised.
+    #[must_use]
+    pub fn agents(&self, principal: &str) -> Vec<Value> {
+        self.runtime
+            .agent_ids()
+            .into_iter()
+            .filter_map(|id| self.agent_summary(&id, principal).map(payload))
             .collect()
+    }
+
+    fn agent_summary(&self, id: &str, principal: &str) -> Option<norte_code_wire::AgentSummary> {
+        if !self.principal_may_use_agent(principal, id) {
+            return None;
+        }
+        let profile = self.runtime.profile(id).ok()?;
+        let spec = self
+            .runtime
+            .service
+            .configured_profile_spec(&profile)
+            .ok()
+            .flatten();
+        let (provider, model) = configured_agent_model_refs(&profile, spec.as_ref());
+        Some(norte_code_wire::AgentSummary {
+            id: id.to_owned(),
+            version: self.config.server_version.clone(),
+            capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
+            profile: Some(agent_profile_summary(profile)),
+            provider,
+            model,
+        })
+    }
+
+    /// Whether a principal may use an agent.
+    ///
+    /// The host has one trust domain today, so every authenticated principal
+    /// may use every configured agent; the check is the one place a per-agent
+    /// restriction would be added, so callers never assume it is open.
+    #[must_use]
+    pub fn principal_may_use_agent(&self, _principal: &str, agent_id: &str) -> bool {
+        self.runtime.profile(agent_id).is_ok()
     }
     /// Returns one `agent_summary` and its latest version, or `None` when the
     /// agent is unknown.
     #[must_use]
-    pub fn agent(&self, agent_id: &str) -> Option<Value> {
-        let service = self.services.get(agent_id)?;
-        let spec = service.default_spec();
-        let (provider, model) = configured_agent_model_refs(service);
+    pub fn agent(&self, agent_id: &str, principal: &str) -> Option<Value> {
         Some(payload(AgentDetail {
-            agent: norte_code_wire::AgentSummary {
-                id: agent_id.to_owned(),
-                version: self.config.server_version.clone(),
-                capabilities: agent_capabilities(spec.as_ref(), self.uploads_enabled()),
-                provider,
-                model,
-                profile: Some(agent_profile_summary(service)),
-            },
+            agent: self.agent_summary(agent_id, principal)?,
             latest_version: AgentVersion {
                 version: &self.config.server_version,
                 created_at: 0,
@@ -64,8 +90,10 @@ impl NorteCodeRaepHost {
     }
     /// Returns the versions an agent has, or `None` when the agent is unknown.
     #[must_use]
-    pub fn agent_versions(&self, agent_id: &str) -> Option<Value> {
-        self.services.get(agent_id)?;
+    pub fn agent_versions(&self, agent_id: &str, principal: &str) -> Option<Value> {
+        if !self.principal_may_use_agent(principal, agent_id) {
+            return None;
+        }
         Some(payload(AgentVersions {
             versions: vec![AgentVersion {
                 version: &self.config.server_version,
@@ -83,7 +111,7 @@ impl NorteCodeRaepHost {
     #[must_use]
     pub async fn quota(&self, principal: &str) -> Value {
         let sessions = {
-            let state = self.state.lock().await;
+            let state = self.principals.lock().await;
             state
                 .session_owners
                 .values()
@@ -158,9 +186,10 @@ impl NorteCodeRaepHost {
     #[must_use]
     pub fn info(&self) -> Value {
         let default_model = match self
-            .services
-            .get(&self.config.agent_id)
-            .and_then(|service| service.default_spec())
+            .runtime
+            .profile(&self.config.agent_id)
+            .ok()
+            .and_then(|_| self.runtime.service.default_spec())
         {
             Some(spec) => payload(ModelRef {
                 provider: &spec.provider,
@@ -192,7 +221,7 @@ impl NorteCodeRaepHost {
                 max_export_bytes: self.config.max_export_bytes,
                 export_ttl_s: self.config.export_ttl_s,
             },
-            agents: self.services.keys().cloned().collect::<Vec<_>>(),
+            agents: self.runtime.agent_ids(),
             default_agent: &self.config.agent_id,
             default_model,
         })
@@ -203,7 +232,7 @@ impl NorteCodeRaepHost {
         payload(ReadinessPayload {
             status: ReadinessStatus::Ready,
             agent_id: &self.config.agent_id,
-            agents: self.services.len(),
+            agents: self.runtime.agent_ids().len(),
             replay: true,
             artifacts: self.artifact_store.is_some(),
             limits: norte_code_wire::ReadinessLimits {
@@ -211,143 +240,5 @@ impl NorteCodeRaepHost {
                 command_timeout_ms: self.config.command_timeout_ms,
             },
         })
-    }
-    /// Returns a structured telemetry report for operational dashboards.
-    ///
-    /// The command remains the source of truth for the records. This method
-    /// adds stable aggregate counters without changing the streaming wire
-    /// event consumed by existing clients.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the telemetry command cannot be routed or its
-    /// response cannot be serialized.
-    pub async fn telemetry_report(
-        &self,
-        query: &norte_code_wire::request_query::RequestQuery,
-        principal: &str,
-    ) -> Result<Value, HostError> {
-        let request = ClientRequest {
-            request_id: 0,
-            kind: ClientRequestKind::ListTelemetry {
-                query: query.clone(),
-            },
-        };
-        let frame = Envelope::new(
-            FrameType::Extension(NorteCodeExtension::Command.as_str().to_owned()),
-            serde_json::to_value(request)?,
-            now_millis(),
-        );
-        let frames = self.handle_as(frame, Some(principal)).await?;
-        // The telemetry records are the service's own `RequestRecord` struct
-        // inside the canonical `service_data` payload: decode them through
-        // the type instead of reading token counters by string key.
-        let records: Vec<norte_code_protocol::request_record::RequestRecord> = frames
-            .iter()
-            .find_map(|frame| {
-                let event: norte_code_wire::CanonicalEventPayload<
-                    norte_code_wire::CanonicalServiceData<
-                        Vec<norte_code_protocol::request_record::RequestRecord>,
-                    >,
-                > = serde_json::from_value(frame.payload.clone()).ok()?;
-                matches!(
-                    event.event,
-                    norte_code_wire::CanonicalEvent::ServiceData {
-                        kind: norte_code_wire::ServiceDataKind::Telemetry
-                    }
-                )
-                .then_some(event.payload.data)
-            })
-            .unwrap_or_default();
-        let mut input_tokens = 0_u64;
-        let mut output_tokens = 0_u64;
-        let mut cache_read_tokens = 0_u64;
-        let mut cache_write_tokens = 0_u64;
-        let mut errors = 0_u64;
-        let mut cancelled = 0_u64;
-        let mut duration_ms = 0_u64;
-        let mut duration_samples = 0_u64;
-        let mut cost_usd = 0.0_f64;
-        for row in &records {
-            input_tokens += row.input_tokens.unwrap_or(0);
-            output_tokens += row.output_tokens.unwrap_or(0);
-            cache_read_tokens += row.cache_read_tokens.unwrap_or(0);
-            cache_write_tokens += row.cache_write_tokens.unwrap_or(0);
-            if row
-                .metadata
-                .get("source")
-                .and_then(serde_json::Value::as_str)
-                != Some("history")
-            {
-                duration_ms = duration_ms.saturating_add(row.duration_ms);
-                duration_samples = duration_samples.saturating_add(1);
-            }
-            cost_usd += row.cost_usd.unwrap_or(0.0);
-            match row.status {
-                norte_code_protocol::request_record::RequestStatus::Error => errors += 1,
-                norte_code_protocol::request_record::RequestStatus::Cancelled => cancelled += 1,
-                norte_code_protocol::request_record::RequestStatus::Ok
-                | norte_code_protocol::request_record::RequestStatus::Reconstructed => {}
-            }
-        }
-        let request_count = records.len();
-        Ok(payload(norte_code_wire::TelemetryReport {
-            session: None,
-            records: records.clone(),
-            summary: norte_code_wire::TelemetrySummary {
-                requests: u64::try_from(request_count).unwrap_or(u64::MAX),
-                errors,
-                cancelled,
-                duration_ms,
-                duration_samples,
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_write_tokens,
-                cost_usd,
-            },
-        }))
-    }
-    /// The computed telemetry overview for a window.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the command cannot be routed or its response
-    /// cannot be serialized.
-    pub async fn telemetry_overview(
-        &self,
-        window: norte_code_wire::TelemetryWindow,
-        recent: Option<usize>,
-        principal: &str,
-    ) -> Result<Value, HostError> {
-        let request = ClientRequest {
-            request_id: 0,
-            kind: ClientRequestKind::ListTelemetryOverview { window, recent },
-        };
-        let frame = Envelope::new(
-            FrameType::Extension(NorteCodeExtension::Command.as_str().to_owned()),
-            serde_json::to_value(request)?,
-            now_millis(),
-        );
-        let frames = self.handle_as(frame, Some(principal)).await?;
-        // The overview travels as the canonical service-data payload; decoding
-        // through the kind keeps it apart from the raw telemetry rows.
-        Ok(frames
-            .iter()
-            .find_map(|frame| {
-                let event: norte_code_wire::CanonicalEventPayload<
-                    norte_code_wire::CanonicalServiceData<Box<norte_code_wire::TelemetryOverview>>,
-                > = serde_json::from_value(frame.payload.clone()).ok()?;
-                matches!(
-                    event.event,
-                    norte_code_wire::CanonicalEvent::ServiceData {
-                        kind: norte_code_wire::ServiceDataKind::TelemetryOverview
-                    }
-                )
-                .then_some(event.payload.data)
-            })
-            .map(|overview| serde_json::to_value(overview.as_ref()))
-            .transpose()?
-            .unwrap_or(Value::Null))
     }
 }

@@ -169,42 +169,6 @@ fn creating_a_session_switches_to_chat_and_sends_the_command() {
 }
 #[test]
 
-fn plans_command_opens_the_selected_plan_and_returns_to_the_list() {
-    let mut model = UiModel::detached();
-    for index in 0..4 {
-        model
-            .session_mut()
-            .plans
-            .push(plan(&format!("plan_{index}")));
-    }
-    let mut tree = rendered_tree(&model, 24);
-
-    type_text(&mut tree, "/plans", &mut model);
-    let mut commands = None;
-    press_app_key(&mut tree, KeyCode::Enter, &mut commands, &mut model);
-    for _ in 0..3 {
-        press_app_key(&mut tree, KeyCode::Down, &mut commands, &mut model);
-    }
-    press_app_key(&mut tree, KeyCode::Enter, &mut commands, &mut model);
-
-    let overlay = tree
-        .find::<ui::PlanOverlay>("plan_overlay")
-        .expect("plan overlay");
-    assert_eq!(overlay.plan().map(|plan| plan.id.as_str()), Some("plan_3"));
-    press_app_key(&mut tree, KeyCode::Esc, &mut commands, &mut model);
-    let overlay = tree.find::<ui::PlanOverlay>("plan_overlay").unwrap();
-    assert!(overlay.is_open());
-    assert!(overlay.plan().is_none());
-    press_app_key(&mut tree, KeyCode::Esc, &mut commands, &mut model);
-    assert!(
-        !tree
-            .find::<ui::PlanOverlay>("plan_overlay")
-            .unwrap()
-            .is_open()
-    );
-}
-#[test]
-
 fn plugin_install_command_queues_all_requested_packages() {
     let mut model = UiModel::detached();
     let mut tree = ui::build_tree(&model);

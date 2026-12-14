@@ -1,9 +1,12 @@
 use chrono::Utc;
-use norte::Usage;
+use norte::MessageStatus;
 use norte::id::Digest;
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
+use norte_code_wire::Usage;
 
-use super::{Stats, accumulate_usage, take_for_message};
+use super::super::telemetry::{accumulate_usage, failed_usage};
+use super::take_for_message;
+use crate::service::Stats;
 
 fn pending(id: &str, digest: Digest, input_tokens: u64) -> RequestRecord {
     RequestRecord {
@@ -57,11 +60,13 @@ fn provider_counters_saturate_instead_of_overflowing() {
         cache_write_tokens: u64::MAX,
         ..Stats::default()
     };
-    let mut usage = Usage::default();
-    usage.input_tokens = Some(u64::MAX);
-    usage.output_tokens = Some(u64::MAX);
-    usage.cache_read_tokens = Some(u64::MAX);
-    usage.cache_write_tokens = Some(u64::MAX);
+    let usage = Usage {
+        input_tokens: Some(u64::MAX),
+        output_tokens: Some(u64::MAX),
+        cache_read_tokens: Some(u64::MAX),
+        cache_write_tokens: Some(u64::MAX),
+        ..Usage::default()
+    };
 
     accumulate_usage(&mut stats, &usage);
 
@@ -81,7 +86,8 @@ fn request_matching_uses_digest_when_input_counts_are_equal() {
         pending("second", second_digest, 100),
     ]);
 
-    let matched = take_for_message(&mut pending, Some(second_digest)).expect("matching request");
+    let matched = take_for_message(&mut pending, Some(second_digest), MessageStatus::Complete)
+        .expect("matching request");
 
     assert_eq!(matched.id, "second");
     assert_eq!(pending.len(), 1);
@@ -96,6 +102,36 @@ fn request_matching_does_not_consume_a_different_digest() {
     let digest = Digest::of(b"request");
     let mut pending = std::collections::VecDeque::from([pending("request", digest, 100)]);
 
-    assert!(take_for_message(&mut pending, Some(Digest::of(b"other request"))).is_none());
+    assert!(
+        take_for_message(
+            &mut pending,
+            Some(Digest::of(b"other request")),
+            MessageStatus::Complete
+        )
+        .is_none()
+    );
     assert_eq!(pending.len(), 1);
+}
+
+#[test]
+fn only_failed_attempts_with_observations_are_metered_without_an_origin() {
+    let mut row = pending("attempt", Digest::of(b"same request"), 100);
+    for status in [RequestStatus::Ok, RequestStatus::Reconstructed] {
+        row.status = status;
+        assert!(failed_usage(&row).is_none());
+    }
+    row.status = RequestStatus::Cancelled;
+    let mut queue = std::collections::VecDeque::from([row.clone()]);
+    let digest = Some(Digest::of(b"same request"));
+    assert!(take_for_message(&mut queue, digest, MessageStatus::Complete).is_none());
+    assert!(take_for_message(&mut queue, digest, MessageStatus::Interrupted).is_some());
+    row.status = RequestStatus::Error;
+    row.input_tokens = None;
+    row.output_tokens = None;
+    row.estimated_input_tokens = Some(999);
+    assert!(failed_usage(&row).is_none());
+    row.cost_usd = Some(0.0);
+    let measured = failed_usage(&row).expect("reported zero is not missing");
+    assert_eq!(measured.cost_usd, Some(0.0));
+    assert_eq!(measured.input_tokens, None);
 }

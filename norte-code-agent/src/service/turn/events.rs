@@ -1,0 +1,366 @@
+//! Mapping one engine event onto the wire and settling what it cost.
+
+use norte::domain::part::Part;
+use norte::{FinishReason, MessageStatus};
+use std::collections::HashMap;
+
+use crate::runtime::EngineEvent;
+use norte_code_core::request_record::RequestStatus;
+use norte_code_wire::{ServerEvent, ServerEventKind};
+
+use super::context::TurnContext;
+use super::parts::{is_detached, session_phase, turn_phase};
+use crate::service::compaction_mechanism::used_context;
+use crate::service::mapping::{
+    ToolResultText, call_arguments, request_metrics, shorten_tool_output, stream_label, to_delta,
+    to_usage, tool_result_index,
+};
+use crate::service::tooling::output_text;
+
+use crate::service::Service;
+
+impl Service {
+    /// Map a runner event; only a closed direct stream can stop the producer.
+    #[allow(clippy::too_many_lines)]
+    pub(super) async fn handle(
+        &self,
+        ctx: &mut TurnContext<'_>,
+        event: &EngineEvent,
+        tool_results: &mut Option<HashMap<String, ToolResultText>>,
+    ) -> bool {
+        let (engine, request_id, key, nid, tx, gate) = (
+            ctx.engine,
+            ctx.request_id,
+            ctx.key,
+            ctx.nid,
+            ctx.tx,
+            ctx.gate,
+        );
+        tx.check_part(event);
+        if let super::context::TurnOutput::Retained(window) = tx
+            && let EngineEvent::GenerationCommitted { assistant, .. } = event
+        {
+            window.committed(*assistant, self.store.node(*assistant).await.as_ref().ok());
+        }
+        // Only the event that proves a change can advance the visible phase.
+        if let Some(phase) = turn_phase(event) {
+            let turn = self.active_turn(ctx.key);
+            let session_phase = session_phase(phase);
+            let changed = turn.is_some()
+                && self
+                    .sessions
+                    .read(ctx.key, |record| record.phase() != session_phase)
+                    .unwrap_or(true);
+            if let Some(turn) = turn
+                && changed
+                && ctx
+                    .tx
+                    .send(ServerEvent::new(
+                        ctx.request_id,
+                        Some(ctx.key.clone()),
+                        ServerEventKind::TurnPhase(norte_code_wire::TurnPhase { turn, phase }),
+                    ))
+                    .await
+            {
+                self.set_phase(ctx.key, session_phase).await;
+            }
+        }
+        let stats = &mut *ctx.stats;
+        let kind = match event {
+            EngineEvent::StreamDelta { delta, .. } => to_delta(delta).map(|delta| {
+                ServerEventKind::Delta(norte_code_wire::DeltaEvent {
+                    turn: stats.turn,
+                    delta,
+                })
+            }),
+            EngineEvent::PartCompleted {
+                index,
+                part: Part::Media(media),
+                ..
+            } => crate::service::media_wire::media_part(media).map(|media| {
+                ServerEventKind::MediaPartCompleted(norte_code_wire::MediaPartCompleted {
+                    turn: stats.turn,
+                    index: *index,
+                    media,
+                })
+            }),
+            // Stream tool output in order with the call's other events.
+            EngineEvent::ToolOutput {
+                call_id,
+                tool,
+                stream,
+                bytes,
+                last,
+                ..
+            } => {
+                let text = String::from_utf8_lossy(bytes).into_owned();
+                Some(ServerEventKind::ToolOutput(
+                    norte_code_wire::ToolOutputEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        stream: stream_label(*stream),
+                        // Redacted by the tool; lossiness only handles split code points.
+                        text,
+                        last: *last,
+                    },
+                ))
+            }
+            EngineEvent::ToolCallStarted { call_id, tool, .. } => {
+                let arguments = if let Some(arguments) = self.activity.started(call_id) {
+                    Some(arguments)
+                } else {
+                    call_arguments(engine, nid, *call_id).await
+                };
+                let source = self.activity.source(call_id);
+                let origin = self
+                    .plugin_tool_origin(tool.as_str())
+                    .map(|plugin| norte_code_wire::payload::PluginToolOrigin { plugin });
+                Some(ServerEventKind::ToolStarted(
+                    norte_code_wire::ToolStartedEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        arguments,
+                        source,
+                        origin,
+                    },
+                ))
+            }
+            EngineEvent::ToolCallFinished {
+                call_id,
+                tool,
+                is_error,
+                duration_ms,
+                ..
+            } => {
+                self.effects
+                    .finished(nid, *call_id, tool.as_str(), *is_error)
+                    .await;
+                let recorded = self.activity.finished(call_id);
+                let fallback = if recorded.as_ref().and_then(output_text).is_none() {
+                    if tool_results.is_none() {
+                        *tool_results = tool_result_index(engine, nid).await;
+                    }
+                    tool_results
+                        .as_ref()
+                        .and_then(|results| results.get(&call_id.to_string()))
+                        .filter(|result| result.is_error == *is_error)
+                        .map(|result| result.text.clone())
+                } else {
+                    None
+                };
+                let error = if *is_error {
+                    if let Some(text) = recorded.as_ref().and_then(output_text) {
+                        Some(text)
+                    } else {
+                        fallback.clone()
+                    }
+                } else {
+                    None
+                };
+                let (output, truncated) = if *is_error {
+                    (None, false)
+                } else {
+                    let text = recorded.as_ref().and_then(output_text).or(fallback);
+                    text.map_or((None, false), |text| {
+                        let limit = self.config().tools.verbose_tool_output_chars;
+                        let (text, truncated) = shorten_tool_output(text, limit);
+                        (Some(text), truncated)
+                    })
+                };
+                // A detached call is an error and not a failure, and only the
+                // result knows which: its structured form says `code: detached`.
+                let detached = recorded.as_ref().is_some_and(is_detached);
+                Some(ServerEventKind::ToolFinished(
+                    norte_code_wire::ToolFinishedEvent {
+                        turn: stats.turn,
+                        call_id: call_id.to_string(),
+                        tool: tool.to_string(),
+                        is_error: *is_error,
+                        error,
+                        output,
+                        truncated,
+                        detached,
+                        duration_ms: *duration_ms,
+                    },
+                ))
+            }
+            EngineEvent::CommitSucceeded { version, .. } => {
+                Some(ServerEventKind::Committed(norte_code_wire::Committed {
+                    turn: stats.turn,
+                    version: *version,
+                }))
+            }
+            EngineEvent::RequestReconstructed { .. } => {
+                // The summary waits for the commit, but the eager gate has to
+                // see the context this request is about to carry before it is
+                // sent; this event is the last point at which it can.
+                if let Some(gate) = gate
+                    && let Ok(history) = engine.history(nid).await
+                {
+                    gate.update(used_context(&history));
+                }
+                None
+            }
+            EngineEvent::InterceptionApplied { messages, .. } => {
+                // A committed steering message is no longer pending.
+                let applied = self.steering.applied(nid, *messages);
+                self.jobs.record_applied(nid, &applied, stats.turn);
+                let ids: Vec<String> = applied.iter().map(|steered| steered.id.clone()).collect();
+                // Include injected job reports so clients see what reached the request.
+                let texts: Vec<String> =
+                    applied.iter().map(|steered| steered.text.clone()).collect();
+                self.clear_applied_steers(key, &applied).await;
+                Some(ServerEventKind::SteerApplied(
+                    norte_code_wire::SteerApplied {
+                        ids,
+                        messages: texts,
+                    },
+                ))
+            }
+            EngineEvent::PluginMessageInjected {
+                plugin_id,
+                call_id,
+                parts,
+                ..
+            } => Some(ServerEventKind::PluginMessageInjected(
+                norte_code_wire::PluginMessageInjected {
+                    plugin_id: plugin_id.clone(),
+                    call_id: call_id.to_string(),
+                    parts: *parts,
+                },
+            )),
+            EngineEvent::PluginMessageRejected {
+                plugin_id,
+                call_id,
+                reason,
+                ..
+            } => Some(ServerEventKind::PluginMessageRejected(
+                norte_code_wire::PluginMessageRejected {
+                    plugin_id: plugin_id.clone(),
+                    call_id: call_id.to_string(),
+                    reason: *reason,
+                },
+            )),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return tx
+                .send(ServerEvent::new(request_id, Some(key.clone()), kind))
+                .await;
+        }
+        true
+    }
+
+    /// Reports every model request committed since the last look.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn settle(&self, ctx: &mut TurnContext<'_>) -> bool {
+        let (engine, request_id, key, nid, tx, gate) = (
+            ctx.engine,
+            ctx.request_id,
+            ctx.key,
+            ctx.nid,
+            ctx.tx,
+            ctx.gate,
+        );
+        let stats = &mut *ctx.stats;
+        let Ok(history) = engine.history(nid).await else {
+            return true;
+        };
+        if let Some(gate) = gate {
+            gate.update(used_context(&history));
+        }
+        for record in self.telemetry_for(key, nid) {
+            if matches!(record.status, RequestStatus::Ok | RequestStatus::Cancelled) {
+                // A dropped stream can still commit an interrupted origin.
+                stats.pending.push_back(record);
+            } else {
+                self.record_uncommitted(key, stats, &record).await;
+            }
+        }
+        for message in history.iter().skip(stats.billed) {
+            let Some(origin) = &message.origin else {
+                continue;
+            };
+            let usage = to_usage(&origin.usage);
+            self.record_turn_usage(key, stats, origin.model.to_string(), &usage)
+                .await;
+            // The last request's input tokens are the context: the whole
+            // conversation goes again every time, so what it carried is what
+            // the session holds.
+            if let Some(input) = origin.usage.input_tokens {
+                stats.context_used = input;
+            }
+            let telemetry =
+                take_for_message(&mut stats.pending, origin.request_digest, origin.status)
+                    .unwrap_or_else(|| self.request_from_usage(key, nid, stats.turn, origin));
+            let metrics = request_metrics(&telemetry);
+            let mut record = telemetry.clone();
+            // The waits the agent scheduled for this request, kept beside the
+            // provider hint so a report can tell the two apart.
+            crate::telemetry::extend_metadata(
+                &mut record.metadata,
+                [
+                    (
+                        crate::telemetry::metadata_key::RETRY_WAITS_MS,
+                        serde_json::to_value(self.telemetry.take_retry_waits(nid))
+                            .unwrap_or_default(),
+                    ),
+                    (
+                        crate::telemetry::metadata_key::RETRY_WAITED_MS,
+                        serde_json::to_value(self.telemetry.take_retry_waited(nid))
+                            .unwrap_or_default(),
+                    ),
+                ],
+            );
+            self.record_request(key, &record).await;
+            let event = ServerEvent::new(
+                request_id,
+                Some(key.clone()),
+                ServerEventKind::RequestReconstructed(norte_code_wire::RequestReconstructed {
+                    turn: stats.turn,
+                    index: stats.requests,
+                    cost_usd: usage.cost_usd,
+                    usage,
+                    truncated: matches!(origin.finish_reason, FinishReason::Length),
+                    duration_ms: metrics.duration_ms,
+                    first_token_ms: metrics.first_token_ms,
+                    tokens_per_second: metrics.tokens_per_second,
+                    cache_hit: metrics.cache_hit,
+                    tools: metrics.tools,
+                    provider: (!telemetry.provider.is_empty()).then(|| telemetry.provider.clone()),
+                    model: (!telemetry.model.is_empty()).then(|| telemetry.model.clone()),
+                }),
+            );
+            if !tx.send(event).await {
+                stats.billed = history.len();
+                return false;
+            }
+        }
+        stats.billed = history.len();
+        true
+    }
+}
+
+/// Takes the telemetry row that belongs to a committed message.
+fn take_for_message(
+    pending: &mut std::collections::VecDeque<norte_code_core::request_record::RequestRecord>,
+    request_digest: Option<norte::id::Digest>,
+    status: MessageStatus,
+) -> Option<norte_code_core::request_record::RequestRecord> {
+    let digest = request_digest?.to_string();
+    let position = pending.iter().position(|record| {
+        (record.status != RequestStatus::Cancelled || status == MessageStatus::Interrupted)
+            && record
+                .metadata
+                .get("request_digest")
+                .and_then(serde_json::Value::as_str)
+                == Some(digest.as_str())
+    })?;
+    pending.remove(position)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/service/turn_events.rs"]
+mod tests;

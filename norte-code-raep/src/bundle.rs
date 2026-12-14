@@ -230,9 +230,9 @@ fn validate_manifest(manifest: &BundleManifest) -> Result<(), BundleError> {
         .iter()
         .map(|session| (session.session_id.as_str(), session))
         .collect();
-    if sessions[manifest.root_session_id.as_str()]
-        .parent_session_id
-        .is_some()
+    if sessions
+        .get(manifest.root_session_id.as_str())
+        .is_some_and(|session| session.parent_session_id.is_some())
     {
         return Err(BundleError::Invalid(
             "root session cannot have a parent".to_owned(),

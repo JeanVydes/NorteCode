@@ -1,0 +1,274 @@
+//! Agent Skills discovery, validation and progressive-disclosure tools.
+//!
+//! A skill is a directory with a `SKILL.md` file: YAML frontmatter plus Markdown
+//! instructions, and optionally `scripts/`, `references/` and `assets/`. This
+//! crate follows the Agent Skills specification at
+//! <https://agentskills.io/specification>.
+//!
+//! Discovery never executes anything. The [`SkillRegistry`] validates each
+//! skill, keeps its metadata and body, and exposes three tools:
+//!
+//! - `skill`: list skills, or activate one and return its instructions.
+//! - `skill_resource`: read a file inside a skill root, on demand.
+//! - `skill_script`: run a bundled script, only when the host enables it.
+//!
+//! The tools follow Norte's conventions: strict arguments, bounded output,
+//! failures as [`norte::ToolOutput::error`], and no engine errors for user mistakes.
+
+#![forbid(unsafe_code)]
+#![allow(unused_imports, dead_code, clippy::empty_line_after_doc_comments)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io::{BufRead as _, Read as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use norte::{FnExecutor, SessionId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
+
+use norte_code_config::SkillLimitsConfig;
+
+/// The roots discovery uses, in increasing precedence.
+///
+/// The user root is the platform config directory; `extra` paths are relative
+/// to `workspace` unless absolute, and the project roots come last.
+mod discovery;
+mod scope;
+mod tools;
+pub(crate) mod validation;
+
+pub use discovery::*;
+pub use tools::*;
+pub use validation::*;
+
+/// The skills discovered from a set of roots.
+#[derive(Debug)]
+pub struct SkillRegistry {
+    skills: BTreeMap<String, Arc<Skill>>,
+    warnings: Vec<SkillWarning>,
+    active: Arc<Mutex<BTreeMap<SessionId, BTreeSet<String>>>>,
+    limits: SkillLimitsConfig,
+}
+
+impl SkillRegistry {
+    /// Discovers skills from `roots`, in increasing precedence.
+    ///
+    /// A later root shadows an earlier one with the same name, and the shadowing
+    /// is reported. A malformed skill is skipped with a warning; discovery never
+    /// fails and never executes anything.
+    #[must_use]
+    pub fn discover(roots: &[PathBuf], max_skills: usize, limits: SkillLimitsConfig) -> Self {
+        let mut registry = Self {
+            skills: BTreeMap::new(),
+            warnings: Vec::new(),
+            active: Arc::default(),
+            limits,
+        };
+        let limit = max_skills.max(1);
+        let mut full = false;
+        for (rank, root) in roots.iter().enumerate() {
+            if full {
+                break;
+            }
+            if !root.is_dir() {
+                continue;
+            }
+            let mut entries: Vec<PathBuf> = match std::fs::read_dir(root) {
+                Ok(entries) => entries
+                    .filter_map(std::result::Result::ok)
+                    .map(|entry| entry.path())
+                    .collect(),
+                Err(error) => {
+                    registry.warn(root.clone(), format!("could not read skills root: {error}"));
+                    continue;
+                }
+            };
+            entries.sort();
+            for path in entries {
+                if registry.skills.len() >= limit {
+                    registry.warn(
+                        path,
+                        format!("more than {limit} skills; the rest were ignored"),
+                    );
+                    full = true;
+                    break;
+                }
+                match std::fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.file_type().is_dir() => {}
+                    Ok(_) => continue,
+                    Err(error) => {
+                        registry.warn(path, format!("could not inspect skill: {error}"));
+                        continue;
+                    }
+                }
+                match load_skill(&path, &registry.limits) {
+                    Ok((skill, warning)) => {
+                        if let Some(warning) = warning {
+                            registry.warn(path.clone(), warning);
+                        }
+                        if registry.skills.contains_key(&skill.name) {
+                            registry.warn(
+                                path,
+                                format!(
+                                    "skill `{}` shadows an earlier skill with the same name",
+                                    skill.name
+                                ),
+                            );
+                        }
+                        let mut skill = skill;
+                        skill.origin = (rank, root.clone());
+                        registry.skills.insert(skill.name.clone(), Arc::new(skill));
+                    }
+                    Err(message) => registry.warn(path, message),
+                }
+            }
+        }
+        registry
+    }
+
+    fn warn(&mut self, path: PathBuf, message: impl Into<String>) {
+        self.warnings.push(SkillWarning {
+            path,
+            message: message.into(),
+        });
+    }
+
+    /// Every valid skill, ordered by name.
+    #[must_use]
+    pub fn skills(&self) -> Vec<&Skill> {
+        self.skills.values().map(Arc::as_ref).collect()
+    }
+
+    /// Every valid skill, most-specific root first, by name within a root.
+    ///
+    /// This is the order a prompt wants. A workspace skill is the one the
+    /// session was set up for, and a bundled or user-wide one is context the
+    /// session may never need; a name sort puts `amazon-bedrock` ahead of
+    /// `rust-best-practices` and gives the budget to the wrong one.
+    #[must_use]
+    pub fn skills_by_precedence(&self) -> Vec<&Skill> {
+        let mut out = self.skills();
+        // The later root in `discovery_roots` is the more specific one, so the
+        // ranking is reversed: a workspace skill shadows a user-wide one.
+        out.sort_by(|a, b| {
+            b.origin
+                .0
+                .cmp(&a.origin.0)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out
+    }
+
+    /// One skill by name.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Skill> {
+        self.skills.get(name).map(Arc::as_ref)
+    }
+
+    /// How many valid skills were discovered.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.skills.len()
+    }
+
+    /// Whether no valid skill was discovered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.skills.is_empty()
+    }
+
+    /// The skills that were skipped.
+    #[must_use]
+    pub fn warnings(&self) -> &[SkillWarning] {
+        &self.warnings
+    }
+
+    /// The bounds used while discovering these skills.
+    #[must_use]
+    pub fn limits(&self) -> SkillLimitsConfig {
+        self.limits
+    }
+}
+
+/// Loads and validates one skill directory.
+fn load_skill(
+    directory: &Path,
+    limits: &SkillLimitsConfig,
+) -> std::result::Result<(Skill, Option<String>), String> {
+    let Some(directory_name) = directory.file_name().and_then(|name| name.to_str()) else {
+        return Err("the skill directory name is not UTF-8".to_owned());
+    };
+    let root = std::fs::canonicalize(directory)
+        .map_err(|error| format!("could not resolve {}: {error}", directory.display()))?;
+    let file = root.join("SKILL.md");
+    let metadata = std::fs::metadata(&file)
+        .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("{} is not a regular file", file.display()));
+    }
+    if metadata.len() > u64::try_from(limits.max_skill_file_bytes).unwrap_or(u64::MAX) {
+        return Err(format!(
+            "SKILL.md is larger than {} bytes",
+            limits.max_skill_file_bytes
+        ));
+    }
+    // A project can carry `SKILL.md -> /etc/passwd`. Discovery runs before the
+    // workspace policy, so check the resolved file against the skill root.
+    let canonical_file = std::fs::canonicalize(&file)
+        .map_err(|error| format!("could not resolve {}: {error}", file.display()))?;
+    if !canonical_file.starts_with(&root) {
+        return Err(format!("{} leaves the skill directory", file.display()));
+    }
+    let mut text = String::new();
+    let source = std::fs::File::open(&canonical_file)
+        .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+    source
+        .take(
+            u64::try_from(limits.max_skill_file_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )
+        .read_to_string(&mut text)
+        .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+    if text.len() > limits.max_skill_file_bytes {
+        return Err(format!(
+            "SKILL.md is larger than {} bytes",
+            limits.max_skill_file_bytes
+        ));
+    }
+    let parsed = validation::parse_skill(&text, directory_name)?;
+    let lines = parsed.body.lines().count();
+    let warning = (lines > limits.recommended_lines).then(|| {
+        format!(
+            "SKILL.md has {lines} lines; the specification recommends under {}, with detail in `references/`", limits.recommended_lines
+        )
+    });
+    Ok((
+        Skill {
+            name: parsed.name,
+            description: parsed.description,
+            license: parsed.license,
+            compatibility: parsed.compatibility,
+            metadata: parsed.metadata,
+            allowed_tools: parsed.allowed_tools,
+            root,
+            // Filled in by `discover`, which is what knows the root's rank.
+            origin: (usize::MAX, PathBuf::new()),
+            body: parsed.body,
+        },
+        warning,
+    ))
+}
+
+/// Parses and validates `SKILL.md` text.
+///
+/// # Errors
+///
+/// Returns the first specification violation.
+
+#[cfg(test)]
+#[path = "../../tests/unit/skills/skills.rs"]
+mod tests;

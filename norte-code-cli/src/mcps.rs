@@ -3,11 +3,10 @@
 //! MCP server subcommands: `norte service mcps …`.
 
 use std::collections::BTreeMap;
-use std::fs;
 
 use clap::Subcommand;
 
-use norte_code_protocol::config::{ServiceConfig, ensure_user_service_config, user_config_path};
+use norte_code_config::{ServiceConfig, ensure_user_service_config, user_config_path};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -165,7 +164,7 @@ fn load_service_json() -> Result<(std::path::PathBuf, ServiceConfig, serde_json:
 }
 
 fn atomic_write(path: &std::path::Path, body: &str) -> Result<(), String> {
-    norte_code_protocol::config::atomic_write_with(path, body.as_bytes(), false)
+    norte_code_config::atomic_write_with(path, body.as_bytes(), false)
         .map_err(|error| error.to_string())
 }
 
@@ -334,67 +333,8 @@ fn list(agent: Option<&str>) -> Result<(), String> {
         }
     }
 
-    let url = crate::service::service_url();
-    if crate::service::probe(&url) {
-        let token = cli_token();
-        if let Ok(client) = norte_code_client::RestClient::new(&url, &token) {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            if let Ok(rt) = rt
-                && let Ok(catalog) = rt.block_on(client.mcp_catalog())
-            {
-                println!();
-                println!(
-                    "  {}  {}",
-                    crate::output::bold("live"),
-                    crate::output::muted("(running service)")
-                );
-                for server in &catalog.servers {
-                    let state = if server.active {
-                        crate::output::ok("active")
-                    } else {
-                        crate::output::muted("disabled")
-                    };
-                    println!(
-                        "  {}  {}  {}",
-                        crate::output::accent(&server.name),
-                        state,
-                        crate::output::muted(&server.command)
-                    );
-                }
-                if !catalog.failures.is_empty() {
-                    println!("  {}", crate::output::warn("failures:"));
-                    for failure in &catalog.failures {
-                        println!(
-                            "    {}  {}",
-                            crate::output::red(&failure.name),
-                            crate::output::muted(&failure.reason)
-                        );
-                    }
-                }
-            }
-        }
-    }
+    eprintln!("Local configuration only; live MCP status is not available over RAEP 2.");
     Ok(())
-}
-
-fn cli_token() -> String {
-    let path = norte_code_protocol::config::user_cli_path();
-    let Some(path) = path else {
-        return String::new();
-    };
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return String::new();
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return String::new();
-    };
-    value
-        .get("service_auth")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_owned()
 }
 
 #[cfg(test)]

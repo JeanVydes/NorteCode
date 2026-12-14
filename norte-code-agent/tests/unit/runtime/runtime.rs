@@ -58,8 +58,7 @@ async fn a_streaming_tool_reports_through_the_engine() {
             arguments: serde_json::json!({}),
             continuity: None,
         },
-        tool: name,
-        arguments: serde_json::json!({}),
+        claim: None,
         metadata: BTreeMap::new(),
     };
 

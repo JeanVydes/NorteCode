@@ -1,0 +1,16 @@
+{
+  "plain_turn": {
+    "passed": 0,
+    "attempts": 1,
+    "p50_ms": null,
+    "p95_ms": null,
+    "turns_per_second": null
+  },
+  "tool_read": {
+    "passed": 0,
+    "attempts": 1,
+    "p50_ms": null,
+    "p95_ms": null,
+    "turns_per_second": null
+  }
+}

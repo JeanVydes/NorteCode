@@ -53,7 +53,11 @@ impl CommandSuggestions {
             return;
         }
         let len = self.values.len().cast_signed();
-        let selected = (self.selected.cast_signed() + offset).rem_euclid(len);
+        let selected = self
+            .selected
+            .cast_signed()
+            .saturating_add(offset)
+            .rem_euclid(len);
         self.selected = usize::try_from(selected).unwrap_or_default();
     }
 }
@@ -72,29 +76,33 @@ impl View for CommandSuggestions {
             return;
         }
         let visible = self.values.len().min(MAX_VISIBLE);
-        let height = u16::try_from(visible + 2).unwrap_or(u16::MAX);
+        let height = u16::try_from(visible.saturating_add(2)).unwrap_or(u16::MAX);
         let y = area
             .y
-            .saturating_add(area.height.saturating_sub(7 + height));
+            .saturating_add(area.height.saturating_sub(height.saturating_add(7)));
         let width = area.width.min(48);
         let rect = Rect::new(area.x.saturating_add(1), y, width, height);
         for row in 0..rect.height {
             for col in 0..rect.width {
-                buf[(rect.x + col, rect.y + row)]
+                buf[(rect.x.saturating_add(col), rect.y.saturating_add(row))]
                     .set_char(' ')
                     .set_style(Style::default().bg(theme.secondary).fg(theme.foreground));
             }
         }
         let border = theme.border;
         for col in 0..rect.width {
-            buf[(rect.x + col, rect.y)].set_char('─').set_fg(border);
-            buf[(rect.x + col, rect.y + rect.height - 1)]
+            buf[(rect.x.saturating_add(col), rect.y)]
+                .set_char('─')
+                .set_fg(border);
+            buf[(rect.x.saturating_add(col), rect.bottom().saturating_sub(1))]
                 .set_char('─')
                 .set_fg(border);
         }
         for row in 0..rect.height {
-            buf[(rect.x, rect.y + row)].set_char('│').set_fg(border);
-            buf[(rect.x + rect.width - 1, rect.y + row)]
+            buf[(rect.x, rect.y.saturating_add(row))]
+                .set_char('│')
+                .set_fg(border);
+            buf[(rect.right().saturating_sub(1), rect.y.saturating_add(row))]
                 .set_char('│')
                 .set_fg(border);
         }
@@ -108,7 +116,7 @@ impl View for CommandSuggestions {
                 .y
                 .saturating_add(1)
                 .saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
-            let selected = start + row == self.selected;
+            let selected = start.saturating_add(row) == self.selected;
             let style = if selected {
                 Style::default()
                     .fg(theme.accent)
@@ -124,11 +132,11 @@ impl View for CommandSuggestions {
             };
             let max_width = usize::from(rect.width.saturating_sub(2));
             let clipped = label.chars().take(max_width).collect::<String>();
-            buf.set_string(rect.x + 1, y, clipped, style);
+            buf.set_string(rect.x.saturating_add(1), y, clipped, style);
         }
         buf.set_string(
-            rect.x + 2,
-            rect.y + rect.height - 1,
+            rect.x.saturating_add(2),
+            rect.bottom().saturating_sub(1),
             "tab complete",
             Style::default().fg(theme.muted).bg(theme.secondary),
         );

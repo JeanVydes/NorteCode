@@ -99,12 +99,7 @@ fn model_and_endpoint_quirks_are_merged_only_for_the_selected_wire() {
         responses.quirks,
         [NoPromptCacheBreakpoints, NoPromptCacheKey].into()
     );
-    let profile = profile(
-        &responses,
-        ProviderId::new("gateway").expect("provider"),
-        "key".to_owned(),
-    )
-    .expect("profile");
+    let profile = profile(&responses).expect("profile");
     assert_eq!(profile.quirks(), &responses.quirks);
 }
 
@@ -141,7 +136,7 @@ fn a_parameterized_quirk_the_wire_cannot_apply_is_refused() {
     // Gemini has no output-limit rename and no effort map: the predicate is the
     // adapter's, so a quirk it does not implement is refused when the adapter
     // is built, not silently ignored.
-    let capabilities = Capabilities::default();
+    let capabilities = GenerationCapabilities::default();
     let mut provider = provider("gemini", &[WireSchema::Google]);
     provider.wires[0]
         .quirks
@@ -167,7 +162,7 @@ fn a_parameterized_quirk_the_wire_cannot_apply_is_refused() {
 fn every_wire_builds_from_its_endpoint() {
     // One path for all three: the endpoint is the provider's own, and what
     // the adapter speaks is the schema it declared.
-    let capabilities = Capabilities::default();
+    let capabilities = GenerationCapabilities::default();
     for (name, schema) in [
         ("compatible", WireSchema::OpenAI),
         ("anthropic", WireSchema::Anthropic),
@@ -181,6 +176,43 @@ fn every_wire_builds_from_its_endpoint() {
         assert_eq!(spec.endpoint, format!("https://{name}.invalid/v1"));
         let built = VendorModels.build(&spec, &capabilities);
         assert!(built.is_ok(), "{name} did not build: {:?}", built.err());
+    }
+}
+
+#[test]
+fn every_catalogue_profile_declares_its_real_inference_route() {
+    use norte::http::Endpoint;
+    for (schema, endpoint, path) in [
+        (WireSchema::OpenAI, Endpoint::Inference, "chat/completions"),
+        (WireSchema::Responses, Endpoint::Responses, "responses"),
+        (WireSchema::Anthropic, Endpoint::Inference, "messages"),
+        (
+            WireSchema::Google,
+            Endpoint::Inference,
+            "models/m:streamGenerateContent?alt=sse",
+        ),
+        (
+            WireSchema::Bedrock,
+            Endpoint::Inference,
+            "model/m/converse-stream",
+        ),
+    ] {
+        let mut catalogue = provider("fixture", &[schema]);
+        catalogue.wires.first_mut().expect("one wire").auth = Some(AuthKind::Disabled);
+        let spec =
+            ModelSpec::from_entry(&Config::default(), &catalogue, &model("m", "fixture"), None)
+                .expect("fixture spec");
+        let configured = profile(&spec).expect("profile");
+        let model = VendorModels
+            .build(&spec, &spec.capabilities)
+            .expect("adapter");
+        assert_eq!(model.reference().provider.as_str(), "fixture");
+        assert_eq!(configured.base_url().as_str(), "https://fixture.invalid/v1");
+        assert!(matches!(configured.auth(), AuthScheme::None));
+        let actual = configured
+            .endpoint_for(model.reference(), endpoint)
+            .expect("declared inference route");
+        assert_eq!(actual, path, "{schema:?}");
     }
 }
 
@@ -240,6 +272,9 @@ fn a_wire_may_name_its_own_credential_header() {
     let model = model("m", "gateway");
     let spec = ModelSpec::from_entry(&Config::default(), &gateway, &model, None).expect("spec");
     assert_eq!(spec.auth, Some(AuthKind::Bearer));
+    let configured = profile(&spec).expect("gateway profile");
+    assert!(matches!(configured.auth(), AuthScheme::Bearer(_)));
+    assert!(configured.headers().contains_key("anthropic-version"));
 
     // The default still follows the schema when the wire says nothing.
     let plain = provider("anthropic", &[WireSchema::Anthropic]);
@@ -287,6 +322,38 @@ fn the_label_is_the_reference_a_person_writes() {
     let model = model("m", "p");
     let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None).expect("spec");
     assert_eq!(spec.label(), "p/m");
+}
+
+#[test]
+fn the_credential_a_spec_asks_for_follows_its_scheme() {
+    // The provider names a variable that is not set, so only a wire whose
+    // scheme does not ask for a key may build a spec: Bearer, x-api-key and
+    // x-goog-api-key need one, Bedrock signs with AWS credentials and a
+    // disabled wire needs nothing.
+    const UNSET: &str = "NORTE_PROVIDER_SCHEME_TEST_KEY";
+    for (schema, needs_key) in [
+        (WireSchema::OpenAI, true),
+        (WireSchema::Anthropic, true),
+        (WireSchema::Google, true),
+        (WireSchema::Responses, true),
+        (WireSchema::Bedrock, false),
+    ] {
+        let mut provider = provider("p", &[schema]);
+        provider.environment_keys = vec![UNSET.to_owned()];
+        let model = model("m", "p");
+        let spec = ModelSpec::from_entry(&Config::default(), &provider, &model, None);
+        assert_eq!(
+            spec.is_err(),
+            needs_key,
+            "{schema:?}: a key is required only of the header schemes"
+        );
+    }
+    let mut open = provider("open", &[WireSchema::OpenAI]);
+    open.environment_keys = vec![UNSET.to_owned()];
+    open.wires[0].auth = Some(AuthKind::Disabled);
+    let model = model("m", "open");
+    let spec = ModelSpec::from_entry(&Config::default(), &open, &model, None).expect("no key");
+    assert_eq!(spec.api_key.expose(), "", "a disabled wire sends nothing");
 }
 
 #[test]
@@ -374,5 +441,9 @@ fn a_spec_carries_the_configured_provider_transport_policy() {
         spec.http.stream_idle_timeout_ms,
         http.stream_idle_timeout_ms
     );
-    assert!(VendorModels.build(&spec, &Capabilities::default()).is_ok());
+    assert!(
+        VendorModels
+            .build(&spec, &GenerationCapabilities::default())
+            .is_ok()
+    );
 }

@@ -19,28 +19,21 @@ pub(crate) fn pairs(raw: &str) -> Vec<(String, String)> {
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
-                out.push(b' ');
-                index += 1;
-            }
-            b'%' if index + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
-                if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-                    out.push(byte);
-                    index += 3;
-                } else {
-                    out.push(bytes[index]);
-                    index += 1;
-                }
-            }
-            byte => {
-                out.push(byte);
-                index += 1;
+    let mut remaining = bytes;
+    while let Some((&byte, tail)) = remaining.split_first() {
+        remaining = tail;
+        if let (b'%', [a, b, rest @ ..]) = (byte, tail) {
+            let pair = [*a, *b];
+            if let Some(decoded) = std::str::from_utf8(&pair)
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            {
+                out.push(decoded);
+                remaining = rest;
+                continue;
             }
         }
+        out.push(if byte == b'+' { b' ' } else { byte });
     }
     String::from_utf8_lossy(&out).into_owned()
 }

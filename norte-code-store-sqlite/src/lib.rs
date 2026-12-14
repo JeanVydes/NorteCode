@@ -1,4 +1,4 @@
-//! A `SQLite` [`norte_code_protocol::Store`] and [`norte::BlobStore`] for Norte Code.
+//! A `SQLite` [`norte_code_core::Store`] and [`norte::BlobStore`] for Norte Code.
 //!
 //! Implements Norte's durability contract with compare-and-swap on the session
 //! version and one transaction per commit, and adds Norte Code's own tables
@@ -12,19 +12,19 @@
 
 #![forbid(unsafe_code)]
 
-use std::ops::AsyncFnOnce;
-use std::path::Path;
-
 use async_trait::async_trait;
 use chrono::Utc;
 use norte::{BlobId, BlobStore, CallId, Error, NodeId, Result, SessionId};
-use norte_code_protocol::costs::CostRecord;
-use norte_code_protocol::directory::{PendingEffect, SessionDirectory, StoredSession};
-use norte_code_protocol::request_query::RequestQuerySql;
-use norte_code_protocol::request_record::{RequestRecord, RequestStatus};
-use norte_code_protocol::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use norte_code_core::costs::CostRecord;
+use norte_code_core::directory::{
+    EffectLog, PendingEffect, RequestLedger, SessionDirectory, StoredSession,
+};
+use norte_code_core::request_query::RequestQuerySql;
+use norte_code_core::request_record::{RequestRecord, RequestStatus};
+use norte_code_core::store::{Commit, Node, Session, Store, StoreError, StoreResult};
+use std::ops::AsyncFnOnce;
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// A failure opening or configuring the database file.
@@ -33,24 +33,32 @@ pub enum SqliteError {
     /// The database could not be opened or migrated.
     #[error("sqlite: {0}")]
     Sqlite(#[from] sea_orm::DbErr),
-    /// The database directory could not be created.
+    /// Filesystem setup or cooperative ownership failed, including contention.
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
 
 mod blobs;
+mod codec;
+use codec::{decode, decode_session, encode, encode_session, encode_text};
+#[cfg(any(test, feature = "session-journal"))]
+mod creation;
+#[cfg(any(test, feature = "session-journal"))]
+pub use creation::SessionCreationLimits;
+mod directory;
+mod effects;
 pub mod entity;
 mod graph;
-mod replay;
+#[cfg(any(test, feature = "session-journal"))]
+mod journal;
+#[cfg(any(test, feature = "session-journal"))]
+pub use journal::policy::{SESSION_JOURNAL_POLICY, SessionJournalPolicy};
+mod ownership;
+pub mod schema;
 mod telemetry;
 mod uploads_entity;
 mod uploads_sqlite;
-
-pub mod schema;
-
 use schema as assets;
-
-pub use replay::SqliteReplayJournal;
 pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 
 /// A `SQLite` store: Norte's graph and blobs, plus host tables.
@@ -61,6 +69,9 @@ pub use uploads_sqlite::{SqliteUploadIndex, UploadRow};
 /// pragmas.
 pub struct SqliteStore {
     db: sea_orm::DatabaseConnection,
+    ownership: ownership::Ownership,
+    #[cfg(any(test, feature = "session-journal"))]
+    creation_limits: SessionCreationLimits,
 }
 
 impl std::fmt::Debug for SqliteStore {
@@ -70,31 +81,14 @@ impl std::fmt::Debug for SqliteStore {
 }
 
 impl SqliteStore {
-    /// The upload index over this store's connection.
-    ///
-    /// It shares the connection on purpose: an upload, the session row it
-    /// belongs to and the blob it points at are then one transaction over one
-    /// file instead of a second connection racing the first.
-    #[must_use]
-    pub fn uploads(&self) -> SqliteUploadIndex {
-        SqliteUploadIndex::open(self.connection())
-    }
-
-    /// Opens (or creates) the database at `path`.
+    /// Opens a low-level store. Independent pools may coexist, but not with
+    /// the exclusive runtime owner acquired by [`Self::open_for_host`].
     ///
     /// # Errors
     ///
-    /// Returns [`SqliteError`] when the file cannot be opened or migrated.
+    /// Returns [`SqliteError`] on contention or failure to open or migrate.
     pub async fn open(path: impl AsRef<Path>) -> std::result::Result<Self, SqliteError> {
-        if let Some(parent) = path.as_ref().parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        let store =
-            Self::connect(&format!("sqlite://{}?mode=rwc", path.as_ref().display())).await?;
-        assets::migrate(&store.db, &path.as_ref().with_extension("uploads.db")).await?;
-        Ok(store)
+        ownership::open(path.as_ref(), ownership::Access::Shared).await
     }
 
     /// An in-memory database, for tests and one-shot runs.
@@ -103,20 +97,18 @@ impl SqliteStore {
     ///
     /// Returns [`SqliteError`] when the schema cannot be created.
     pub async fn in_memory() -> std::result::Result<Self, SqliteError> {
-        Self::connect("sqlite::memory:").await
+        Self::pool(
+            sea_orm::ConnectOptions::new("sqlite::memory:"),
+            ownership::Ownership::default(),
+        )
+        .await?
+        .configure()
+        .await
     }
 
-    async fn connect(url: &str) -> std::result::Result<Self, SqliteError> {
-        use sea_orm::{ConnectOptions, ConnectionTrait};
-
-        let mut options = ConnectOptions::new(url.to_owned());
-        // One connection: SQLite allows one writer, and a pool of writers only
-        // turns lock contention into `database is locked` errors.
-        options.max_connections(1);
-        options.sqlx_logging(false);
-        let db = sea_orm::Database::connect(options).await?;
-        let store = Self { db };
-        let connection = &store.db;
+    async fn configure(self) -> std::result::Result<Self, SqliteError> {
+        use sea_orm::ConnectionTrait;
+        let connection = &self.db;
         // A second writer waits instead of failing straight away.
         connection
             .execute_unprepared("PRAGMA busy_timeout = 5000")
@@ -134,9 +126,8 @@ impl SqliteStore {
             .await?;
         create_tables(connection).await?;
         connection.execute_unprepared(assets::SCHEMA).await?;
-        connection.execute_unprepared(assets::REPLAY_TABLE).await?;
         connection.execute_unprepared(assets::MEDIA_VIEW).await?;
-        Ok(store)
+        Ok(self)
     }
 
     /// A transaction whose body awaits.
@@ -163,15 +154,13 @@ impl SqliteStore {
         self.db.clone()
     }
 
-    /// The database handle, for a test that writes a row no public method
-    /// writes.
+    /// The database handle for tests that need rows no public method writes.
     #[cfg(test)]
     fn db(&self) -> &sea_orm::DatabaseConnection {
         &self.db
     }
 
-    /// Runs one statement outside the store, for a test that needs a row no
-    /// public method writes.
+    /// Runs a statement for tests that need rows no public method writes.
     #[cfg(test)]
     async fn execute(
         &self,
@@ -374,53 +363,10 @@ impl From<Fault> for StoreError {
     }
 }
 
-fn encode<T: Serialize>(value: &T, what: &str) -> std::result::Result<String, Fault> {
-    serde_json::to_string(value).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-fn decode<T: serde::de::DeserializeOwned>(text: &str, what: &str) -> std::result::Result<T, Fault> {
-    serde_json::from_str(text).map_err(|error| Fault::Corrupt {
-        what: what.to_owned(),
-        reason: error.to_string(),
-    })
-}
-
-/// One closed-set value as the JSON text its column holds.
-fn encode_text<T: Serialize>(value: &T) -> std::result::Result<String, Fault> {
-    encode(value, "column value")
-}
-
-/// A session as stored.
-fn encode_session(session: &Session) -> std::result::Result<String, Fault> {
-    encode(session, "session")
-}
-
-/// A session as stored: either a bare session or a legacy envelope from when
-/// grants were stored beside the session.
-#[derive(Deserialize)]
-struct SessionEnvelope {
-    session: Session,
-}
-
-fn decode_session(text: &str) -> std::result::Result<Session, Fault> {
-    if let Ok(envelope) = decode::<SessionEnvelope>(text, "session envelope") {
-        return Ok(envelope.session);
-    }
-    decode::<Session>(text, "session")
-}
-
 /// The columns a request row selects.
 fn request_columns() -> &'static str {
     "id, session, norte_session, turn, provider, model, endpoint, started_at, duration_ms, first_token_ms, first_text_ms, last_token_ms, http_status, retry_count, stream_chunk_count, max_inter_chunk_gap_ms, resolved_model, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, estimated_input_tokens, cache_hit, tool_calls, reasoning, params, extensions, metadata, cost_usd, finish_reason, status, error, error_kind, retry_after_ms, sandbox, sandbox_network"
 }
-
-#[allow(clippy::too_many_lines)]
-#[cfg(test)]
-#[path = "../tests/unit/replay.rs"]
-mod replay_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/store.rs"]

@@ -24,7 +24,7 @@ fn report() -> TelemetryOverview {
             SeriesBucket {
                 bucket: day.format("%Y-%m-%d").to_string(),
                 requests: 1,
-                input: u64::try_from(40 - index * 10).unwrap_or(0),
+                input: u64::try_from(40_i64.saturating_sub(index.saturating_mul(10))).unwrap_or(0),
                 ..SeriesBucket::default()
             }
         })
@@ -62,8 +62,8 @@ fn page(tree: &Tree) -> &TelemetryPage {
 /// The calendar rows, below the hero.
 fn calendar(heatmap: Rect) -> Rect {
     Rect {
-        y: heatmap.y + HEATMAP_HERO_ROWS,
-        height: heatmap.height - HEATMAP_HERO_ROWS,
+        y: heatmap.y.saturating_add(HEATMAP_HERO_ROWS),
+        height: heatmap.height.saturating_sub(HEATMAP_HERO_ROWS),
         ..heatmap
     }
 }
@@ -72,8 +72,11 @@ fn busiest_cell(heatmap: Rect) -> (u16, u16) {
     let today = Utc::now().date_naive();
     let weekday = u16::try_from(today.weekday().num_days_from_sunday()).unwrap_or(0);
     (
-        heatmap.x + 3 + u16::try_from(CALENDAR_WEEKS - 1).unwrap_or(0),
-        heatmap.y + 1 + weekday,
+        heatmap
+            .x
+            .saturating_add(3)
+            .saturating_add(u16::try_from(CALENDAR_WEEKS.saturating_sub(1)).unwrap_or(0)),
+        heatmap.y.saturating_add(1).saturating_add(weekday),
     )
 }
 

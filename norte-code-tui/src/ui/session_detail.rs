@@ -136,3 +136,84 @@ fn append_timestamps(fields: &mut Vec<Field>, session: &SessionSummary) {
         }
     }
 }
+
+/// Discovery lists identities, not a fleet billing report. Only an exact
+/// attachment can supply totals for a row, even if the selection changes.
+pub(super) fn scoped_fields(
+    session: &SessionSummary,
+    active: Option<&str>,
+    snapshot: &crate::session_state::UsageSnapshot,
+) -> Vec<Field> {
+    use crate::session_state::UsageSnapshot;
+    let mut fields = vec![
+        Field::new("id", terminalui::clip(&session.session_id, 36)),
+        Field::new(
+            "agent",
+            session.agent.as_ref().map_or("unknown", |a| a.id.as_str()),
+        ),
+    ];
+    if let Some(title) = &session.title {
+        fields.push(Field::new("title", title.clone()));
+    }
+    if active != Some(session.session_id.as_str()) {
+        fields.push(Field::new("usage", "open session to refresh"));
+    } else {
+        match snapshot {
+            UsageSnapshot::NotRequested => fields.push(Field::new("usage", "Ctrl-R to refresh")),
+            UsageSnapshot::Unavailable => fields.push(Field::new("usage", "unavailable")),
+            UsageSnapshot::Loaded(total) => {
+                fields.push(Field::new("usage", "last session snapshot"));
+                append_spend(&mut fields, total);
+                for (name, n) in [
+                    ("requests", total.extra.requests),
+                    ("input", total.input_tokens),
+                    ("output", total.output_tokens),
+                    ("cached", total.cached_tokens),
+                    ("reasoning", total.reasoning_tokens),
+                    ("tools", total.tool_calls),
+                ] {
+                    if let Some(n) = n {
+                        fields.push(Field::new(name, n.to_string()));
+                    }
+                }
+                if let Some(ms) = total.duration_ms {
+                    fields.push(Field::new("time", duration(ms)));
+                }
+            }
+        }
+    }
+    fields.push(Field::new("fleet cost", "not available here"));
+    fields
+}
+
+fn append_spend(fields: &mut Vec<Field>, total: &norte_code_wire::usage::UsageTotal) {
+    let unpriced = total.extra.unpriced_requests;
+    let valid = total.cost.as_ref().filter(|c| {
+        c.amount.is_finite()
+            && c.amount >= 0.0
+            && c.currency.len() == 3
+            && c.currency.bytes().all(|b| b.is_ascii_uppercase())
+    });
+    if let Some(cost) = valid {
+        let label = if unpriced == Some(0) {
+            "cost"
+        } else {
+            "subtotal"
+        };
+        fields.push(Field::new(
+            label,
+            format!("{} {}", cost.currency, cost.amount),
+        ));
+    } else {
+        fields.push(Field::new("cost", "unknown"));
+    }
+    match unpriced {
+        Some(0) => {}
+        Some(n) => fields.push(Field::new("unpriced", n.to_string())),
+        None => fields.push(Field::new("unpriced", "unknown")),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/ui/session_usage.rs"]
+mod usage_tests;

@@ -1,13 +1,11 @@
 //! The rail renders its context gauge and compact button.
 
-use crossterm::event::{Event, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::{Rail, build_tree};
 use crate::context::ContextUsage;
 use crate::ui::RailPosition;
-use crate::ui::copy::{TODO_COMPLETED, TODO_IN_PROGRESS, TODO_PENDING};
 use crate::ui_model::UiModel;
 
 fn rail_text(usage: ContextUsage) -> String {
@@ -109,116 +107,6 @@ fn the_rail_has_no_compact_button() {
 }
 
 #[test]
-fn arriving_plans_are_visible_and_keep_their_click_rows() {
-    let mut model = UiModel::detached();
-    model.session_mut().plans = vec![norte_code_wire::PlanSummary {
-        id: "plan-1".to_owned(),
-        title: Some("A plan".to_owned()),
-        ..Default::default()
-    }];
-    let theme = model.preferences.catalog.theme(&model.preferences.theme);
-    let mut tree = build_tree(&model);
-    tree.find_mut::<Rail>("rail")
-        .expect("rail in tree")
-        .set_plans(model.session().plans.clone());
-    let area = Rect::new(0, 0, 100, 20);
-
-    let mut buf = Buffer::empty(area);
-    tree.render(area, &mut buf, &theme);
-    let text = painted_text(&buf, area);
-    assert!(text.contains("PLANS"), "{text}");
-    assert!(text.contains("A plan"), "{text}");
-
-    let Some(row) = text.lines().position(|line| line.contains("A plan")) else {
-        panic!("the plan row is not visible: {text}");
-    };
-    let row = u16::try_from(row).expect("the plan row fits the terminal");
-    let _ = tree.handle_event(&mouse(
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row,
-    ));
-    let rail = tree.find_mut::<Rail>("rail").expect("rail in tree");
-    assert_eq!(rail.take_plan_request().as_deref(), Some("plan-1"));
-}
-
-#[test]
-fn clicking_the_todos_section_requests_the_full_overlay() {
-    use norte_code_wire::{TodoInfo, TodoStatus};
-
-    let mut model = UiModel::detached();
-    model.session_mut().todos = vec![TodoInfo {
-        content: "finish feature".to_owned(),
-        status: TodoStatus::InProgress,
-    }];
-    let theme = model.preferences.catalog.theme(&model.preferences.theme);
-    let mut tree = build_tree(&model);
-    tree.find_mut::<Rail>("rail")
-        .expect("rail")
-        .set_todos(model.session().todos.clone());
-    let area = Rect::new(0, 0, 100, 24);
-    let mut buf = Buffer::empty(area);
-    tree.render(area, &mut buf, &theme);
-    let text = painted_text(&buf, area);
-    let row = u16::try_from(
-        text.lines()
-            .position(|line| line.contains("TODOS"))
-            .expect("TODOS heading"),
-    )
-    .expect("row fits");
-
-    let _ = tree.handle_event(&mouse(
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        6,
-        row,
-    ));
-    assert!(
-        tree.find_mut::<Rail>("rail")
-            .expect("rail")
-            .take_todos_request()
-            .is_some()
-    );
-}
-
-#[test]
-fn the_rail_shows_todos_with_their_statuses() {
-    use norte_code_wire::{TodoInfo, TodoStatus};
-
-    let mut model = UiModel::detached();
-    model.session_mut().todos = vec![
-        TodoInfo {
-            content: "first step".to_owned(),
-            status: TodoStatus::Completed,
-        },
-        TodoInfo {
-            content: "current step".to_owned(),
-            status: TodoStatus::InProgress,
-        },
-        TodoInfo {
-            content: "next step".to_owned(),
-            status: TodoStatus::Pending,
-        },
-    ];
-    let theme = model.preferences.catalog.theme(&model.preferences.theme);
-    let mut tree = build_tree(&model);
-    tree.find_mut::<Rail>("rail")
-        .expect("rail in tree")
-        .set_todos(model.session().todos.clone());
-    let area = Rect::new(0, 0, 100, 24);
-
-    let mut buf = Buffer::empty(area);
-    tree.render(area, &mut buf, &theme);
-    let text = painted_text(&buf, area);
-    assert!(text.contains("TODOS"), "{text}");
-    assert!(text.contains("first step"), "{text}");
-    assert!(text.contains("current step"), "{text}");
-    assert!(text.contains("next step"), "{text}");
-    assert!(text.contains(TODO_COMPLETED), "{text}");
-    assert!(text.contains(TODO_IN_PROGRESS), "{text}");
-    assert!(text.contains(TODO_PENDING), "{text}");
-}
-
-#[test]
 fn plugin_progress_fits_inside_the_rail() {
     use norte_code_wire::plugin_widgets::{Widget, WidgetId, WidgetKey, WidgetUpdate, WidgetView};
 
@@ -270,19 +158,10 @@ fn plugin_progress_fits_inside_the_rail() {
     );
 }
 
-fn mouse(kind: MouseEventKind, column: u16, row: u16) -> terminalui::InputEvent {
-    terminalui::InputEvent::from(Event::Mouse(MouseEvent {
-        kind,
-        column,
-        row,
-        modifiers: crossterm::event::KeyModifiers::NONE,
-    }))
-}
-
 fn painted_text(buf: &Buffer, area: Rect) -> String {
-    (area.y..area.y + area.height)
+    (area.y..area.bottom())
         .map(|y| {
-            (area.x..area.x + 28)
+            (area.x..area.x.saturating_add(28).min(area.right()))
                 .map(|x| buf[(x, y)].symbol())
                 .collect::<String>()
         })

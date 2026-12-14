@@ -48,9 +48,7 @@ impl LeaderboardSection {
     }
 
     /// Re-ranks when the metric or subject changed.
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn rebuild(&mut self, buckets: &[norte_code_wire::Bucket]) {
+    pub(crate) fn rerank(&mut self, buckets: &[norte_code_wire::Bucket]) {
         self.board = Leaderboard::from_buckets(buckets, self.group, self.subject);
         self.selected = 0;
         let rows = self
@@ -97,16 +95,9 @@ impl LeaderboardSection {
 
     /// The ranking rows the section shows, for tests.
     #[cfg(test)]
-    #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn rows(&self) -> &[crate::leaderboard::LeaderboardRow] {
         &self.board.rows
-    }
-
-    /// Re-ranks the same buckets after the metric or subject changed.
-    pub(crate) fn rerank(&mut self, buckets: &[norte_code_wire::Bucket]) {
-        self.board = Leaderboard::from_buckets(buckets, self.group, self.subject);
-        self.selected = 0;
     }
 
     #[cfg(test)]
@@ -149,7 +140,7 @@ impl LeaderboardSection {
     pub(crate) fn move_selection(&mut self, delta: isize) {
         let last = isize::try_from(self.board.rows.len().saturating_sub(1)).unwrap_or(isize::MAX);
         let current = isize::try_from(self.selected).unwrap_or(isize::MAX);
-        self.selected = usize::try_from((current + delta).clamp(0, last)).unwrap_or(0);
+        self.selected = usize::try_from(current.saturating_add(delta).clamp(0, last)).unwrap_or(0);
         self.table.state.selected = self.selected;
     }
 
@@ -166,7 +157,7 @@ impl LeaderboardSection {
             2 if (10..=18).contains(&column) => self.select_subject(LeaderboardSubject::Provider),
             2 if (22..=29).contains(&column) => self.select_subject(LeaderboardSubject::Session),
             _ if row >= 6 => {
-                let index = usize::from(row - 6);
+                let index = usize::from(row.saturating_sub(6));
                 if index < self.board.rows.len() {
                     self.selected = index;
                     self.table.state.selected = index;
@@ -217,7 +208,7 @@ impl LeaderboardSection {
             self.board.rows.len()
         );
         buf.set_stringn(
-            area.x + 1,
+            area.x.saturating_add(1),
             area.y,
             &title,
             usize::from(area.width.saturating_sub(2)),
@@ -235,15 +226,21 @@ impl LeaderboardSection {
             },
         );
         buf.set_stringn(
-            area.x + 1,
-            area.y + 3,
+            area.x.saturating_add(1),
+            area.y.saturating_add(3),
             terminalui::clip(&selected, usize::from(area.width.saturating_sub(2))),
             usize::from(area.width.saturating_sub(2)),
             idle,
         );
         for (column, label, group) in metric_tabs() {
             let style = if group == self.group { active } else { idle };
-            buf.set_stringn(area.x + column, area.y + 1, label, label.len(), style);
+            buf.set_stringn(
+                area.x.saturating_add(column),
+                area.y.saturating_add(1),
+                label,
+                label.len(),
+                style,
+            );
         }
 
         let (models, providers, sessions) = match self.subject {
@@ -251,21 +248,39 @@ impl LeaderboardSection {
             LeaderboardSubject::Provider => (idle, active, idle),
             LeaderboardSubject::Session => (idle, idle, active),
         };
-        buf.set_stringn(area.x + 1, area.y + 2, "Models", 6, models);
-        buf.set_stringn(area.x + 10, area.y + 2, "Providers", 9, providers);
-        buf.set_stringn(area.x + 22, area.y + 2, "Sessions", 8, sessions);
+        buf.set_stringn(
+            area.x.saturating_add(1),
+            area.y.saturating_add(2),
+            "Models",
+            6,
+            models,
+        );
+        buf.set_stringn(
+            area.x.saturating_add(10),
+            area.y.saturating_add(2),
+            "Providers",
+            9,
+            providers,
+        );
+        buf.set_stringn(
+            area.x.saturating_add(22),
+            area.y.saturating_add(2),
+            "Sessions",
+            8,
+            sessions,
+        );
 
         let table_rect = Rect {
             x: area.x,
-            y: area.y + 4,
+            y: area.y.saturating_add(4),
             width: area.width,
             height: area.height.saturating_sub(4),
         };
         self.table.render(table_rect, buf, cx, theme);
         if self.board.rows.is_empty() {
             buf.set_stringn(
-                area.x + 1,
-                table_rect.y + 2,
+                area.x.saturating_add(1),
+                table_rect.y.saturating_add(2),
                 "no telemetry in this ranking",
                 29,
                 idle,
@@ -274,37 +289,7 @@ impl LeaderboardSection {
     }
 }
 
-fn metric_tabs() -> [(u16, &'static str, LeaderboardGroup); 8] {
-    [
-        (1, "1 req", LeaderboardGroup::Usage),
-        (7, "2 in", LeaderboardGroup::Input),
-        (12, "3 out", LeaderboardGroup::Output),
-        (18, "4 cost", LeaderboardGroup::Cost),
-        (25, "5 latency", LeaderboardGroup::Latency),
-        (35, "6 first", LeaderboardGroup::FirstOutput),
-        (43, "7 text", LeaderboardGroup::FirstText),
-        (50, "8 cache", LeaderboardGroup::CacheRate),
-    ]
-}
-
-fn metric_at_column(column: u16) -> Option<LeaderboardGroup> {
-    metric_tabs().into_iter().find_map(|(start, label, group)| {
-        (column >= start && column < start + u16::try_from(label.len()).unwrap_or(u16::MAX))
-            .then_some(group)
-    })
-}
-
-#[cfg(test)]
-fn metric_value_label(group: LeaderboardGroup, row: &crate::leaderboard::LeaderboardRow) -> String {
-    if row.metric_samples == 0 {
-        return "n/a".to_owned();
-    }
-    match group {
-        LeaderboardGroup::Cost => format!("${:.4}", row.metric_value),
-        LeaderboardGroup::Latency | LeaderboardGroup::FirstOutput | LeaderboardGroup::FirstText => {
-            format!("{:.0} ms", row.metric_value)
-        }
-        LeaderboardGroup::CacheRate => format!("{:.1}%", row.metric_value * 100.0),
-        _ => format!("{:.0}", row.metric_value),
-    }
-}
+#[path = "leaderboard_metrics.rs"]
+mod leaderboard_metrics;
+use leaderboard_metrics::metric_value_label;
+use leaderboard_metrics::{metric_at_column, metric_tabs};

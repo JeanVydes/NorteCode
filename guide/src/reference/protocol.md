@@ -1,83 +1,45 @@
 # Protocol
 
-The request/event wire a client speaks. Versioned serde JSON
-(`PROTOCOL_VERSION = 1`); frames use `deny_unknown_fields`. The Rust types
-are the authority — this page is an index, not a second definition.
+The managed daemon and its clients use RAEP 2. The
+[pinned RAEP specification](https://github.com/JeanVydes/RAEP/blob/505060252811474e9490e0b8c0ae3f6f7fc41c4f/rfc.md)
+defines the wire. Norte Code does not run a second protocol beside it.
+See the [cutover acceptance checklist](raep-cutover.md) for application
+operations and tests that are still being migrated in the draft.
 
-## Frames
+## Connection and execution
 
-```rust
-pub struct ClientRequest {
-    pub request_id: u64,        // chosen by the client, echoed on every answer
-    pub kind: ClientRequestKind,
-}
+The daemon authenticates the bearer before granting access. Discover returns
+the agents and session references visible to the caller, not an authorization
+to control them. Attach creates or opens one session under the requested role.
+The host verifies the attachment and target resource independently at each
+operation. Use the same RAEP client in CLI and TUI.
 
-pub struct ServerEvent {
-    pub request_id: u64,
-    pub session: Option<SessionKey>,  // the session's stable key, when relevant
-    pub kind: ServerEventKind,
-}
-```
+Submit starts an execution only after host admission. Cancellation requests
+cancellation of the named execution; only a terminal observation establishes
+its outcome. A control request never inherits authority from a presented
+ticket, tool identifier, resource name, or advertised capability.
 
-## Requests
+## Observation and replay
 
-| Request | Purpose |
-| --- | --- |
-| `CreateSession { title }` | Create a logical session. |
-| `ListSessions` | List known sessions. |
-| `ForkSession { session, title }` | Copy a session's history. |
-| `RenameSession { session, title }` | Rename a session. |
-| `DeleteSession { session }` | Delete a session. |
-| `SendMessage { session, text, attachments, reasoning, replay }` | Start a turn; creates a session when `session` is `None`. |
-| `Steer { session, text, id }` | Queue a message for the next turn boundary. |
-| `CancelTurn { session }` | Ask the running turn to stop. |
-| `Resume { session }` | Continue a parked or interrupted session. |
-| `SetModel { session, provider, model }` | Switch the model at a turn boundary. |
-| `SetReasoning { session, scope, reasoning }` | Set reasoning for the session or one message. |
-| `Compact { session }` | Compact now. |
-| `StopJobs { session, id }` | Stop a session's background jobs (one, or all). |
-| `DetachTurn { session }` | Stop waiting for the running call; it keeps running as a job. |
-| `ListJobs { session }` | List a session's background jobs. |
-| `ListModels` | List catalogue models. |
-| `RefreshCatalog` | Re-read the catalogue files (nothing is fetched). |
-| `ListSkills` | List installed skills. |
-| `RefreshSkills` | Re-scan the skill roots. |
-| `CostReport { session }` | Ledger totals, optionally for one session. |
+Confirm an observation only after the application has applied it. ACK means
+the client processed a contiguous prefix; it does not assert that the model
+succeeded or that an external effect was committed. The server's high-water
+mark is not a cursor the client has processed. A new process cannot recover
+the state of a partially assembled message from its cursor alone.
 
-`SetReasoning` validates against the session's current model; `session`
-scope applies to every later turn, `message` to the next only. `Steer` and
-`SetReasoning` emit no event of their own — an empty response is the
-acknowledgement. `SetModel` answers `ModelChanged` immediately when idle,
-or `ModelQueued` when busy (applied at the next turn boundary).
+Do not resend an input when the outcome is unknown. Reconnect to the
+authorized stream from the last applied position; report an unavailable
+prefix or unresolved work rather than inventing a new starting point.
 
-## Events
+## Application operations and data
 
-A turn normally emits `TurnStarted`, zero or more `Delta`s, `ToolStarted` /
-`ToolFinished` around each call, `RequestReconstructed` per provider
-request, `Committed`, then `TurnFinished`.
+Use standard RAEP operations where they exist. Product operations such as
+bounded history reads use an exact versioned Invoke contract over an
+authorized attachment. Discovery describes available operations; it does
+not enable them or bypass host checks. Tool, interaction, presentation and
+transfer data are exposed only according to the implemented capability and
+the session's authorization.
 
-| Event | Purpose |
-| --- | --- |
-| `SessionCreated`, `SessionList`, `SessionDeleted`, `SessionRenamed`, `SessionForked` | Session lifecycle. |
-| `TurnStarted`, `TurnFinished { phase, committed }` | Turn bounds. |
-| `Delta { turn, delta }` | `text`, `reasoning` or `refusal` chunk. Append in arrival order. |
-| `ToolStarted`, `ToolFinished`, `ToolOutput` | Tool activity, live output chunks, result, error, duration. |
-| `RequestReconstructed` | Usage, reported cost, timing, cache, truncation, tools. |
-| `Committed { version }` | A commit landed. |
-| `MessageReplayed`, `SessionTodos`, `SessionStats` | Resume prefix: past messages, todo list, accumulated usage. |
-| `CompactionStarted`, `CompactionFinished` | Compaction progress, summary and new session id. |
-| `CostUpdated`, `CostNotReported` | Ledger totals and unpriced requests. |
-| `ModelChanged`, `ModelQueued` | Model switches (immediate or queued). |
-| `SteerApplied { ids, messages }` | Steering messages that reached the in-flight request. |
-| `TurnStopped { reason }` | The host ended the turn on purpose — a decision, not a failure. |
-| `JobList`, `JobsStopped` | Background job listing and stop counts. |
-| `CatalogUpdated`, `ModelList` | Catalogue refresh and model list. |
-| `SkillList`, `SkillsUpdated` | Skill discovery and refresh. |
-| `RetryScheduled` | A transient failure will be retried. |
-| `Error` | A terminal failure. |
-
-## Stability
-
-New optional fields use `#[serde(default, skip_serializing_if =
-"Option::is_none")]` so older clients keep working. A breaking shape change
-bumps `PROTOCOL_VERSION`.
+The session graph, owner, persisted turn identities and work ledger are
+Norte Code data, not old protocol frames. A protocol migration must not
+delete that data or treat an old transport ACK as a new stream position.

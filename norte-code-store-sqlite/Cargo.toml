@@ -8,9 +8,13 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# Explicit local journal API. Opening a store never initializes a journal.
+session-journal = ["dep:raep-core", "dep:raep-ports", "dep:raep-types-v2"]
+
 [dependencies]
 norte = { workspace = true }
-norte-code-protocol = { path = "../norte-code-protocol" }
+norte-code-core = { path = "../norte-code-core" }
 norte-code-wire = { path = "../norte-code-wire" }
 
 async-trait = { workspace = true }
@@ -20,9 +24,18 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+raep-core = { workspace = true, optional = true }
+raep-ports = { workspace = true, optional = true }
+raep-types-v2 = { workspace = true, optional = true }
+
 [dev-dependencies]
+raep-conformance = { workspace = true }
+raep-core = { workspace = true }
+norte-code-store-memory = { path = "../norte-code-store-memory" }
+norte-code-store-jsonl = { path = "../norte-code-store-jsonl" }
 norte-testing = { workspace = true }
-raep-types = { workspace = true }
+raep-ports = { workspace = true }
+raep-types-v2 = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 

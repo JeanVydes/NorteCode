@@ -1,6 +1,6 @@
 //! Service startup settings stay bounded and predictable.
 
-use norte_code_client::config::ServiceLifecycleConfig;
+use norte_code_config::cli_runtime::ServiceLifecycleConfig;
 
 use super::{cmdline_is_service, process_state_is_alive, restart_local, worker_count_from};
 
@@ -91,7 +91,7 @@ fn service_process_is_found_by_its_arguments_not_its_name() {
 }
 
 #[test]
-fn tui_and_other_service_subcommands_are_not_the_daemon() {
+fn cli_and_other_service_subcommands_are_not_the_daemon() {
     assert!(!cmdline_is_service(&args(&["/home/jean/.cargo/bin/norte"])));
     assert!(!cmdline_is_service(&args(&[
         "/home/jean/.cargo/bin/norte",
@@ -106,7 +106,7 @@ fn tui_and_other_service_subcommands_are_not_the_daemon() {
 }
 
 #[test]
-fn probe_resolves_hostnames_and_preserves_the_base_path() {
+fn probe_authenticates_and_rejects_an_unrelated_http_success() {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
     let port = listener.local_addr().expect("address").port();
@@ -115,11 +115,38 @@ fn probe_resolves_hostnames_and_preserves_the_base_path() {
         let mut request = [0; 4096];
         let count = stream.read(&mut request).expect("request");
         let request = String::from_utf8_lossy(&request[..count]);
-        assert!(request.starts_with("GET /proxy/raep/v1/health/live HTTP/1.1"));
+        assert!(request.starts_with("GET /raep/v2/info HTTP/1.1"));
+        assert!(
+            request
+                .to_lowercase()
+                .contains("authorization: bearer fixture-probe")
+        );
         stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"status\":\"live\"}")
             .expect("response");
     });
-    assert!(super::probe(&format!("http://localhost:{port}/proxy")));
+    let endpoint = raep_net::Endpoint::new(&format!("http://127.0.0.1:{port}"), "fixture-probe")
+        .expect("test endpoint");
+    assert!(!super::probe_endpoint(endpoint));
     server.join().expect("server thread");
+}
+
+#[test]
+fn remote_settings_never_authorize_local_process_management() {
+    let settings = norte_code_config::CliConfig::from_json(
+        r#"{"service_type":"remote","service_url":"http://127.0.0.1:8787","service_auth":"fixture"}"#,
+    ).unwrap().config;
+    assert!(super::local_settings(&settings).is_err());
+    assert!(super::launch_endpoint(&settings).is_err());
+}
+
+#[test]
+fn unauthenticated_local_settings_cannot_launch_an_unprobeable_daemon() {
+    let mut settings = norte_code_config::CliConfig::default();
+    settings.service_auth = None;
+    // Lost credentials must not prevent stopping a local managed process.
+    assert!(super::local_settings(&settings).is_ok());
+    assert!(super::launch_endpoint(&settings).is_err());
+    settings.service_auth = Some("fixture".to_owned());
+    assert!(super::launch_endpoint(&settings).is_ok());
 }

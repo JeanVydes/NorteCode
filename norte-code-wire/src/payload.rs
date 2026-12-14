@@ -98,8 +98,8 @@ pub struct ToolStarted {
     pub tool_call_id: String,
     /// The tool's name.
     pub tool_name: String,
-    /// Its arguments, as the model wrote them.
-    #[serde(default)]
+    /// Legacy call arguments. A shared projection omits this field.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     pub arguments: Value,
     /// Where the call came from, when the host says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

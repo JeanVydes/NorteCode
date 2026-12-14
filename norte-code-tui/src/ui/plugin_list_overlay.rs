@@ -111,16 +111,22 @@ impl View for PluginListOverlay {
             return Outcome::Ignored;
         }
         match event {
-            InputEvent::Key(key) => match key.code {
-                KeyCode::Esc => self.close(),
-                KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-                KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-                KeyCode::PageUp => self.move_selection(-8),
-                KeyCode::PageDown => self.move_selection(8),
-                KeyCode::Home => self.selected = 0,
-                KeyCode::End => self.selected = self.plugins.len().saturating_sub(1),
-                _ => return Outcome::Ignored,
-            },
+            InputEvent::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                match key.code {
+                    KeyCode::Esc => self.close(),
+                    KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
+                    KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
+                    KeyCode::PageUp | KeyCode::PageDown => {
+                        self.move_selection(super::inventory_layout::page_delta(
+                            self.list_area.height,
+                            key.code == KeyCode::PageDown,
+                        ));
+                    }
+                    KeyCode::Home => self.selected = 0,
+                    KeyCode::End => self.selected = self.plugins.len().saturating_sub(1),
+                    _ => return Outcome::Ignored,
+                }
+            }
             InputEvent::Mouse(mouse)
                 if self.area.contains(Position::new(mouse.column, mouse.row)) =>
             {
@@ -132,8 +138,9 @@ impl View for PluginListOverlay {
                             .list_area
                             .contains(Position::new(mouse.column, mouse.row)) =>
                     {
-                        let index = self.offset
-                            + usize::from(mouse.row.saturating_sub(self.list_area.y)) / 2;
+                        let index = self.offset.saturating_add(
+                            usize::from(mouse.row.saturating_sub(self.list_area.y)) / 2,
+                        );
                         if index < self.plugins.len() {
                             self.selected = index;
                         }

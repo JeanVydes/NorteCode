@@ -5,6 +5,23 @@ Optimize for: **correctness, a single source of truth, minimal LOC, type safety.
 
 ---
 
+## Commit attribution
+
+- Never add a generated `Co-authored-by` trailer for a tool, agent, subagent,
+  bot, or artificial identity. Never use Dot or an invented identity as an
+  author, committer, or co-author. Preserve existing legitimate authorship.
+- Require authorization for the existing Git identity used when committing on
+  the owner's behalf. Do not set or override `user.name`, `user.email`,
+  `GIT_AUTHOR_*`, or `GIT_COMMITTER_*` to invent or impersonate an identity.
+- Before any automated commit, run `python3 tools/check_commit_attribution.py identities`
+  and `python3 tools/check_commit_attribution.py message <message-file>`. Before
+  pushing, inspect complete commit messages and run
+  `python3 tools/check_commit_attribution.py range <head> <base>`.
+  Do not bypass a hook. A new human co-author trailer requires that person's
+  genuine attribution and direct owner review, not automated insertion.
+- Hand these rules to every subagent. Subagents must not commit, change Git
+  identity, or push unless the owner explicitly authorizes the exact action.
+
 ## 0. Before Writing Any Code
 
 1. **Search first.** Before creating any `enum`, `struct`, `trait`, `fn`, constant, or macro, grep the codebase for an existing one that is identical or similar. Reuse or extend it.

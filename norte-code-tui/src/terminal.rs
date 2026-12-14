@@ -114,6 +114,7 @@ fn enter_screen(output: &mut impl Write) -> io::Result<()> {
                 | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
         ),
         EnableMouseCapture,
+        crossterm::event::EnableFocusChange,
         crossterm::event::EnableBracketedPaste
     )?;
     output.write_all(ENABLE_MOUSE_MOTION)
@@ -125,6 +126,7 @@ fn leave_screen(output: &mut impl Write) -> io::Result<()> {
         output,
         crossterm::style::ResetColor,
         crossterm::cursor::Show,
+        crossterm::event::DisableFocusChange,
         crossterm::event::DisableBracketedPaste,
         DisableMouseCapture,
         PopKeyboardEnhancementFlags,

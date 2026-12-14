@@ -1,55 +1,12 @@
-//! Resource shapes the RAEP host serves over HTTP.
-//!
-//! These are the JSON bodies of `/info`, `/quota`, `/sessions/:id/telemetry`,
-//! `/sessions/:id/jobs`, plan listings and uploads. They are not protocol
-//! events: they are the host's own responses, defined once here so the browser
-//! client, the terminal client and the host agree on a field without copying it.
-//!
-//! Every field a client might reasonably omit is `#[serde(default)]` and every
-//! collection defaults empty: a host that adds a field must not break a client
-//! that predates it.
+//! Typed HTTP resources shared by the RAEP host, browser and terminal clients.
+//! Additive fields default on deserialization so older clients can read them.
 
 use serde::{Deserialize, Serialize};
 
 mod agent;
 pub use agent::*;
 
-pub use crate::{JobState, PlanStatus};
-
-/// One plan as the host lists it.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PlanSummary {
-    /// Stable plan identifier, also the Markdown filename.
-    #[serde(default)]
-    pub id: String,
-    /// The plan text.
-    #[serde(default)]
-    pub content: String,
-    /// Where the plan stands.
-    #[serde(default)]
-    pub status: PlanStatus,
-    /// Its title from the front matter, when it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Revisions after the initial proposal.
-    #[serde(default)]
-    pub revision: u32,
-    /// The model that proposed it, when the front matter names one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-}
-
-impl PlanStatus {
-    /// A short label a person can read in a list.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Pending => "awaiting approval",
-            Self::Canceled => "canceled",
-        }
-    }
-}
+pub use crate::JobState;
 
 /// Where a session stands, as the management API reports it.
 ///
@@ -118,7 +75,7 @@ pub struct RenameSessionRequest {
 
 /// The answer to a session list request.
 ///
-/// It carries its own cursor rather than reusing [`SessionList`], which is the
+/// It carries its own cursor rather than reusing [`crate::events::SessionList`], which is the
 /// event form of the same data: the resource pages, the event does not.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SessionListPayload {
@@ -462,7 +419,12 @@ impl ContextUsage {
     #[must_use]
     pub fn share(&self) -> Option<f64> {
         let window = self.window.filter(|window| *window > 0)?;
-        let thousandths = ((u128::from(self.used) * 1_000) / u128::from(window)).min(1_000);
+        // The window is checked to be non-zero just above, so the division
+        // cannot be by zero; the multiplication is widened to `u128` first.
+        let thousandths = (u128::from(self.used)
+            .saturating_mul(1_000)
+            .checked_div(u128::from(window))?)
+        .min(1_000);
         let thousandths = u32::try_from(thousandths).unwrap_or(1_000);
         Some(f64::from(thousandths) / 1_000.0)
     }

@@ -163,7 +163,7 @@ impl View for DetailPanel {
                 Stack::horizontal()
                     .children(vec![label, value])
                     .constraints(vec![
-                        Constraint::Length(label_cells + 1),
+                        Constraint::Length(label_cells.saturating_add(1)),
                         Constraint::Fill(1),
                     ]),
             ));

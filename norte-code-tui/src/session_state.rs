@@ -1,8 +1,7 @@
 //! The state that belongs to exactly one session.
 //!
 //! Everything here describes a single conversation: its connection, its turn,
-//! its plan and todo lists, and the model it
-//! runs. Keeping it in one struct is what lets the interface hold more than
+//! and the model it runs. Keeping it in one struct is what lets the interface hold more than
 //! one of them later without hunting for fields scattered across `UiModel`.
 
 use crate::context::ContextUsage;
@@ -27,10 +26,19 @@ pub(crate) struct SubagentRow {
 
 /// The state of one conversation.
 pub(crate) struct SessionScopedState {
+    pub(crate) prompt_status: Option<&'static str>,
+    loading_history: bool,
+    projection: Option<settled_projection::Projection>,
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
     /// Whether this client can send commands to the attached session.
-    pub(crate) control_mode: raep_types::AttachMode,
+    pub(crate) control_mode: Option<norte_code_wire::ControlRole>,
+    /// The request is in flight, not a locally granted lease.
+    pub(crate) takeover_pending: bool,
+    /// Runtime order is supplied explicitly; the protocol ID is never parsed.
+    pub(crate) active_runtime_turn: Option<u64>,
+    pub(crate) last_finished_id: Option<norte_code_wire::PublicTurnId>,
+    pub(crate) last_finished_turn: Option<u64>,
     /// Identity used by this TUI process for controller notifications.
     pub(crate) client_id: Option<String>,
     /// Where the running turn is.
@@ -41,7 +49,7 @@ pub(crate) struct SessionScopedState {
     pub(crate) active_turn: Option<ActiveTurn>,
     /// Auto-turns started to deliver a detached job result; ending these is
     /// normal job delivery and should not produce a separate turn-finished toast.
-    pub(crate) detached_job_turns: HashSet<u64>,
+    pub(crate) detached_job_turns: HashSet<norte_code_wire::PublicTurnId>,
     /// The session's key, when the host assigned one.
     pub(crate) key: Option<norte_code_wire::SessionKey>,
     /// Whether the session has a parent session.
@@ -56,12 +64,11 @@ pub(crate) struct SessionScopedState {
     pub(crate) reasoning: Option<norte_code_wire::Reasoning>,
     /// A session-local debug toggle; never written to the preferences file.
     pub(crate) debug_override: Option<DebugOverlayMode>,
-    /// The session's plans.
-    pub(crate) plans: Vec<norte_code_wire::PlanSummary>,
-    /// The session's task list.
-    pub(crate) todos: Vec<norte_code_wire::TodoInfo>,
     /// The session's background jobs.
     pub(crate) jobs: Vec<norte_code_wire::JobInfo>,
+    /// Status-only snapshots cannot stand in for full job events.
+    pub(crate) job_snapshot: JobSnapshot,
+    pub(crate) session_usage: UsageSnapshot,
     /// The children this session spawned, in spawn order.
     pub(crate) subagents: Vec<SubagentRow>,
     /// Rail sections tied to the effective selection at request time.
@@ -74,11 +81,34 @@ pub(crate) struct SessionScopedState {
     pub(crate) context: ContextUsage,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobSnapshot {
+    NotRequested,
+    Unavailable,
+    Loaded { running: usize, partial: bool },
+}
+
+/// One attachment-scoped read, independent of fleet telemetry.
+#[derive(Clone, Default)]
+pub(crate) enum UsageSnapshot {
+    #[default]
+    NotRequested,
+    Unavailable,
+    Loaded(norte_code_wire::usage::UsageTotal),
+}
+
 impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
+            prompt_status: None,
+            loading_history: false,
+            projection: None,
             attachment: SessionAttachmentState::Disconnected,
-            control_mode: raep_types::AttachMode::Controller,
+            control_mode: None,
+            takeover_pending: false,
+            active_runtime_turn: None,
+            last_finished_id: None,
+            last_finished_turn: None,
             client_id: None,
             turn: TurnState::Idle,
             session_phase: None,
@@ -91,9 +121,9 @@ impl Default for SessionScopedState {
             pending_reasoning: None,
             reasoning: None,
             debug_override: None,
-            plans: Vec::new(),
-            todos: Vec::new(),
             jobs: Vec::new(),
+            job_snapshot: JobSnapshot::NotRequested,
+            session_usage: UsageSnapshot::NotRequested,
             subagents: Vec::new(),
             plugin_rail: None,
             model: None,
@@ -102,3 +132,41 @@ impl Default for SessionScopedState {
         }
     }
 }
+
+impl SessionScopedState {
+    pub(crate) fn observer(&self) -> bool {
+        self.control_mode == Some(norte_code_wire::ControlRole::Observer)
+    }
+    pub(crate) fn can_write(&self) -> bool {
+        match self.attachment {
+            SessionAttachmentState::Ready => self.key.is_none(),
+            SessionAttachmentState::Attached => {
+                self.control_mode == Some(norte_code_wire::ControlRole::Controller)
+            }
+            _ => false,
+        }
+    }
+    pub(crate) fn status(&self) -> &'static str {
+        if let Some(status) = self.prompt_status {
+            return status;
+        }
+        if self.takeover_pending {
+            return "requesting control…";
+        }
+        if self.observer() {
+            return "read-only · Alt+C take control";
+        }
+        match (&self.attachment, &self.control_mode) {
+            (SessionAttachmentState::Attached, Some(norte_code_wire::ControlRole::Controller)) => {
+                "● controller"
+            }
+            (SessionAttachmentState::Attached, _) => "checking control…",
+            (SessionAttachmentState::Connecting, _) => "connecting…",
+            (SessionAttachmentState::Failed { .. }, _) => "offline · Ctrl+R retry",
+            (SessionAttachmentState::Disconnected, _) if self.key.is_some() => "disconnected",
+            _ => "● ready",
+        }
+    }
+}
+
+pub(crate) mod settled_projection;

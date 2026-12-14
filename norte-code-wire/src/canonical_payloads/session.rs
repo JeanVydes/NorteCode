@@ -48,7 +48,7 @@ pub struct SessionAttachedPayload {
     /// Whether attaching created the session.
     pub created: bool,
     /// Whether this client can control the session.
-    pub mode: raep_types::AttachMode,
+    pub mode: crate::ControlRole,
     /// The client identity assigned by the host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
@@ -69,7 +69,7 @@ impl Default for SessionAttachedPayload {
     fn default() -> Self {
         Self {
             created: false,
-            mode: raep_types::AttachMode::Controller,
+            mode: crate::ControlRole::Controller,
             client_id: None,
             last_seq: 0,
             replay: ReplayMeta::default(),
@@ -119,7 +119,7 @@ pub struct CanonicalAttachmentState {
     /// The `revoked` value.
     pub revoked: bool,
     /// The `mode` value.
-    pub mode: raep_types::AttachMode,
+    pub mode: crate::ControlRole,
     #[serde(default)]
     /// The `active_turn` value.
     pub active_turn: Option<crate::ActiveTurnInfo>,
@@ -167,21 +167,6 @@ pub struct CanonicalHistoryMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// The `call_id` value.
     pub call_id: Option<String>,
-}
-
-/// A canonical `session_todos` payload.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct CanonicalSessionTodos {
-    /// The `todos` value.
-    pub todos: Vec<crate::TodoInfo>,
-}
-
-/// A canonical `plan_list` payload.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct CanonicalPlanList {
-    #[serde(default)]
-    /// The `plans` value.
-    pub plans: Vec<crate::PlanSummary>,
 }
 
 /// A canonical `tool_call_started` payload.

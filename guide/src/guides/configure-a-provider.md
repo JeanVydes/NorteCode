@@ -49,7 +49,7 @@ bundled: a missing file is written empty and the next error names it.
       "name": "GPT-5",
       "limit": { "context": 400000, "output": 128000 },
       "modalities": { "input": ["text", "image"], "output": ["text"] },
-      "supported_params": ["tools", "temperature", "structured_output"],
+      "supported_params": ["tools", "temperature", "structured_output", "max_output_tokens"],
       "reasoning": {
         "default_enabled": true,
         "default_effort": "medium",
@@ -60,6 +60,12 @@ bundled: a missing file is written empty and the next error names it.
   ]
 }
 ```
+
+`limit.output` describes the model's ceiling. Declare `max_output_tokens` in
+`supported_params` only if the model accepts that control. Without it, a
+normal turn leaves the output length to the wire's default. A fallback with
+a higher or unknown ceiling must support the control to honor the original
+route's limit. Operations that require an explicit budget still need it.
 
 The wire schemas are `openai` (chat completions, the shape every compatible
 vendor speaks), `responses` (OpenAI Responses), `anthropic` and `google`.
@@ -101,3 +107,15 @@ pointing at `http://127.0.0.1:8080/v1` and the model in `models.json`.
 
 Never put keys in the repository. Keys are redacted from command output
 and never reach a log or a model event.
+
+## Observe provider HTTP from an embedding host
+
+In a Rust host, enable the `otel` feature of `norte-code-agent` and pass
+`VendorModels.with_telemetry(telemetry)` as the model factory. The
+`norte::otel::Telemetry` value takes the tracer and meter your host owns.
+Enabling the feature alone does nothing: plain `VendorModels` stays unobserved.
+
+This observes one logical HTTP operation through the end of the response body,
+not one model turn or one span per retry. Norte Code does not start an exporter
+or add trace propagation headers. Session usage, billing and request history
+still come from the existing ledger, not from HTTP spans.

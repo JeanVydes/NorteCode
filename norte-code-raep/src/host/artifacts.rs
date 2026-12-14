@@ -1,18 +1,17 @@
 //! One domain of the RAEP host, as `impl NorteCodeRaepHost` blocks.
 
-use crate::payloads::payload;
-use norte_code_protocol::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
-use norte_code_wire::UploadReceipt;
-use raep_types::{Envelope, StandardFrameType};
-use serde_json::Value;
-use std::collections::BTreeMap;
-
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::payloads::payload;
+use norte_code_core::uploads::{ArtifactDetails, ArtifactRef, UploadRecord};
+use norte_code_wire::UploadReceipt;
 use payloads::{
     ImportCommittedPayload, OutputPartFinishedPayload, OutputPartKind, OutputPartSource,
     OutputPartStartedPayload, OutputPartStatus,
 };
+use raep_types::{Envelope, StandardFrameType};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::NorteCodeRaepHost;
 use super::exports::purge_expired_exports;
@@ -71,7 +70,7 @@ impl NorteCodeRaepHost {
             .put(mime_type, bytes)
             .await?;
         if let Some(principal) = principal {
-            self.state
+            self.principals
                 .lock()
                 .await
                 .artifact_owners
@@ -252,7 +251,7 @@ impl NorteCodeRaepHost {
     ) -> Result<Vec<u8>, HostError> {
         if let Some(principal) = principal {
             let in_memory = self
-                .state
+                .principals
                 .lock()
                 .await
                 .artifact_owners
@@ -285,7 +284,7 @@ impl NorteCodeRaepHost {
         principal: &str,
     ) -> Result<(Vec<u8>, i64), HostError> {
         let (path, expires_at) = {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             purge_expired_exports(&mut state);
             let export = state
                 .exports
@@ -322,7 +321,7 @@ impl NorteCodeRaepHost {
             ));
         }
         let path = {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             super::imports::purge_expired_imports(&mut state);
             let import = state
                 .imports
@@ -347,11 +346,12 @@ impl NorteCodeRaepHost {
             .get(&format!("{agent_id}@{version}"))
             .or_else(|| request.agent_map.get(agent_id))
             .map_or(agent_id, String::as_str);
-        let service = self.services.get(mapped).cloned().ok_or_else(|| {
+        self.runtime.profile(mapped).map_err(|_| {
             HostError::InvalidFrame(format!("AGENT_NOT_FOUND: `{mapped}` is unavailable"))
         })?;
+        let service = Arc::clone(&self.runtime.service);
         {
-            let mut state = self.state.lock().await;
+            let mut state = self.transfers.lock().await;
             let can_consume = state.imports.get(import_id).is_some_and(|import| {
                 import.owner == principal && import.expires_at > now_millis()
             });
@@ -367,15 +367,15 @@ impl NorteCodeRaepHost {
             exported_at: imported.manifest.exported_at,
         };
         let key = service
-            .import_plain_history(imported.title, imported.history, imported_from, usage_total)
+            .import_plain_history(
+                mapped.to_owned(),
+                imported.title,
+                imported.history,
+                imported_from,
+                usage_total,
+            )
             .await
             .map_err(|error| HostError::Service(ServiceFailure::caused_by(error)))?;
-        {
-            let mut state = self.state.lock().await;
-            state
-                .session_agents
-                .insert(key.to_string(), mapped.to_owned());
-        }
         self.claim_session(key.as_str(), principal).await?;
         let id_map = BTreeMap::from([(source.session_id.clone(), key.to_string())]);
         Ok(payload(ImportCommittedPayload {
@@ -389,7 +389,7 @@ impl NorteCodeRaepHost {
     }
     /// Removes an import preview owned by `principal`.
     pub async fn delete_import_as(&self, import_id: &str, principal: &str) -> bool {
-        let mut state = self.state.lock().await;
+        let mut state = self.transfers.lock().await;
         if state
             .imports
             .get(import_id)
@@ -471,7 +471,7 @@ impl NorteCodeRaepHost {
         let stored = artifact_store.put(&mime_type, &bytes).await?;
         let sha256 = crate::bundle::sha256(&bytes);
         let owner = self
-            .state
+            .principals
             .lock()
             .await
             .session_owners

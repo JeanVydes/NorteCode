@@ -19,12 +19,15 @@ mod context;
 mod delegation;
 mod diff;
 mod frame_limiter;
+mod history_paging;
 mod job_notice;
 mod leaderboard;
 pub mod lifecycle;
 mod metrics;
 mod palette;
 mod plugin_widgets;
+mod private_actions;
+mod private_review;
 mod process_stats;
 mod session_registry;
 mod session_state;
@@ -43,35 +46,8 @@ mod ui;
 mod ui_model;
 mod usage_calendar;
 
+pub use session_state::settled_projection::dialogue::run_prompt;
 pub use tui_error::TuiError;
 
 #[cfg(test)]
 mod test_support;
-
-/// Turns the TUI on and serves until it exits, or reports why it cannot.
-///
-/// # Errors
-/// Returns the error the loop reported to the caller.
-pub fn run_tui() -> Result<(), TuiError> {
-    lifecycle::run_with_lifecycle(
-        |_| Ok(()),
-        || {
-            let path = norte_code_protocol::config::user_cli_path();
-            let config = norte_code_protocol::config::CliConfig::load(path.as_deref(), None)
-                .map_err(std::io::Error::other)?
-                .config;
-            if config.service_type == norte_code_protocol::config::ServiceType::Remote {
-                return Ok(());
-            }
-            let status = std::process::Command::new("norte")
-                .args(["service", "down"])
-                .status()?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(std::io::Error::other("could not stop local service"))
-            }
-        },
-    )
-    .map_err(Into::into)
-}

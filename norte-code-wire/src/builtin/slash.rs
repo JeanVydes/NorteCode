@@ -32,8 +32,6 @@ pub enum SlashCommand {
     ChartsContrast,
     /// The chart dot size.
     ChartsDotSize,
-    /// List and review the session's plans.
-    Plans,
     /// List the session's files.
     Artifacts,
     /// Change model or reasoning.
@@ -68,7 +66,6 @@ pub const BUILTIN_SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand::ChartsDensity,
     SlashCommand::ChartsContrast,
     SlashCommand::ChartsDotSize,
-    SlashCommand::Plans,
     SlashCommand::Artifacts,
     SlashCommand::Agent,
     SlashCommand::Compact,
@@ -97,7 +94,6 @@ impl SlashCommand {
             Self::ChartsDensity => "charts-density",
             Self::ChartsContrast => "charts-contrast",
             Self::ChartsDotSize => "charts-dot-size",
-            Self::Plans => "plans",
             Self::Artifacts => "artifacts",
             Self::Agent => "agent",
             Self::Compact => "compact",

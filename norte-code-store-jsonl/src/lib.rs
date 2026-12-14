@@ -4,16 +4,27 @@
 //! session, and one ledger per kind of row that is not about one session. A
 //! write is an append under a lock, and a read replays the file, so the last
 //! line for an id is the one that counts and two writers never lose each
-//! other's rows.
+//! other's rows. File-level persistence does not provide atomic session
+//! creation and ownership, or a durable protocol journal.
 
 mod blobs;
 mod directory;
 mod graph;
-mod replay;
 mod uploads;
+
+#[cfg(test)]
+#[path = "../tests/unit/graph.rs"]
+mod graph_tests;
 
 pub use blobs::JsonlBlobStore;
 pub use directory::JsonlDirectory;
 pub use graph::JsonlStore;
-pub use replay::JsonlReplayJournal;
 pub use uploads::JsonlUploadIndex;
+
+#[cfg(test)]
+#[path = "../tests/unit/uploads.rs"]
+mod uploads_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/blobs.rs"]
+mod blobs_tests;

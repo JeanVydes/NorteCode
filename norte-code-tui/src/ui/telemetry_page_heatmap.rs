@@ -80,8 +80,8 @@ impl TelemetryPage {
         if weeks == 0 {
             return;
         }
-        let grid_x = calendar.x + LABEL_WIDTH;
-        let first_week = CALENDAR_WEEKS - weeks;
+        let grid_x = calendar.x.saturating_add(LABEL_WIDTH);
+        let first_week = CALENDAR_WEEKS.saturating_sub(weeks);
         self.paint_heatmap_labels(calendar, grid_x, first_week, weeks, buf, theme);
         self.paint_heatmap_cells(calendar, grid_x, first_week, weeks, buf, theme);
         Self::paint_heatmap_legend(calendar, grid_x, weeks, buf, theme);
@@ -106,20 +106,20 @@ impl TelemetryPage {
         }
         let label = Style::default().fg(theme.muted);
         buf.set_stringn(
-            area.x + LABEL_WIDTH,
+            area.x.saturating_add(LABEL_WIDTH),
             area.y,
             HERO_LABEL,
             usize::from(area.width.saturating_sub(LABEL_WIDTH)),
             label,
         );
-        let number_y = area.y + 1;
-        if number_y >= area.y + area.height {
+        let number_y = area.y.saturating_add(1);
+        if number_y >= area.bottom() {
             return;
         }
         let number = grouped_tokens(self.historical_tokens);
         let number_width = u16::try_from(number.chars().count()).unwrap_or(u16::MAX);
         buf.set_stringn(
-            area.x + LABEL_WIDTH,
+            area.x.saturating_add(LABEL_WIDTH),
             number_y,
             &number,
             usize::from(area.width.saturating_sub(LABEL_WIDTH)),
@@ -132,15 +132,15 @@ impl TelemetryPage {
             .saturating_add(LABEL_WIDTH)
             .saturating_add(number_width)
             .saturating_add(1);
-        if unit_x < area.x + area.width {
+        if unit_x < area.right() {
             buf.set_stringn(unit_x, number_y, HERO_UNIT, 6, label);
         }
         if area.height > 2 {
             let rule_width = area.width.saturating_sub(LABEL_WIDTH);
             let rule = "─".repeat(usize::from(rule_width));
             buf.set_stringn(
-                area.x + LABEL_WIDTH,
-                area.y + 2,
+                area.x.saturating_add(LABEL_WIDTH),
+                area.y.saturating_add(2),
                 &rule,
                 usize::from(rule_width),
                 Style::default().fg(theme.border),
@@ -168,18 +168,18 @@ impl TelemetryPage {
             let y = area
                 .y
                 .saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
-            if y >= area.y + area.height {
+            if y >= area.bottom() {
                 break;
             }
             buf.set_stringn(area.x, y, label, usize::from(area.width), label_style);
             let label_width = u16::try_from(label.len()).unwrap_or(u16::MAX);
             let value_x = area.x.saturating_add(label_width).saturating_add(1);
-            if value_x < area.x + area.width {
+            if value_x < area.right() {
                 buf.set_stringn(
                     value_x,
                     y,
                     value,
-                    usize::from(area.x + area.width - value_x),
+                    usize::from(area.right().saturating_sub(value_x)),
                     value_style,
                 );
             }
@@ -197,8 +197,8 @@ impl TelemetryPage {
     ) {
         let muted = Style::default().fg(theme.muted);
         for (weekday, label) in WEEKDAY_LABELS {
-            let y = area.y + 1 + weekday;
-            if y < area.y + area.height {
+            let y = area.y.saturating_add(1).saturating_add(weekday);
+            if y < area.bottom() {
                 buf.set_stringn(area.x, y, label, usize::from(LABEL_WIDTH), muted);
             }
         }
@@ -225,10 +225,10 @@ impl TelemetryPage {
     ) {
         for display in 0..weeks {
             let x = grid_x.saturating_add(u16::try_from(display).unwrap_or(u16::MAX));
-            let source = first_week + display;
+            let source = first_week.saturating_add(display);
             for weekday in 0..7u16 {
-                let y = area.y + 1 + weekday;
-                if y >= area.y + area.height {
+                let y = area.y.saturating_add(1).saturating_add(weekday);
+                if y >= area.bottom() {
                     break;
                 }
                 let cell = &mut buf[(x, y)];
@@ -279,15 +279,15 @@ impl TelemetryPage {
                 .set_symbol(symbol)
                 .set_fg(level_color(theme, *level));
         }
-        buf.set_stringn(legend_x + 11, area.y, "more", 4, muted);
+        buf.set_stringn(legend_x.saturating_add(11), area.y, "more", 4, muted);
     }
 }
 
 pub(super) fn grouped_tokens(tokens: u64) -> String {
     let digits = tokens.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    let mut grouped = String::with_capacity(digits.len().saturating_add(digits.len() / 3));
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+        if index > 0 && digits.len().saturating_sub(index).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(digit);
@@ -319,7 +319,7 @@ fn blend(from: Color, to: Color, percent: u16) -> Color {
 }
 
 fn mix(from: u8, to: u8, percent: u16) -> u8 {
-    let delta = i32::from(to) - i32::from(from);
-    let value = i32::from(from) + delta * i32::from(percent) / 100;
+    let delta = i32::from(to).saturating_sub(i32::from(from));
+    let value = i32::from(from).saturating_add(delta.saturating_mul(i32::from(percent)) / 100);
     u8::try_from(value).unwrap_or(255)
 }

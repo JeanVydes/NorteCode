@@ -1,52 +1,39 @@
 # Norte Code
 
-**An open source coding agent for the terminal.** Norte Code combines a Rust
-agent service with a keyboard-driven terminal interface. It supports local or
-remote service connections, multiple agents, model providers, tools, plugins,
-MCP servers, plans, and session telemetry.
+**An extensible coding-agent runtime.** Norte Code combines a Rust daemon,
+the RAEP 2 protocol, and a noninteractive command-line client. The daemon owns
+execution, authorization and persistence. Clients use the same contracts
+without loading runtime extensions themselves.
 
-Start with the [getting started guide](guide/src/getting-started.md), or install
-the command line and open the interface:
-
-```sh
-cargo install --git https://github.com/JeanVydes/NorteCode --branch main norte-code-cli --force
-
-# Optional: install all six catalogue plugins from the Norte Code catalogue.
-# This includes OpenRouter, models.dev, Codex, OpenAI, Gemini, and Anthropic.
-norte service plugins add https://github.com/JeanVydes/catalog-plugin
-
-# Start the terminal interface.
-norte
-```
-
-The binary is named `norte` and installs into `~/.cargo/bin`. `--force` replaces
-an existing installation. This command follows the `main` branch.
-The optional plugin command installs every plugin package in the repository
-because no `--package` is specified. Only install plugins from sources you
-trust.
+This development branch targets daemon and headless CLI only. The previous TUI
+is preserved in Git and is not part of the active workspace.
 
 ## Use Norte Code
 
-```sh
-# Open the TUI. A local service is prepared for the current workspace.
-norte
+Build the current checkout with `cargo build --locked --bin norte`. Configure
+a provider and model as described below. In the workspace you intend to use:
 
-# Start a local service independently of a TUI.
+```sh
 norte service up
 norte service status
-norte service logs --follow
-
-# Open the TUI without changing the service lifecycle.
-norte tui
+norte --persists --prompt "Explain this workspace."
+norte --session-id SESSION --prompt "Continue."
+norte operations
 ```
 
-When the last TUI opened with `norte` exits, its local service is stopped. Use
-`norte service up` when you want the service to remain detached. To connect to
-a remote service, set `service_type` and `service_url` in `cli.json` as shown in
-the [configuration guide](CONFIG.md).
+Use the session ID reported when the durable session is created. To inspect a
+discovered session-scoped read operation, send one JSON object on stdin:
 
-Inside the TUI, use `/help` to see chat commands. Tabs include chat, sessions,
-models, telemetry, and settings.
+```sh
+printf '{"limit":10}' | norte --session-id SESSION read-operation \
+  --name norte.history.page --version 1
+```
+
+Use the exact name, version, and input schema from `norte operations`. The
+headless reader does not convert mutating contracts into read operations.
+The daemon authorizes access to the chosen session independently of discovery.
+For remote usage, configure the service URL and credentials in user settings;
+see the [configuration guide](CONFIG.md).
 
 ## Providers and models
 
@@ -85,9 +72,7 @@ and [CLI reference](guide/src/reference/cli.md).
 - [Configuration reference](guide/src/reference/configuration.md)
 - [CLI reference](guide/src/reference/cli.md)
 - [Plugins and security](guide/src/guides/plugins.md)
-- [Terminal interface](norte-code-tui/README.md)
 - [Norte model and tool library](https://github.com/JeanVydes/Norte)
-- [terminalui library](https://github.com/JeanVydes/terminalui)
 - [Changelog](CHANGELOG.md)
 
 ## License

@@ -12,20 +12,6 @@ use super::*;
 use super::NorteCodeRaepHost;
 
 impl NorteCodeRaepHost {
-    fn emission_lock(&self, session_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self
-            .emission_locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.retain(|_, lock| lock.strong_count() > 0);
-        if let Some(lock) = locks.get(session_id).and_then(std::sync::Weak::upgrade) {
-            return lock;
-        }
-        let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
-        locks.insert(session_id.to_owned(), std::sync::Arc::downgrade(&lock));
-        lock
-    }
-
     pub(crate) async fn emit_event(
         &self,
         session_id: &str,
@@ -39,18 +25,32 @@ impl NorteCodeRaepHost {
         event: ServerEvent,
         turn_id_override: Option<TurnId>,
     ) -> Result<Envelope<Value>, HostError> {
+        let mut event = event;
+        super::public_projection::event(&mut event.kind);
         let kind = frame_type_for_event(&event.kind);
         let session_id = event
             .session
             .as_ref()
             .map_or_else(|| session_id.to_owned(), |key| key.as_str().to_owned());
         let job_id = job_id_for_event(&event.kind);
-        let event_payload = standard_event_payload(&event.kind)
-            .unwrap_or_else(|| canonical_event_payload(&event.kind));
-        self.emit_with_turn(
+        let key = SessionKey::new(&session_id);
+        let public_id = |n| {
+            self.runtime
+                .service
+                .public_turn_id(&key, n)
+                .map(|id| id.to_string())
+        };
+        let event_payload = standard_event_payload(&event.kind, public_id)
+            .unwrap_or_else(|| canonical_event_payload(&event.kind, public_id));
+        let mut frame = Envelope::new(kind, event_payload, now_millis());
+        if let norte_code_wire::ServerEventKind::TurnFinished(finished) = &event.kind
+            && let Some(reason) = &finished.policy_stop
+        {
+            norte_code_wire::FrameExtension::set_policy_stop(&mut frame.ext, reason);
+        }
+        self.emit_correlated(
             &session_id,
-            kind,
-            event_payload,
+            frame,
             turn_id_for_event(&event.kind),
             job_id.as_deref(),
             turn_id_override,
@@ -88,7 +88,24 @@ impl NorteCodeRaepHost {
         job_id: Option<&str>,
         turn_id_override: Option<TurnId>,
     ) -> Result<Envelope<Value>, HostError> {
-        let mut frame = Envelope::new(kind, payload, now_millis());
+        self.emit_correlated(
+            session_id,
+            Envelope::new(kind, payload, now_millis()),
+            turn_id,
+            job_id,
+            turn_id_override,
+        )
+        .await
+    }
+
+    async fn emit_correlated(
+        &self,
+        session_id: &str,
+        mut frame: Envelope<Value>,
+        turn_id: Option<u64>,
+        job_id: Option<&str>,
+        turn_id_override: Option<TurnId>,
+    ) -> Result<Envelope<Value>, HostError> {
         frame.session_id = session_id.to_owned();
         if let Some(job) = job_id {
             frame.job_id = Some(
@@ -97,51 +114,47 @@ impl NorteCodeRaepHost {
             );
         }
         if let Some(turn) = turn_id {
-            let numeric_turn_id = TurnId::new(turn.to_string())
-                .map_err(|error| HostError::InvalidFrame(error.to_string()))?;
-            let state = self.state.lock().await;
-            frame.turn_id = state
-                .turns
-                .alias(session_id, turn)
-                .or(Some(numeric_turn_id));
+            norte_code_wire::set_runtime_turn(&mut frame.ext, turn);
+            let live = self.state.lock().await.turns.alias(session_id, turn);
+            frame.turn_id = Some(
+                live.or_else(|| {
+                    self.runtime
+                        .service
+                        .public_turn_id(&SessionKey::new(session_id), turn)
+                })
+                .ok_or_else(|| HostError::InvalidFrame("event refers to an unknown turn".into()))?,
+            );
         }
         if let Some(turn_id) = turn_id_override {
             frame.turn_id = Some(turn_id);
         }
         self.emit_frame(session_id, frame).await
     }
+    /// Numbers, writes and publishes one frame.
+    ///
+    /// The write happens in the session's own writer task: this only hands the
+    /// frame over and waits for its receipt, so an emitter never holds a lock
+    /// while a journal is written.
     pub(crate) async fn emit_frame(
         &self,
         session_id: &str,
-        mut frame: Envelope<Value>,
+        frame: Envelope<Value>,
     ) -> Result<Envelope<Value>, HostError> {
-        let emission_lock = self.emission_lock(session_id);
-        let _guard = emission_lock.lock().await;
-        let current =
-            if let Some(current) = self.state.lock().await.sequences.get(session_id).copied() {
-                current
-            } else {
-                self.replay_last_seq(session_id).await?.unwrap_or(0)
-            };
-        frame.seq = Some(current.saturating_add(1));
-        self.append_replay(&frame).await?;
-        {
-            let mut state = self.state.lock().await;
-            state
-                .sequences
-                .insert(session_id.to_owned(), frame.seq.unwrap_or(current));
-            if let Some(turn_id) = &frame.turn_id {
-                let key = (session_id.to_owned(), turn_id.clone());
-                if state.turn_request_fingerprints.contains_key(&key) {
-                    state.turn_request_frames.insert(key, frame.clone());
-                }
-            }
-        }
-        let _ = self.events.send(frame.clone());
-        Ok(frame)
+        let writer = super::emission::Writer::of(&self.writers, session_id, |queue, closing| {
+            emission::start_writer(
+                session_id.to_owned(),
+                queue,
+                closing,
+                Arc::clone(&self.state),
+                Arc::clone(&self.replay),
+                self.events.clone(),
+            )
+        })
+        .map_err(HostError::InvalidFrame)?;
+        writer.emit(frame).await.map_err(HostError::InvalidFrame)
     }
-    pub(crate) async fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
-        if self.state.lock().await.attachments.contains_key(session_id) {
+    pub(crate) fn require_attached(&self, session_id: &str) -> Result<(), HostError> {
+        if self.leases.contains(session_id) {
             Ok(())
         } else {
             Err(HostError::InvalidFrame(

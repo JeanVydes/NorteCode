@@ -16,6 +16,8 @@ use norte::model::TURN_OPTIONS_KEY;
 
 use super::Harness;
 
+pub(crate) mod compaction;
+
 impl Harness {
     /// Creates an empty session (extension metadata records the registered
     /// observers and layers so a run stays reproducible).
@@ -108,7 +110,21 @@ impl Harness {
         session: SessionId,
         messages: Vec<Message>,
     ) -> Result<Session> {
+        self.append_seed(session, messages, None).await
+    }
+
+    pub(crate) async fn append_seed(
+        &self,
+        session: SessionId,
+        messages: Vec<Message>,
+        anchor: Option<compaction::SeedAnchor>,
+    ) -> Result<Session> {
         let current = self.store.load(session).await?;
+        if anchor.is_some() && (current.head.is_some() || messages.is_empty()) {
+            return Err(Error::InvalidInput(
+                "compaction requires a fresh graph and a nonempty seed".into(),
+            ));
+        }
         if messages.is_empty() {
             return Ok(current);
         }
@@ -127,6 +143,9 @@ impl Harness {
             nodes.push(node);
         }
         let appended = nodes.len();
+        if let (Some(anchor), Some(last)) = (anchor, nodes.last_mut()) {
+            anchor.seal(last)?;
+        }
         let committed = self
             .store
             .commit(Commit {
