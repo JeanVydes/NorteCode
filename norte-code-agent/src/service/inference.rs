@@ -2,7 +2,7 @@
 //! mutation of durable transcript nodes or of a previously offered executor.
 use super::{
     Service, ServiceError, compaction_mechanism::CompactionGate,
-    configuration::RuntimeConfiguration, construction::SubmittedText,
+    configuration::RuntimeConfiguration,
 };
 use crate::{ModelSpec, runtime::Harness};
 use norte::{
@@ -13,6 +13,8 @@ use norte::{
 use norte_code_wire::{Reasoning, SessionKey};
 use std::sync::Arc;
 mod policy;
+mod submitted;
+pub(super) use submitted::{SubmittedOpening, SubmittedRoute};
 
 #[cfg(test)]
 #[path = "../../tests/unit/service/inference.rs"]
@@ -103,7 +105,7 @@ impl Service {
         key: &SessionKey,
         gate: Option<Arc<CompactionGate>>,
         requested: Option<Reasoning>,
-        submitted: Option<(u64, &ModelSpec)>,
+        submitted: Option<&SubmittedRoute<'_>>,
     ) -> Result<Harness, ServiceError> {
         self.routed_engine(
             key,
@@ -119,17 +121,17 @@ impl Service {
         &self,
         key: &SessionKey,
         state: &RuntimeConfiguration,
-        submitted: Option<(u64, &ModelSpec)>,
+        submitted: Option<&SubmittedRoute<'_>>,
     ) -> Result<ModelSpec, ServiceError> {
-        if let Some((revision, _)) = submitted
-            && (revision != state.revision() || self.plugin_configuration.get().is_some())
+        if let Some(route) = submitted
+            && (route.revision != state.revision() || self.plugin_configuration.get().is_some())
         {
             return Err(ServiceError::TurnGateClosed);
         }
         let spec = self
             .effective_spec_at(key, state)?
             .ok_or_else(|| self.missing_model_error_for_session(key))?;
-        if submitted.is_some_and(|(_, route)| !route.same_fixed_route(&spec)) {
+        if submitted.is_some_and(|route| !route.spec.same_fixed_route(&spec)) {
             return Err(ServiceError::TurnGateClosed);
         }
         Ok(spec)
@@ -142,7 +144,7 @@ impl Service {
         requested: Option<Reasoning>,
         attempted: &std::collections::BTreeSet<String>,
         previous: Option<&norte::ModelRef>,
-        submitted: Option<(u64, &ModelSpec)>,
+        submitted: Option<&SubmittedRoute<'_>>,
     ) -> Result<Option<Harness>, ServiceError> {
         let state = self.configuration.active();
         let mut spec = self.initial_spec(key, &state, submitted)?;
@@ -185,9 +187,8 @@ impl Service {
             spec.capabilities.reasoning(),
         )?);
         apply_wire_extensions(&mut options, &profile)?;
-        let text_only = submitted.map(|_| SubmittedText);
         let engine = self
-            .engine_with_layers(&spec, Some(key), gate.clone(), text_only)?
+            .build_routed_engine(&spec, key, gate.clone(), submitted)?
             .with_prompt_override(self.bound_prompt(key))
             .with_projection(
                 self.sessions

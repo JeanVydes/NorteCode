@@ -1,6 +1,7 @@
 //! The exact registered session and already materialized route. No discovery
 //! or credential resolution is permitted to prove a stationary input scope.
 use super::{Arc, InputAdmission, InputIdentity, Service, ServiceError, SessionKey, Uuid};
+use crate::service::inference::{SubmittedOpening, SubmittedRoute};
 use crate::{ModelSpec, runtime::Harness, service::configuration::RuntimeConfiguration};
 use norte_code_core::session_stats::ModelSelection;
 
@@ -139,7 +140,9 @@ impl Scope {
         if cancellation.is_cancelled() {
             return Err(ServiceError::TurnGateClosed);
         }
-        let engine = service.live_engine(key, None, reasoning, Some(route))?;
+        let dispatch = Arc::new(SubmittedOpening::new(cancellation.clone()));
+        let route = SubmittedRoute::new(route, dispatch.clone());
+        let engine = service.live_engine(key, None, reasoning, Some(&route))?;
         self.accepted_route(service, key, turn, execution)?;
         if cancellation.is_cancelled() || !engine.tools().is_empty() {
             return Err(ServiceError::TurnGateClosed);
@@ -151,10 +154,13 @@ impl Scope {
                 let service = host.upgrade()?;
                 let opening = service.configuration.reserve(&self.state).ok()?;
                 self.accepted_route(&service, &key, turn, execution).ok()?;
-                (session == self.engine
-                    && owner.ptr_eq(&service.turns.active_lease(&key, turn)?)
-                    && !cancellation.is_cancelled())
-                .then_some(opening)
+                if session != self.engine
+                    || !owner.ptr_eq(&service.turns.active_lease(&key, turn)?)
+                    || cancellation.is_cancelled()
+                {
+                    return None;
+                }
+                dispatch.authorize(opening)
             })
             .ok_or(ServiceError::TurnGateClosed)
     }

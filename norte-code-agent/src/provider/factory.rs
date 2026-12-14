@@ -165,9 +165,26 @@ mod one_shot_tests;
 #[path = "../../tests/unit/provider_budget.rs"]
 mod budget_tests;
 
-// Not a production recipe path: no Service dispatch is enabled by this experiment.
 mod scoped;
 pub(crate) use scoped::NativeGrant;
+
+impl VendorModels {
+    /// One native stream opening. The transport, not the SDK layer stack,
+    /// consumes the permission before handing the request to the HTTP client.
+    pub(crate) fn submitted_model<G: Send + 'static>(
+        spec: &ModelSpec,
+        admit: impl FnOnce() -> Option<G> + Send + 'static,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
+        let policy = ProviderHttpConfig {
+            connect_max_retries: 0,
+            ..spec.http
+        };
+        build_vendor(spec, &spec.capabilities, &policy, |inner| {
+            Arc::new(scoped::Scoped::new(inner, admit))
+        })
+        .map(|ports| ports.model)
+    }
+}
 
 #[cfg(test)]
 pub(crate) fn probe_model(
