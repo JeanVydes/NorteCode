@@ -26,6 +26,8 @@ pub(crate) struct SubagentRow {
 
 /// The state of one conversation.
 pub(crate) struct SessionScopedState {
+    #[cfg(test)]
+    projection: Option<settled_projection::Projection>,
     /// Where the connection to this session stands.
     pub(crate) attachment: SessionAttachmentState,
     /// Whether this client can send commands to the attached session.
@@ -78,6 +80,8 @@ pub(crate) struct SessionScopedState {
 impl Default for SessionScopedState {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            projection: None,
             attachment: SessionAttachmentState::Disconnected,
             control_mode: None,
             takeover_pending: false,
@@ -138,3 +142,7 @@ impl SessionScopedState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/settled_projection.rs"]
+mod settled_projection;
