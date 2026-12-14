@@ -1,7 +1,10 @@
 //! The exact registered session and already materialized route. No discovery
 //! or credential resolution is permitted to prove a stationary input scope.
 use super::{Arc, InputAdmission, InputIdentity, Service, ServiceError, SessionKey, Uuid};
-use crate::{ModelSpec, service::configuration::RuntimeConfiguration};
+use crate::{
+    ModelSpec,
+    service::configuration::{ConfigReservation, RuntimeConfiguration},
+};
 use norte_code_core::session_stats::ModelSelection;
 
 pub(in crate::service::turn) struct Scope {
@@ -116,6 +119,19 @@ impl Scope {
             && Arc::ptr_eq(&self.state, &service.configuration.active())
     }
 
+    // Only synchronous engine preparation, not stream opening.
+    pub(in crate::service::turn) fn reserve_build(
+        &self,
+        service: &Service,
+        key: &SessionKey,
+        turn: u64,
+        execution: Uuid,
+    ) -> Result<(ConfigReservation, (u64, &ModelSpec)), ServiceError> {
+        let reservation = service.configuration.reserve(&self.state)?;
+        let route = self.accepted_route(service, key, turn, execution)?;
+        Ok((reservation, route))
+    }
+
     // The running owner must still see its own accepted receipt. Never publish
     // or dispatch a reservation produced by a failed lookup on this copy.
     pub(in crate::service::turn) fn accepted_route(
@@ -125,7 +141,9 @@ impl Scope {
         turn: u64,
         execution: Uuid,
     ) -> Result<(u64, &ModelSpec), ServiceError> {
-        if service.turns.active(key) != Some(turn) || !self.stationary(service, key, Some(turn)) {
+        if service.turns.active_lease(key, turn).is_none()
+            || !self.stationary(service, key, Some(turn))
+        {
             return Err(ServiceError::TurnGateClosed);
         }
         let mut receipts = service

@@ -9,6 +9,7 @@ mod factory;
 mod output;
 mod pause;
 mod preflight;
+mod reservation;
 use pause::{Pause, Stage, assert_untouched, seed_interaction};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -195,6 +196,7 @@ async fn disconnect_during_either_save_keeps_one_owner_and_never_replays_preflig
                 .await,
             Err(SubmitError::Receipt(InputError::Conflict))
         ));
+        service.configuration.edit(|_| Ok(())).unwrap();
         service.shutdown().await.unwrap();
         drop(service);
         let reopened = Arc::new(fixture(&store, &model).await);

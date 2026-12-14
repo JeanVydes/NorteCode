@@ -1,18 +1,25 @@
-//! Engine construction belongs to the accepted execution, never to the reservation.
+//! Engine construction belongs to the accepted execution, never to input preflight.
 use super::*;
+use crate::service::configuration::ConfigAuthority;
 use std::sync::atomic::AtomicUsize;
 
-#[derive(Default)]
 pub(super) struct BuildProbe {
     calls: AtomicUsize,
+    configuration: Arc<ConfigAuthority>,
     delegate: Option<Arc<dyn ModelFactory>>,
 }
 
 impl BuildProbe {
     pub(super) fn install(service: &mut Service) -> Arc<Self> {
+        let delegate = service.factory.clone();
+        Self::replace(service, Some(delegate))
+    }
+
+    fn replace(service: &mut Service, delegate: Option<Arc<dyn ModelFactory>>) -> Arc<Self> {
         let probe = Arc::new(Self {
-            delegate: Some(service.factory.clone()),
-            ..Self::default()
+            calls: AtomicUsize::new(0),
+            configuration: service.configuration.clone(),
+            delegate,
         });
         service.factory = probe.clone();
         probe
@@ -29,6 +36,14 @@ impl ModelFactory for BuildProbe {
         spec: &ModelSpec,
         capabilities: &GenerationCapabilities,
     ) -> Result<Arc<dyn Model>, ServiceError> {
+        // Even a reentrant publication of identical resources must lose to
+        // this accepted build, without waiting for the factory to return.
+        let before = self.configuration.active();
+        assert!(matches!(
+            self.configuration.edit(|_| Ok(())),
+            Err(ServiceError::Config(_))
+        ));
+        assert!(Arc::ptr_eq(&before, &self.configuration.active()));
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.delegate
             .as_ref()
@@ -42,11 +57,17 @@ enum Failure {
     Factory,
     Revision,
     Route,
+    Publisher,
 }
 
 #[tokio::test]
 async fn accepted_build_failure_or_stale_route_finishes_the_original_execution() {
-    for failure in [Failure::Factory, Failure::Revision, Failure::Route] {
+    for failure in [
+        Failure::Factory,
+        Failure::Revision,
+        Failure::Route,
+        Failure::Publisher,
+    ] {
         timeout(WAIT, failed_execution(failure)).await.unwrap();
     }
 }
@@ -58,12 +79,10 @@ async fn failed_execution(failure: Failure) {
     let mut service = fixture(&store, &model).await;
     let key = service.start_session(Some("named".into())).await.unwrap();
     let probe = match failure {
-        Failure::Factory => {
-            let probe = Arc::new(BuildProbe::default());
-            service.factory = probe.clone();
-            probe
+        Failure::Factory => BuildProbe::replace(&mut service, None),
+        Failure::Revision | Failure::Route | Failure::Publisher => {
+            BuildProbe::install(&mut service)
         }
-        Failure::Revision | Failure::Route => BuildProbe::install(&mut service),
     };
     let service = Arc::new(service);
     let (sender, receiver) = oneshot::channel();
@@ -77,6 +96,9 @@ async fn failed_execution(failure: Failure) {
             match failure {
                 Failure::Factory => {}
                 Failure::Revision => owner.set_plugin_tools(Vec::new()),
+                Failure::Publisher => owner
+                    .bind_plugin_configuration(Arc::new(super::reservation::Publisher))
+                    .unwrap(),
                 Failure::Route => owner
                     .sessions
                     .require_mut(&session, |r| {
@@ -118,6 +140,7 @@ async fn failed_execution(failure: Failure) {
         receipt(&store, &key).await,
         InputAdmission::Accepted { execution: id, turn } if id == execution && turn.get() == 1
     ));
+    service.configuration.edit(|_| Ok(())).unwrap();
     service.shutdown().await.unwrap();
     drop(service);
     let reopened = Arc::new(fixture(&store, &model).await);

@@ -141,14 +141,14 @@ impl Service {
     /// Bind the trusted host publisher once during startup. It cannot replace a live owner.
     ///
     /// # Errors
-    /// Returns an error if another publisher was already installed.
+    /// Returns an error if another publisher was already installed or a
+    /// submitted engine is being prepared against the unbound configuration.
     pub fn bind_plugin_configuration(
         &self,
         host: Arc<dyn PluginConfigurationHost>,
     ) -> Result<(), ServiceError> {
-        self.plugin_configuration.set(host).map_err(|_| {
-            ServiceError::History("plugin configuration publisher already installed".into())
-        })
+        self.configuration
+            .bind_publisher(&self.plugin_configuration, host)
     }
 
     pub(in crate::service) fn publish_composed_config(

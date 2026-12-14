@@ -1,12 +1,13 @@
 //! Immutable effective configuration. A reader retains one generation across its
 //! operation; publication never waits for it to finish using that generation.
-use super::{ServiceProfiles, skills::collect_secrets};
+use super::{ServiceProfiles, plugin_resources::PluginConfigurationHost, skills::collect_secrets};
 use crate::{ModelSpec, ServiceError, skills::SkillRegistry};
 use norte_code_config::Config;
 use norte_code_core::catalog::Catalog;
 use norte_code_wire::catalog::{Models, Providers};
 use std::collections::BTreeMap;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 #[derive(Clone)]
 pub(crate) struct RuntimeConfiguration {
@@ -135,23 +136,96 @@ impl RuntimeConfiguration {
 
 /// Compare-and-publish: a delayed file read or resource preparation cannot
 /// overwrite a newer edit. All potentially failing preparation runs off-lock.
-pub(crate) struct ConfigAuthority(RwLock<Arc<RuntimeConfiguration>>);
+pub(crate) struct ConfigAuthority {
+    slot: RwLock<Arc<RuntimeConfiguration>>,
+    // The slot cannot change until the last reservation releases it. Ordinary
+    // readers retain their snapshots without contributing to this count.
+    reservations: AtomicUsize,
+}
+
+/// Pins publication during a bounded operation, without retaining a lock.
+#[must_use]
+pub(super) struct ConfigReservation(Arc<ConfigAuthority>);
+
+impl Drop for ConfigReservation {
+    fn drop(&mut self) {
+        self.0.reservations.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl ConfigAuthority {
     pub(super) fn new(state: RuntimeConfiguration) -> Self {
-        Self(RwLock::new(Arc::new(state)))
+        Self {
+            slot: RwLock::new(Arc::new(state)),
+            reservations: AtomicUsize::new(0),
+        }
     }
     pub(crate) fn active(&self) -> Arc<RuntimeConfiguration> {
-        self.0
+        self.slot
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+    pub(super) fn reserve(
+        self: &Arc<Self>,
+        base: &Arc<RuntimeConfiguration>,
+    ) -> Result<ConfigReservation, ServiceError> {
+        let slot = self.slot.read().unwrap_or_else(PoisonError::into_inner);
+        if !Arc::ptr_eq(&slot, base) {
+            return Err(ServiceError::TurnGateClosed);
+        }
+        let mut count = self.reservations.load(Ordering::Relaxed);
+        loop {
+            let next = count.checked_add(1).ok_or(ServiceError::TurnGateClosed)?;
+            match self.reservations.compare_exchange_weak(
+                count,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Ok(ConfigReservation(self.clone())),
+                Err(actual) => count = actual,
+            }
+        }
+    }
+
+    // Both publication and first binding exclude entrants under the slot writer.
+    fn ensure_unreserved(&self) -> Result<(), ServiceError> {
+        if self.reservations.load(Ordering::Acquire) != 0 {
+            return Err(ServiceError::Config(
+                norte_code_config::ConfigError::Invalid {
+                    path: "revision".to_owned(),
+                    message: "configuration reserved during engine preparation; retry".to_owned(),
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_publisher(
+        &self,
+        publisher: &OnceLock<Arc<dyn PluginConfigurationHost>>,
+        host: Arc<dyn PluginConfigurationHost>,
+    ) -> Result<(), ServiceError> {
+        let result = {
+            let _slot = self.slot.write().unwrap_or_else(PoisonError::into_inner);
+            if publisher.get().is_none() {
+                self.ensure_unreserved()?;
+            }
+            publisher.set(host)
+        };
+        // The rejected publisher may run arbitrary destructors.
+        result.map_err(|_| {
+            ServiceError::History("plugin configuration publisher already installed".into())
+        })
+    }
+
     pub(super) fn publish(
         &self,
         base: &Arc<RuntimeConfiguration>,
         mut next: RuntimeConfiguration,
     ) -> Result<Arc<RuntimeConfiguration>, ServiceError> {
-        let mut slot = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.slot.write().unwrap_or_else(PoisonError::into_inner);
         if !Arc::ptr_eq(base, &slot) {
             return Err(ServiceError::Config(
                 norte_code_config::ConfigError::Invalid {
@@ -160,6 +234,7 @@ impl ConfigAuthority {
                 },
             ));
         }
+        self.ensure_unreserved()?;
         next.revision = base
             .revision
             .checked_add(1)
