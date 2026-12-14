@@ -73,6 +73,8 @@ async fn native_turn() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (service, store, key) = native_service(&base).await;
+    let other = service.start_session(Some("other".into())).await.unwrap();
+    let target = service.sessions.route_target(&key).unwrap();
     let (sender, receiver) = oneshot::channel();
     let execution = service
         .submit_text_input(key.clone(), "same".into(), identity(), move |id, reader| {
@@ -93,6 +95,8 @@ async fn native_turn() {
     );
     assert!(service.plugin_configuration.get().is_none());
     assert!(Arc::ptr_eq(&current, &service.configuration.active()));
+    assert_route_busy(&service, &key, target).await;
+    change_next_request(&service, &other).await.unwrap();
 
     socket.write_all(concat!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
@@ -102,6 +106,7 @@ async fn native_turn() {
     assert!(matches!(first, TurnFact::Started(1)));
     let (mut cursor, phase) = reader.next(Some(cursor)).await.unwrap().unwrap();
     assert!(matches!(phase, TurnFact::Phase(TurnPhaseName::Responding)));
+    change_next_request(&service, &key).await.unwrap();
     service.configuration.edit(|_| Ok(())).unwrap();
     socket
         .write_all(
@@ -137,6 +142,50 @@ async fn native_turn() {
     assert!(matches!(rows.as_slice(), [row] if row.status == RequestStatus::Ok));
     assert!(listener.accept().now_or_never().is_none());
     service.shutdown().await.unwrap();
+}
+
+async fn change_next_request(service: &Service, key: &SessionKey) -> Result<(), ServiceError> {
+    service
+        .set_reasoning(
+            2,
+            key.clone(),
+            ReasoningScope::Message,
+            ProtocolReasoning::Automatic,
+        )
+        .await
+        .map(drop)
+}
+
+async fn assert_route_busy(service: &Service, key: &SessionKey, target: SessionId) {
+    // A switch that checked the route before the opening also loses at commit.
+    assert!(matches!(
+        service
+            .sessions
+            .edit_route(key, target, |_| panic!("stale mutation")),
+        Err(ServiceError::SessionBusy)
+    ));
+    assert!(matches!(
+        service.set_model(key, spec("scripted")).await,
+        Err(ServiceError::SessionBusy)
+    ));
+    assert!(matches!(
+        service
+            .set_model_event(1, key.clone(), "test".into(), "scripted".into())
+            .await,
+        Err(ServiceError::SessionBusy)
+    ));
+    assert!(matches!(
+        change_next_request(service, key).await,
+        Err(ServiceError::SessionBusy)
+    ));
+    assert!(
+        service
+            .sessions
+            .read(key, |record| {
+                record.durable.pending_model.is_none() && record.durable.pending_reasoning.is_none()
+            })
+            .unwrap()
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,7 +230,7 @@ async fn transport(permit: Permit, status: &'static str) {
         None
     } else {
         let guard = opening
-            .authorize(service.configuration.reserve(&current).unwrap())
+            .authorize(Arc::new(service.configuration.reserve(&current).unwrap()))
             .unwrap();
         if permit == Permit::Cancelled {
             cancellation.cancel();

@@ -44,6 +44,7 @@ enum Case {
     Replace,
     Bind,
     Route,
+    Reasoning,
     Success,
     Fail,
     Cancel,
@@ -92,6 +93,7 @@ async fn submitted_reserves_only_through_model_opening_and_releases_on_error_or_
         Case::Replace,
         Case::Bind,
         Case::Route,
+        Case::Reasoning,
         Case::Success,
         Case::Fail,
         Case::Cancel,
@@ -142,11 +144,15 @@ async fn exercise(case: Case) {
     replay.reached.notified().await;
     assert_eq!(builds.count(), 1);
     assert_eq!(opening.calls.load(Ordering::SeqCst), 0);
-    before_opening(&service, &key, case);
+    before_opening(&service, &key, case).await;
     replay.release.notify_one();
     let admitted = matches!(case, Case::Success | Case::Fail | Case::Cancel);
     if admitted {
         opening.start.reached.notified().await;
+        assert!(matches!(
+            change_reasoning(&service, &key).await,
+            Err(ServiceError::SessionBusy)
+        ));
         let active = service.configuration.active();
         assert!(service.configuration.edit(|_| Ok(())).is_err());
         assert!(
@@ -168,6 +174,9 @@ async fn exercise(case: Case) {
         }
     }
     service.wait_turn_slot(&key).await.unwrap();
+    if admitted {
+        change_reasoning(&service, &key).await.unwrap();
+    }
     service.configuration.edit(|_| Ok(())).unwrap();
     assert_eq!(retry(&service, &key).await.unwrap(), execution);
     assert_eq!(opening.calls.load(Ordering::SeqCst), usize::from(admitted));
@@ -179,14 +188,28 @@ async fn exercise(case: Case) {
         Case::Fail => {
             assert!(matches!(rows.as_slice(), [row] if row.status == RequestStatus::Error));
         }
-        Case::Replace | Case::Bind | Case::Route => assert_eq!(rows.len(), 0),
+        Case::Replace | Case::Bind | Case::Route | Case::Reasoning => assert_eq!(rows.len(), 0),
         Case::Cancel => {}
     }
     assert_terminal(&reader, case).await;
     service.shutdown().await.unwrap();
 }
 
-fn before_opening(service: &Service, key: &SessionKey, case: Case) {
+async fn change_reasoning(service: &Service, key: &SessionKey) -> Result<(), ServiceError> {
+    service
+        .set_reasoning(
+            1,
+            key.clone(),
+            ReasoningScope::Session,
+            ProtocolReasoning::Effort {
+                effort: "high".into(),
+            },
+        )
+        .await
+        .map(drop)
+}
+
+async fn before_opening(service: &Service, key: &SessionKey, case: Case) {
     match case {
         Case::Replace => {
             service.configuration.edit(|_| Ok(())).unwrap();
@@ -196,11 +219,12 @@ fn before_opening(service: &Service, key: &SessionKey, case: Case) {
             .unwrap(),
         Case::Route => service
             .sessions
-            .require_mut(key, |record| {
+            .edit_route(key, service.sessions.route_target(key).unwrap(), |record| {
                 let spec = record.durable.spec.as_mut().unwrap();
                 spec.endpoint.push_str("/changed");
             })
             .unwrap(),
+        Case::Reasoning => change_reasoning(service, key).await.unwrap(),
         Case::Success | Case::Fail | Case::Cancel => {}
     }
 }
@@ -222,7 +246,7 @@ async fn assert_terminal(reader: &ObservedTurn, case: Case) {
             match case {
                 Case::Success => assert!(committed && error.is_none()),
                 Case::Fail => assert_eq!(error, Some(ErrorCode::Provider)),
-                Case::Replace | Case::Bind | Case::Route => {
+                Case::Replace | Case::Bind | Case::Route | Case::Reasoning => {
                     assert!(!committed);
                     assert_eq!(error, Some(ErrorCode::InvalidRequest));
                 }

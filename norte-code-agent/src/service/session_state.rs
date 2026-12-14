@@ -307,7 +307,7 @@ impl Service {
         scope: ReasoningScope,
         reasoning: Reasoning,
     ) -> Result<EventStream, ServiceError> {
-        let (_, spec, _) = self.require_record(&key)?;
+        let (nid, spec, _) = self.require_record(&key)?;
         let spec = spec.ok_or_else(|| ServiceError::UnknownSession(key.to_string()))?;
         // Validate at the point the setting is chosen, not on the next turn:
         // an effort the selected model does not declare is never downgraded.
@@ -317,7 +317,7 @@ impl Service {
             spec.capabilities.reasoning(),
         )?;
         {
-            self.sessions.require_mut(&key, |record| match scope {
+            self.sessions.edit_route(&key, nid, |record| match scope {
                 ReasoningScope::Session => record.durable.reasoning = Some(reasoning),
                 ReasoningScope::Message => record.durable.pending_reasoning = Some(reasoning),
             })?;

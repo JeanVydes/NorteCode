@@ -25,9 +25,8 @@ impl SubmittedOpening {
 
     pub(in crate::service) fn authorize(
         &self,
-        reservation: ConfigReservation,
+        guard: Arc<ConfigReservation>,
     ) -> Option<Arc<ConfigReservation>> {
-        let guard = Arc::new(reservation);
         self.live.set(Arc::downgrade(&guard)).ok()?;
         Some(guard)
     }

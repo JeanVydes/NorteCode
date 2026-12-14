@@ -1,12 +1,13 @@
 //! Logical session membership and the reverse index of current engine conversations.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use norte::SessionId;
 use norte_code_wire::SessionKey;
 
 use super::ServiceError;
+use super::configuration::ConfigReservation;
 use super::session_parts::{DurableSession, EphemeralSession};
 
 /// State associated with a logical key. Only its registry may rebind the
@@ -15,6 +16,7 @@ use super::session_parts::{DurableSession, EphemeralSession};
 pub(super) struct SessionRecord {
     engine: SessionId,
     write: Arc<tokio::sync::Mutex<()>>,
+    opening: Weak<ConfigReservation>,
     pub(super) durable: DurableSession,
     pub(super) live: EphemeralSession,
 }
@@ -24,6 +26,7 @@ impl SessionRecord {
         Self {
             engine,
             write: Arc::default(),
+            opening: Weak::new(),
             durable,
             live,
         }
@@ -35,6 +38,15 @@ impl SessionRecord {
 
     pub(super) fn phase(&self) -> norte_code_wire::Phase {
         self.live.phase
+    }
+
+    fn editable_route(&self) -> Result<SessionId, ServiceError> {
+        // The index serializes installation, not release. A dead Weak can
+        // never become live again, and checking it must not prolong a send.
+        if self.opening.strong_count() != 0 {
+            return Err(ServiceError::SessionBusy);
+        }
+        Ok(self.engine)
     }
 }
 
@@ -148,6 +160,39 @@ impl SessionRegistry {
     ) -> Result<T, ServiceError> {
         self.edit(key, f)
             .ok_or_else(|| ServiceError::UnknownSession(key.to_string()))
+    }
+
+    pub(super) fn route_target(&self, key: &SessionKey) -> Result<SessionId, ServiceError> {
+        self.read(key, SessionRecord::editable_route)
+            .ok_or_else(|| self.lookup_error(key))?
+    }
+
+    // A switch may already have resolved its model or awaited storage. The
+    // final check and mutation must share the lock that installs the opening.
+    pub(super) fn edit_route(
+        &self,
+        key: &SessionKey,
+        engine: SessionId,
+        apply: impl FnOnce(&mut SessionRecord),
+    ) -> Result<(), ServiceError> {
+        self.require_mut(key, |record| {
+            if record.editable_route()? != engine {
+                return Err(ServiceError::SessionBusy);
+            }
+            apply(record);
+            Ok(())
+        })?
+    }
+
+    pub(super) fn reserve_route(
+        &self,
+        key: &SessionKey,
+        engine: SessionId,
+        opening: &Arc<ConfigReservation>,
+    ) -> Result<(), ServiceError> {
+        self.edit_route(key, engine, |record| {
+            record.opening = Arc::downgrade(opening);
+        })
     }
 
     pub(super) fn inspect<T>(

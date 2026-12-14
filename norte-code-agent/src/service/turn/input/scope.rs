@@ -9,6 +9,7 @@ pub(in crate::service::turn) struct Scope {
     engine: norte::SessionId,
     state: Arc<RuntimeConfiguration>,
     selection: ModelSelection,
+    reasoning: Option<norte_code_wire::Reasoning>,
     pub(super) identity: InputIdentity,
 }
 
@@ -19,13 +20,18 @@ impl Scope {
         identity: InputIdentity,
     ) -> Option<Self> {
         let state = service.configuration.active();
-        let (engine, selection) = service
-            .sessions
-            .read(key, |r| (r.id(), r.durable.model_selection))?;
+        let (engine, selection, reasoning) = service.sessions.read(key, |r| {
+            (
+                r.id(),
+                r.durable.model_selection,
+                r.durable.reasoning.clone(),
+            )
+        })?;
         Some(Self {
             engine,
             state,
             selection,
+            reasoning,
             identity,
         })
     }
@@ -95,7 +101,9 @@ impl Scope {
                 let mut ceiling = record.durable.tool_selection.clone();
                 ceiling.restrict(&profile.tools.enabled, &profile.tools.disabled);
                 ceiling.denies_all()
+                    && record.id() == self.engine
                     && record.durable.model_selection == self.selection
+                    && record.durable.reasoning == self.reasoning
                     && record
                         .durable
                         .spec
@@ -137,7 +145,9 @@ impl Scope {
             .cancellation();
         let _build = service.configuration.reserve(&self.state)?;
         let route = self.accepted_route(service, key, turn, execution)?;
-        if cancellation.is_cancelled() {
+        // With no per-message override, the captured session value and the
+        // exact profile and model determine the effective reasoning request.
+        if reasoning != self.reasoning || cancellation.is_cancelled() {
             return Err(ServiceError::TurnGateClosed);
         }
         let dispatch = Arc::new(SubmittedOpening::new(cancellation.clone()));
@@ -152,7 +162,11 @@ impl Scope {
         engine
             .with_opening_reservation(move |session| {
                 let service = host.upgrade()?;
-                let opening = service.configuration.reserve(&self.state).ok()?;
+                let opening = Arc::new(service.configuration.reserve(&self.state).ok()?);
+                service
+                    .sessions
+                    .reserve_route(&key, self.engine, &opening)
+                    .ok()?;
                 self.accepted_route(&service, &key, turn, execution).ok()?;
                 if session != self.engine
                     || !owner.ptr_eq(&service.turns.active_lease(&key, turn)?)

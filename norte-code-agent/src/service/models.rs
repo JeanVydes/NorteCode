@@ -4,6 +4,8 @@
 //! session is busy is kept until the next turn boundary, where it is applied
 //! or dropped.
 
+mod switch;
+
 use std::sync::Arc;
 
 use norte::{Reasoning as ReasoningCapability, ReasoningRequest, ToolKind};
@@ -311,8 +313,9 @@ impl Service {
         provider: String,
         model: String,
     ) -> Result<EventStream, ServiceError> {
+        let nid = self.sessions.route_target(&session)?;
         let spec = self.resolve_model_switch(&session, &provider, &model)?;
-        match self.set_model(&session, spec).await {
+        match self.set_model_at(&session, nid, spec).await {
             Ok(()) => Ok(single(
                 request_id,
                 Some(session),
@@ -322,7 +325,7 @@ impl Service {
             // durable; `start_turn` applies it when the session is idle.
             Err(ServiceError::Unsupported(_)) => {
                 {
-                    self.sessions.require_mut(&session, |record| {
+                    self.sessions.edit_route(&session, nid, |record| {
                         record.live.invalidate_summary_route();
                         record.durable.pending_model =
                             Some(norte_code_core::pending_model::PendingModel {
@@ -393,29 +396,10 @@ impl Service {
         key: &SessionKey,
         spec: ModelSpec,
     ) -> Result<(), ServiceError> {
-        let (nid, _, phase) = self.require_record(key)?;
-        if phase != norte_code_wire::Phase::Idle {
-            return Err(ServiceError::Unsupported(
-                "switch the model at a turn boundary",
-            ));
-        }
-        let engine = self.engine(&spec, Some(key))?;
-        if engine.session(nid).await?.phase != crate::runtime::Phase::Idle {
-            return Err(ServiceError::Unsupported(
-                "switch the model at a turn boundary",
-            ));
-        }
-        {
-            self.sessions.require_mut(key, |record| {
-                record.live.invalidate_summary_route();
-                record.durable.spec = Some(spec);
-                record.durable.model_selection =
-                    norte_code_core::session_stats::ModelSelection::Pinned;
-                record.durable.pending_model = None;
-            })?;
-        }
-        self.persist(key).await
+        let nid = self.sessions.route_target(key)?;
+        self.set_model_at(key, nid, spec).await
     }
+
     /// Applies a queued model switch when the session reaches an idle turn
     /// boundary. An approval or question continuation is not a boundary, so it
     /// leaves the request queued for the next real turn.
