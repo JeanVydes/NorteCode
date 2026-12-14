@@ -177,12 +177,13 @@ impl Carrier for Script<'_> {
                         SessionTarget::Existing(self.binding.session.clone())
                     );
                     assert_eq!(a.access, AttachAccess::AcquireController);
-                    assert!(a.after.is_none());
+                    let resume = a.after.is_some();
+                    self.trace.attach = Some(a);
                     self.queue.push_back(reply(
                         frame.header.id,
                         Response::Attached(self.binding.clone()),
                     ));
-                    if self.binding.high_water.is_some() {
+                    if !resume && self.binding.high_water.is_some() {
                         let previous = match self.case {
                             Case::OpenText | Case::OpenOther => self.execution.clone(),
                             _ => ExecutionId::generate(),

@@ -6,13 +6,33 @@ pub(super) async fn exercise(
     input: &str,
     accept: bool,
 ) -> (Result<Observed<Message>>, Trace) {
+    let (result, trace) = turn(
+        case,
+        input,
+        accept,
+        &SessionId::generate(),
+        StreamId::generate(),
+        &mut Progress::Start,
+    )
+    .await;
+    assert!(trace.attach.as_ref().is_none_or(|a| a.after.is_none()));
+    (result, trace)
+}
+
+async fn turn(
+    case: Case,
+    input: &str,
+    accept: bool,
+    session: &SessionId,
+    stream: StreamId,
+    progress: &mut Progress,
+) -> (Result<Observed<Message>>, Trace) {
     let mut trace = Trace::default();
-    let session = SessionId::generate();
     let hello = hello();
     let binding = Attachment {
         attachment: AttachmentId::generate(),
         session: session.clone(),
-        stream: StreamId::generate(),
+        stream,
         high_water: match case {
             Case::OpenText => Sequence::new(3),
             Case::OpenOther | Case::History | Case::Gap => Sequence::new(4),
@@ -36,7 +56,8 @@ pub(super) async fn exercise(
     let result = run(
         ready(Some(script)),
         async { panic!("unexpected reattachment") },
-        &session,
+        session,
+        progress,
         input,
         move |reply: Observed<Message>| async move {
             tokio::task::yield_now().await;
@@ -116,4 +137,79 @@ async fn unsuccessful_or_uncorrelated_executions_never_reach_application() {
                 .any(|step| matches!(step, Step::Apply(_)))
         );
     }
+}
+
+#[tokio::test]
+async fn next_controller_uses_only_the_application_confirmed_terminal() {
+    for replaced in [false, true] {
+        let mut progress = Progress::Start;
+        let session = SessionId::generate();
+        let stream = StreamId::generate();
+        let (first, trace) = turn(
+            Case::Normal,
+            INPUT,
+            true,
+            &session,
+            stream.clone(),
+            &mut progress,
+        )
+        .await;
+        first.unwrap();
+        assert!(trace.attach.unwrap().after.is_none());
+        let (invalid, _) = turn(
+            Case::Normal,
+            " ",
+            true,
+            &session,
+            stream.clone(),
+            &mut progress,
+        )
+        .await;
+        assert_eq!(invalid, Err(PromptError::Input));
+        let next = if replaced {
+            StreamId::generate()
+        } else {
+            stream.clone()
+        };
+        let (second, trace) = turn(Case::History, INPUT, true, &session, next, &mut progress).await;
+        assert_eq!(
+            trace.attach.unwrap().after,
+            Some(StreamPosition {
+                stream,
+                sequence: Sequence::new(4).unwrap(),
+            })
+        );
+        if replaced {
+            assert_eq!(second, Err(PromptError::Attach));
+            assert_eq!(trace.inputs, Vec::new());
+            assert!(matches!(progress, Progress::Closed));
+        } else {
+            second.unwrap();
+            assert_eq!(trace.inputs.len(), 1);
+            assert_eq!(trace.acks, [5, 6, 7, 8]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn dropping_at_application_closes_the_dialogue_before_another_send() {
+    let mut progress = Progress::Start;
+    let session = SessionId::generate();
+    let stream = StreamId::generate();
+    // Every carrier operation is ready; the first suspension is yield_now in apply.
+    {
+        let mut sending = Box::pin(turn(
+            Case::Normal,
+            INPUT,
+            true,
+            &session,
+            stream.clone(),
+            &mut progress,
+        ));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(sending.as_mut().poll(&mut cx).is_pending());
+    }
+    let (result, trace) = turn(Case::Normal, INPUT, true, &session, stream, &mut progress).await;
+    assert_eq!(result, Err(PromptError::OutcomeUnknown));
+    assert!(trace.client.is_none() && trace.inputs.is_empty());
 }

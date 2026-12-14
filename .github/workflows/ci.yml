@@ -128,6 +128,18 @@ jobs:
       - name: Skill recipes
         run: ./tools/skill_recipes.sh
 
+      - name: Local RAEP 2 terminal acceptance (opt-in)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --features local-raep2 --bin norte
+          export NORTE_TEST_CLI_BIN="$PWD/target/debug/norte"
+          test_log="$RUNNER_TEMP/norte-raep-terminal-test.log"
+          cargo test --locked -p norte-code-raep --features local-raep2 --lib -- \
+            --ignored --exact host::tests::raep_interop::cli::local::daemon::real_service_serve_and_tui_continue_one_session \
+            | tee "$test_log"
+          grep -Fq '1 passed; 0 failed' "$test_log"
+
   msrv:
     name: minimum Rust version
     runs-on: ubuntu-latest

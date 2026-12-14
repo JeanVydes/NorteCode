@@ -1,4 +1,4 @@
-//! UI side of an exclusive one-answer mount. No parallel stream or cursor.
+//! UI side of an exclusive sequential text mount. No parallel stream or cursor.
 //! Only the shared client's settled-answer callback may offer this projection.
 use super::SessionScopedState;
 use crate::{
@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 // Replacing it drops the pending receipt even if the logical key is reused.
 pub(super) enum Projection {
     Waiting {
+        prior: usize,
         receiver: oneshot::Receiver<Delivery>,
         #[cfg(unix)]
         input: Option<oneshot::Sender<String>>,
@@ -46,18 +47,22 @@ fn mount(
     model: &mut UiModel,
     tree: &Tree,
     session: &SessionId,
+    prior: usize,
 ) -> Option<impl FnOnce(Observed<Message>) -> BoxFuture<'static, bool> + Send + use<>> {
     let target = SessionKey::new(session.as_str());
     let state = model.registry.state(&target)?;
+    let stream = tree.find::<ui::Transcript>("stream")?;
     if model.registry.focused() != Some(&target)
         || !exclusively_idle(state, &target)
-        || matches!(state.projection, Some(Projection::Applied { .. }))
-        || !tree.find::<ui::Transcript>("stream")?.items().is_empty()
+        || matches!(state.projection, Some(Projection::Applied { .. })) != (prior != 0)
+        || stream.items().len() != prior
+        || !stream.can_append_without_trim()
     {
         return None;
     }
     let (send, receive) = oneshot::channel();
     model.session_mut().projection = Some(Projection::Waiting {
+        prior,
         receiver: receive,
         #[cfg(unix)]
         input: None,
@@ -91,18 +96,22 @@ fn fold_ready(model: &mut UiModel, tree: &mut Tree, target: &SessionKey) {
         return;
     }
     let state = model.registry.state_mut(target);
-    let Some(Projection::Waiting { receiver, .. }) = &mut state.projection else {
+    let Some(Projection::Waiting {
+        receiver, prior, ..
+    }) = &mut state.projection
+    else {
         return;
     };
     let Ok(delivery) = receiver.try_recv() else {
         return;
     };
+    let prior = *prior;
     state.projection = None;
     if delivery.receipt.is_closed() || !exclusively_idle(state, target) {
         return;
     }
     let applied = if model.registry.focused() == Some(target) {
-        append(tree, delivery.text)
+        append(tree, prior, delivery.text)
     } else {
         let Some(mut parked) = model.workspace.take(target) else {
             return;
@@ -110,12 +119,12 @@ fn fold_ready(model: &mut UiModel, tree: &mut Tree, target: &SessionKey) {
         let applied = parked
             .transcript
             .as_mut()
-            .is_some_and(|view| append(view, delivery.text));
+            .is_some_and(|view| append(view, prior, delivery.text));
         model.workspace.put(target, parked);
         applied
     };
     if applied {
-        // This one-row projection keeps typed identity with the owning session,
+        // The latest response keeps typed identity with the owning session,
         // never in the legacy turn field or via a guessed numeric turn.
         model.registry.state_mut(target).projection = Some(Projection::Applied {
             execution: delivery.execution,
@@ -125,15 +134,18 @@ fn fold_ready(model: &mut UiModel, tree: &mut Tree, target: &SessionKey) {
     }
 }
 
-fn append(tree: &mut Tree, text: String) -> bool {
+fn append(tree: &mut Tree, prior: usize, text: String) -> bool {
     let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
         return false;
     };
-    if !stream.items().is_empty() {
+    if stream.items().len() != prior || !stream.can_append_without_trim() {
         return false;
     }
     stream.push(ui::Item::Assistant { text, turn: None });
-    matches!(stream.items(), [ui::Item::Assistant { turn: None, .. }])
+    matches!(
+        stream.items().get(prior),
+        Some(ui::Item::Assistant { turn: None, .. })
+    )
 }
 
 // Dispatch before *all* normal key, paste, mouse and preference handlers.

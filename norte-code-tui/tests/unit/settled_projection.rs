@@ -7,7 +7,7 @@ use raep_types_v2::Content;
 use std::task::Poll;
 use terminalui::node;
 
-fn fixture() -> (UiModel, Tree, SessionId, SessionKey, Observed<Message>) {
+pub(super) fn fixture() -> (UiModel, Tree, SessionId, SessionKey, Observed<Message>) {
     let mut model = UiModel::detached();
     let session = SessionId::new("target").unwrap();
     let key = SessionKey::new(session.as_str());
@@ -35,7 +35,7 @@ fn rows(tree: &Tree) -> &[ui::Item] {
 async fn receipt_follows_the_single_settled_row_in_the_actual_workspace_without_draw() {
     for park in [false, true] {
         let (mut model, mut tree, session, key, answer) = fixture();
-        let apply = mount(&mut model, &tree, &session).unwrap();
+        let apply = mount(&mut model, &tree, &session, 0).unwrap();
         let mut permit = apply(answer.clone());
         assert!(poll!(&mut permit).is_pending());
         assert!(rows(&tree).is_empty());
@@ -66,7 +66,7 @@ async fn receipt_follows_the_single_settled_row_in_the_actual_workspace_without_
         assert!(
             matches!(rows(&tree), [ui::Item::Assistant { turn: None, text }] if text == "Café con leche.")
         );
-        assert!(mount(&mut model, &tree, &session).is_none());
+        assert!(mount(&mut model, &tree, &session, 0).is_none());
     }
 }
 
@@ -74,14 +74,14 @@ async fn receipt_follows_the_single_settled_row_in_the_actual_workspace_without_
 async fn replacing_or_forgetting_a_mount_refuses_the_old_delivery_even_with_the_same_key() {
     for forget in [false, true] {
         let (mut model, mut tree, session, key, answer) = fixture();
-        let first = mount(&mut model, &tree, &session).unwrap();
+        let first = mount(&mut model, &tree, &session, 0).unwrap();
         let mut old = first(answer.clone());
         assert!(poll!(&mut old).is_pending());
         if forget {
             model.forget_session(&key);
             model.focus_session(&key);
         }
-        let second = mount(&mut model, &tree, &session).unwrap();
+        let second = mount(&mut model, &tree, &session, 0).unwrap();
         assert_eq!(poll!(&mut old), Poll::Ready(false));
         fold_ready(&mut model, &mut tree, &key);
         assert!(rows(&tree).is_empty());
@@ -104,7 +104,7 @@ async fn replacing_or_forgetting_a_mount_refuses_the_old_delivery_even_with_the_
 #[tokio::test]
 async fn lost_parked_view_cannot_be_recreated_by_delivery() {
     let (mut model, mut tree, session, key, answer) = fixture();
-    let apply = mount(&mut model, &tree, &session).unwrap();
+    let apply = mount(&mut model, &tree, &session, 0).unwrap();
     let mut permit = apply(answer);
     assert!(poll!(&mut permit).is_pending());
     model.focus_session(&SessionKey::new("other"));
@@ -119,14 +119,14 @@ async fn lost_parked_view_cannot_be_recreated_by_delivery() {
 #[tokio::test]
 async fn dropped_caller_or_late_legacy_attachment_cannot_install_a_row() {
     let (mut model, mut tree, session, key, answer) = fixture();
-    let callback = mount(&mut model, &tree, &session).unwrap();
+    let callback = mount(&mut model, &tree, &session, 0).unwrap();
     {
         let mut permit = callback(answer.clone());
         assert!(poll!(&mut permit).is_pending());
     }
     fold_ready(&mut model, &mut tree, &key);
     assert!(rows(&tree).is_empty());
-    let callback = mount(&mut model, &tree, &session).unwrap();
+    let callback = mount(&mut model, &tree, &session, 0).unwrap();
     let mut permit = callback(answer);
     assert!(poll!(&mut permit).is_pending());
     model.session_mut().attachment = SessionAttachmentState::Attached;
@@ -143,7 +143,7 @@ async fn an_unrepresentable_part_rejects_the_entire_answer() {
         ContentPart::Structured(serde_json::Value::Null),
     ])
     .unwrap();
-    let callback = mount(&mut model, &tree, &session).unwrap();
+    let callback = mount(&mut model, &tree, &session, 0).unwrap();
     let mut permit = callback(answer);
     assert_eq!(poll!(&mut permit), Poll::Ready(false));
     fold_ready(&mut model, &mut tree, &key);
@@ -187,7 +187,7 @@ fn local_input_is_plain_text_once_and_quit_always_works() {
     use tokio::sync::oneshot;
     let (mut model, _, session, key, _) = fixture();
     let mut tree = ui::build_tree(&model);
-    let _apply = mount(&mut model, &tree, &session).unwrap();
+    let _apply = mount(&mut model, &tree, &session, 0).unwrap();
     let (tx, mut rx) = oneshot::channel();
     if let Some(Projection::Waiting { input, .. }) = &mut model.session_mut().projection {
         *input = Some(tx);
@@ -224,4 +224,31 @@ fn local_input_is_plain_text_once_and_quit_always_works() {
     );
     model.session_mut().projection = None;
     assert!(input(&mut model, &mut tree, &key, control('q')));
+}
+
+#[tokio::test]
+async fn successive_local_answers_preserve_prior_rows_and_reject_stale_mounts() {
+    let (mut model, mut tree, session, key, mut answer) = fixture();
+    for prior in 0..2 {
+        assert!(mount(&mut model, &tree, &session, prior + 1).is_none());
+        let callback = mount(&mut model, &tree, &session, prior).unwrap();
+        answer.execution = ExecutionId::generate();
+        answer.value.id = MessageId::generate();
+        answer.value.content =
+            Content::new(vec![ContentPart::Text(format!("reply {prior}"))]).unwrap();
+        let mut permit = callback(answer.clone());
+        assert!(poll!(&mut permit).is_pending());
+        assert_eq!(rows(&tree).len(), prior);
+        fold_ready(&mut model, &mut tree, &key);
+        assert_eq!(poll!(&mut permit), Poll::Ready(true));
+        assert!(
+            matches!(&model.session().projection, Some(Projection::Applied { execution, message })
+            if execution == &answer.execution && message == &answer.value.id)
+        );
+        assert!(mount(&mut model, &tree, &session, prior).is_none());
+    }
+    assert!(matches!(rows(&tree), [
+        ui::Item::Assistant {text: one, turn: None},
+        ui::Item::Assistant {text: two, turn: None},
+    ] if one == "reply 0" && two == "reply 1"));
 }

@@ -1,9 +1,11 @@
 //! Both processes use the exact same opt-in executable. Never use service
 //! discovery, pidfiles, inherited credentials or a background service.
 use super::{
-    super::super::local::check_gate, DB, Home, Result, WAIT, artifact, check_output, check_request,
-    check_store, finish, local_config, loopback, new_private, prepare, provider, ready,
+    super::super::local::{check_gate, provider_answer},
+    Home, PROMPT, REPLY, Result, WAIT, artifact, check_dialogue, check_output, finish,
+    local_config, loopback, new_private, prepare, ready,
 };
+use norte_testing::files_server::Server;
 use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
 use tokio::{
     process::{Child, Command},
@@ -25,21 +27,39 @@ async fn real_service_serve_and_tui_share_one_root() -> Result<()> {
     serve_one(Frontend::Tui).await
 }
 
+#[tokio::test]
+#[ignore = "requires /usr/bin/python3 and the local-raep2 executable in NORTE_TEST_CLI_BIN"]
+async fn real_service_serve_and_tui_continue_one_session() -> Result<()> {
+    serve_one(Frontend::Dialogue).await
+}
+
 #[derive(Clone, Copy)]
 enum Frontend {
     Prompt,
     Tui,
+    Dialogue,
 }
 
 async fn serve_one(frontend: Frontend) -> Result<()> {
     let binary = artifact("NORTE_TEST_CLI_BIN")?;
     let home = Home::private()?;
-    let model = provider();
+    let mut turns = vec![(PROMPT, REPLY)];
+    if matches!(frontend, Frontend::Dialogue) {
+        turns.push(("Now name a cold drink.", "Iced hibiscus."));
+    }
+    let model = Server::start(
+        turns
+            .iter()
+            .map(|&(_, reply)| provider_answer(reply))
+            .collect(),
+    );
     let session = prepare(&home, &model.base).await?;
     let snapshot = snapshot(&home)?;
     match frontend {
         Frontend::Prompt => denied_starts(&home, &binary, &snapshot).await?,
-        Frontend::Tui => serde_json::to_writer(new_private(&home.0.join(SNAPSHOT))?, &snapshot)?,
+        Frontend::Tui | Frontend::Dialogue => {
+            serde_json::to_writer(new_private(&home.0.join(SNAPSHOT))?, &snapshot)?;
+        }
     }
     assert!(model.recorded().is_empty());
 
@@ -55,8 +75,15 @@ async fn serve_one(frontend: Frontend) -> Result<()> {
                 home.configure(&origin)?;
                 home.submit(&binary, &session).await
             }
-            Frontend::Tui => {
-                super::super::pty::drive_local(&home, &binary, &session, &origin).await?;
+            Frontend::Tui | Frontend::Dialogue => {
+                super::super::pty::drive_local(
+                    &home,
+                    &binary,
+                    &session,
+                    &origin,
+                    turns.get(1).copied(),
+                )
+                .await?;
                 // Ctrl-Q leaves the separately owned, authenticated service live.
                 timeout(WAIT, check_gate(&origin)).await?
             }
@@ -86,9 +113,9 @@ async fn serve_one(frontend: Frontend) -> Result<()> {
     }
     terminate(&mut host)?;
     finish(host).await?;
-    prompt?;
-    check_request(&model.recorded())?;
-    check_store(&home.0.join(DB), &session).await
+    let posts = model.recorded();
+    prompt.map_err(|error| format!("{error} ({} fixture provider requests)", posts.len()))?;
+    check_dialogue(&home, &session, &posts, &turns).await
 }
 
 fn snapshot(home: &Home) -> Result<serde_json::Value> {

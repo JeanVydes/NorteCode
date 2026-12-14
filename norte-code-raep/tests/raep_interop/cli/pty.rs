@@ -93,6 +93,7 @@ pub(super) async fn drive_local(
     binary: &Path,
     session: &SessionId,
     origin: &str,
+    follow_up: Option<(&str, &str)>,
 ) -> Result<()> {
     let snapshot = home.0.join("config/norte-code/tui.json");
     serde_json::to_writer(
@@ -104,9 +105,14 @@ pub(super) async fn drive_local(
             "service_auth": super::TOKEN,
         }),
     )?;
-    let mut child = driver(home, binary)
-        .arg(snapshot)
+    let mut command = driver(home, binary);
+    command.arg(snapshot);
+    if let Some((prompt, reply)) = follow_up {
+        command.args([prompt, reply]);
+    }
+    let mut child = command
         .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()?;
     let Ok(status) = timeout(Duration::from_secs(23), child.wait()).await else {
         child.kill().await?;

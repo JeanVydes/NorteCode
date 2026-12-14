@@ -1,22 +1,10 @@
 //! The CLI and the opt-in host run in different processes. Even the initial
 //! root is provisioned in the private cwd: Service reads workspace instructions.
 use super::{
-    super::{
-        check_directory,
-        local::{config, provider, provision},
-    },
+    super::local::{config, provider, provision},
     Home, PROMPT, REPLY, Result, SessionId, TOKEN, artifact, check_output, new_private,
 };
-use crate::local::{JOURNAL, open};
-use norte_code_core::{
-    Store,
-    directory::{RequestLedger, SessionDirectory},
-    request_record::RequestStatus,
-    uploads::UploadIndex,
-};
-use norte_code_store_sqlite::SqliteStore;
-use norte_testing::files_server::Recorded;
-use raep_types_v2::MessageId;
+use crate::local::open;
 use std::{
     env, fs,
     io::Write,
@@ -32,6 +20,8 @@ use tokio::{
 };
 
 mod daemon;
+mod evidence;
+use evidence::check_dialogue;
 
 const MODE: &str = "NC_RAEP_LOCAL_FIXTURE";
 const DB: &str = "data/norte-code/sessions.db";
@@ -60,8 +50,7 @@ async fn real_cli_reaches_reopened_local_host() -> Result<()> {
     new_private(&home.0.join("state/stop"))?;
     finish(host).await?;
     prompt?;
-    check_request(&model.recorded())?;
-    check_store(&home.0.join(DB), &session).await
+    check_dialogue(&home, &session, &model.recorded(), &[(PROMPT, REPLY)]).await
 }
 
 async fn prepare(home: &Home, endpoint: &str) -> Result<SessionId> {
@@ -230,77 +219,4 @@ async fn serve_fixture() -> Result<()> {
         }),
     )
     .await?
-}
-
-fn check_request(requests: &[Recorded]) -> Result<()> {
-    let [post] = requests else {
-        return Err("expected exactly one provider request".into());
-    };
-    assert!(post.method() == "POST" && post.path() == "/chat/completions");
-    assert!(post.header("authorization").is_none());
-    assert!(!post.headers.iter().any(|(_, v)| v.contains(TOKEN)));
-    assert!(!post.body_text().contains(TOKEN));
-    let body: serde_json::Value = serde_json::from_slice(&post.body)?;
-    assert!(body.get("model").is_some_and(|v| v == "initial"));
-    assert!(
-        body.get("tools")
-            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
-    );
-    let messages = body
-        .get("messages")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("missing messages")?;
-    let mut users = messages
-        .iter()
-        .filter(|m| m.get("role").is_some_and(|r| r == "user"));
-    let content = users
-        .next()
-        .and_then(|m| m.get("content"))
-        .ok_or("missing input")?;
-    assert!(users.next().is_none());
-    let text = match content.as_array().map(Vec::as_slice) {
-        Some([part]) if part.get("type").is_some_and(|v| v == "text") => part.get("text"),
-        _ => Some(content),
-    };
-    assert!(text.is_some_and(|v| v == PROMPT));
-    Ok(())
-}
-
-async fn check_store(db: &Path, session: &SessionId) -> Result<()> {
-    let store = SqliteStore::reopen_for_host(db).await?;
-    store.open_session_journal(JOURNAL).await?;
-    assert!(!store.session_journal_requires_reconciliation().await?);
-    let owner = store.uploads().session_owner(session.as_str()).await?;
-    assert_eq!(owner.as_deref(), Some("test-owner"));
-    let rows = store.sessions().await?;
-    let [row] = rows.as_slice() else {
-        return Err("expected a single root".into());
-    };
-    assert!(
-        row.stats
-            .as_ref()
-            .is_some_and(|s| !s.input_receipts.is_empty())
-    );
-    let head = store
-        .load(row.norte)
-        .await?
-        .head
-        .ok_or("missing graph head")?;
-    let reply = store.node(head).await?.message;
-    assert_eq!(reply.role, norte::Role::Assistant);
-    if reply.text() != REPLY {
-        return Err("unexpected committed reply".into());
-    }
-    // The CLI prints text, not protocol IDs. Compare the turn boundary to
-    // the actual persisted head instead of inferring an ID from stdout.
-    check_directory(&store, session, &MessageId::new(head.to_string())?).await?;
-    let ledger = store.requests(None).await?;
-    let [record] = ledger.as_slice() else {
-        return Err("expected exactly one ledger row".into());
-    };
-    assert_eq!(record.session, session.as_str());
-    assert_eq!(record.norte_session, row.norte.to_string());
-    assert_eq!(record.status, RequestStatus::Ok);
-    assert!(record.provider == "test" && record.model == "initial");
-    Ok(())
 }

@@ -1,6 +1,9 @@
-//! A single RAEP 2 text submission on an existing, exclusively controlled session.
+//! Sequential RAEP 2 text submissions on an existing, exclusively controlled session.
 //! The upstream client owns correlation, ordered delivery, confirmation and ACKs.
 //! No entry point creates sessions, replaces controllers or resubmits input.
+mod dialogue;
+pub use dialogue::ExistingTextSession;
+use dialogue::{Progress, run};
 mod output;
 mod reconnect;
 
@@ -12,9 +15,9 @@ use output::Answer;
 use raep_client::{CancelSafeRead, Client, Correlated, MessageAssembler, Processed, SendError};
 use raep_net::{NetworkCarrier, NetworkError};
 use raep_types_v2::{
-    AttachAccess, AttachMode, AttachRequest, Attachment, ClientId, Content, ContentPart, Envelope,
-    ErrorCode, Frame, FrameId, InvocationId, Message, MessageId, Negotiate, Observed, Request,
-    Response, SessionId, SessionTarget, StandardErrorCode, SubmitRequest,
+    AttachAccess, AttachMode, AttachRequest, Attachment, Content, ContentPart, Envelope, ErrorCode,
+    Frame, FrameId, InvocationId, Message, MessageId, Observed, Request, Response, SessionId,
+    SessionTarget, StandardErrorCode, StreamPosition, SubmitRequest,
 };
 use std::{future::ready, num::NonZeroUsize};
 
@@ -65,34 +68,15 @@ pub async fn existing_text(
     session: &SessionId,
     text: &str,
 ) -> std::result::Result<Observed<Message>, PromptError> {
-    run(ready(Some(carrier)), ready(None), session, text, |_| {
-        std::future::ready(true)
-    })
+    run(
+        ready(Some(carrier)),
+        ready(None),
+        session,
+        &mut Progress::Start,
+        text,
+        |_| std::future::ready(true),
+    )
     .await
-}
-
-async fn run<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = bool> + Send>(
-    open: impl Future<Output = Option<C>>,
-    reopen: impl Future<Output = Option<C>>,
-    session: &SessionId,
-    text: &str,
-    apply: impl FnOnce(Observed<Message>) -> Fut + Send,
-) -> Result<Observed<Message>> {
-    if text.len() > TEXT_BYTES || text.trim().is_empty() {
-        return Err(PromptError::Input);
-    }
-    let carrier = open.await.ok_or(PromptError::Attach)?;
-    let offer = Negotiate {
-        client: ClientId::generate(),
-        capabilities: vec![],
-    };
-    let mut client = Client::connect(carrier, offer, WINDOW)
-        .await
-        .map_err(|_| PromptError::Attach)?;
-    let outcome = exchange(&mut client, session, text, reopen, apply).await;
-    // An I/O error while closing cannot undo an observed settlement.
-    let _ = client.shutdown().await;
-    outcome
 }
 
 fn request(message: Request) -> Envelope<Request> {
@@ -117,6 +101,7 @@ fn response(item: Processed, id: &FrameId) -> Result<Response> {
 async fn attach<C: CancelSafeRead<Error = NetworkError>>(
     client: &mut Client<C>,
     session: &SessionId,
+    after: Option<StreamPosition>,
     remaining: &mut usize,
 ) -> Result<(Attachment, MessageAssembler)> {
     if client.handshake().hello.limits.max_frame_bytes > MAX_PEER_FRAME {
@@ -126,7 +111,7 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
         target: SessionTarget::Existing(session.clone()),
         access: AttachAccess::AcquireController,
         invocation: InvocationId::generate(),
-        after: None,
+        after: after.clone(),
     };
     let id = client
         .send(request(Request::Attach(attach)))
@@ -139,11 +124,15 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
     else {
         return Err(PromptError::Attach);
     };
-    if binding.mode != AttachMode::Controller || &binding.session != session {
+    if binding.mode != AttachMode::Controller
+        || &binding.session != session
+        || client.cursor() != after
+    {
         return Err(PromptError::Attach);
     }
     let bytes = NonZeroUsize::new(64 * 1024).ok_or(PromptError::Attach)?;
-    let mut history = MessageAssembler::new(&binding, None, NonZeroUsize::MIN, bytes);
+    let previous = after.map(|p| p.sequence);
+    let mut history = MessageAssembler::new(&binding, previous, NonZeroUsize::MIN, bytes);
     // High water is a catch-up target, never a proof that we processed it.
     while client.cursor().map(|p| p.sequence) != binding.high_water {
         let item = next(client, remaining).await?.ok_or(PromptError::Attach)?;
@@ -152,7 +141,7 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
             .confirm_processed(&item)
             .map_err(|_| PromptError::Attach)?;
     }
-    if binding.high_water.is_some() {
+    if binding.high_water != previous {
         client
             .acknowledge_confirmed(Utc::now().timestamp_millis())
             .await
@@ -169,12 +158,13 @@ async fn attach<C: CancelSafeRead<Error = NetworkError>>(
 async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = bool> + Send>(
     client: &mut Client<C>,
     session: &SessionId,
+    after: Option<StreamPosition>,
     text: &str,
     reopen: impl Future<Output = Option<C>>,
     apply: impl FnOnce(Observed<Message>) -> Fut + Send,
 ) -> Result<Observed<Message>> {
     let mut remaining = MAX_FRAMES;
-    let (binding, assembler) = attach(client, session, &mut remaining)
+    let (binding, assembler) = attach(client, session, after, &mut remaining)
         .await
         .map_err(|_| PromptError::Attach)?;
     // Prior replay must not consume the response budget for a new effect.

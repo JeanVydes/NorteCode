@@ -2,7 +2,7 @@
 use super::{
     AttachAccess, AttachMode, AttachRequest, Attachment, CancelSafeRead, Client, Frame,
     InvocationId, MAX_PEER_FRAME, Message, NetworkCarrier, NetworkError, Observed, Processed,
-    PromptError, Response, Result, SessionId, SessionTarget, Utc, response, run,
+    Progress, PromptError, Response, Result, SessionId, SessionTarget, Utc, response, run,
 };
 use raep_client::{Delivery, NextError};
 use raep_net::Endpoint;
@@ -18,7 +18,7 @@ pub enum Binding {
 }
 
 impl Binding {
-    async fn open(self, endpoint: &Endpoint) -> Option<NetworkCarrier> {
+    pub(super) async fn open(self, endpoint: &Endpoint) -> Option<NetworkCarrier> {
         match self {
             Self::WebSocket => endpoint.websocket().await,
             Self::HttpSse => endpoint.http_sse().await,
@@ -69,6 +69,7 @@ pub async fn existing_text_at_with_application<Fut: Future<Output = bool> + Send
         binding.open(endpoint),
         binding.open(endpoint),
         session,
+        &mut Progress::Start,
         text,
         apply,
     ))

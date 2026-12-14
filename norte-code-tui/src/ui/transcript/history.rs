@@ -13,6 +13,12 @@ pub(super) struct Archive {
 }
 
 impl Transcript {
+    /// An exclusive local projection has no history pager to restore discarded rows.
+    #[cfg(any(test, all(unix, feature = "local-prompt")))]
+    pub(crate) fn can_append_without_trim(&self) -> bool {
+        self.items.len().saturating_add(1) < self.retention.transcript_max_items
+    }
+
     /// Bind only the originating optimistic row to an RPC receipt. SSE may
     /// broadcast somebody else's input; steering acknowledgments do not create a turn.
     pub(crate) fn submitted(&mut self, ticket: u64, confirmed: Option<raep_types::TurnId>) -> bool {

@@ -93,7 +93,7 @@ enum Command {
     },
     /// Run only the terminal interface.
     Tui {
-        /// Open one text prompt using a private local RAEP 2 client snapshot.
+        /// Open a text session using a private local RAEP 2 client snapshot.
         #[arg(long, value_name = "SNAPSHOT")]
         local_raep2: Option<std::path::PathBuf>,
     },

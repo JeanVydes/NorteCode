@@ -1,8 +1,27 @@
 # Protocol
 
-The request/event wire a client speaks. Versioned serde JSON
-(`PROTOCOL_VERSION = 1`); frames use `deny_unknown_fields`. The Rust types
-are the authority — this page is an index, not a second definition.
+The managed service and ordinary CLI/TUI use the legacy request/event
+wire, described below. Its serde JSON frames use
+`PROTOCOL_VERSION = 1` and `deny_unknown_fields`.
+
+## Local RAEP 2 pilot
+
+An opt-in Unix build with `local-raep2` can reopen an isolated,
+operator-provisioned SQLite workspace and serve one existing session over
+HTTP/SSE on loopback. It does not migrate or provision a workspace. See
+the [pinned RAEP specification](https://github.com/JeanVydes/RAEP/blob/505060252811474e9490e0b8c0ae3f6f7fc41c4f/rfc.md)
+for the wire contract.
+
+CLI and TUI share the RAEP client for text submission. The TUI keeps the last
+locally applied position across sequential prompts in the same process.
+It never treats the server's high-water mark as proof of processing or
+resubmits after an unknown outcome. The position is not persisted across
+processes: starting a new CLI or TUI against a session whose acknowledged
+prefix is no longer retained can fail to attach. There is no fallback.
+
+This pilot does not include session management, approvals, media, plugin
+actions or production recovery of unfinished work. The managed service
+and ordinary CLI/TUI still have the legacy behavior described below.
 
 ## Frames
 

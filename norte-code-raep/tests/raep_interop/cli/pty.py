@@ -24,17 +24,30 @@ def controlling_tty():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
-def interact(master, prompt, reply, credential, released):
-    deadline = time.monotonic() + 15
+def rendered(text):
     # Ratatui may move past unchanged blanks rather than writing a space.
     gap = rb"(?: |\x1b\[[0-9;?]*[mH])+"
-    answer = re.compile(gap.join(re.escape(word) for word in reply.split()))
+    return re.compile(gap.join(re.escape(word) for word in text.split()))
+
+
+def interact(master, prompt, reply, credential, released, follow_up):
+    deadline = time.monotonic() + 15
+    answer = rendered(reply)
+    # Ratatui only writes changed cells. For 'Answer complete', even
+    # a letter within a word can be preserved from the previous status.
+    # The distinct status prefix and the first answer must both appear.
+    rearmed = rendered(b"Answer")
     output = bytearray()
     sent = None
     quit_sent = False
     while len(output) < LIMIT:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            print("fixture PTY timeout:",
+                  "submitted", sent is not None, "follow-up pending", bool(follow_up),
+                  "answer drawn", sent is not None and bool(answer.search(output, sent)),
+                  "ready drawn", bool(rearmed.search(output)), "quit sent", quit_sent,
+                  file=sys.stderr)
             return 11 if sent is None else 12 if not released else 13 if not quit_sent else 14
         readers = [master] if released else [master, 0]
         ready, _, _ = select.select(readers, [], [], remaining)
@@ -63,13 +76,25 @@ def interact(master, prompt, reply, credential, released):
                 if os.write(master, keys) != len(keys):
                     return 17
         elif released and not quit_sent and answer.search(output, sent):
+            if follow_up:
+                # Re-arm is authoritative; a rendered partial reply alone is not.
+                if not rearmed.search(output, sent):
+                    continue
+                prompt, reply = follow_up
+                follow_up = None
+                answer = rendered(reply)
+                sent = len(output)
+                keys = prompt + b"\r\r"
+                if os.write(master, keys) != len(keys):
+                    return 17
+                continue
             if os.write(master, b"\x11") != 1:
                 return 18
             quit_sent = True
     return 19
 
 
-def main(binary, prompt, reply, snapshot=None):
+def main(binary, prompt, reply, snapshot=None, *extra):
     if snapshot is None:
         config = Path(os.environ["XDG_CONFIG_HOME"]) / "norte-code/cli.json"
         args = [binary, "--ignored", "--exact", CASE, "--nocapture", "--test-threads=1"]
@@ -88,7 +113,8 @@ def main(binary, prompt, reply, snapshot=None):
         os.close(slave)
     try:
         # Only the libtest waits on the Tap control pipe. Both must render the reply.
-        code = interact(master, prompt.encode(), reply.encode(), credential, snapshot is not None)
+        follow_up = tuple(item.encode() for item in extra)
+        code = interact(master, prompt.encode(), reply.encode(), credential, snapshot is not None, follow_up)
         if code:
             return code
         return 0 if child.wait(timeout=2) == 0 else 20

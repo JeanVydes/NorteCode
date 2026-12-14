@@ -1,5 +1,6 @@
 //! Negative and positive one-shot exchanges using the real RAEP client.
 use super::*;
+use raep_types_v2::ClientId;
 
 #[path = "prompt/script.rs"]
 mod script;
