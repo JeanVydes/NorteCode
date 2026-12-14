@@ -52,8 +52,16 @@ enum Case {
     History,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum Step {
+    Accepted,
+    Apply(MessageId),
+    Ack(u64),
+}
+
 #[derive(Default)]
 struct Trace {
+    steps: std::sync::Arc<std::sync::Mutex<Vec<Step>>>,
     inputs: Vec<Message>,
     acks: Vec<u64>,
     accepted: bool,

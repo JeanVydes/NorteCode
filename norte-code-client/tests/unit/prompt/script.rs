@@ -205,6 +205,11 @@ impl Carrier for Script<'_> {
                     assert_eq!(ack.attachment, self.binding.attachment);
                     assert!(self.trace.accepted || self.trace.inputs.is_empty());
                     self.trace.acks.push(ack.position.sequence.get());
+                    self.trace
+                        .steps
+                        .lock()
+                        .unwrap()
+                        .push(Step::Ack(ack.position.sequence.get()));
                     if (self.case == Case::FinalAckFails && ack.position.sequence.get() == 4)
                         || (self.case == Case::Cut(Cut::Ack) && ack.position.sequence.get() == 2)
                     {
@@ -224,6 +229,7 @@ impl Carrier for Script<'_> {
         if matches!(&frame, Some(Frame::Response(r)) if matches!(r.message, Response::Accepted(_)))
         {
             self.trace.accepted = true;
+            self.trace.steps.lock().unwrap().push(Step::Accepted);
         }
         if frame.is_none()
             && let Case::Cut(cut) = self.case
@@ -245,35 +251,11 @@ impl Carrier for Script<'_> {
     }
 }
 
+#[path = "application.rs"]
+mod application;
+
 pub(super) async fn scenario(case: Case, input: &str) -> (Result<Observed<Message>>, Trace) {
-    let mut trace = Trace::default();
-    let session = SessionId::generate();
-    let hello = hello();
-    let binding = Attachment {
-        attachment: AttachmentId::generate(),
-        session: session.clone(),
-        stream: StreamId::generate(),
-        high_water: match case {
-            Case::OpenText => Sequence::new(3),
-            Case::OpenOther | Case::History | Case::Gap => Sequence::new(4),
-            _ => None,
-        },
-        mode: if case == Case::Observer {
-            AttachMode::Observer
-        } else {
-            AttachMode::Controller
-        },
-    };
-    let script = Script {
-        case,
-        trace: &mut trace,
-        execution: ExecutionId::generate(),
-        connection: ConnectionId::generate(),
-        queue: VecDeque::from([hello]),
-        binding,
-    };
-    let result = run(ready(Some(script)), ready(None), &session, input).await;
-    (result, trace)
+    application::exercise(case, input, true).await
 }
 
 fn hello() -> Frame {

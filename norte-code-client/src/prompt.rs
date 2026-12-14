@@ -1,10 +1,10 @@
 //! A single RAEP 2 text submission on an existing, exclusively controlled session.
 //! The upstream client owns correlation, ordered delivery, confirmation and ACKs.
-//! Neither entry point creates sessions, replaces controllers or resubmits input.
+//! No entry point creates sessions, replaces controllers or resubmits input.
 mod output;
 mod reconnect;
 
-pub use reconnect::{Binding, existing_text_at};
+pub use reconnect::{Binding, existing_text_at, existing_text_at_with_application};
 use reconnect::{next, resume, transport_loss};
 
 use chrono::Utc;
@@ -65,7 +65,14 @@ pub async fn existing_text(
     session: &SessionId,
     text: &str,
 ) -> std::result::Result<Observed<Message>, PromptError> {
-    run(ready(Some(carrier)), ready(None), session, text).await
+    run(
+        ready(Some(carrier)),
+        ready(None),
+        session,
+        text,
+        async |_| true,
+    )
+    .await
 }
 
 async fn run<C: CancelSafeRead<Error = NetworkError>>(
@@ -73,6 +80,7 @@ async fn run<C: CancelSafeRead<Error = NetworkError>>(
     reopen: impl Future<Output = Option<C>>,
     session: &SessionId,
     text: &str,
+    apply: impl AsyncFnOnce(&Observed<Message>) -> bool,
 ) -> Result<Observed<Message>> {
     if text.len() > TEXT_BYTES || text.trim().is_empty() {
         return Err(PromptError::Input);
@@ -85,7 +93,7 @@ async fn run<C: CancelSafeRead<Error = NetworkError>>(
     let mut client = Client::connect(carrier, offer, WINDOW)
         .await
         .map_err(|_| PromptError::Attach)?;
-    let outcome = exchange(&mut client, session, text, reopen).await;
+    let outcome = exchange(&mut client, session, text, reopen, apply).await;
     // An I/O error while closing cannot undo an observed settlement.
     let _ = client.shutdown().await;
     outcome
@@ -167,6 +175,7 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
     session: &SessionId,
     text: &str,
     reopen: impl Future<Output = Option<C>>,
+    apply: impl AsyncFnOnce(&Observed<Message>) -> bool,
 ) -> Result<Observed<Message>> {
     let mut remaining = MAX_FRAMES;
     let (binding, assembler) = attach(client, session, &mut remaining)
@@ -190,6 +199,7 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
     let mut answer = Answer::new(assembler);
     let mut accepted = false;
     let mut replacement = Some(reopen);
+    let mut terminal = None;
     loop {
         let Some(item) = next(client, &mut remaining).await? else {
             if !accepted {
@@ -223,20 +233,37 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>>(
             }
         } else {
             answer.apply(&item)?;
-            client
-                .confirm_processed(&item)
-                .map_err(|_| PromptError::OutcomeUnknown)?;
+            if answer.settled() {
+                terminal = Some(item);
+            } else {
+                client
+                    .confirm_processed(&item)
+                    .map_err(|_| PromptError::OutcomeUnknown)?;
+            }
         }
         // A terminal observation may precede the answer. Neither output nor
         // ACK leaves the provisional projection until the identities agree.
         if accepted {
-            let ack = client
-                .acknowledge_confirmed(Utc::now().timestamp_millis())
-                .await;
-            if answer.settled() {
-                return answer.finish();
+            if let Some(item) = terminal {
+                let outcome = answer.finish();
+                if let Ok(message) = &outcome
+                    && !apply(message).await
+                {
+                    return Err(PromptError::OutcomeUnknown);
+                }
+                client
+                    .confirm_processed(&item)
+                    .map_err(|_| PromptError::OutcomeUnknown)?;
+                // Never replace the transport to repeat a committed local action.
+                let _ = client
+                    .acknowledge_confirmed(Utc::now().timestamp_millis())
+                    .await;
+                return outcome;
             }
-            match ack {
+            match client
+                .acknowledge_confirmed(Utc::now().timestamp_millis())
+                .await
+            {
                 Ok(_) => {}
                 Err(SendError::Carrier(error)) if transport_loss(&error) => {
                     resume(client, &binding, &mut replacement, &mut remaining).await?;

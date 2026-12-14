@@ -1,5 +1,6 @@
 //! End only the first HTTP event body, after a complete part but before Closed.
 //! The protocol server, DELETE route and original execution all stay alive.
+mod application;
 use super::consumer::{self, Result};
 use axum::{
     body::{Body, to_bytes},
@@ -17,10 +18,11 @@ use raep_types_v2::{
     Response as Reply, SessionId, SessionTarget, StreamPosition,
 };
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
 
+const TRACE_LIMIT: usize = 24;
 const LIMIT: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -45,6 +47,7 @@ type Trace = Arc<Mutex<Vec<Mark>>>;
 pub(super) struct Tap {
     trace: Trace,
     requests: Arc<AtomicUsize>,
+    acks: application::Acks,
 }
 
 impl Tap {
@@ -52,27 +55,19 @@ impl Tap {
         app.layer(from_fn_with_state(self.clone(), intercept))
     }
 
-    #[cfg(unix)]
     pub(super) fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
 
     pub(super) fn observed(&self, session: &SessionId) -> Result<(ExecutionId, MessageId)> {
-        verify(
-            &self
-                .trace
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            session,
-        )
+        let log = self.trace.lock().unwrap_or_else(PoisonError::into_inner);
+        verify(&log, session)
     }
 }
 
 fn record(trace: &Trace, mark: Mark) {
-    let mut log = trace
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(log.len() < 24);
+    let mut log = trace.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(log.len() < TRACE_LIMIT);
     log.push(mark);
 }
 
@@ -144,11 +139,11 @@ async fn intercept(
     next: Next,
 ) -> std::result::Result<Response, StatusCode> {
     tap.requests.fetch_add(1, Ordering::SeqCst);
-    let trace = tap.trace;
     let path = request.uri().path();
     if request.method() == Method::POST && path == "/raep/v2/commands" {
-        return command(trace, request, next).await;
+        return command(tap, request, next).await;
     }
+    let trace = tap.trace;
     let release = request.method() == Method::DELETE && path == "/raep/v2/connection";
     let events = request.method() == Method::GET
         && path.starts_with("/raep/v2/sessions/")
@@ -164,7 +159,7 @@ async fn intercept(
     if events && response.status() == StatusCode::OK {
         let first = !trace
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .any(|m| matches!(m, Mark::Reader));
         record(&trace, Mark::Reader);
@@ -173,10 +168,9 @@ async fn intercept(
     Ok(response)
 }
 
-// Inspect exactly the bounded text envelopes used by raep-http. Restore the
-// original bytes, including the Accepted response; never replay a command.
+// Restore the original bytes, including Accepted; never replay a command.
 async fn command(
-    trace: Trace,
+    tap: Tap,
     request: Request,
     next: Next,
 ) -> std::result::Result<Response, StatusCode> {
@@ -188,13 +182,17 @@ async fn command(
     let frame = codec
         .decode_text(&bytes)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let trace = tap.trace;
+    let ack = tap.acks.observe(&frame);
     let submit = matches!(&frame, Frame::Request(r) if matches!(r.message, Command::Submit(_)));
     if submit {
         record(&trace, Mark::Submit);
     }
-    let response = next
-        .run(Request::from_parts(parts, Body::from(bytes)))
-        .await;
+    let request = Request::from_parts(parts, Body::from(bytes));
+    let response = next.run(request).await;
+    if ack && response.status() != StatusCode::NO_CONTENT {
+        record(&trace, Mark::InvalidRecord);
+    }
     if submit {
         let (parts, body) = response.into_parts();
         let bytes = to_bytes(body, LIMIT)
@@ -213,10 +211,8 @@ async fn command(
         match frame {
             Frame::Control(control) => match control.message {
                 Control::Negotiate(_) => record(&trace, Mark::Negotiated),
-                Control::Ack(ack) if response.status() == StatusCode::NO_CONTENT => {
-                    let mut log = trace
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Control::Ack(ack) => {
+                    let mut log = trace.lock().unwrap_or_else(PoisonError::into_inner);
                     if matches!(log.last(), Some(Mark::Part(position, ..)) if position == &ack.position)
                     {
                         log.push(Mark::Confirmed);

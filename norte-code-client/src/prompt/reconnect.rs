@@ -41,12 +41,33 @@ pub async fn existing_text_at(
     session: &SessionId,
     text: &str,
 ) -> std::result::Result<Observed<Message>, PromptError> {
+    existing_text_at_with_application(endpoint, binding, session, text, async |_| true).await
+}
+
+/// Apply one complete, successfully settled answer before confirming its terminal
+/// delivery. The callback runs once at most, only after correlated acceptance.
+/// Earlier message fragments are consumed privately by the shared assembler.
+/// Returning true means the application has stored the answer, not that it was
+/// painted. Subsequent ACK or shutdown failures do not invalidate that result.
+///
+/// # Errors
+/// As for [`existing_text_at`]. A false callback result leaves the terminal
+/// unconfirmed and returns [`PromptError::OutcomeUnknown`] without reattaching.
+/// Dropping the future does not cancel the execution or undo application.
+pub async fn existing_text_at_with_application(
+    endpoint: &Endpoint,
+    binding: Binding,
+    session: &SessionId,
+    text: &str,
+    apply: impl AsyncFnOnce(&Observed<Message>) -> bool,
+) -> std::result::Result<Observed<Message>, PromptError> {
     // Opening is lazy: the replacement future is polled only after eligible I/O loss.
     Box::pin(run(
         binding.open(endpoint),
         binding.open(endpoint),
         session,
         text,
+        apply,
     ))
     .await
 }
