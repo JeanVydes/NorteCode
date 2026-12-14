@@ -79,3 +79,15 @@ pub(super) fn auth_principals() -> std::collections::HashMap<String, String> {
         })
         .unwrap_or_default()
 }
+
+/// Wires the 0600 `secrets.json` into every agent's config so a key the
+/// client writes there is usable on the host.
+pub(super) fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
+    agents
+        .into_iter()
+        .map(|mut agent| {
+            agent.keys = Some(Arc::new(norte_code_config::keys::FileKeyStore));
+            agent
+        })
+        .collect()
+}

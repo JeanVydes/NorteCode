@@ -1,4 +1,4 @@
-//! Ephemeral, exclusive text fixture. The host's reader permit charges every
+//! Exclusive text binding. The host's reader permit charges every
 //! entry (32 per service, including terminal windows). No eviction on read:
 //! returning an observation is not evidence that the journal accepted it.
 //! Dropping this binding after shutdown releases its entire bounded batch.
@@ -38,6 +38,7 @@ pub(super) struct Executions {
     sessions: ExistingSessions,
     readers: Arc<Mutex<HashMap<Uuid, Arc<Retained>>>>,
     max_text_bytes: usize,
+    #[cfg(test)]
     before_submit: super::BeforeSubmit,
 }
 
@@ -46,17 +47,17 @@ impl Executions {
         service: Arc<Service>,
         sessions: ExistingSessions,
         max_text_bytes: usize,
-        before_submit: super::BeforeSubmit,
+        #[cfg(test)] before_submit: super::BeforeSubmit,
     ) -> Self {
         Self {
             service,
             sessions,
             readers: Arc::default(),
             max_text_bytes,
+            #[cfg(test)]
             before_submit,
         }
     }
-
     fn lookup(&self, execution: &ExecutionId) -> Result<Option<Arc<Retained>>, RuntimeError> {
         let id = exact_id(execution)?;
         Ok(self
@@ -67,7 +68,6 @@ impl Executions {
             .cloned())
     }
 }
-
 fn exact_id(execution: &ExecutionId) -> Result<Uuid, RuntimeError> {
     let id = Uuid::parse_str(execution.as_str()).map_err(|_| RuntimeError::InvalidIdentifier)?;
     if id.to_string() != execution.as_str() {
@@ -133,6 +133,7 @@ impl ExecutionControl for Executions {
             {
                 return Err(RuntimeError::NotFound);
             }
+            #[cfg(test)]
             (self.before_submit)(ctx, &input)?;
             let text = text_input(input, self.max_text_bytes)?;
             let identity = InputIdentity {

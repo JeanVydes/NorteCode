@@ -11,10 +11,13 @@
 pub mod bundle;
 mod host;
 mod http;
+#[cfg(any(test, feature = "local-raep2"))]
+pub mod local;
 mod payloads;
 mod query;
 pub mod runtime;
 mod runtime_parts;
+mod shutdown;
 
 pub use host::stores::{ArtifactStore, BlobArtifactStore};
 pub use host::{HostConfig, HostError, NorteCodeRaepHost};
@@ -47,8 +50,6 @@ impl NorteCodeExtension {
     }
 }
 
-mod shutdown;
-
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelFactory, ModelSpec, Service, VendorModels};
@@ -60,17 +61,6 @@ use norte_code_plugin_host::plugins::Plugins;
 use norte_code_plugin_host::{BundledInventory, PluginPublication};
 use norte_code_plugin_host::{PluginHostAdapter, load_plugins};
 
-/// Wires the 0600 `secrets.json` into every agent's config so a key the
-/// client writes there is usable on the host.
-fn install_file_key_store(agents: Vec<Agent>) -> Vec<Agent> {
-    agents
-        .into_iter()
-        .map(|mut agent| {
-            agent.keys = Some(std::sync::Arc::new(norte_code_config::keys::FileKeyStore));
-            agent
-        })
-        .collect()
-}
 use norte_code_wire::catalog::{Models, Providers};
 
 /// Builds the one runtime a host serves, from the configured agent profiles.
@@ -284,7 +274,7 @@ async fn prepare_host_with(
     let project = project_config_path(&workspace);
     ensure_user_service_config()?;
     let mut service_config = ServiceConfig::load(user_config_path().as_deref(), Some(&project))?;
-    service_config.agents = install_file_key_store(service_config.agents);
+    service_config.agents = runtime_parts::install_file_key_store(service_config.agents);
     let agent = service_config.default_agent()?;
     let agent_id = agent.id.clone();
     let raep_limits = service_config.raep_limits;

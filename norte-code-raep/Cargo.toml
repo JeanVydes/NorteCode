@@ -9,6 +9,13 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
+local-raep2 = [
+    "dep:raep-types-v2",
+    "dep:raep-ports",
+    "dep:raep-server",
+    "dep:raep-http",
+    "norte-code-store-sqlite/session-journal",
+]
 otel = ["norte-code-agent/otel", "norte/otel"]
 
 [[example]]
@@ -16,6 +23,10 @@ name = "otel_bench_host"
 required-features = ["otel"]
 
 [dependencies]
+raep-types-v2 = { workspace = true, optional = true }
+raep-ports = { workspace = true, optional = true }
+raep-server = { workspace = true, optional = true }
+raep-http = { workspace = true, optional = true }
 serde_ignored = { workspace = true }
 norte-code-config = { path = "../norte-code-config" }
 axum = { workspace = true }

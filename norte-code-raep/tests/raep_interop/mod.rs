@@ -5,6 +5,7 @@ mod admission;
 mod cli;
 mod consumer;
 mod fixture;
+mod local;
 mod reconnect;
 mod restart;
 
@@ -97,18 +98,23 @@ async fn run_at(
 
 const TOKEN: &str = "local-protocol-test-token";
 
-async fn host(
-    graph: Arc<dyn Store>,
-    blobs: Arc<dyn norte::BlobStore>,
-    directory: Arc<dyn DirectoryBackend>,
-    model: Arc<ScriptedModel>,
-) -> consumer::Result<(AgentRuntime, Arc<HostConfig>)> {
+fn closed_profile() -> norte_code_config::Agent {
     let mut profile = named_profile("norte-code");
     profile.compaction.enabled = false;
     profile.retry.max_attempts = 0;
     profile.skills.enabled = false;
     profile.tools.enabled = vec!["read".to_owned()];
     profile.tools.disabled = vec!["read".to_owned()];
+    profile
+}
+
+async fn host(
+    graph: Arc<dyn Store>,
+    blobs: Arc<dyn norte::BlobStore>,
+    directory: Arc<dyn DirectoryBackend>,
+    model: Arc<ScriptedModel>,
+) -> consumer::Result<(AgentRuntime, Arc<HostConfig>)> {
+    let profile = closed_profile();
     let service = Service::with_directory(
         profile,
         Arc::new(Catalog::default()),

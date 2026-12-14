@@ -1,0 +1,179 @@
+//! Native HTTP provider and one preprovisioned root; no service settings.
+use super::{
+    TOKEN, check_directory,
+    consumer::{Binding, REPLY, Result},
+    fixture, shared_prompt,
+};
+use crate::{
+    HostConfig,
+    local::{JOURNAL, LocalConfig, open},
+    runtime::AgentRuntime,
+};
+use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+use norte_code_config::ApiKey;
+use norte_code_core::catalog::Catalog;
+use norte_code_store_sqlite::SqliteStore;
+use norte_testing::files_server::{Answer, Server};
+use raep_net::Endpoint;
+use raep_types_v2::{SessionId, SubjectId};
+use std::{collections::HashMap, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
+use tokio::{sync::oneshot, time::timeout};
+
+pub(super) fn provider() -> Server {
+    let delta = serde_json::json!({"choices":[{"index":0,"delta":{"role":"assistant","content":REPLY},"finish_reason":null}]});
+    let mut answer = Answer::status("200 OK").with_header("content-type", "text/event-stream");
+    answer.body = format!(
+        "data: {delta}\n\ndata: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+    ).into_bytes();
+    Server::start(vec![answer])
+}
+
+pub(super) fn config(database: &Path, endpoint: &str, session: SessionId) -> Result<LocalConfig> {
+    let providers = serde_json::from_value(serde_json::json!({"providers": {
+        "test": {"name":"Test","environment_keys":[], "wires":[
+            {"api":endpoint, "schema":"openai", "auth":"disabled"}
+        ]}
+    }}))?;
+    let models = serde_json::from_value(serde_json::json!({"models":[
+        {"id":"initial","provider_id":"test"}
+    ]}))?;
+    let mut profile = super::closed_profile();
+    profile.default_provider = Some("test".into());
+    profile.default_model = Some("initial".into());
+    profile.provider_http.connect_max_retries = 0;
+    Ok(LocalConfig {
+        bind: (Ipv4Addr::LOCALHOST, 0).into(),
+        database: database.to_owned(),
+        owner: SubjectId::new("test-owner")?,
+        session,
+        bearer: ApiKey::new(TOKEN),
+        profile,
+        catalog: Arc::new(Catalog::new(providers, models)?),
+    })
+}
+
+pub(super) async fn provision(database: &Path, endpoint: &str) -> Result<LocalConfig> {
+    let mut input = config(database, endpoint, SessionId::new("unbound")?)?;
+    let store = Arc::new(SqliteStore::open_for_host(database).await?);
+    store.initialize_session_journal(JOURNAL).await?;
+    let spec = ModelSpec::from_catalog(&input.profile, &input.catalog, "test", "initial", None)?;
+    let service = Service::with_directory(
+        input.profile.clone(),
+        input.catalog.clone(),
+        Some(spec),
+        Arc::new(VendorModels),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        DEFAULT_SYSTEM_PROMPT,
+    )
+    .await?;
+    let runtime = AgentRuntime::from_service(Arc::new(service), input.profile.id.clone())?;
+    let host = HostConfig {
+        auth_principals: HashMap::from([(TOKEN.to_owned(), input.owner.as_str().to_owned())]),
+        ..HostConfig::default()
+    };
+    input.session = fixture::provision(&runtime, &host, &store.uploads(), TOKEN).await?;
+    runtime.service.shutdown().await?;
+    Ok(input)
+}
+
+#[tokio::test]
+async fn only_the_provisioned_owner_can_reopen_and_submit_over_local_http() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("nc-local-raep-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root)?;
+    let result = timeout(
+        Duration::from_secs(30),
+        Box::pin(exercise(&root.join("sessions.db"))),
+    )
+    .await;
+    std::fs::remove_dir_all(root)?;
+    result?
+}
+
+async fn exercise(path: &Path) -> Result<()> {
+    let model = provider();
+    let missing = config(path, &model.base, SessionId::new("absent")?)?;
+    assert!(open(missing).await.is_err());
+    assert!(!path.try_exists()?);
+    let input = provision(path, &model.base).await?;
+    let session = input.session.clone();
+    for change in [
+        |c: &mut LocalConfig| c.bind.set_ip(Ipv4Addr::UNSPECIFIED.into()),
+        |c: &mut LocalConfig| c.owner = SubjectId::new("other").expect("name"),
+        |c: &mut LocalConfig| c.owner = SubjectId::new("default").expect("name"),
+        |c: &mut LocalConfig| c.session = SessionId::new("different").expect("id"),
+        |c: &mut LocalConfig| c.bearer = ApiKey::new(""),
+        |c: &mut LocalConfig| c.profile.skills.enabled = true,
+        |c: &mut LocalConfig| c.profile.default_model = Some("different".into()),
+    ] {
+        let mut wrong = config(path, &model.base, session.clone())?;
+        change(&mut wrong);
+        assert!(open(wrong).await.is_err());
+    }
+    let server = open(input).await?;
+    assert!(
+        open(config(path, &model.base, session.clone())?)
+            .await
+            .is_err()
+    );
+    let origin = format!("http://{}", server.local_addr()?);
+    let (stop, stopped) = oneshot::channel();
+    let client = async {
+        check_gate(&origin).await?;
+        assert!(model.recorded().is_empty());
+        let endpoint = Endpoint::new(&origin, TOKEN)?;
+        let result = shared_prompt(&endpoint, Binding::HttpSse, &session).await;
+        let _ = stop.send(());
+        result
+    };
+    let (network, answer) = tokio::join!(
+        server.serve_until(async {
+            let _ = stopped.await;
+        }),
+        client
+    );
+    network?;
+    let reply = answer?;
+    let post = model.one();
+    assert_eq!((post.method(), post.path()), ("POST", "/chat/completions"));
+    assert_eq!(post.header("authorization"), None);
+    let store = SqliteStore::reopen_for_host(path).await?;
+    store.open_session_journal(JOURNAL).await?;
+    assert!(!store.session_journal_requires_reconciliation().await?);
+    check_directory(&store, &session, &reply).await
+}
+
+async fn check_gate(origin: &str) -> Result<()> {
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let info = || client.get(format!("{origin}/raep/v2/info"));
+    for denied in [
+        info(),
+        info().bearer_auth("wrong"),
+        info().bearer_auth(TOKEN).header("Origin", "null"),
+        info().bearer_auth(TOKEN).header("Host", "localhost"),
+        info()
+            .bearer_auth(TOKEN)
+            .header("Authorization", "Bearer duplicate"),
+        client.get(format!("{origin}/health")).bearer_auth(TOKEN),
+        client
+            .get(format!("{origin}/raep/v2/ws"))
+            .bearer_auth(TOKEN)
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-protocol", raep_http::WEBSOCKET_PROTOCOL)
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+    ] {
+        assert!(denied.send().await?.status().is_client_error());
+    }
+    assert!(
+        info()
+            .bearer_auth(TOKEN)
+            .send()
+            .await?
+            .status()
+            .is_success()
+    );
+    Ok(())
+}

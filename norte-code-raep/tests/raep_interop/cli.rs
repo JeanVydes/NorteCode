@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
+mod local;
 mod pty;
 
 fn artifact(name: &str) -> Result<PathBuf> {
@@ -63,10 +64,7 @@ async fn cli_resumes_http_without_resubmitting() -> Result<()> {
             }
             fs::write(&path, valid)?;
 
-            let result = home.invoke(&binary, session, Case::Submit).await?;
-            assert!(result.status.success(), "prompt failed: {}", result.status);
-            assert_eq!(result.stderr.len(), 0);
-            assert_eq!(result.stdout, format!("{REPLY}\n").as_bytes());
+            home.submit(&binary, session).await?;
 
             // Only the tap sees the execution and Closed identities. run_at
             // compares that Closed with the single committed turn's head.
@@ -101,6 +99,12 @@ struct Home(PathBuf);
 
 impl Home {
     fn create(origin: &str) -> Result<Self> {
+        let home = Self::private()?;
+        home.configure(origin)?;
+        Ok(home)
+    }
+
+    fn private() -> Result<Self> {
         let path = std::env::temp_dir()
             .canonicalize()?
             .join(format!("nc-raep-cli-{}", uuid::Uuid::new_v4()));
@@ -119,11 +123,11 @@ impl Home {
         ] {
             private.create(home.0.join(name))?;
         }
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(home.0.join("config/norte-code/cli.json"))?;
+        Ok(home)
+    }
+
+    fn configure(&self, origin: &str) -> Result<()> {
+        let file = new_private(&self.0.join("config/norte-code/cli.json"))?;
         serde_json::to_writer(
             file,
             &serde_json::json!({
@@ -133,7 +137,16 @@ impl Home {
                 "norte_code_skill": false,
             }),
         )?;
-        Ok(home)
+        Ok(())
+    }
+
+    async fn submit(&self, binary: &Path, session: &SessionId) -> Result<()> {
+        let result = self.invoke(binary, session, Case::Submit).await?;
+        assert!(result.status.success(), "prompt failed: {}", result.status);
+        if !result.stderr.is_empty() || result.stdout != format!("{REPLY}\n").as_bytes() {
+            return Err("unexpected prompt output".into());
+        }
+        Ok(())
     }
 
     fn command(&self, binary: &Path, config_home: &Path) -> Command {
@@ -185,13 +198,26 @@ impl Home {
         })
         .await
         .map_err(|_| "CLI subprocess timed out")??;
-        for bytes in [&output.stdout, &output.stderr] {
-            if bytes.windows(TOKEN.len()).any(|s| s == TOKEN.as_bytes()) {
-                return Err("CLI exposed the test credential".into());
-            }
-        }
+        check_output(&output)?;
         Ok(output)
     }
+}
+
+fn new_private(path: &Path) -> std::io::Result<fs::File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+fn check_output(output: &Output) -> Result<()> {
+    for bytes in [&output.stdout, &output.stderr] {
+        if bytes.windows(TOKEN.len()).any(|s| s == TOKEN.as_bytes()) {
+            return Err("subprocess exposed the test credential".into());
+        }
+    }
+    Ok(())
 }
 
 impl Drop for Home {

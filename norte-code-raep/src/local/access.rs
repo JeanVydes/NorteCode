@@ -18,11 +18,25 @@ use raep_types_v2 as raep_types;
 use crate::{HostConfig, runtime::AgentRuntime};
 
 #[derive(Clone)]
+pub(super) enum Target {
+    Root(SessionId, SubjectId),
+    #[cfg(test)]
+    Fixture,
+}
+
+pub(super) fn valid_bearer(credential: &str) -> bool {
+    !credential.is_empty()
+        && credential.len() <= 8192
+        && credential.bytes().all(|b| b.is_ascii_graphic())
+}
+
+#[derive(Clone)]
 pub(super) struct ExistingSessions {
     service: Arc<Service>,
     config: Arc<HostConfig>,
     uploads: Arc<dyn UploadIndex>,
     agent: AgentId,
+    target: Target,
 }
 
 impl ExistingSessions {
@@ -30,6 +44,7 @@ impl ExistingSessions {
         runtime: &AgentRuntime,
         config: Arc<HostConfig>,
         uploads: Arc<dyn UploadIndex>,
+        target: Target,
     ) -> Result<Self, RuntimeError> {
         let agent =
             AgentId::new(runtime.default_agent()).map_err(|_| RuntimeError::InvalidIdentifier)?;
@@ -42,8 +57,13 @@ impl ExistingSessions {
             service: Arc::clone(&runtime.service),
             config,
             uploads,
+            target,
             agent,
         })
+    }
+
+    pub(super) fn is_restricted_root(&self) -> bool {
+        matches!(self.target, Target::Root(..))
     }
 
     // Authentication precedes this check. The owner index has no tenant
@@ -99,6 +119,14 @@ impl SessionAccess for ExistingSessions {
             if !self.known(principal) {
                 return Ok(false);
             }
+            let eligible = match &self.target {
+                Target::Root(root, owner) => root == session && owner == &principal.subject,
+                #[cfg(test)]
+                Target::Fixture => true,
+            };
+            if !eligible {
+                return Ok(false);
+            }
             let owner = self
                 .uploads
                 .session_owner(session.as_str())
@@ -139,10 +167,7 @@ impl Authenticator for ExistingSessions {
         Box::pin(async move {
             // Match the bearer bounds of the public RAEP network client. The HTTP
             // carrier has already parsed the scheme; the remaining bytes are exact.
-            if credential.is_empty()
-                || credential.len() > 8192
-                || !credential.bytes().all(|byte| byte.is_ascii_graphic())
-            {
+            if !valid_bearer(credential) {
                 return Err(AuthError::Invalid);
             }
             let name = self
