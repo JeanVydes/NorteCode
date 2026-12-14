@@ -80,7 +80,7 @@ pub async fn open(
         Backend::Memory => Ok(memory()),
         Backend::Sqlite => {
             let database = root.join("sessions.db");
-            let store = Arc::new(SqliteStore::open_for_host(&database).await?);
+            let store = Arc::new(SqliteStore::open_for_unjournaled_host(&database).await?);
             tracing::info!(database = %database.display(), "session database opened");
             Ok(Storage {
                 uploads: Arc::new(store.uploads()),

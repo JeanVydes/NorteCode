@@ -93,20 +93,18 @@ impl SqliteStore {
     ///
     /// Returns [`SqliteError`] when the schema cannot be created.
     pub async fn in_memory() -> std::result::Result<Self, SqliteError> {
-        Self::connect(
+        Self::pool(
             sea_orm::ConnectOptions::new("sqlite::memory:"),
             ownership::Ownership::default(),
         )
+        .await?
+        .configure()
         .await
     }
 
-    async fn connect(
-        options: sea_orm::ConnectOptions,
-        ownership: ownership::Ownership,
-    ) -> std::result::Result<Self, SqliteError> {
+    async fn configure(self) -> std::result::Result<Self, SqliteError> {
         use sea_orm::ConnectionTrait;
-        let store = Self::pool(options, ownership).await?;
-        let connection = &store.db;
+        let connection = &self.db;
         // A second writer waits instead of failing straight away.
         connection
             .execute_unprepared("PRAGMA busy_timeout = 5000")
@@ -126,7 +124,7 @@ impl SqliteStore {
         connection.execute_unprepared(assets::SCHEMA).await?;
         connection.execute_unprepared(assets::REPLAY_TABLE).await?;
         connection.execute_unprepared(assets::MEDIA_VIEW).await?;
-        Ok(store)
+        Ok(self)
     }
 
     /// A transaction whose body awaits.

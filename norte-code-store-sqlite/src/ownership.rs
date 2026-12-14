@@ -11,7 +11,9 @@ use std::{
     sync::Arc,
 };
 
+mod ordinary;
 mod reopen;
+pub(crate) const JOURNAL_MARKER: &str = "norte-code.raep.session-journal";
 
 // A concurrent fork can briefly hold a duplicate file description until
 // exec. Unlock at the last logical owner's drop rather than relying solely
@@ -29,8 +31,9 @@ pub(super) struct Ownership {
     guard: Option<(Access, Arc<Descriptor>)>,
 }
 
+#[cfg(any(test, feature = "session-journal"))]
 impl Ownership {
-    pub(super) fn is_host(&self) -> bool {
+    pub(super) fn can_open_journal(&self) -> bool {
         matches!(self.guard, Some((Access::Host, _)))
     }
 }
@@ -38,7 +41,10 @@ impl Ownership {
 impl fmt::Debug for Ownership {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ownership")
-            .field("exclusive", &self.is_host())
+            .field(
+                "exclusive",
+                &matches!(self.guard, Some((Access::Host | Access::Ordinary, _))),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -47,6 +53,7 @@ impl fmt::Debug for Ownership {
 pub(super) enum Access {
     Shared,
     Host,
+    Ordinary,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,7 +111,11 @@ pub(super) async fn open(path: &Path, access: Access) -> Result<SqliteStore, Sql
     // symlink. Only the database and its ownership lock follow the target.
     let uploads = path.with_extension("uploads.db");
     let (options, ownership) = guarded_options(path, access, Setup::Provision).await?;
-    let store = SqliteStore::connect(options, ownership).await?;
+    let store = SqliteStore::pool(options, ownership).await?;
+    if matches!(access, Access::Ordinary) {
+        ordinary::preflight(&store.db).await?;
+    }
+    let store = store.configure().await?;
     assets::migrate(&store.db, &uploads).await?;
     Ok(store)
 }
@@ -179,7 +190,7 @@ fn acquire(path: &Path, access: Access, setup: Setup) -> io::Result<(PathBuf, Ow
         .open(&sidecar)?;
     match access {
         Access::Shared => file.try_lock_shared(),
-        Access::Host => file.try_lock(),
+        Access::Host | Access::Ordinary => file.try_lock(),
     }
     .map_err(|error| match error {
         TryLockError::WouldBlock => io::Error::new(ErrorKind::WouldBlock, "SQLite store in use"),

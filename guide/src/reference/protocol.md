@@ -10,7 +10,10 @@ An opt-in Unix build with `local-raep2` can reopen an isolated,
 operator-provisioned SQLite workspace and serve one existing session over
 HTTP/SSE on loopback. It does not migrate or provision a workspace. See
 the [pinned RAEP specification](https://github.com/JeanVydes/RAEP/blob/505060252811474e9490e0b8c0ae3f6f7fc41c4f/rfc.md)
-for the wire contract.
+for the wire contract. Use a separate data directory for the pilot. The
+managed SQLite host refuses databases marked for a session journal before
+running its schema or upload migrations. Older binaries do not provide
+that check.
 
 CLI and TUI share the RAEP client for text submission. The TUI keeps the last
 locally applied position across sequential prompts in the same process.

@@ -9,7 +9,7 @@ use super::{
 use raep_ports::DurableSessionJournal;
 use std::sync::Arc;
 
-const MARKER: &str = "norte-code.raep.session-journal";
+use crate::ownership::JOURNAL_MARKER as MARKER;
 const FORMAT: i64 = 5;
 const SCHEMA: [&str; 4] = [
     include_str!("schema.sql"),
@@ -97,7 +97,7 @@ impl SqliteStore {
     }
 
     fn require_journal_owner(&self) -> Result<(), Error> {
-        if !self.ownership.is_host() {
+        if !self.ownership.can_open_journal() {
             return Err(Error::Integrity("exclusive journal owner required".into()));
         }
         Ok(())

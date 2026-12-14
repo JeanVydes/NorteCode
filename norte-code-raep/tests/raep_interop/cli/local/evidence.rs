@@ -62,6 +62,17 @@ fn check_request(post: &Recorded, expected: &[(&str, &str)]) -> Result<()> {
 }
 
 async fn check_store(home: &Home, session: &SessionId, turns: &[(&str, &str)]) -> Result<()> {
+    let data_dir = home.0.join("data");
+    let Err(error) = crate::storage::open(crate::storage::Backend::Sqlite, Some(&data_dir)).await
+    else {
+        return Err("ordinary host opened a reserved journal".into());
+    };
+    if !error
+        .to_string()
+        .contains("session journal requires a dedicated host")
+    {
+        return Err(error);
+    }
     let store = SqliteStore::reopen_for_host(&home.0.join(DB)).await?;
     store.open_session_journal(JOURNAL).await?;
     assert!(!store.session_journal_requires_reconciliation().await?);

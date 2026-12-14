@@ -237,3 +237,6 @@ async fn alias_uses_the_real_lock_and_rejects_a_symlink_lock() -> Check {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[path = "ordinary.rs"]
+mod ordinary;
