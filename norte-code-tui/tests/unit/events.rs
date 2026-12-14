@@ -174,60 +174,73 @@ fn an_unscoped_idle_phase_does_not_hide_an_active_turn() {
 }
 
 #[test]
-fn opaque_turns_survive_the_raep_decoder_to_the_transcript_without_an_ordinal() {
-    use raep_types::{Envelope, FrameType, StandardFrameType, TurnId};
-    fn received(
-        kind: StandardFrameType,
-        id: &TurnId,
-        payload: serde_json::Value,
-    ) -> norte_code_client::DecodedEvent {
-        let mut frame = Envelope::new(FrameType::Standard(kind), payload, 1);
-        frame.session_id = "session_1".into();
-        frame.turn_id = Some(id.clone());
-        norte_code_client::decode_frame(&frame)
-            .expect("valid frame")
-            .expect("client event")
+fn opaque_turns_reach_the_transcript_without_an_ordinal() {
+    use norte_code_client::{DecodedEvent, ReceivedKind};
+    use norte_code_wire::{Delta, PublicTurnId, TurnPhaseName};
+    fn received(id: &PublicTurnId, kind: ReceivedKind) -> DecodedEvent {
+        let mut event: DecodedEvent = ServerEvent {
+            request_id: 0,
+            session: Some(SessionKey::new("session_1")),
+            kind,
+        }
+        .into();
+        event.turn_id = Some(id.clone());
+        event
     }
     let mut model = UiModel::detached();
     let mut tree = ui::build_tree(&model);
     let mut commands = None;
-    let a = TurnId::new("distinct-parent-a").expect("opaque ID");
-    let b = TurnId::new("17").expect("numeric-looking opaque ID");
-    let phase = |id: &TurnId, state: &str| {
+    let a = PublicTurnId::new("distinct-parent-a").expect("opaque ID");
+    let b = PublicTurnId::new("17").expect("numeric-looking opaque ID");
+    let phase = |id: &PublicTurnId, phase: TurnPhaseName| {
+        received(id, ReceivedKind::TurnPhase(TurnPhase { turn: None, phase }))
+    };
+    let finished = |id: &PublicTurnId| {
+        let mut event = turn_finished();
+        event.turn_id = Some(id.clone());
+        if let ReceivedKind::TurnFinished(data) = &mut event.event.kind {
+            data.turn = None;
+        }
+        event
+    };
+    let delta = |id: &PublicTurnId, text: &str| {
         received(
-            StandardFrameType::TurnStateChanged,
             id,
-            serde_json::json!({"state":state}),
+            ReceivedKind::Delta(DeltaEvent {
+                turn: None,
+                delta: Delta::Text {
+                    index: 0,
+                    text: text.to_owned(),
+                },
+            }),
         )
     };
-    let delta = |id: &TurnId, text: &str| {
-        received(
-            StandardFrameType::TokenDelta,
-            id,
-            serde_json::json!({"channel":"text","delta":text,"index":0}),
-        )
-    };
-    fold(&phase(&a, "STARTED"), &mut tree, &mut model, &mut commands);
+    fold(
+        &phase(&a, TurnPhaseName::Started),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
     fold(&delta(&a, "first"), &mut tree, &mut model, &mut commands);
-    fold(&phase(&b, "QUEUED"), &mut tree, &mut model, &mut commands);
+    fold(
+        &phase(&b, TurnPhaseName::Queued),
+        &mut tree,
+        &mut model,
+        &mut commands,
+    );
     assert_eq!(
         model.session().active_turn.as_ref().map(|t| t.id.as_str()),
         Some(a.as_str())
     );
+    fold(&finished(&a), &mut tree, &mut model, &mut commands);
     fold(
-        &phase(&a, "COMPLETED"),
+        &phase(&b, TurnPhaseName::Started),
         &mut tree,
         &mut model,
         &mut commands,
     );
-    fold(&phase(&b, "STARTED"), &mut tree, &mut model, &mut commands);
     fold(&delta(&a, "stale"), &mut tree, &mut model, &mut commands);
-    fold(
-        &phase(&a, "COMPLETED"),
-        &mut tree,
-        &mut model,
-        &mut commands,
-    );
+    fold(&finished(&a), &mut tree, &mut model, &mut commands);
     fold(&delta(&b, "second"), &mut tree, &mut model, &mut commands);
     assert_eq!(
         model.session().active_turn.as_ref().map(|t| t.id.as_str()),
@@ -241,7 +254,7 @@ fn opaque_turns_survive_the_raep_decoder_to_the_transcript_without_an_ordinal() 
         .iter()
         .filter_map(|item| {
             if let ui::Item::Assistant { text, turn } = item {
-                Some((text.as_str(), turn.as_ref().map(TurnId::as_str)))
+                Some((text.as_str(), turn.as_ref().map(PublicTurnId::as_str)))
             } else {
                 None
             }

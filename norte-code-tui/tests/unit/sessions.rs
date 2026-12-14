@@ -640,7 +640,7 @@ fn a_parked_session_folds_its_live_text_and_finishes_independently() {
             kind,
         }
         .into();
-        event.turn_id = raep_types::TurnId::new("turn_3").ok();
+        event.turn_id = norte_code_wire::PublicTurnId::new("turn_3").ok();
         sender
             .try_send(ClientEvent::Server(Box::new(event)).for_session(key))
             .expect("queued");

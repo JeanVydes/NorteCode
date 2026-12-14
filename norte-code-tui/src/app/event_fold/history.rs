@@ -20,7 +20,7 @@ pub(in crate::app) fn fold_history_event(
 }
 
 /// Put an older page above what the transcript shows.
-pub(in crate::app) fn fold_older_history(
+pub(crate) fn fold_older_history(
     tree: &mut terminalui::Tree,
     query: &crate::history_paging::HistoryQuery,
     result: Result<norte_code_wire::HistoryPage, crate::client_error::ClientError>,
@@ -98,7 +98,7 @@ pub(super) fn rewound(
 }
 
 /// An incomplete historical range is not the failure of the active turn.
-pub(super) fn show_frontier(stream: &mut ui::Transcript) {
+pub(crate) fn show_frontier(stream: &mut ui::Transcript) {
     stream.push(ui::Item::Notice {
         text: "Earlier history predates verifiable compaction boundaries. The retained messages are shown.".into(),
         tone: ui::Tone::Warn,

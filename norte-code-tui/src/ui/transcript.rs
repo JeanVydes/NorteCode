@@ -118,14 +118,14 @@ pub(crate) enum Item {
         /// The raw text.
         text: String,
         /// The turn this message belongs to, when known.
-        turn: Option<raep_types::TurnId>,
+        turn: Option<norte_code_wire::PublicTurnId>,
     },
     /// The assistant answered; inline code draws as accented spans.
     Assistant {
         /// The raw text.
         text: String,
         /// The turn this message belongs to, when known.
-        turn: Option<raep_types::TurnId>,
+        turn: Option<norte_code_wire::PublicTurnId>,
     },
     /// A tool call with a trailing status glyph.
     Tool {
@@ -372,9 +372,13 @@ struct ToolPreferences {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MessageAction {
     /// Fork the session at this message's turn.
-    Fork { turn: Option<raep_types::TurnId> },
+    Fork {
+        turn: Option<norte_code_wire::PublicTurnId>,
+    },
     /// Rewind the session to this message's turn.
-    Rewind { turn: Option<raep_types::TurnId> },
+    Rewind {
+        turn: Option<norte_code_wire::PublicTurnId>,
+    },
 }
 
 /// A transient message the view asks the host to display.
@@ -488,7 +492,6 @@ impl Transcript {
     }
 
     /// The stored projection, independent of whether it has been painted.
-    #[cfg(any(test, all(unix, feature = "local-prompt")))]
     pub(crate) fn items(&self) -> &[Item] {
         &self.items
     }
@@ -641,7 +644,7 @@ impl Transcript {
                     turn: item
                         .turn_id
                         .as_deref()
-                        .and_then(|id| raep_types::TurnId::new(id).ok()),
+                        .and_then(|id| norte_code_wire::PublicTurnId::new(id).ok()),
                 });
             }
             norte_code_wire::HistoryItemKind::Assistant => self.push(Item::Assistant {
@@ -649,7 +652,7 @@ impl Transcript {
                 turn: item
                     .turn_id
                     .as_deref()
-                    .and_then(|id| raep_types::TurnId::new(id).ok()),
+                    .and_then(|id| norte_code_wire::PublicTurnId::new(id).ok()),
             }),
             norte_code_wire::HistoryItemKind::Reasoning => self.push(Item::Reasoning {
                 text: item.content,
@@ -1085,7 +1088,7 @@ impl Transcript {
             .rev()
             .find_map(|(index, item)| match item {
                 Item::Assistant { text, turn }
-                    if turn.as_ref().map(raep_types::TurnId::as_str) == active_id =>
+                    if turn.as_ref().map(norte_code_wire::PublicTurnId::as_str) == active_id =>
                 {
                     Some(Some((index, text)))
                 }
@@ -1107,7 +1110,7 @@ impl Transcript {
         }
         self.push(Item::Assistant {
             text: text.to_string(),
-            turn: active_id.and_then(|id| raep_types::TurnId::new(id).ok()),
+            turn: active_id.and_then(|id| norte_code_wire::PublicTurnId::new(id).ok()),
         });
     }
 

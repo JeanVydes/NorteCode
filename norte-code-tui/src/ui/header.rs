@@ -57,6 +57,9 @@ pub(crate) struct Header {
     pub(crate) tab: Tab,
     /// Number of jobs still doing work, shown as a spinner.
     pub(crate) jobs: usize,
+    /// Static indication for a point-in-time snapshot, never a live spinner.
+    #[serde(skip)]
+    pub(crate) job_snapshot: crate::session_state::JobSnapshot,
     #[serde(skip)]
     spinner: Spinner,
     #[serde(skip)]
@@ -76,6 +79,7 @@ impl Header {
             theme_name,
             tab: Tab::Chat,
             jobs: 0,
+            job_snapshot: crate::session_state::JobSnapshot::NotRequested,
             spinner: Spinner::new(),
             tabs: build_tabs(false),
             short_tabs: false,
@@ -158,6 +162,16 @@ impl Header {
         theme: &Theme,
         status_x: u16,
     ) {
+        if let Some(label) = self.job_snapshot.label() {
+            buf.set_stringn(
+                status_x.saturating_sub(ACTIVITY_WIDTH),
+                area.y,
+                label,
+                usize::from(ACTIVITY_WIDTH.saturating_sub(1)),
+                Style::default().fg(theme.accent).bg(theme.secondary),
+            );
+            return;
+        }
         if self.jobs == 0 {
             return;
         }
@@ -264,7 +278,11 @@ impl View for Header {
     }
 
     fn tick(&mut self, delta: Duration, cx: &mut Context) {
-        if self.jobs != 0 {
+        if matches!(
+            self.job_snapshot,
+            crate::session_state::JobSnapshot::NotRequested
+        ) && self.jobs != 0
+        {
             self.spinner.tick(delta, cx);
         }
     }

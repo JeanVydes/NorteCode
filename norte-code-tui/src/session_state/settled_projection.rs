@@ -16,9 +16,10 @@ use tokio::sync::oneshot;
 pub(super) enum Projection {
     Waiting {
         prior: usize,
+        replay_gap: bool,
         receiver: oneshot::Receiver<Delivery>,
-        #[cfg(unix)]
         input: Option<oneshot::Sender<String>>,
+        cancel: Option<oneshot::Sender<()>>,
     },
     Applied {
         execution: ExecutionId,
@@ -64,8 +65,9 @@ fn mount(
     model.session_mut().projection = Some(Projection::Waiting {
         prior,
         receiver: receive,
-        #[cfg(unix)]
+        replay_gap: false,
         input: None,
+        cancel: None,
     });
     Some(move |answer: Observed<Message>| {
         async move {
@@ -138,7 +140,7 @@ fn append(tree: &mut Tree, prior: usize, text: String) -> bool {
     let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
         return false;
     };
-    if stream.items().len() != prior || !stream.can_append_without_trim() {
+    if stream.items().len() != prior || !stream.can_append_answer() {
         return false;
     }
     stream.push(ui::Item::Assistant { text, turn: None });
@@ -148,93 +150,91 @@ fn append(tree: &mut Tree, prior: usize, text: String) -> bool {
     )
 }
 
-// Dispatch before *all* normal key, paste, mouse and preference handlers.
-// The immutable mode survives loss of a mounted receiver or a rejected fold.
-#[cfg(unix)]
-pub(crate) fn input(
-    model: &mut UiModel,
-    tree: &mut Tree,
-    target: &SessionKey,
-    event: crossterm::event::Event,
-) -> bool {
-    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-    use local::{INVALID, UNKNOWN};
-    const TEXT_BYTES: usize = 8 * 1024;
-    let Event::Key(key) = event else {
-        return false;
+/// Submit from the regular composer. The shared client owns admission,
+/// correlation, recovery and the settled answer receipt.
+pub(crate) fn submit(model: &mut UiModel, tree: &mut Tree) {
+    use dialogue::{INVALID, UNKNOWN};
+    let Some(target) = model.registry.focused().cloned() else {
+        return;
     };
-    if key.kind == KeyEventKind::Release {
-        return false;
+    if !exclusively_idle(model.session(), &target) || tree.focused_id() != Some("composer") {
+        return;
     }
-    if key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::CONTROL {
-        return true;
+    let state = model.session_mut();
+    if state.loading_history {
+        return;
     }
-    if model.registry.focused() != Some(target)
-        || !exclusively_idle(model.session(), target)
-        || tree.focused_id() != Some("composer")
+    let Some(Projection::Waiting {
+        input,
+        prior,
+        replay_gap: false,
+        ..
+    }) = &mut state.projection
+    else {
+        return;
+    };
+    let Some(composer) = tree.find::<ui::Composer>("composer") else {
+        return;
+    };
+    let draft = composer.draft();
+    let text = draft.text();
+    if !draft.spans().is_empty() || text.len() > 8192 || text.trim().is_empty() {
+        state.prompt_status = Some(INVALID);
+        return;
+    }
+    let Some(stream) = tree.find_mut::<ui::Transcript>("stream") else {
+        return;
+    };
+    if !stream.can_append_without_trim() {
+        state.prompt_status = Some("Transcript full · Ctrl-Q exits");
+        return;
+    }
+    let Some(send) = input.take() else {
+        return;
+    };
+    if send.send(text.to_owned()).is_err() {
+        state.prompt_status = Some(UNKNOWN);
+        return;
+    }
+    stream.push(ui::Item::User {
+        request: None,
+        text: text.to_owned(),
+        turn: None,
+    });
+    *prior = stream.items().len();
+    state.prompt_status =
+        Some("Waiting for the answer · Ctrl-C requests cancellation · Ctrl-Q leaves");
+    if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
+        composer.push_history(text);
+        composer.clear();
+    }
+}
+
+/// Signal only the exact running prompt in the focused tab. The common
+/// client knows the execution and lease; the UI does not infer either.
+pub(crate) fn request_cancel(model: &mut UiModel) -> bool {
+    if model.registry.focused().is_none()
+        || model.registry.focused() != model.session().key.as_ref()
     {
         return false;
     }
     let state = model.session_mut();
     let Some(Projection::Waiting {
-        input: slot @ Some(_),
+        input: None,
+        cancel,
         ..
     }) = &mut state.projection
     else {
         return false;
     };
-    match (key.modifiers, key.code) {
-        (KeyModifiers::NONE, KeyCode::Enter) if key.kind == KeyEventKind::Press => {
-            let Some(composer) = tree.find_mut::<ui::Composer>("composer") else {
-                return false;
-            };
-            let draft = composer.draft();
-            let text = draft.text();
-            if !draft.spans().is_empty()
-                || text.len() > TEXT_BYTES
-                || text.trim().is_empty()
-                || text.trim_start().starts_with('/')
-            {
-                state.local_status = Some(INVALID);
-            } else if let Some(send) = slot.take() {
-                state.local_status = if send.send(text.to_owned()).is_ok() {
-                    composer.clear();
-                    Some("Waiting for the answer · Ctrl-Q leaves without cancelling")
-                } else {
-                    Some(UNKNOWN)
-                };
-            }
-        }
-        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(ch)) if !ch.is_control() => {
-            if let Some(composer) = tree.find_mut::<ui::Composer>("composer") {
-                // Retain the first excess character so Enter cannot silently send a prefix.
-                let length = composer.draft().text().len();
-                if length <= TEXT_BYTES {
-                    composer.insert_draft_char(ch);
-                }
-                if length.saturating_add(ch.len_utf8()) > TEXT_BYTES {
-                    state.local_status = Some(INVALID);
-                }
-            }
-        }
-        (
-            KeyModifiers::NONE,
-            KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Home
-            | KeyCode::End
-            | KeyCode::Backspace
-            | KeyCode::Delete,
-        ) => {
-            let _ = tree.handle_event(&terminalui::InputEvent::from(event));
-        }
-        _ => {}
+    if !cancel.take().is_some_and(|tx| tx.send(()).is_ok()) {
+        return false;
     }
-    false
+    state.prompt_status = Some("Cancellation selected · awaiting execution outcome");
+    true
 }
 
-#[cfg(unix)]
-pub(crate) mod local;
+pub(crate) mod dialogue;
 
 #[cfg(test)]
 #[path = "../../tests/unit/settled_projection.rs"]

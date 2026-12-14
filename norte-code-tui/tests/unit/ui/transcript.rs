@@ -150,7 +150,7 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     transcript.area = Rect::new(0, 0, 40, 10);
     transcript.push(Item::User {
         request: None,
-        turn: raep_types::TurnId::new("turn_3").ok(),
+        turn: norte_code_wire::PublicTurnId::new("turn_3").ok(),
         text: "hello".to_string(),
     });
     transcript.heights = vec![2];
@@ -166,7 +166,7 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     assert_eq!(
         transcript.take_message_actions(),
         vec![super::MessageAction::Fork {
-            turn: raep_types::TurnId::new("turn_3").ok()
+            turn: norte_code_wire::PublicTurnId::new("turn_3").ok()
         }]
     );
 
@@ -175,7 +175,7 @@ fn clicking_a_message_opens_the_menu_and_queues_actions() {
     assert_eq!(
         transcript.take_message_actions(),
         vec![super::MessageAction::Rewind {
-            turn: raep_types::TurnId::new("turn_3").ok()
+            turn: norte_code_wire::PublicTurnId::new("turn_3").ok()
         }]
     );
 }
@@ -1115,12 +1115,12 @@ fn hit_testing_follows_the_rendered_scroll_offset() {
     let mut transcript = Transcript::new();
     for index in 0..20 {
         transcript.push(Item::Assistant {
-            turn: raep_types::TurnId::new(format!("turn_{index}")).ok(),
+            turn: norte_code_wire::PublicTurnId::new(format!("turn_{index}")).ok(),
             text: format!("filler {index}"),
         });
     }
     transcript.push(Item::Assistant {
-        turn: raep_types::TurnId::new("turn_99").ok(),
+        turn: norte_code_wire::PublicTurnId::new("turn_99").ok(),
         text: "[docs](https://example.com/path)".to_owned(),
     });
 
@@ -1174,11 +1174,11 @@ fn user_and_model_text_use_the_active_theme_foreground() {
     let mut transcript = Transcript::new();
     transcript.push(Item::User {
         request: None,
-        turn: raep_types::TurnId::new("turn_1").ok(),
+        turn: norte_code_wire::PublicTurnId::new("turn_1").ok(),
         text: "userword".to_owned(),
     });
     transcript.push(Item::Assistant {
-        turn: raep_types::TurnId::new("turn_1").ok(),
+        turn: norte_code_wire::PublicTurnId::new("turn_1").ok(),
         text: "modelword".to_owned(),
     });
 

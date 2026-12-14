@@ -2,7 +2,7 @@
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
-use crate::client::{ClientEvent, UiCommand, start};
+use crate::client::{ClientEvent, UiCommand};
 use crate::config::ClientConfig;
 use crate::ui;
 use crate::ui_model::{SessionAttachmentState, Tab, UiModel};
@@ -93,9 +93,9 @@ fn keep_chat_focus(
 
 fn reconnect(
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,
-    events: &mut Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
+    _events: &mut Option<tokio::sync::mpsc::Receiver<ClientEvent>>,
     model: &mut UiModel,
-    config: Option<&ClientConfig>,
+    _config: Option<&ClientConfig>,
 ) {
     if matches!(
         model.session().attachment,
@@ -105,17 +105,8 @@ fn reconnect(
         && !commands.is_closed()
     {
         let _ = commands.try_send(UiCommand::RetrySessionStream(session));
-    } else if let SessionAttachmentState::Failed { .. } = model.session().attachment {
-        if let Some(cfg) = config {
-            model.registry.transport_lost();
-            let (commands_tx, events_rx) = start(cfg.clone());
-            *commands = Some(commands_tx);
-            *events = Some(events_rx);
-            model.session_mut().attachment = SessionAttachmentState::Connecting;
-        }
     } else if let Some(commands) = commands.as_ref() {
-        let _ = commands.try_send(UiCommand::Refresh);
-        let _ = commands.try_send(UiCommand::RefreshViews);
+        super::refresh(commands, model);
     }
 }
 
@@ -153,6 +144,12 @@ fn pass_to_tree(
                 return false;
             }
             // An empty selection cancels only an active turn. Ctrl-Q quits.
+            if model.tab == Tab::Chat
+                && !overlay_owns_enter(tree)
+                && crate::session_state::settled_projection::request_cancel(model)
+            {
+                return false;
+            }
             if !model.session().turn.is_active() {
                 return false;
             }

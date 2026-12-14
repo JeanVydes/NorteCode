@@ -17,7 +17,7 @@ use delta::fold_delta;
 #[allow(clippy::too_many_lines)]
 pub(in crate::app) fn fold_turn_event(
     kind: &norte_code_client::ReceivedKind,
-    id: Option<&raep_types::TurnId>,
+    id: Option<&norte_code_wire::PublicTurnId>,
     tree: &mut terminalui::Tree,
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<UiCommand>>,

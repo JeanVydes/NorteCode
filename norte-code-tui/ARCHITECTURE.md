@@ -1,5 +1,23 @@
 # Terminal interface
 
+## RAEP 2 cutover ledger (PR #39)
+
+**Not release evidence.** Both the managed CLI and standalone executable select
+a session through `norte_code_client::prompt` and call `run_prompt`. Only the
+CLI coordinates service lifetime. The old background launcher is not called by
+either entry point; its remaining product dependencies block a full build.
+The rows below qualify the interaction requirements that follow.
+
+| Surface | Current boundary | Acceptance still required |
+| --- | --- | --- |
+| Text, tabs and history | One `ExistingTextSession` per tab. Apply a settled answer before issuing the receipt. Use the dialogue's confirmed position on subsequent observations, and the host's separate opaque page cursor. | Run the real two-prompt PTY and verify exactly two provider requests, persisted answers, a parked tab and a non-advancing cursor rejection. |
+| Cancellation | Ctrl+C copies a selection first. Otherwise a focused chat may signal the active submission once. Closing a tab is not cancellation. Only a correlated outcome can report cancellation. | Exercise cancellation versus success, refusal and lost authority; no second submit, no guessed turn ID, no implicit control on reconnect. |
+| Status and cost | Explicit refresh on an open tab reads status-only jobs and session usage. Partial counts are lower bounds; absent prices are unknown. | Check two sessions with different prices and missing prices. This is neither fleet telemetry nor job output. |
+| Controller and review | Blocked. A rendered page, observation, UI role or locally selected answer cannot confer a live lease. | Require server authorization and revocation before reads and decisions. Check denial after expiry, focus change, reassignment, disconnect and duplicate ticket use. |
+| Product operations | Blocked until their typed host/client bindings exist. This includes catalog and model changes, session mutation, attachments, steer/detach, child activity, global reporting, plugin management and actions, private widgets, settings and credentials. | Exercise each with an authorized and a denied principal. Never report a queued UI intent as remote success. |
+
+## Interaction requirements (not a parity claim)
+
 Norte Code is a client of the session host. It can offer a command, but it does not grant a controller lease or decide that a cancellation succeeded. An observer can read the conversation. Only the host-confirmed controller can submit, cancel or detach a running call. A sessionless draft is the exception: the host creates its first session on send; the queued prompt waits for the new attachment snapshot.
 
 | Interaction | State owner | What the terminal promises |

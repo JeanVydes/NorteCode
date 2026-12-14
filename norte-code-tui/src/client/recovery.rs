@@ -1,13 +1,13 @@
 //! Hold a requested history refresh until its owning turn is known to be idle.
 use norte_code_client::DecodedEvent;
+use norte_code_wire::PublicTurnId;
 use norte_code_wire::{ErrorCode, ServerEventKind as Kind, TurnPhaseName};
-use raep_types::TurnId;
 
 #[derive(Default)]
 enum Activity {
     #[default]
     Idle,
-    Running(Option<TurnId>),
+    Running(Option<PublicTurnId>),
 }
 
 #[derive(Default)]
@@ -23,11 +23,11 @@ impl StreamRecovery {
                     .active_turn
                     .as_ref()
                     .map_or(Activity::Idle, |turn| {
-                        Activity::Running(TurnId::new(&turn.turn_id).ok())
+                        Activity::Running(PublicTurnId::new(&turn.turn_id).ok())
                     });
             }
             Kind::InputAccepted(input) if !input.queued => {
-                self.activity = Activity::Running(TurnId::new(&input.turn_id).ok());
+                self.activity = Activity::Running(PublicTurnId::new(&input.turn_id).ok());
             }
             Kind::TurnPhase(phase) if phase.phase != TurnPhaseName::Queued => {
                 self.activity = Activity::Running(event.turn_id.clone());

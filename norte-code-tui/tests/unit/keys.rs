@@ -657,7 +657,7 @@ fn tab_and_arrows_navigate_the_delete_dialog_before_enter() {
 #[test]
 fn observer_can_request_control_once_but_cannot_cancel_or_detach_the_hosts_turn() {
     let mut model = model_with_active_turn();
-    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    model.session_mut().control_mode = Some(norte_code_wire::ControlRole::Observer);
     let mut tree = ui::build_tree(&model);
     ui::sync_views(&mut tree, &model);
     let (tx, mut rx) = mpsc::channel(4);
@@ -695,7 +695,7 @@ fn observer_can_request_control_once_but_cannot_cancel_or_detach_the_hosts_turn(
 #[test]
 fn pending_takeover_keeps_shifted_first_letter_without_replaying_enter() {
     let mut model = model_with_active_turn();
-    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    model.session_mut().control_mode = Some(norte_code_wire::ControlRole::Observer);
     let mut tree = ui::build_tree(&model);
     ui::sync_views(&mut tree, &model);
     let (tx, mut rx) = mpsc::channel(8);

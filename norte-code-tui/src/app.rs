@@ -86,6 +86,10 @@ pub(crate) fn restore_session_workspace(tree: &mut terminalui::Tree, model: &mut
     }
 }
 
+pub(crate) fn operation_notice(tree: &mut terminalui::Tree, text: &str) {
+    event_fold::toast(tree, text, ui::Tone::Warn);
+}
+
 mod chrome;
 mod connect;
 mod drain;
@@ -93,8 +97,9 @@ mod event_fold;
 mod input;
 
 use chrome::{sync_chrome, sync_debug_overlay};
+pub(crate) use connect::preferences;
 use event_fold::drain_server_events;
-pub(crate) use input::InputMode;
+pub(crate) use event_fold::{fold_older_history, show_frontier};
 use input::{InputKind, poll_event};
 
 /// Idle waits block this long, so an untouched TUI does not spin a core.
@@ -127,20 +132,9 @@ struct FrameContext<'a> {
     model: &'a UiModel,
 }
 
-/// Entry point. `run` renders the Norte star until the user quits.
-///
-/// # Errors
-/// Returns the error the loop reported.
-pub(super) fn run() -> Result<(), crate::TuiError> {
-    run_with(&InputMode::Standard, connect::attach_client, |_, _| {
-        Ok(false)
-    })
-}
-
 // All entry points share terminal setup, input, application, paint and teardown.
 // A supplementary fold reports dirty state, never a request to draw synchronously.
 pub(crate) fn run_with(
-    mode: &InputMode,
     attach: impl FnOnce(&mut UiModel) -> connect::Channels,
     mut fold_pending: impl FnMut(&mut UiModel, &mut terminalui::Tree) -> io::Result<bool>,
 ) -> Result<(), crate::TuiError> {
@@ -224,7 +218,6 @@ pub(crate) fn run_with(
         };
         let poll_started = Instant::now();
         let outcome = poll_event(
-            mode,
             &mut tree,
             &mut commands,
             &mut events,

@@ -167,10 +167,7 @@ fn status_bar(model: &UiModel, theme: &terminalui::Theme) -> terminalui::Node {
         "state",
         Text::new(state).with_style(TextStyle::default().fg(state_color).bold()),
     );
-    #[cfg(all(unix, any(test, feature = "local-prompt")))]
-    let local = model.session().local_status.is_some();
-    #[cfg(not(all(unix, any(test, feature = "local-prompt"))))]
-    let local = false;
+    let local = model.session().prompt_status.is_some();
     let bar = if observer {
         // Authority is actionable, so it owns space before optional editing hints.
         StatusBar::new().left(vec![
@@ -394,7 +391,8 @@ pub(crate) fn sync_views(tree: &mut Tree, model: &crate::ui_model::UiModel) {
         usize::from(prompt_open)
     };
     if let Some(dock) = tree.find_mut::<CommandDock>("command_dock") {
-        dock.controller = model.session().control_mode == Some(raep_types::AttachMode::Controller);
+        dock.controller =
+            model.session().control_mode == Some(norte_code_wire::ControlRole::Controller);
         dock.set_chat_visible(chat && visible == 0);
         dock.set_active_session(
             model
@@ -442,6 +440,11 @@ fn update_sessions(tree: &mut Tree, model: &UiModel, usage: crate::session_stats
         .map(|key| key.as_str().to_string());
     if let Some(page) = tree.find_mut::<sessions_page::SessionsPage>("sessions") {
         page.set_data(model.sessions.clone(), active, usage);
+        page.scoped_usage = model
+            .session()
+            .prompt_status
+            .is_some()
+            .then(|| model.session().session_usage.clone());
     }
 }
 

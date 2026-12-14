@@ -262,30 +262,7 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
         // ACK leaves the provisional projection until the identities agree.
         if cancellation.accepted() {
             if let Some(item) = terminal {
-                let outcome = answer.finish();
-                if let Ok(message) = &outcome
-                    && !apply(message.clone()).await
-                {
-                    return Err(PromptError::OutcomeUnknown);
-                }
-                client
-                    .confirm_processed(&item)
-                    .map_err(|_| PromptError::OutcomeUnknown)?;
-                if let Some(store) = checkpoint.as_deref_mut() {
-                    // Never advance durable state through an incomplete projection.
-                    if outcome.is_err() {
-                        return outcome;
-                    }
-                    let cursor = client.cursor().ok_or(PromptError::OutcomeUnknown)?;
-                    if cursor.stream != binding.stream || !store.save(&cursor) {
-                        return Err(PromptError::OutcomeUnknown);
-                    }
-                }
-                // Never replace the transport to repeat a committed local action.
-                let _ = client
-                    .acknowledge_confirmed(Utc::now().timestamp_millis())
-                    .await;
-                return outcome;
+                return settle_terminal(client, &binding, &item, answer, apply, checkpoint).await;
             }
             match client
                 .acknowledge_confirmed(Utc::now().timestamp_millis())
@@ -299,6 +276,43 @@ async fn exchange<C: CancelSafeRead<Error = NetworkError>, Fut: Future<Output = 
             }
         }
     }
+}
+
+// The local application must finish before confirmation, and the durable
+// receipt must precede a terminal ACK that can release the retained prefix.
+async fn settle_terminal<
+    C: CancelSafeRead<Error = NetworkError>,
+    Fut: Future<Output = bool> + Send,
+>(
+    client: &mut Client<C>,
+    binding: &Attachment,
+    item: &Processed,
+    answer: Answer,
+    apply: impl FnOnce(Observed<Message>) -> Fut + Send,
+    checkpoint: Option<&mut dyn DialogueCheckpoint>,
+) -> Result<Observed<Message>> {
+    let outcome = answer.finish();
+    if let Ok(message) = &outcome
+        && !apply(message.clone()).await
+    {
+        return Err(PromptError::OutcomeUnknown);
+    }
+    client
+        .confirm_processed(item)
+        .map_err(|_| PromptError::OutcomeUnknown)?;
+    if let Some(store) = checkpoint {
+        // Never advance durable state through an incomplete projection.
+        outcome.as_ref().map_err(Clone::clone)?;
+        let cursor = client.cursor().ok_or(PromptError::OutcomeUnknown)?;
+        if cursor.stream != binding.stream || !store.save(&cursor) {
+            return Err(PromptError::OutcomeUnknown);
+        }
+    }
+    // Never replace the transport to repeat a committed local action.
+    let _ = client
+        .acknowledge_confirmed(Utc::now().timestamp_millis())
+        .await;
+    outcome
 }
 
 #[cfg(test)]

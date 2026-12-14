@@ -66,6 +66,10 @@ pub(super) fn send_current_prompt(
     if prompt.is_empty() && parts.is_empty() && attachments.is_empty() {
         return;
     }
+    if model.session().prompt_status.is_some() {
+        crate::session_state::settled_projection::submit(model, tree);
+        return;
+    }
     if !may_submit(tree, model) {
         return;
     }

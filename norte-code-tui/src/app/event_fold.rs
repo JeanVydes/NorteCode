@@ -28,6 +28,7 @@ pub(in crate::app) use client::fold_upload_event;
 
 mod attachment_state;
 use errors::fold_error_event;
+pub(crate) use history::{fold_older_history, show_frontier};
 use runtime::fold_runtime_event;
 use stream::{fold_tool_event, fold_turn_event};
 

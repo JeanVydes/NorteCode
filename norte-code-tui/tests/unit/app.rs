@@ -100,7 +100,7 @@ fn model_with_active_turn() -> UiModel {
     let mut model = UiModel::detached();
     model.focus_session(&SessionKey::new("session_1"));
     model.session_mut().attachment = SessionAttachmentState::Attached;
-    model.session_mut().control_mode = Some(raep_types::AttachMode::Controller);
+    model.session_mut().control_mode = Some(norte_code_wire::ControlRole::Controller);
     model.session_mut().turn = TurnState::Thinking;
     model.session_mut().active_turn = Some(ActiveTurn {
         id: "turn_1".to_owned(),

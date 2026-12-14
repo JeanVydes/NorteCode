@@ -42,6 +42,7 @@ pub(in crate::app) fn sync_chrome(tree: &mut terminalui::Tree, model: &UiModel) 
         if header.tab != model.tab {
             header.tab = model.tab;
         }
+        header.job_snapshot = model.session().job_snapshot;
         if header.jobs != jobs {
             header.set_jobs(jobs);
         }

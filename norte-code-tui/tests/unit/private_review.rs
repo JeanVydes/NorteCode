@@ -2,7 +2,7 @@ use super::*;
 use crossterm::event::{KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 
-fn setup(mode: AttachMode, size: usize) -> (UiModel, Pending, oneshot::Receiver<bool>) {
+fn setup(mode: ControlRole, size: usize) -> (UiModel, Pending, oneshot::Receiver<bool>) {
     let key = SessionKey::new("fixture");
     let mut model = UiModel::detached();
     model.focus_session(&key);
@@ -28,26 +28,26 @@ fn key(model: &mut UiModel, code: KeyCode) {
 }
 #[test]
 fn observers_stale_turns_and_lost_focus_cannot_allow() {
-    let (mut model, req, mut rx) = setup(AttachMode::Observer, 5);
+    let (mut model, req, mut rx) = setup(ControlRole::Observer, 5);
     assert_eq!(format!("{req:?}"), "Pending(private)");
     assert!(!admit(&mut model, req));
     assert!(!rx.try_recv().unwrap());
-    let (mut model, req, mut rx) = setup(AttachMode::Controller, 5);
+    let (mut model, req, mut rx) = setup(ControlRole::Controller, 5);
     model.session_mut().last_finished_turn = Some(3);
     assert!(!admit(&mut model, req));
     assert!(!rx.try_recv().unwrap());
-    let (mut model, req, mut rx) = setup(AttachMode::Controller, 5);
+    let (mut model, req, mut rx) = setup(ControlRole::Controller, 5);
     assert!(admit(&mut model, req));
     assert!(handle(&mut model, &Event::FocusLost));
     assert!(!rx.try_recv().unwrap());
     assert!(model.review.is_none());
-    let (_, background, mut background_rx) = setup(AttachMode::Controller, 5);
+    let (_, background, mut background_rx) = setup(ControlRole::Controller, 5);
     assert!(!admit(&mut model, background));
     assert!(!background_rx.try_recv().unwrap());
 }
 #[test]
 fn every_page_must_render_before_two_step_consent() {
-    let (mut model, req, mut rx) = setup(AttachMode::Controller, 400);
+    let (mut model, req, mut rx) = setup(ControlRole::Controller, 400);
     assert!(admit(&mut model, req));
     let mut term = Terminal::new(TestBackend::new(40, 6)).unwrap();
     term.draw(|f| model.review.as_ref().unwrap().draw(f))
@@ -85,7 +85,7 @@ fn fields_print_as_data_not_terminal_controls() {
 
 #[test]
 fn summary_only_confirms_after_review_and_arming_then_drops_on_focus_loss() {
-    let (mut model, mut pending, mut decision) = setup(AttachMode::Controller, 0);
+    let (mut model, mut pending, mut decision) = setup(ControlRole::Controller, 0);
     pending.row = ReviewKind::Summary(vec![
         "Provider: synthetic".into(),
         "Total: 32; output: 8".into(),
@@ -101,7 +101,7 @@ fn summary_only_confirms_after_review_and_arming_then_drops_on_focus_loss() {
     assert!(decision.try_recv().is_err());
     assert!(handle(&mut model, &Event::FocusLost));
     assert!(!decision.try_recv().unwrap());
-    let (mut model, mut pending, mut decision) = setup(AttachMode::Controller, 0);
+    let (mut model, mut pending, mut decision) = setup(ControlRole::Controller, 0);
     pending.row = ReviewKind::Summary(vec!["Source item: fixture:0".into()]);
     assert!(admit(&mut model, pending));
     term.draw(|f| model.review.as_ref().unwrap().draw(f))

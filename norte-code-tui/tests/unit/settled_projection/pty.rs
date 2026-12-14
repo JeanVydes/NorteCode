@@ -1,11 +1,10 @@
 //! Opt-in PTY subprocess fixture. It owns no daemon or legacy connection.
 //! Its caller provisions the session and observes the HTTP/SSE wire.
-use super::{SessionId, local::run_local_prompt};
-use norte_code_config::PromptProtocol;
+use super::{SessionId, dialogue::run_prompt};
+use raep_net::Endpoint;
 use std::{
     fs,
     io::{self, IsTerminal},
-    net::SocketAddr,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -20,13 +19,11 @@ fn private_file(path: &Path) -> io::Result<String> {
 
 #[derive(serde::Deserialize)]
 struct Settings {
-    #[serde(deserialize_with = "PromptProtocol::from_string")]
-    prompt_protocol: PromptProtocol,
     service_url: String,
     service_auth: String,
 }
 
-fn fixture() -> io::Result<(SocketAddr, String, SessionId)> {
+fn fixture() -> io::Result<(Endpoint, SessionId)> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("missing fixture HOME"))?;
@@ -48,29 +45,25 @@ fn fixture() -> io::Result<(SocketAddr, String, SessionId)> {
     let session = SessionId::new(id).map_err(io::Error::other)?;
     let settings: Settings = serde_json::from_str(&private_file(&root.join("cli.json"))?)
         .map_err(|_| io::Error::other("invalid fixture settings"))?;
-    if settings.prompt_protocol != PromptProtocol::Raep2HttpSseLocal
-        || settings
-            .service_url
-            .strip_prefix("http://127.0.0.1:")
-            .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
-            .is_none()
+    if settings
+        .service_url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
+        .is_none()
     {
         return Err(io::Error::other("expected the HTTP/SSE loopback fixture"));
     }
 
-    let address = settings
-        .service_url
-        .strip_prefix("http://")
-        .and_then(|address| address.parse::<SocketAddr>().ok())
-        .ok_or_else(|| io::Error::other("invalid fixture endpoint"))?;
-    Ok((address, settings.service_auth, session))
+    let endpoint = Endpoint::new(&settings.service_url, &settings.service_auth)
+        .map_err(|_| io::Error::other("invalid fixture endpoint"))?;
+    Ok((endpoint, session))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the private loopback host and a controlling PTY"]
 async fn real_prompt_loop() -> io::Result<()> {
-    let (address, bearer, session) = fixture()?;
-    run_local_prompt(address, &bearer, session)
+    let (endpoint, session) = fixture()?;
+    run_prompt(endpoint, session)
         .await
         .map_err(io::Error::other)
 }

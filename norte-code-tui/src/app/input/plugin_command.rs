@@ -162,7 +162,7 @@ pub(super) fn invoke(
         dock.show("Open a session first", false);
         return;
     };
-    if model.session().control_mode != Some(raep_types::AttachMode::Controller) {
+    if model.session().control_mode != Some(norte_code_wire::ControlRole::Controller) {
         dock.show_for_session(
             key.as_str(),
             "Private plugin actions require control of this session",

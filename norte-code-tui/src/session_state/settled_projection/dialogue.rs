@@ -1,5 +1,5 @@
-//! Sequential text prompts on an already provisioned local session.
-//! The UI owns a single worker, not a service lifecycle or an attachment lease.
+//! Each open tab owns its own shared-client dialogue.
+//! The UI owns its view workers, not a service lifecycle or an attachment lease.
 use super::{
     ContentPart, ExecutionId, Message, MessageId, Observed, Projection, SessionId, SessionKey,
     Tree, UiModel, fold_ready, mount, ui,
@@ -10,7 +10,6 @@ use norte_code_client::prompt::{Binding, ExistingTextSession, PromptError};
 use raep_net::Endpoint;
 use std::{
     io::{self, IsTerminal},
-    net::SocketAddr,
     sync::OnceLock,
     time::Duration,
 };
@@ -20,21 +19,26 @@ use tokio::{
     task::{JoinError, JoinHandle},
 };
 
-const READY: &str = "RAEP 2 local · text prompts · Enter sends · Ctrl-Q exits";
+mod directory;
+mod history;
+mod jobs;
+mod tabs;
+
+const READY: &str = "RAEP 2 · text prompts · Enter sends · Ctrl-Q exits";
 pub(super) const UNKNOWN: &str = "Outcome unknown · reconcile before retrying · Ctrl-Q exits";
-pub(super) const INVALID: &str = "Plain text only · 1–8192 bytes · no commands · Ctrl-Q exits";
+pub(super) const INVALID: &str = "Plain text only · 1–8192 bytes · Ctrl-Q exits";
 
 // Terminal restoration and the signal watcher are process-wide. Never release
 // this claim, even if entering the screen fails partway through.
-static LOCAL_SCREEN: OnceLock<()> = OnceLock::new();
+static SCREEN: OnceLock<()> = OnceLock::new();
 
 pub(super) fn claim_screen(screen: &OnceLock<()>) -> io::Result<()> {
     screen
         .set(())
-        .map_err(|()| io::Error::other("local prompt requires a fresh process"))
+        .map_err(|()| io::Error::other("terminal requires a fresh process"))
 }
 
-/// Show sequential text prompts and their settled answers on a local HTTP/SSE host.
+/// Show sequential text prompts and their settled answers on a RAEP 2 HTTP/SSE host.
 ///
 /// Call from a multithreaded Tokio runtime with time and I/O enabled. The caller
 /// supplies the private credential and exact existing session. No startup,
@@ -46,76 +50,61 @@ pub(super) fn claim_screen(screen: &OnceLock<()>) -> io::Result<()> {
 /// # Errors
 /// Rejects reentry, unsupported terminals, runtimes, endpoints and credentials before
 /// opening the screen. Reports an interrupted submission as an unknown outcome.
-pub async fn run_local_prompt(
-    address: SocketAddr,
-    bearer: &str,
-    session: SessionId,
-) -> Result<(), TuiError> {
+pub async fn run_prompt(endpoint: Endpoint, session: SessionId) -> Result<(), TuiError> {
     if !matches!(
         Handle::try_current().map(|h| h.runtime_flavor()),
         Ok(RuntimeFlavor::MultiThread)
     ) {
-        return Err(io::Error::other("local prompt requires multithreaded Tokio").into());
+        return Err(io::Error::other("terminal requires multithreaded Tokio").into());
     }
-    let endpoint = endpoint(address, bearer, &session)?;
+    validate_session(&session)?;
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err(io::Error::other("local prompt requires a terminal").into());
+        return Err(io::Error::other("interactive terminal required").into());
     }
-    claim_screen(&LOCAL_SCREEN)?;
+    let preferences = crate::config::ClientConfig::load()
+        .map_err(|_| io::Error::other("invalid interface preferences"))?;
+    claim_screen(&SCREEN)?;
     let target = SessionKey::new(session.as_str());
-    let mut setup = Some(ExistingTextSession::new(
-        endpoint,
-        Binding::HttpSse,
-        session.clone(),
-    ));
-    let mut run = Run::default();
+    let (mut directory, commands) = directory::Directory::new(endpoint);
+    let mut tabs = tabs::Tabs::default();
     #[cfg(test)]
     let started = std::time::Instant::now();
     let screen = tokio::task::block_in_place(|| {
         app::run_with(
-            &app::InputMode::Local(target.clone()),
             |model| {
                 model.focus_session(&target);
-                model.session_mut().local_status = Some(READY);
-                (None, None, None)
+                model.session_mut().prompt_status = Some(history::LOADING);
+                app::preferences(model, &preferences);
+                (Some(preferences), Some(commands), None)
             },
             |model, tree| {
                 #[cfg(test)]
                 if started.elapsed() >= Duration::from_secs(20) {
                     return Err(io::Error::other("PTY deadline exceeded"));
                 }
-                if let Some(client) = setup.take() {
-                    run.worker = Some(start(model, tree, client, &session, 0)?);
-                }
-                run.fold(model, tree, &target, &session)
+                let changed = directory.fold(model, tree, &mut tabs);
+                Ok(tabs.fold(model, tree, &directory.endpoint)? || changed)
             },
         )
     });
-    let result = run.close().await;
+    drop(directory);
+    let result = tabs.close().await;
     screen?;
     result.map_err(|reason| io::Error::other(reason).into())
 }
 
-pub(super) fn endpoint(
-    address: SocketAddr,
-    bearer: &str,
-    session: &SessionId,
-) -> io::Result<Endpoint> {
+pub(super) fn validate_session(session: &SessionId) -> io::Result<()> {
     let name = session.as_str();
-    if !address.ip().is_loopback()
-        || address.port() == 0
-        || matches!(address, SocketAddr::V6(v6) if v6.scope_id() != 0 || v6.flowinfo() != 0)
-        || name.trim().is_empty()
-        || name.trim() != name
-        || name.chars().any(char::is_control)
-    {
-        return Err(io::Error::other("invalid local prompt destination"));
+    if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+        return Err(io::Error::other("invalid session identifier"));
     }
-    Endpoint::new(&format!("http://{address}"), bearer)
-        .map_err(|_| io::Error::other("invalid local endpoint or credential"))
+    Ok(())
 }
 
-type Reply = Result<Option<(ExistingTextSession, Observed<Message>)>, PromptError>;
+// History and prompts borrow the same session, never a second cursor.
+// Only network tasks take this lock; the terminal thread never waits for it.
+type Dialogue = std::sync::Arc<tokio::sync::Mutex<ExistingTextSession>>;
+type Reply = Result<Option<(Dialogue, Observed<Message>)>, PromptError>;
 struct Worker(JoinHandle<Reply>);
 
 impl Drop for Worker {
@@ -124,25 +113,39 @@ impl Drop for Worker {
     }
 }
 
+// Dropping a tab, receipt or terminal is not a cancellation request.
+async fn cancel_signal(receiver: oneshot::Receiver<()>) {
+    if receiver.await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 fn start(
     model: &mut UiModel,
     tree: &Tree,
-    mut client: ExistingTextSession,
+    client: Dialogue,
     id: &SessionId,
     prior: usize,
 ) -> io::Result<Worker> {
     let apply = mount(model, tree, id, prior)
         .ok_or_else(|| io::Error::other("cannot mount the prompt session"))?;
-    let Some(Projection::Waiting { input, .. }) = &mut model.session_mut().projection else {
+    let Some(Projection::Waiting { input, cancel, .. }) = &mut model.session_mut().projection
+    else {
         return Err(io::Error::other("missing prompt mount"));
     };
     let (submit, prompt) = oneshot::channel();
     *input = Some(submit);
+    let (stop, signal) = oneshot::channel();
+    *cancel = Some(stop);
     Ok(Worker(tokio::spawn(async move {
         let Ok(text) = prompt.await else {
             return Ok(None); // The user quit without submitting anything.
         };
-        let answer = client.send_with_application(&text, apply).await?;
+        let answer = client
+            .lock()
+            .await
+            .send_cancellable_with_application(&text, apply, cancel_signal(signal))
+            .await?;
         Ok(Some((client, answer)))
     })))
 }
@@ -151,6 +154,8 @@ type Outcome = Result<(), &'static str>;
 
 #[derive(Default)]
 struct Run {
+    history: history::Reader,
+    jobs: jobs::Read,
     worker: Option<Worker>,
     completed: usize,
     stored: Option<(ExecutionId, MessageId, String)>,
@@ -169,11 +174,13 @@ impl Run {
         {
             return Err(io::Error::other("prompt session changed"));
         }
+        let mut refreshed = self.history.fold(model, tree, self.outcome.is_some());
+        refreshed |= self.jobs.fold(model);
         if self.outcome.is_some() {
-            return Ok(false);
+            return Ok(refreshed);
         }
         fold_ready(model, tree, target);
-        let mut dirty = false;
+        let mut dirty = refreshed;
         if self.stored.is_none()
             && let Some(Projection::Applied { execution, message }) = &model.session().projection
         {
@@ -181,7 +188,7 @@ impl Run {
                 .find::<ui::Transcript>("stream")
                 .map(ui::Transcript::items);
             let Some(ui::Item::Assistant { text, turn: None }) =
-                rows.and_then(|items| items.get(self.completed))
+                rows.and_then(|items| items.last())
             else {
                 return Err(io::Error::other("missing settled response"));
             };
@@ -201,7 +208,7 @@ impl Run {
                 Ok(Some(client)) => self.complete(model, tree, client, id)?,
                 Ok(None) => return Err(io::Error::other("prompt input lost")),
             };
-            model.session_mut().local_status = Some(status);
+            model.session_mut().prompt_status = Some(status);
             dirty = true;
         }
         Ok(dirty)
@@ -213,17 +220,15 @@ impl Run {
         &mut self,
         model: &mut UiModel,
         tree: &Tree,
-        client: ExistingTextSession,
+        client: Dialogue,
         id: &SessionId,
     ) -> io::Result<&'static str> {
         self.stored = None;
-        self.completed = self
-            .completed
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("too many settled responses"))?;
+
         let stream = tree
             .find::<ui::Transcript>("stream")
             .ok_or_else(|| io::Error::other("missing transcript"))?;
+        self.completed = stream.items().len();
         if stream.can_append_without_trim() {
             self.worker = Some(start(model, tree, client, id, self.completed)?);
             Ok("Answer complete · Enter sends · Ctrl-Q exits")
@@ -233,15 +238,15 @@ impl Run {
         }
     }
 
-    fn check(
-        &self,
-        result: Result<Reply, JoinError>,
-    ) -> Result<Option<ExistingTextSession>, &'static str> {
+    fn check(&self, result: Result<Reply, JoinError>) -> Result<Option<Dialogue>, &'static str> {
         let (client, answer) = match result {
             Ok(Ok(Some(reply))) => reply,
             Ok(Ok(None)) if self.stored.is_none() => return Ok(None),
             Ok(Err(PromptError::Input)) => return Err(INVALID),
             Ok(Err(PromptError::Attach)) => return Err("Could not attach · Ctrl-Q exits"),
+            Ok(Err(PromptError::Rejected(raep_types_v2::ErrorCode::Standard(
+                raep_types_v2::StandardErrorCode::ReplayUnavailable,
+            )))) => return Err("Replay no longer retained · no prompt sent · Ctrl-Q exits"),
             Ok(Err(PromptError::Rejected(_))) => return Err("Prompt rejected · Ctrl-Q exits"),
             Ok(Err(PromptError::Failed(_))) => return Err("Execution failed · Ctrl-Q exits"),
             Ok(Err(PromptError::Cancelled)) => return Err("Execution cancelled · Ctrl-Q exits"),

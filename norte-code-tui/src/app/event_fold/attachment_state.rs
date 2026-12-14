@@ -9,7 +9,7 @@ pub(super) fn apply(
     let session = model.session_mut();
     if snapshot.revoked {
         if snapshot.client_id.is_some() && session.client_id == snapshot.client_id {
-            session.control_mode = Some(raep_types::AttachMode::Observer);
+            session.control_mode = Some(norte_code_wire::ControlRole::Observer);
             session.takeover_pending = false;
             crate::app::event_fold::toast(
                 tree,
@@ -46,7 +46,7 @@ pub(super) fn apply(
 
 pub(super) fn outdated(
     kind: &norte_code_client::ReceivedKind,
-    id: Option<&raep_types::TurnId>,
+    id: Option<&norte_code_wire::PublicTurnId>,
     session: &crate::session_state::SessionScopedState,
 ) -> bool {
     let ordinal = match kind {
@@ -84,7 +84,7 @@ pub(super) fn outdated(
 
 pub(super) fn settle(
     kind: &norte_code_client::ReceivedKind,
-    id: Option<&raep_types::TurnId>,
+    id: Option<&norte_code_wire::PublicTurnId>,
     model: &mut crate::ui_model::UiModel,
 ) {
     let terminal = match kind {
@@ -104,7 +104,7 @@ pub(super) fn settle(
             state
                 .active_turn
                 .as_ref()
-                .and_then(|t| raep_types::TurnId::new(&t.id).ok())
+                .and_then(|t| norte_code_wire::PublicTurnId::new(&t.id).ok())
         });
     }
 }

@@ -15,7 +15,7 @@ pub(crate) enum Input {
 pub(crate) enum Request {
     Invoke(String, Vec<String>),
     Summary(String, String, u64, u64),
-    Choose(raep_types::FrameId),
+    Choose(norte_code_wire::PresentationTicket),
 }
 
 /// Valid only while this particular authenticated attachment exists.

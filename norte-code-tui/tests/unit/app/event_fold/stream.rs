@@ -12,7 +12,7 @@ fn fold_turn_event(
     model: &mut UiModel,
     commands: &mut Option<tokio::sync::mpsc::Sender<crate::client::UiCommand>>,
 ) {
-    let id = raep_types::TurnId::new("opaque-turn").expect("fixture ID");
+    let id = norte_code_wire::PublicTurnId::new("opaque-turn").expect("fixture ID");
     super::fold_turn_event(kind, Some(&id), tree, model, commands);
 }
 use crate::ui;
@@ -286,8 +286,8 @@ fn a_turn_phase_replaces_the_idle_phase_left_from_attach() {
 #[test]
 fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
     use crate::ui_model::SessionAttachmentState;
+    use norte_code_wire::ControlRole;
     use norte_code_wire::{AttachmentStateEvent, InputAccepted, TurnStarted, TurnStopped};
-    use raep_types::AttachMode;
     let mut model = UiModel::detached();
     model.focus_session(&norte_code_wire::SessionKey::new("s"));
     model.session_mut().attachment = SessionAttachmentState::Attached;
@@ -302,35 +302,35 @@ fn ownership_is_targeted_and_queued_input_does_not_steal_the_running_turn() {
     };
     assert!(!model.session().can_write());
     fold_turn_event(
-        &state("ours", AttachMode::Controller, false),
+        &state("ours", ControlRole::Controller, false),
         &mut tree,
         &mut model,
         &mut None,
     );
     assert!(model.session().can_write());
     fold_turn_event(
-        &state("other", AttachMode::Observer, true),
+        &state("other", ControlRole::Observer, true),
         &mut tree,
         &mut model,
         &mut None,
     );
     assert!(model.session().can_write());
     fold_turn_event(
-        &state("ours", AttachMode::Observer, true),
+        &state("ours", ControlRole::Observer, true),
         &mut tree,
         &mut model,
         &mut None,
     );
     assert!(!model.session().can_write());
     fold_turn_event(
-        &state("other", AttachMode::Controller, false),
+        &state("other", ControlRole::Controller, false),
         &mut tree,
         &mut model,
         &mut None,
     );
     assert!(model.session().observer());
     fold_turn_event(
-        &state("ours", AttachMode::Controller, false),
+        &state("ours", ControlRole::Controller, false),
         &mut tree,
         &mut model,
         &mut None,

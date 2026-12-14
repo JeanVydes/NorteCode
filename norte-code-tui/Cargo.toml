@@ -17,14 +17,6 @@ path = "src/lib.rs"
 name = "norte-code-tui"
 path = "src/main.rs"
 
-[features]
-default = []
-local-prompt = ["dep:raep-net", "dep:raep-types-v2"]
-
-[target.'cfg(unix)'.dependencies]
-raep-net = { workspace = true, optional = true }
-raep-types-v2 = { workspace = true, optional = true }
-
 [dependencies]
 norte-code-config = { path = "../norte-code-config" }
 terminalui = { git = "https://github.com/JeanVydes/terminalui.git", rev = "ec688249c4da8db486749e4a13cc6cb4b2702849" }
@@ -47,7 +39,8 @@ unicode-width = "0.2"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "signal", "io-util"] }
 norte-code-client = { path = "../norte-code-client" }
 norte-code-wire = { path = "../norte-code-wire" }
-raep-types = { workspace = true }
+raep-net = { workspace = true }
+raep-types-v2 = { workspace = true }
 
 # The file locks of the lifecycle use the Win32 API on Windows.
 [target.'cfg(windows)'.dependencies]
@@ -56,10 +49,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
 ] }
-
-[dev-dependencies]
-raep-net = { workspace = true }
-raep-types-v2 = { workspace = true }
 
 [lints]
 workspace = true

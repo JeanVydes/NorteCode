@@ -95,7 +95,7 @@ fn compact_observer_can_see_how_to_request_control() {
     let mut model = UiModel::detached();
     model.focus_session(&norte_code_wire::SessionKey::new("s"));
     model.session_mut().attachment = crate::ui_model::SessionAttachmentState::Attached;
-    model.session_mut().control_mode = Some(raep_types::AttachMode::Observer);
+    model.session_mut().control_mode = Some(norte_code_wire::ControlRole::Observer);
     let theme = model.preferences.catalog.theme(&model.preferences.theme);
     let mut tree = build_tree(&model);
     sync_views(&mut tree, &model);

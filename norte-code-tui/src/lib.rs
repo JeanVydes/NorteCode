@@ -46,37 +46,8 @@ mod ui;
 mod ui_model;
 mod usage_calendar;
 
-#[cfg(all(unix, any(test, feature = "local-prompt")))]
-pub use session_state::settled_projection::local::run_local_prompt;
+pub use session_state::settled_projection::dialogue::run_prompt;
 pub use tui_error::TuiError;
 
 #[cfg(test)]
 mod test_support;
-
-/// Turns the TUI on and serves until it exits, or reports why it cannot.
-///
-/// # Errors
-/// Returns the error the loop reported to the caller.
-pub fn run_tui() -> Result<(), TuiError> {
-    lifecycle::run_with_lifecycle(
-        |_| Ok(()),
-        || {
-            let path = norte_code_config::user_cli_path();
-            let config = norte_code_config::CliConfig::load(path.as_deref(), None)
-                .map_err(std::io::Error::other)?
-                .config;
-            if config.service_type == norte_code_config::ServiceType::Remote {
-                return Ok(());
-            }
-            let status = std::process::Command::new("norte")
-                .args(["service", "down"])
-                .status()?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(std::io::Error::other("could not stop local service"))
-            }
-        },
-    )
-    .map_err(Into::into)
-}

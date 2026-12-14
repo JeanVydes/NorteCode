@@ -17,7 +17,7 @@ fn frame(key: &SessionKey, kind: ReceivedKind) -> Box<DecodedEvent> {
         kind,
     }
     .into();
-    frame.turn_id = Some(raep_types::TurnId::new("turn_1").unwrap());
+    frame.turn_id = Some(norte_code_wire::PublicTurnId::new("turn_1").unwrap());
     frame.seq = Some(3);
     Box::new(frame)
 }
@@ -200,7 +200,7 @@ fn unbound_turns_still_display_but_cannot_verify_their_text() {
     let mut tree = tree();
     for (id, text) in [("turn_a", "a"), ("turn_b", "b")] {
         let mut item = delta(&key, text);
-        item.turn_id = Some(raep_types::TurnId::new(id).unwrap());
+        item.turn_id = Some(norte_code_wire::PublicTurnId::new(id).unwrap());
         assert_eq!(
             apply(&mut model, &mut tree, &key, item, &mut None),
             Application::Unverified { changed: true }
@@ -262,7 +262,7 @@ fn started_without_an_identity_cannot_certify_an_existing_turn() {
         Application::Unverified { changed: true }
     );
     let mut stale = delta(&key, "obsolete");
-    stale.turn_id = Some(raep_types::TurnId::new("obsolete").unwrap());
+    stale.turn_id = Some(norte_code_wire::PublicTurnId::new("obsolete").unwrap());
     assert_eq!(
         apply(&mut model, &mut tree, &key, stale, &mut None),
         Application::Rejected

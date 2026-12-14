@@ -196,9 +196,9 @@ fn optimistic_rows_bind_only_their_own_receipts_and_block_unknown_rewind() {
             request: Some(id),
         });
     }
-    assert!(r.submitted(8, raep_types::TurnId::new("opaque-42").ok()));
-    assert!(!r.submitted(8, raep_types::TurnId::new("opaque-99").ok()));
-    assert!(r.submitted(4, raep_types::TurnId::new("opaque-41").ok()));
+    assert!(r.submitted(8, norte_code_wire::PublicTurnId::new("opaque-42").ok()));
+    assert!(!r.submitted(8, norte_code_wire::PublicTurnId::new("opaque-99").ok()));
+    assert!(r.submitted(4, norte_code_wire::PublicTurnId::new("opaque-41").ok()));
     assert!(matches!(
         r.items.as_slice(),
         [

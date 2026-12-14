@@ -73,7 +73,7 @@ fn transport_restart_revokes_authority_on_visible_and_parked_tabs_without_losing
     for id in ["a", "b"] {
         let state = registry.state_mut(&key(id));
         state.client_id = Some("old-connection".into());
-        state.control_mode = Some(raep_types::AttachMode::Controller);
+        state.control_mode = Some(norte_code_wire::ControlRole::Controller);
         state.attachment = crate::ui_model::SessionAttachmentState::Attached;
         state.takeover_pending = true;
         state.title = Some(id.into());

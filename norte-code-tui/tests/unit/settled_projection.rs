@@ -117,7 +117,7 @@ async fn lost_parked_view_cannot_be_recreated_by_delivery() {
 }
 
 #[tokio::test]
-async fn dropped_caller_or_late_legacy_attachment_cannot_install_a_row() {
+async fn dropped_caller_or_conflicting_attachment_cannot_install_a_row() {
     let (mut model, mut tree, session, key, answer) = fixture();
     let callback = mount(&mut model, &tree, &session, 0).unwrap();
     {
@@ -150,80 +150,57 @@ async fn an_unrepresentable_part_rejects_the_entire_answer() {
     assert!(rows(&tree).is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn local_prompt_checks_runtime_and_endpoint_before_terminal() {
-    use super::local::{endpoint, run_local_prompt};
+async fn prompt_checks_runtime_before_terminal() {
+    use super::dialogue::run_prompt;
     let session = SessionId::new("target").unwrap();
-    let addr = "127.0.0.1:5000".parse().unwrap();
     let credential = "synthetic-credential";
-    assert!(endpoint(addr, credential, &session).is_ok());
-    assert!(endpoint(addr, "", &session).is_err());
-    for rejected in ["192.0.2.1:5000", "127.0.0.1:0", "[::1%1]:5000"] {
-        assert!(endpoint(rejected.parse().unwrap(), credential, &session).is_err());
-    }
-    let error = run_local_prompt(addr, credential, session)
-        .await
-        .unwrap_err();
+    let endpoint = raep_net::Endpoint::new("http://127.0.0.1:5000", credential).unwrap();
+    let error = run_prompt(endpoint, session).await.unwrap_err();
     assert!(error.to_string().contains("multithreaded Tokio"));
     assert!(!error.to_string().contains(credential));
 }
 
-#[cfg(unix)]
 #[test]
 fn local_screen_claim_is_permanent() {
-    use super::local::claim_screen;
+    use super::dialogue::claim_screen;
     let screen = std::sync::OnceLock::new();
     assert!(claim_screen(&screen).is_ok());
     assert!(claim_screen(&screen).is_err());
     assert!(claim_screen(&screen).is_err());
 }
 
-#[cfg(unix)]
 #[test]
-fn local_input_is_plain_text_once_and_quit_always_works() {
-    use super::input;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+fn composer_submits_once_and_preserves_the_next_draft() {
+    use super::submit;
     use tokio::sync::oneshot;
-    let (mut model, _, session, key, _) = fixture();
+    let (mut model, _, session, _, _) = fixture();
     let mut tree = ui::build_tree(&model);
     let _apply = mount(&mut model, &tree, &session, 0).unwrap();
     let (tx, mut rx) = oneshot::channel();
     if let Some(Projection::Waiting { input, .. }) = &mut model.session_mut().projection {
         *input = Some(tx);
     }
-    let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-    let control = |ch| Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
-    for event in [
-        control('v'),
-        control('r'),
-        Event::Paste("forbidden".into()),
-        press(KeyCode::Char('/')),
-        press(KeyCode::Enter),
-    ] {
-        assert!(!input(&mut model, &mut tree, &key, event));
-    }
+    submit(&mut model, &mut tree);
     assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty));
-    let composer = tree.find_mut::<ui::Composer>("composer").unwrap();
-    assert_eq!(composer.draft().text(), "/");
-    composer.clear();
-    for code in "Café".chars().map(KeyCode::Char).chain([
-        KeyCode::Enter,
-        KeyCode::Enter,
-        KeyCode::Char('x'),
-    ]) {
-        assert!(!input(&mut model, &mut tree, &key, press(code)));
-    }
+    let compose = |tree: &mut Tree, text: &str| {
+        tree.find_mut::<ui::Composer>("composer")
+            .unwrap()
+            .insert_draft_text_for_test(text);
+    };
+    compose(&mut tree, "Café");
+    submit(&mut model, &mut tree);
     assert_eq!(rx.try_recv().unwrap(), "Café");
+    compose(&mut tree, "next");
+    submit(&mut model, &mut tree);
     assert_eq!(
         tree.find::<ui::Composer>("composer")
             .unwrap()
             .draft()
             .text(),
-        ""
+        "next"
     );
-    model.session_mut().projection = None;
-    assert!(input(&mut model, &mut tree, &key, control('q')));
+    assert!(matches!(rows(&tree), [ui::Item::User { text, .. }] if text == "Café"));
 }
 
 #[tokio::test]

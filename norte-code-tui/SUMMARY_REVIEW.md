@@ -1,5 +1,9 @@
 # Review a proposed summary in the terminal
 
+**Blocked during the RAEP 2 migration.** This describes the required
+controller workflow, not an available observer action. Do not send any review
+data until the host and client support a live, revocable private lease.
+
 Open the existing session as its authenticated controller with private interactive review enabled. Choose a public, eligible tool-result item ID from that session. In the composer, use:
 
     /plugin summary context-prepare <source-item-id> <total-token-limit> <output-token-limit>

@@ -122,6 +122,9 @@ pub(crate) struct SessionsPage {
     /// Fleet telemetry rolled up by session, for the rows and detail panel.
     #[serde(skip)]
     usage: crate::session_stats::SharedUsage,
+    /// Applies only to the active session, not the currently highlighted row.
+    #[serde(skip)]
+    pub(super) scoped_usage: Option<crate::session_state::UsageSnapshot>,
     /// Expanded parent sessions, kept only for this TUI instance.
     #[serde(skip)]
     expanded: HashSet<String>,
@@ -167,6 +170,7 @@ impl SessionsPage {
             sessions: Vec::new(),
             active: None,
             usage: crate::session_stats::SharedUsage::default(),
+            scoped_usage: None,
             expanded: HashSet::new(),
             order: SessionOrder::default(),
             selected: 0,
@@ -366,6 +370,13 @@ impl SessionsPage {
         let fields = self.selected_session().map_or_else(
             || vec![Field::new("no session", "select a row")],
             |session| {
+                if let Some(snapshot) = &self.scoped_usage {
+                    return super::session_detail::scoped_fields(
+                        session,
+                        self.active.as_deref(),
+                        snapshot,
+                    );
+                }
                 let usage = self
                     .usage
                     .get(&session.session_id)

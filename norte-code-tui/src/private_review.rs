@@ -6,11 +6,11 @@ use crate::{
 #[cfg(test)]
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use norte_code_client::{ApprovalReview, ClientError, EventStream, RemoteClient};
+use norte_code_wire::ControlRole;
 use norte_code_wire::{
     SessionKey,
     approval::{Decision, Invocation},
 };
-use raep_types::AttachMode;
 use std::{
     cell::Cell,
     fmt,
@@ -30,19 +30,19 @@ pub(crate) async fn attachment(
             Ok((s, r)) => return Ok((s, Some(r))),
             Err(_) => {
                 return client
-                    .open_events_with_mode(key.as_str(), Some(AttachMode::Observer), Some(false))
+                    .open_events_with_mode(key.as_str(), Some(ControlRole::Observer), Some(false))
                     .await
                     .map(|s| (s, None));
             }
         }
     }
     let open = client
-        .open_events_with_mode(key.as_str(), Some(AttachMode::Controller), Some(take))
+        .open_events_with_mode(key.as_str(), Some(ControlRole::Controller), Some(take))
         .await;
     let stream = match open {
         Err(e) if !take && e.is_session_busy() => {
             client
-                .open_events_with_mode(key.as_str(), Some(AttachMode::Observer), Some(false))
+                .open_events_with_mode(key.as_str(), Some(ControlRole::Observer), Some(false))
                 .await?
         }
         other => other?,
@@ -156,7 +156,7 @@ fn context(m: &UiModel, p: &Pending) -> bool {
             ReviewKind::Summary(_) => active.is_none(),
         }
         && m.session().key.as_ref() == Some(&p.session)
-        && m.session().control_mode == Some(AttachMode::Controller)
+        && m.session().control_mode == Some(ControlRole::Controller)
         && p.alive()
 }
 pub(crate) fn admit(m: &mut UiModel, p: Pending) -> bool {

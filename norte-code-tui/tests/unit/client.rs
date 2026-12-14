@@ -112,8 +112,8 @@ async fn mounting_a_session_that_already_streams_keeps_the_open_stream() {
 
 #[test]
 fn a_missing_terminal_reloads_from_an_idle_attachment_without_another_turn() {
+    use norte_code_wire::PublicTurnId;
     use norte_code_wire::{ErrorCode, ServerEventKind as Kind, TurnPhaseName};
-    use raep_types::TurnId;
     let event = |kind, id: &str| {
         let mut received: norte_code_client::DecodedEvent = norte_code_client::ReceivedEvent {
             request_id: 0,
@@ -121,7 +121,7 @@ fn a_missing_terminal_reloads_from_an_idle_attachment_without_another_turn() {
             kind,
         }
         .into();
-        received.turn_id = TurnId::new(id).ok();
+        received.turn_id = PublicTurnId::new(id).ok();
         received
     };
     let mut recovery = StreamRecovery::default();
@@ -150,7 +150,7 @@ fn a_missing_terminal_reloads_from_an_idle_attachment_without_another_turn() {
         Kind::AttachmentState(AttachmentStateEvent {
             client_id: None,
             revoked: false,
-            mode: raep_types::AttachMode::Observer,
+            mode: norte_code_wire::ControlRole::Observer,
             active_turn: None,
         }),
         "",
