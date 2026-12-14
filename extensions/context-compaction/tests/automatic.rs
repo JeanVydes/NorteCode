@@ -117,3 +117,77 @@ fn automatic_pruning_keeps_one_legal_batch_when_history_has_more_slots()
     assert_eq!(visible(&snap.items), original);
     Ok(())
 }
+
+#[test]
+fn automatic_policy_retains_two_turns_beyond_the_two_message_floor()
+-> Result<(), Box<dyn std::error::Error>> {
+    use norte_code_plugin_api::{
+        HistoryContentPayload, HistoryItemKind, HistoryItemPayload, MessageRole,
+        context_projection::{ContextPartId, ContextRevision, ScopedContextSnapshot},
+    };
+    let mut snap = ScopedContextSnapshot {
+        source: ContextRevision("0".repeat(64).parse()?),
+        active_revision: 0,
+        items: Vec::new(),
+        editable: std::collections::BTreeMap::new(),
+    };
+    // Model the host offer: one message per item, with only the final
+    // call/result pair inside the two-message protected suffix.
+    for (i, turn) in ["old", "middle", "middle", "latest", "latest"]
+        .iter()
+        .enumerate()
+    {
+        let call = format!("call-{i}");
+        let result = format!("result-{i}");
+        for (kind, role, id) in [
+            (
+                HistoryItemKind::ToolCall,
+                MessageRole::Assistant,
+                call.clone(),
+            ),
+            (
+                HistoryItemKind::ToolResult,
+                MessageRole::Tool,
+                result.clone(),
+            ),
+        ] {
+            snap.items.push(HistoryItemPayload {
+                id: Some(id),
+                turn_id: Some((*turn).into()),
+                call_id: Some(call.clone()),
+                role: Some(role),
+                kind: Some(kind),
+                content: HistoryContentPayload::Text("visible observation ".repeat(8)),
+                ..Default::default()
+            });
+        }
+        if i != 4 {
+            snap.editable.insert(
+                result,
+                ContextPartId {
+                    node: format!("00000000-0000-4000-8000-{i:012x}").parse()?,
+                    part: 0,
+                },
+            );
+        }
+    }
+    let strategy = ContextCompaction
+        .context_strategy()
+        .ok_or("missing strategy")?;
+    let pressure = ContextPressure {
+        reported_tokens: Some(1000),
+        max_context: Some(1000),
+        threshold: 0.8,
+        keep_recent: 2,
+    };
+    // Three offered results are still in the two most recent turns.
+    // Only the oldest is reduced, even though all four are editable.
+    let edits = strategy
+        .project(pressure, &snap)
+        .ok_or("old result not reduced")?;
+    let [edit] = edits.as_slice() else {
+        return Err("unexpected edits to recent turns".into());
+    };
+    assert_eq!(Some(&edit.target), snap.editable.get("result-0"));
+    Ok(())
+}

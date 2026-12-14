@@ -87,7 +87,10 @@ pub struct ContextPressure {
     pub max_context: Option<u64>,
     /// Configured fraction of the model window at which policy may reduce context.
     pub threshold: f64,
-    /// Lower bound on recent content to retain from the operator's settings.
+    /// Minimum number of recent messages protected by the host for automatic
+    /// projection. The host excludes slots in this suffix from the editable
+    /// map before calling the strategy. Count messages on the active graph
+    /// path, not visible items or distinct turns. A strategy may retain more.
     pub keep_recent: usize,
 }
 
