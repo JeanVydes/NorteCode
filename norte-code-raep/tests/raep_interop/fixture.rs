@@ -9,7 +9,7 @@ use raep_types::{MessageId, SessionId, SubjectId};
 use raep_types_v2 as raep_types;
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
-use super::consumer::{Binding, PROMPT, Result, round_trip};
+use super::consumer::{Binding, PROMPT, Result};
 
 // Provision before constructing the router: only a new key returned by the
 // real host can acquire its first owner. Never claim a key on remote attach.
@@ -54,6 +54,7 @@ pub(super) async fn exercise(
     model: &ScriptedModel,
     binding: Binding,
     session: &SessionId,
+    round_trip: impl AsyncFnOnce(&Endpoint, Binding, &SessionId) -> Result<MessageId>,
 ) -> Result<MessageId> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let endpoint = Endpoint::new(&format!("http://{}", listener.local_addr()?), token)?;
@@ -70,7 +71,7 @@ pub(super) async fn exercise(
         tokio::join!(server.into_future(), Box::pin(consumer))
     })
     .await
-    .map_err(|_| format!("{binding:?}: timed out during submission, replay or shutdown"))?;
+    .map_err(|_| format!("{binding:?}: timed out during client exchange or shutdown"))?;
     network?;
     let reply = result?;
 

@@ -14,12 +14,42 @@ use std::{collections::HashMap, sync::Arc};
 #[tokio::test]
 async fn existing_text_session_over_both_raep_bindings() -> consumer::Result<()> {
     for binding in [consumer::Binding::WebSocket, consumer::Binding::HttpSse] {
-        Box::pin(run(binding)).await?;
+        Box::pin(run(binding, consumer::round_trip)).await?;
     }
     Ok(())
 }
 
-async fn run(binding: consumer::Binding) -> consumer::Result<()> {
+#[tokio::test]
+async fn shared_prompt_over_both_raep_bindings() -> consumer::Result<()> {
+    for binding in [consumer::Binding::WebSocket, consumer::Binding::HttpSse] {
+        Box::pin(run(binding, shared_prompt)).await?;
+    }
+    Ok(())
+}
+
+async fn shared_prompt(
+    endpoint: &raep_net::Endpoint,
+    binding: consumer::Binding,
+    session: &raep_types_v2::SessionId,
+) -> consumer::Result<raep_types_v2::MessageId> {
+    let carrier = binding.open(endpoint).await?;
+    let reply =
+        norte_code_client::prompt::existing_text(carrier, session, consumer::PROMPT).await?;
+    assert_eq!(
+        reply.value.content.as_slice(),
+        &[raep_types_v2::ContentPart::Text(consumer::REPLY.into())]
+    );
+    Ok(reply.value.id)
+}
+
+async fn run(
+    binding: consumer::Binding,
+    round_trip: impl AsyncFnOnce(
+        &raep_net::Endpoint,
+        consumer::Binding,
+        &raep_types_v2::SessionId,
+    ) -> consumer::Result<raep_types_v2::MessageId>,
+) -> consumer::Result<()> {
     // A fresh one-owner directory for each carrier, with no runtime tools,
     // title generation, compaction, plugins, retries or provider network.
     let storage = storage::open(storage::Backend::Memory, None).await?;
@@ -35,7 +65,7 @@ async fn run(binding: consumer::Binding) -> consumer::Result<()> {
     .await?;
     let session = fixture::provision(&runtime, &config, storage.uploads.as_ref(), TOKEN).await?;
     let app = adapter::loopback_router(&runtime, config, storage.uploads)?;
-    let reply = fixture::exercise(app, TOKEN, &model, binding, &session).await?;
+    let reply = fixture::exercise(app, TOKEN, &model, binding, &session, round_trip).await?;
     runtime.service.shutdown().await?;
     check_directory(storage.directory.as_ref(), &session, &reply).await
 }

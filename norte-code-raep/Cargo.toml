@@ -45,6 +45,7 @@ uuid = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+norte-code-client = { path = "../norte-code-client", default-features = false, features = ["native"] }
 norte-code-store-sqlite = { path = "../norte-code-store-sqlite", features = ["journal-fixture"] }
 raep-types-v2 = { workspace = true }
 raep-ports = { workspace = true }

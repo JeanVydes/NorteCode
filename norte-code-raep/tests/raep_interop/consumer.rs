@@ -28,7 +28,7 @@ pub(super) enum Binding {
 }
 
 impl Binding {
-    async fn open(self, endpoint: &Endpoint) -> Result<NetworkCarrier> {
+    pub(super) async fn open(self, endpoint: &Endpoint) -> Result<NetworkCarrier> {
         Ok(match self {
             Self::WebSocket => endpoint.websocket().await?,
             Self::HttpSse => endpoint.http_sse().await?,

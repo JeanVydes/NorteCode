@@ -10,9 +10,12 @@ authors.workspace = true
 
 [features]
 default = ["native"]
-# The RAEP HTTP adapter. Off for wasm, where the UI supplies its own
+# Native HTTP and RAEP 2 carriers. Off for wasm, where the UI supplies its own
 # platform transport and uses only the shared protocol decoding.
 native = [
+    "dep:raep-client",
+    "dep:raep-net",
+    "dep:raep-types-v2",
     "dep:tokio",
     "dep:tokio-stream",
     "reqwest/rustls-tls",
@@ -23,7 +26,10 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 futures-core = { workspace = true }
 norte-code-wire = { path = "../norte-code-wire" }
+raep-client = { workspace = true, optional = true }
+raep-net = { workspace = true, optional = true }
 raep-types = { workspace = true }
+raep-types-v2 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -1,10 +1,9 @@
 //! Transport-neutral client contract for Norte Code.
 //!
-//! The client is expressed in terms of `norte-code-wire` requests and events,
-//! and it is the only place that turns RAEP frames into those events. Every
-//! client — a native process or a wasm UI — decodes through [`decode_frame`]
-//! and [`take_sse_events`]; only the transport differs, and that is the one
-//! thing a platform has to supply.
+//! The existing HTTP and browser clients share the `norte-code-wire`
+//! projection through [`decode_frame`] and [`take_sse_events`].
+//! The native `prompt` module consumes RAEP 2 observations directly through
+//! `raep-client`, without translating execution identities into legacy turns.
 //!
 //! Implement [`AgentClient`] to supply a transport. Its operations return
 //! [`ClientError`]; the native feature supplies the HTTP implementation.
@@ -18,6 +17,8 @@ pub(crate) mod decode;
 pub(crate) mod error;
 pub(crate) mod frame;
 pub(crate) mod host_error;
+#[cfg(feature = "native")]
+pub mod prompt;
 mod received;
 #[cfg(feature = "native")]
 pub(crate) mod remote;
