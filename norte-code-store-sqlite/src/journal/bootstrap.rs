@@ -10,7 +10,7 @@ use raep_ports::DurableSessionJournal;
 use std::sync::Arc;
 
 const MARKER: &str = "norte-code.raep.session-journal";
-const FORMAT: i64 = 3;
+const FORMAT: i64 = 4;
 const SCHEMA: [&str; 4] = [
     include_str!("schema.sql"),
     include_str!("operations/schema.sql"),
@@ -66,14 +66,41 @@ impl SqliteStore {
         self.host_journal(policy, Access::Reopen).await
     }
 
+    /// Check the whole validated journal before starting a single host.
+    /// Unfinished operations or unobserved executions require reconciliation
+    /// before exposing a server that could resume them. No lease is acquired,
+    /// input decoded or operation changed. This startup snapshot cannot guard
+    /// a live server's later loss and reacquisition of an ownership fence.
+    ///
+    /// # Errors
+    /// Fails without exclusive ownership or if the index cannot be read.
+    pub async fn session_journal_requires_reconciliation(&self) -> Result<bool, Error> {
+        self.require_journal_owner()?;
+        let pending = self
+            .db
+            .query_one_raw(sql(
+                "SELECT 1 FROM main.raep_journal_operations INDEXED BY raep_journal_unresolved
+             WHERE phase <> 'settled' OR execution IS NOT NULL LIMIT 1",
+                [],
+            ))
+            .await
+            .map_err(backend)?;
+        Ok(pending.is_some())
+    }
+
+    fn require_journal_owner(&self) -> Result<(), Error> {
+        if !self.ownership.is_host() {
+            return Err(Error::Integrity("exclusive journal owner required".into()));
+        }
+        Ok(())
+    }
+
     async fn host_journal(
         &self,
         policy: Policy,
         access: Access,
     ) -> Result<Arc<dyn DurableSessionJournal>, Error> {
-        if !self.ownership.is_host() {
-            return Err(Error::Integrity("exclusive journal owner required".into()));
-        }
+        self.require_journal_owner()?;
         let now = || chrono::Utc::now().timestamp_millis();
         Ok(Arc::new(
             Journal::bootstrap(self, now, policy, access).await?,

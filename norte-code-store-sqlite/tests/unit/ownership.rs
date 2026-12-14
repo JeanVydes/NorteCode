@@ -80,12 +80,63 @@ async fn derived_ports_hold_ownership_until_the_last_clone_drops() -> Check {
     drop(journal);
     let shared = SqliteStore::open(&path).await?;
     assert!(shared.open_session_journal(policy).await.is_err());
+    assert!(
+        shared
+            .session_journal_requires_reconciliation()
+            .await
+            .is_err()
+    );
     drop(shared);
     let host = SqliteStore::open_for_host(&path).await?;
     assert!(host.initialize_session_journal(policy).await.is_err());
     let reopened = host.open_session_journal(policy).await?;
     assert!(reopened.acquire("s", "second", 1000).await?.fencing_token > lease.fencing_token);
     drop((reopened, host));
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_detects_orphaned_nonterminal_work_without_claiming_it() -> Check {
+    let root = fixture_directory()?;
+    let host = SqliteStore::open_for_host(root.join("sessions.db")).await?;
+    let missing = host.session_journal_requires_reconciliation().await;
+    assert!(missing.is_err());
+    let policy = crate::SessionJournalPolicy::default();
+    drop(host.initialize_session_journal(policy).await?);
+    assert!(!host.session_journal_requires_reconciliation().await?);
+    // The directory has no such session. A global guard must still find it.
+    host.execute(
+        "INSERT INTO raep_journal_operations(operation,resource,fingerprint,phase,prepared)
+         VALUES(X'01','orphan',zeroblob(32),'flight',zeroblob(1048576))",
+        vec![],
+    )
+    .await?;
+    let state = "SELECT phase, length(prepared), execution FROM raep_journal_operations";
+    let leases = "SELECT resource FROM raep_journal_leases";
+    for mutation in [
+        None,
+        Some("UPDATE raep_journal_operations SET phase='uncertain'"),
+        Some(
+            "UPDATE raep_journal_operations SET phase='settled', prepared=NULL,
+         outcome=X'11', recorded_at=0, execution='pending', checkpoint=X'22'",
+        ),
+    ] {
+        if let Some(sql) = mutation {
+            host.execute(sql, vec![]).await?;
+        }
+        let before = host.query_text(state).await;
+        assert!(host.session_journal_requires_reconciliation().await?);
+        assert_eq!(host.query_text(state).await, before);
+        assert_eq!(host.query_text(leases).await.len(), 0);
+    }
+    host.execute(
+        "UPDATE raep_journal_operations SET execution=NULL, checkpoint=NULL",
+        vec![],
+    )
+    .await?;
+    assert!(!host.session_journal_requires_reconciliation().await?);
+    drop(host);
     fs::remove_dir_all(root)?;
     Ok(())
 }

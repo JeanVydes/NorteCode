@@ -2,7 +2,6 @@
 //! entry (32 per service, including terminal windows). No eviction on read:
 //! returning an observation is not evidence that the journal accepted it.
 //! Dropping this binding after shutdown releases its entire bounded batch.
-
 mod control;
 
 use self::raep_types::{
@@ -39,6 +38,7 @@ pub(super) struct Executions {
     sessions: ExistingSessions,
     readers: Arc<Mutex<HashMap<Uuid, Arc<Retained>>>>,
     max_text_bytes: usize,
+    before_submit: super::BeforeSubmit,
 }
 
 impl Executions {
@@ -46,12 +46,14 @@ impl Executions {
         service: Arc<Service>,
         sessions: ExistingSessions,
         max_text_bytes: usize,
+        before_submit: super::BeforeSubmit,
     ) -> Self {
         Self {
             service,
             sessions,
             readers: Arc::default(),
             max_text_bytes,
+            before_submit,
         }
     }
 
@@ -131,6 +133,7 @@ impl ExecutionControl for Executions {
             {
                 return Err(RuntimeError::NotFound);
             }
+            (self.before_submit)(ctx, &input);
             let text = text_input(input, self.max_text_bytes)?;
             let identity = InputIdentity {
                 issuer: principal.subject.as_str().to_owned(),

@@ -106,6 +106,29 @@ async fn partial_fresh_namespace_has_no_bootstrap_authority() -> Result<(), Erro
 }
 
 #[tokio::test]
+async fn format_three_is_not_silently_upgraded_at_startup() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.map_err(backend)?;
+    drop(Journal::create(&store, || 10).await?);
+    store
+        .db()
+        .execute_unprepared(
+            "DROP INDEX raep_journal_unresolved;
+         UPDATE raep_journal_format SET version = 3;
+         UPDATE main.settings SET value = '3';",
+        )
+        .await
+        .map_err(backend)?;
+    let metadata = "SELECT key, value, version FROM main.settings CROSS JOIN raep_journal_format";
+    let schema = "SELECT name, sql FROM main.sqlite_schema ORDER BY name";
+    let before = store.query_text(metadata).await;
+    let layout = store.query_text(schema).await;
+    refuse_both(&store).await;
+    assert_eq!(store.query_text(metadata).await, before);
+    assert_eq!(store.query_text(schema).await, layout);
+    Ok(())
+}
+
+#[tokio::test]
 async fn marker_failure_rolls_back_schema_allocator_and_profile() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.map_err(backend)?;
     store

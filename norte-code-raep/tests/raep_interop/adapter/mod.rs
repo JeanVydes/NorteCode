@@ -21,10 +21,13 @@ pub(super) fn loopback_router(
     config: Arc<HostConfig>,
     uploads: Arc<dyn UploadIndex>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
-    router(runtime, config, uploads, None)
+    router(runtime, config, uploads, None, None)
 }
 
 pub(super) const LEASE: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const CUT_LEASE: std::time::Duration = std::time::Duration::from_secs(1);
+pub(super) type BeforeSubmit =
+    Arc<dyn Fn(&raep_ports::InvocationContext, &raep_types_v2::Message) + Send + Sync>;
 
 // The restart witness runs with one explicit storage and admission profile.
 pub(super) const JOURNAL: SessionJournalPolicy = SessionJournalPolicy {
@@ -42,6 +45,7 @@ pub(super) fn router(
     config: Arc<HostConfig>,
     uploads: Arc<dyn UploadIndex>,
     journal: Option<Arc<dyn raep_ports::DurableSessionJournal>>,
+    cut: Option<BeforeSubmit>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     // The maximum visible text leaves room for worst-case JSON escaping and
     // the bounded envelope. RAEP still enforces its actual encoded frame size.
@@ -52,8 +56,13 @@ pub(super) fn router(
     const TEXT_BYTES: usize = 8 * 1024;
     let policy = access::ExistingSessions::new(runtime, config, uploads)?;
     let sessions = Arc::new(policy.clone());
-    let authorizer =
-        executions::Executions::new(runtime.service.clone(), policy.clone(), TEXT_BYTES);
+    let lease = if cut.is_some() { CUT_LEASE } else { LEASE };
+    let authorizer = executions::Executions::new(
+        runtime.service.clone(),
+        policy.clone(),
+        TEXT_BYTES,
+        cut.unwrap_or_else(|| Arc::new(|_, _| {})),
+    );
     let executions = Arc::new(authorizer.clone());
     let binding = RuntimeBinding::new(
         sessions.clone(),
@@ -78,7 +87,7 @@ pub(super) fn router(
         limits.admission.receipts_per_session = JOURNAL.operations.try_into()?;
         limits.admission.executions_per_session = JOURNAL.pending_items.try_into()?;
         limits.admission.receipt_retention = JOURNAL.receipt_retention;
-        limits.admission.ownership_lease = LEASE;
+        limits.admission.ownership_lease = lease;
     }
     let mut server = ProtocolServer::with_runtime(limits, binding)?;
     if let Some(journal) = journal {

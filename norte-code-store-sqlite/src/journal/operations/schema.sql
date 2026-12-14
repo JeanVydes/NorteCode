@@ -24,6 +24,8 @@ CREATE INDEX IF NOT EXISTS raep_journal_expiry
 ON raep_journal_operations(resource, recorded_at);
 CREATE UNIQUE INDEX IF NOT EXISTS raep_journal_pending
 ON raep_journal_operations(resource, execution) WHERE execution IS NOT NULL;
+CREATE INDEX IF NOT EXISTS raep_journal_unresolved
+ON raep_journal_operations(resource) WHERE phase <> 'settled' OR execution IS NOT NULL;
 CREATE TABLE IF NOT EXISTS raep_journal_interactions (
     resource TEXT PRIMARY KEY,
     ledger BLOB NOT NULL

@@ -1,5 +1,7 @@
-//! Process restart after a journaled terminal but before its application ACK.
-//! This does not exercise a crash during inference or restore a live reader.
+//! Restart after a committed terminal or a prepared submission. No live
+//! reader is restored and a startup check does not guard later lease loss.
+
+mod prepared;
 
 use super::{
     TOKEN, adapter, check_directory,
@@ -24,6 +26,7 @@ const FIRST: &str = "initial";
 const SECOND: &str = "reopened";
 const DB: &str = "sessions.db";
 const LOST: i32 = 74;
+const RECONCILE: i32 = 75;
 
 struct Server {
     child: Child,
@@ -33,17 +36,21 @@ struct Server {
 }
 
 impl Server {
-    async fn start(directory: &Path, stage: &'static str) -> Result<Self> {
+    fn spawn(directory: &Path, stage: &'static str) -> Result<Child> {
         let (_, module) = module_path!()
             .split_once("::")
             .ok_or("missing test module")?;
-        let mut child = Command::new(std::env::current_exe()?)
+        Ok(Command::new(std::env::current_exe()?)
             .args(["--ignored", "--exact"])
             .arg(format!("{module}::serve_one_instance"))
             .current_dir(directory)
             .env(MODE, stage)
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()?)
+    }
+
+    async fn start(directory: &Path, stage: &'static str) -> Result<Self> {
+        let mut child = Self::spawn(directory, stage)?;
         let ready = directory.join(format!("{stage}.ready"));
         while !ready.try_exists()? {
             if let Some(status) = child.try_wait()? {
@@ -87,19 +94,24 @@ impl Server {
 
     async fn replace(&mut self, directory: &Path, message: MessageId) -> Result<Endpoint> {
         self.stop(directory, &message).await?;
-        // The old owner is dead, so no renewal can occur after this point.
-        // Wait out even a lease renewed just before process loss, on the same
-        // wall-clock scale as the journal. The outer deadline bounds clock skew.
-        let until = Utc::now()
-            .checked_add_signed(chrono::Duration::from_std(adapter::LEASE)?)
-            .ok_or("lease deadline overflow")?;
-        while let Ok(remaining) = until.signed_duration_since(Utc::now()).to_std() {
-            sleep(remaining).await;
-        }
+        Self::wait_out_lease(adapter::LEASE).await?;
         let next = Self::start(directory, SECOND).await?;
         assert_eq!(next.session, self.session);
         *self = next;
         self.endpoint()
+    }
+
+    async fn wait_out_lease(lease: Duration) -> Result<()> {
+        // The old owner is dead, so no renewal can occur after this point.
+        // Wait out even a lease renewed just before process loss, on the same
+        // wall-clock scale as the journal. The outer deadline bounds clock skew.
+        let until = Utc::now()
+            .checked_add_signed(chrono::Duration::from_std(lease)?)
+            .ok_or("lease deadline overflow")?;
+        while let Ok(remaining) = until.signed_duration_since(Utc::now()).to_std() {
+            sleep(remaining).await;
+        }
+        Ok(())
     }
 }
 
@@ -135,7 +147,7 @@ async fn serve_one_instance() -> Result<()> {
     let Ok(stage) = std::env::var(MODE) else {
         return Ok(());
     };
-    assert!(matches!(stage.as_str(), FIRST | SECOND));
+    assert!(matches!(stage.as_str(), FIRST | SECOND | prepared::STAGE));
     let directory = std::env::current_dir()?;
     let name = directory
         .file_name()
@@ -145,7 +157,7 @@ async fn serve_one_instance() -> Result<()> {
         name.strip_prefix("nc-raep-restart-")
             .ok_or("wrong fixture directory")?,
     )?;
-    let initial = stage == FIRST;
+    let initial = stage != SECOND;
     let path = directory.join(DB);
     assert_eq!(path.try_exists()?, !initial);
     let store = Arc::new(SqliteStore::open_for_host(&path).await?);
@@ -154,6 +166,11 @@ async fn serve_one_instance() -> Result<()> {
     } else {
         store.open_session_journal(adapter::JOURNAL).await?
     };
+    // An attach, even Observe, can resume a prepared submission. Fail closed
+    // before constructing the model, service, router or listener.
+    if store.session_journal_requires_reconciliation().await? {
+        std::process::exit(RECONCILE);
+    }
     let script = ScriptedModel::new(norte_testing::model("test/scripted"));
     let model = Arc::new(if initial {
         script.turn_text(consumer::REPLY)
@@ -172,7 +189,8 @@ async fn serve_one_instance() -> Result<()> {
         };
         SessionId::new(row.key.as_str())?
     };
-    let router = adapter::router(&runtime, config, uploads, Some(journal))?;
+    let cut = (stage == prepared::STAGE).then(|| prepared::cut(model.clone(), &directory));
+    let router = adapter::router(&runtime, config, uploads, Some(journal), cut)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let ready = directory.join(format!("{stage}.ready"));
     let tmp = ready.with_extension("tmp");
