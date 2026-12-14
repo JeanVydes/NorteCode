@@ -6,9 +6,12 @@ wire, described below. Its serde JSON frames use
 
 ## Local RAEP 2 pilot
 
-An opt-in Unix build with `local-raep2` can reopen an isolated,
-operator-provisioned SQLite workspace and serve one existing session over
-HTTP/SSE on loopback. It does not migrate or provision a workspace. See
+An opt-in Unix build with `local-raep2` serves one session from an
+isolated SQLite workspace over HTTP/SSE on loopback. The default
+`--local-raep2` path reopens an operator-provisioned root; `--provision`
+explicitly creates a fresh one for a private trial. Provisioning is
+covered by the Linux process test. Neither mode migrates an existing
+workspace. See
 the [pinned RAEP specification](https://github.com/JeanVydes/RAEP/blob/505060252811474e9490e0b8c0ae3f6f7fc41c4f/rfc.md)
 for the wire contract. Use a separate data directory for the pilot. The
 managed SQLite host refuses databases marked for a session journal before
@@ -25,6 +28,39 @@ prefix is no longer retained can fail to attach. There is no fallback.
 This pilot does not include session management, approvals, media, plugin
 actions or production recovery of unfinished work. The managed service
 and ordinary CLI/TUI still have the legacy behavior described below.
+
+### Private trial with a new root
+
+Use a dedicated private workspace and an existing empty data directory
+(both mode `0700`). Keep the seed and readiness file in a separate
+private directory. The seed is a `0600` JSON file with `workspace`,
+`owner`, `profile`, `providers`, and `models`. Use an absolute
+workspace path, a complete closed profile, and one native OpenAI wire
+pointed at a loopback test provider with authentication disabled.
+Do not supply a session ID or bearer in the seed. Provisioning binds
+to `127.0.0.1` and rejects proxy settings instead of inheriting them.
+
+From the private workspace, start the foreground service:
+
+```sh
+NORTE_CODE_READY_FILE=/abs/private/control/ready \
+  norte service serve --local-raep2 /abs/private/control/seed.json \
+  --provision --bind 127.0.0.1:0 --backend sqlite --data-dir /abs/private/data
+```
+
+After the readiness file appears, open the TUI from the same workspace
+in a second terminal:
+
+```sh
+norte tui --local-raep2 /abs/private/data/norte-code/client.json
+```
+
+The readiness file contains only the listener address. The client
+snapshot contains a per-process credential; do not print or share it.
+A failed or interrupted provision is not resumed automatically: use a
+fresh directory for another trial. The pilot does not support resuming
+a reclaimed stream from a new TUI process or reusing the generated
+snapshot after the daemon exits.
 
 ## Frames
 

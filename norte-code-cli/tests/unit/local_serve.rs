@@ -33,6 +33,13 @@ const SELECTED: &[&str] = &[
 fn local_host_has_no_implicit_selection_or_listener_defaults() {
     let normal = parse(&[]).expect("managed serve");
     assert!(normal.local_raep2.is_none());
+    assert!(!normal.provision);
+    assert!(parse(&["--provision"]).is_none());
+    let mut fresh = SELECTED.to_vec();
+    fresh.push("--provision");
+    assert!(parse(&fresh).expect("explicit seed").provision);
+    fresh.push("--provision");
+    assert!(parse(&fresh).is_none());
     assert!(parse(&["--local-raep2", "snapshot"]).is_none());
     for absent in ["--bind", "--backend", "--data-dir"] {
         let partial = SELECTED

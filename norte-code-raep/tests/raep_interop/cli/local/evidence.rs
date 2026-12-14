@@ -1,4 +1,4 @@
-use super::{DB, Home, Result, SessionId, TOKEN};
+use super::{Home, Result, SessionId, TOKEN};
 use crate::local::JOURNAL;
 use norte_code_core::{
     Store,
@@ -8,12 +8,23 @@ use norte_code_core::{
 };
 use norte_code_store_sqlite::SqliteStore;
 use norte_testing::files_server::Recorded;
+use std::path::Path;
 
 pub(super) async fn check_dialogue(
     home: &Home,
     session: &SessionId,
     requests: &[Recorded],
     turns: &[(&str, &str)],
+) -> Result<()> {
+    check_at(&home.0.join("data"), session, requests, turns, TOKEN).await
+}
+
+pub(super) async fn check_at(
+    data_dir: &Path,
+    session: &SessionId,
+    requests: &[Recorded],
+    turns: &[(&str, &str)],
+    credential: &str,
 ) -> Result<()> {
     assert_eq!(
         requests.len(),
@@ -23,17 +34,17 @@ pub(super) async fn check_dialogue(
     let mut expected = Vec::new();
     for (post, &(prompt, reply)) in requests.iter().zip(turns) {
         expected.push(("user", prompt));
-        check_request(post, &expected)?;
+        check_request(post, &expected, credential)?;
         expected.push(("assistant", reply));
     }
-    check_store(home, session, turns).await
+    check_store(data_dir, session, turns).await
 }
 
-fn check_request(post: &Recorded, expected: &[(&str, &str)]) -> Result<()> {
+fn check_request(post: &Recorded, expected: &[(&str, &str)], credential: &str) -> Result<()> {
     assert!(post.method() == "POST" && post.path() == "/chat/completions");
     assert!(post.header("authorization").is_none());
-    assert!(!post.headers.iter().any(|(_, v)| v.contains(TOKEN)));
-    assert!(!post.body_text().contains(TOKEN));
+    assert!(!post.headers.iter().any(|(_, v)| v.contains(credential)));
+    assert!(!post.body_text().contains(credential));
     let body: serde_json::Value = serde_json::from_slice(&post.body)?;
     assert!(body.get("model").is_some_and(|v| v == "initial"));
     assert!(
@@ -61,9 +72,8 @@ fn check_request(post: &Recorded, expected: &[(&str, &str)]) -> Result<()> {
     Ok(())
 }
 
-async fn check_store(home: &Home, session: &SessionId, turns: &[(&str, &str)]) -> Result<()> {
-    let data_dir = home.0.join("data");
-    let Err(error) = crate::storage::open(crate::storage::Backend::Sqlite, Some(&data_dir)).await
+async fn check_store(data_dir: &Path, session: &SessionId, turns: &[(&str, &str)]) -> Result<()> {
+    let Err(error) = crate::storage::open(crate::storage::Backend::Sqlite, Some(data_dir)).await
     else {
         return Err("ordinary host opened a reserved journal".into());
     };
@@ -73,7 +83,7 @@ async fn check_store(home: &Home, session: &SessionId, turns: &[(&str, &str)]) -
     {
         return Err(error);
     }
-    let store = SqliteStore::reopen_for_host(&home.0.join(DB)).await?;
+    let store = SqliteStore::reopen_for_host(&data_dir.join("norte-code/sessions.db")).await?;
     store.open_session_journal(JOURNAL).await?;
     assert!(!store.session_journal_requires_reconciliation().await?);
     let owner = store.uploads().session_owner(session.as_str()).await?;

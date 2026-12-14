@@ -105,6 +105,15 @@ pub(super) async fn drive_local(
             "service_auth": super::TOKEN,
         }),
     )?;
+    drive_snapshot(home, binary, &snapshot, follow_up).await
+}
+
+pub(super) async fn drive_snapshot(
+    home: &Home,
+    binary: &Path,
+    snapshot: &Path,
+    follow_up: Option<(&str, &str)>,
+) -> Result<()> {
     let mut command = driver(home, binary);
     command.arg(snapshot);
     if let Some((prompt, reply)) = follow_up {

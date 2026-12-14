@@ -15,15 +15,21 @@ pub(crate) struct ServeArgs {
     /// Base directory under which the service's norte-code directory resides.
     #[arg(long, value_name = "DIR")]
     pub(super) data_dir: Option<PathBuf>,
-    /// Reopen one isolated local root using an operator-owned private snapshot.
+    /// Reopen one isolated root with a private snapshot, or supply a seed with --provision.
     #[arg(long, value_name = "SNAPSHOT", requires_all = ["bind", "backend", "data_dir"])]
     pub(crate) local_raep2: Option<PathBuf>,
+    /// Create a fresh isolated root and client.json under an empty private base.
+    #[arg(long, requires = "local_raep2")]
+    pub(super) provision: bool,
 }
 
 /// Use one runtime for the selected server. An unavailable explicit mode
 /// is an error, never an invitation to run the managed server instead.
 pub(crate) fn serve(args: ServeArgs) -> Result<(), String> {
     let local = args.local_raep2.is_some();
+    if args.provision && !local {
+        return Err("provision requires an explicit local RAEP 2 seed".into());
+    }
     #[cfg(not(all(unix, feature = "local-raep2")))]
     if local {
         return Err("this build does not support the isolated local RAEP 2 host".into());

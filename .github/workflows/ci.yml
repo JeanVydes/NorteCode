@@ -139,6 +139,11 @@ jobs:
             --ignored --exact host::tests::raep_interop::cli::local::daemon::real_service_serve_and_tui_continue_one_session \
             | tee "$test_log"
           grep -Fq '1 passed; 0 failed' "$test_log"
+          operator_log="$RUNNER_TEMP/norte-raep-operator-test.log"
+          cargo test --locked -p norte-code-raep --features local-raep2 --lib -- \
+            --ignored --exact host::tests::raep_interop::cli::local::daemon::operator::real_service_serve_provisions_tui_dialogue \
+            | tee "$operator_log"
+          grep -Fq '1 passed; 0 failed' "$operator_log"
 
   msrv:
     name: minimum Rust version

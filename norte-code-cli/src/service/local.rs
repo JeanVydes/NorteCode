@@ -1,6 +1,7 @@
 //! Foreground local HTTP/SSE. No daemon discovery, environment defaults,
 //! project configuration, logging setup or alternate serving path.
 pub(super) mod client;
+mod provision;
 mod snapshot;
 
 use super::ServeArgs;
@@ -12,6 +13,7 @@ use std::{
     fs::File,
     io::{self, Write},
     net::SocketAddr,
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 use tokio::signal::unix::{SignalKind, signal};
@@ -50,8 +52,6 @@ pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
         return Err("expected explicit loopback bind and absolute paths");
     }
     isolated()?;
-    let config = snapshot::load(path, base, bind)
-        .map_err(|_| "invalid private local RAEP 2 configuration")?;
     let ready = match env::var_os("NORTE_CODE_READY_FILE") {
         Some(target) => {
             Some(Ready::new(Path::new(&target)).map_err(|_| "invalid private readiness path")?)
@@ -61,15 +61,26 @@ pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
     };
     let mut terminate = signal(SignalKind::terminate()).map_err(|_| "cannot receive SIGTERM")?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| "cannot receive SIGINT")?;
-    let server = local::open(config)
-        .await
-        .map_err(|_| "local RAEP 2 host refused startup")?;
-    if let Some(ready) = ready {
+    let server = if args.provision {
+        let ready = ready.ok_or("provision requires a private readiness path")?;
+        provision::start(path, base, bind, ready).await?
+    } else {
+        let config = snapshot::load(path, base, bind)
+            .map_err(|_| "invalid private local RAEP 2 configuration")?;
+        let server = local::open(config)
+            .await
+            .map_err(|_| "local RAEP 2 host refused startup")?;
+        if let Some(ready) = ready
+            && server
+                .local_addr()
+                .and_then(|address| ready.publish(address))
+                .is_err()
+        {
+            let _ = server.shutdown().await;
+            return Err("cannot announce local RAEP 2 listener");
+        }
         server
-            .local_addr()
-            .and_then(|address| ready.publish(address))
-            .map_err(|_| "cannot announce local RAEP 2 listener")?;
-    }
+    };
     server
         .serve_until(async move {
             tokio::select! {
@@ -84,6 +95,7 @@ pub(super) async fn run(path: &Path, args: &ServeArgs) -> Result<()> {
 // The harness supplies a fresh private path for each launch. Publish the
 // bound address only, atomically, without replacing even a dangling symlink.
 struct Ready {
+    path: std::path::PathBuf,
     dir: File,
     name: OsString,
 }
@@ -98,12 +110,17 @@ impl Ready {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         Ok(Self {
+            path: path.to_owned(),
             dir,
             name: name.to_owned(),
         })
     }
 
     fn publish(self, address: SocketAddr) -> io::Result<()> {
+        self.publish_bytes(address.to_string().as_bytes())
+    }
+
+    fn publish_bytes(self, bytes: &[u8]) -> io::Result<()> {
         let temp = format!(".norte-ready-{}", std::process::id());
         if self.name == temp.as_str() {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -114,19 +131,37 @@ impl Ready {
             OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::CREATE | OFlags::EXCL,
             Mode::RUSR | Mode::WUSR,
         )?);
-        let result = (|| -> io::Result<()> {
-            write!(file, "{address}")?;
-            file.sync_all()?;
-            fs::linkat(
-                &self.dir,
-                temp.as_str(),
-                &self.dir,
-                self.name.as_os_str(),
-                AtFlags::empty(),
-            )?;
+        let meta = file.metadata()?;
+        if meta.mode() & 0o7777 != 0o600 || meta.nlink() != 1 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        // The directory must remain private and stable. Never remove a
+        // preexisting or substituted entry; no recovery by pathname.
+        let held = fs::fstat(&file)?;
+        let verify = |name: &std::ffi::OsStr| -> io::Result<()> {
+            let named = fs::statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             Ok(())
-        })();
-        let _ = fs::unlinkat(&self.dir, temp.as_str(), AtFlags::empty());
-        result
+        };
+        verify(temp.as_ref())?;
+        let linked = fs::linkat(
+            &self.dir,
+            temp.as_str(),
+            &self.dir,
+            self.name.as_os_str(),
+            AtFlags::empty(),
+        );
+        verify(temp.as_ref())?;
+        fs::unlinkat(&self.dir, temp.as_str(), AtFlags::empty())?;
+        linked?;
+        verify(&self.name)?;
+        if file.metadata()?.nlink() != 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.dir.sync_all()
     }
 }

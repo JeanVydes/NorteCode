@@ -43,7 +43,7 @@ struct Snapshot {
 
 // Walk from / without following links, then keep the directory handle for
 // relative opens. Do not consult the caller's cwd for a relative argument.
-fn private_dir(path: &Path) -> io::Result<File> {
+pub(super) fn private_dir(path: &Path) -> io::Result<File> {
     if !path.is_absolute() || getuid() != geteuid() {
         return Err(INVALID.into());
     }
@@ -110,24 +110,35 @@ pub(super) fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn decode(bytes: &[u8]) -> io::Result<Snapshot> {
+    strict(bytes, |doc: &Snapshot| &doc.profile)
+}
+
+pub(super) fn strict<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    profile: impl FnOnce(&T) -> &Agent,
+) -> io::Result<T> {
     // Check map keys before serde can silently replace a duplicate provider.
     let _: Unique = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     let mut unknown = false;
     let mut parser = serde_json::Deserializer::from_slice(bytes);
-    let doc: Snapshot =
+    let doc: T =
         serde_ignored::deserialize(&mut parser, |_| unknown = true).map_err(|_| INVALID)?;
     // Agent is defaultable for service.json. Only a complete serialized
     // profile is authoritative here, not a patch or omitted runtime policy.
     let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     if unknown
-        || raw.get("profile") != Some(&serde_json::to_value(&doc.profile).map_err(|_| INVALID)?)
+        || raw.get("profile") != Some(&serde_json::to_value(profile(&doc)).map_err(|_| INVALID)?)
     {
         return Err(INVALID.into());
     }
     Ok(doc)
 }
 
-fn catalog(providers: Providers, models: Models, profile: &Agent) -> io::Result<Catalog> {
+pub(super) fn catalog(
+    providers: Providers,
+    models: Models,
+    profile: &Agent,
+) -> io::Result<Catalog> {
     let [model] = models.models.as_slice() else {
         return Err(INVALID.into());
     };

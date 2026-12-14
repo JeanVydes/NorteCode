@@ -6,7 +6,7 @@ use super::{
     compose, http,
 };
 use crate::{HostConfig, runtime::AgentRuntime};
-use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+use norte_code_agent::{ModelSpec, Service};
 use norte_code_config::{Agent, ApiKey};
 use norte_code_core::{
     Store,
@@ -44,39 +44,41 @@ pub struct LocalConfig {
     pub catalog: Arc<Catalog>,
 }
 
-impl LocalConfig {
-    fn validate(&self) -> Result<()> {
-        let p = &self.profile;
-        p.validate()?;
-        AgentId::new(p.id.as_str())?;
-        let owner = self.owner.as_str();
-        let mut tools = ToolSelection::default();
-        tools.restrict(&p.tools.enabled, &p.tools.disabled);
-        if !self.bind.ip().is_loopback()
-            || !self.database.is_absolute()
-            || !valid_bearer(self.bearer.expose())
-            || owner.trim().is_empty()
-            || owner.trim() != owner
-            || matches!(owner, "anonymous" | "default")
-            || !tools.denies_all()
-            || p.compaction.enabled
-            || p.retry.max_attempts != 0
-            || p.provider_http.connect_max_retries != 0
-            || p.skills.enabled
-            || !p.plugins.is_empty()
-            || !p.delegates.is_empty()
-            || !p.mcp_servers.is_empty()
-            || !p.extensions.is_empty()
-            || p.keys.is_some()
-            || self.catalog.providers().len() != 1
-            || self.catalog.model_count() != 1
-        {
-            return Err("invalid local host configuration".into());
-        }
-        Ok(())
+pub(super) fn validate(
+    bind: SocketAddr,
+    owner: &SubjectId,
+    p: &Agent,
+    catalog: &Catalog,
+) -> Result<()> {
+    p.validate()?;
+    AgentId::new(p.id.as_str())?;
+    let owner = owner.as_str();
+    let mut tools = ToolSelection::default();
+    tools.restrict(&p.tools.enabled, &p.tools.disabled);
+    if !bind.ip().is_loopback()
+        || owner.trim().is_empty()
+        || owner.trim() != owner
+        || matches!(owner, "anonymous" | "default")
+        || !tools.denies_all()
+        || p.compaction.enabled
+        || p.retry.max_attempts != 0
+        || p.provider_http.connect_max_retries != 0
+        || p.skills.enabled
+        || !p.plugins.is_empty()
+        || !p.delegates.is_empty()
+        || !p.mcp_servers.is_empty()
+        || !p.extensions.is_empty()
+        || p.keys.is_some()
+        || catalog.providers().len() != 1
+        || catalog.model_count() != 1
+    {
+        return Err("invalid local host configuration".into());
     }
+    Ok(())
+}
 
-    fn root(&self, row: &StoredSession) -> bool {
+impl LocalConfig {
+    pub(super) fn root(&self, row: &StoredSession) -> bool {
         let Some(stats) = row.stats.as_ref() else {
             return false;
         };
@@ -157,7 +159,10 @@ pub struct LocalServer {
 /// Rejects unsafe configuration, missing or mismatched state, unresolved
 /// journal work, unavailable model configuration and bind failures.
 pub async fn open(config: LocalConfig) -> Result<LocalServer> {
-    config.validate()?;
+    if !config.database.is_absolute() || !valid_bearer(config.bearer.expose()) {
+        return Err("invalid local host configuration".into());
+    }
+    validate(config.bind, &config.owner, &config.profile, &config.catalog)?;
     let store = Arc::new(SqliteStore::reopen_for_host(&config.database).await?);
     let readers = super::executions::Readers::default();
     let journal = store
@@ -168,19 +173,7 @@ pub async fn open(config: LocalConfig) -> Result<LocalServer> {
     }
     let uploads = Arc::new(store.uploads());
     let route = config.route(&store, uploads.as_ref()).await?;
-    let service = Arc::new(
-        Service::with_directory(
-            config.profile,
-            config.catalog,
-            Some(route),
-            Arc::new(VendorModels),
-            store.clone(),
-            store.clone(),
-            store,
-            DEFAULT_SYSTEM_PROMPT,
-        )
-        .await?,
-    );
+    let service = super::service(config.profile, config.catalog, route, store).await?;
     let result = bind(
         &service,
         uploads,
@@ -254,6 +247,18 @@ impl LocalServer {
     /// Returns the OS error if the socket can no longer be queried.
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.listener.local_addr()
+    }
+
+    /// Discard a bound listener before serving, for example if publishing
+    /// the private client settings failed. Never poll the HTTP router.
+    ///
+    /// # Errors
+    /// Fails when service shutdown cannot be confirmed.
+    pub async fn shutdown(self) -> Result<()> {
+        drop(self.listener);
+        drop(self.app);
+        self.service.shutdown().await?;
+        Ok(())
     }
 
     /// Stop accepting connections, close service admission and drain both.

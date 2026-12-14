@@ -12,6 +12,9 @@ use tokio::{
     time::timeout,
 };
 
+mod operator;
+
+const FOLLOW_UP: (&str, &str) = ("Now name a cold drink.", "Iced hibiscus.");
 const READY: &str = "state/ready";
 const SNAPSHOT: &str = "config/norte-code/snapshot.json";
 
@@ -45,14 +48,9 @@ async fn serve_one(frontend: Frontend) -> Result<()> {
     let home = Home::private()?;
     let mut turns = vec![(PROMPT, REPLY)];
     if matches!(frontend, Frontend::Dialogue) {
-        turns.push(("Now name a cold drink.", "Iced hibiscus."));
+        turns.push(FOLLOW_UP);
     }
-    let model = Server::start(
-        turns
-            .iter()
-            .map(|&(_, reply)| provider_answer(reply))
-            .collect(),
-    );
+    let model = scripted(&turns);
     let session = prepare(&home, &model.base).await?;
     let snapshot = snapshot(&home)?;
     match frontend {
@@ -118,6 +116,15 @@ async fn serve_one(frontend: Frontend) -> Result<()> {
     check_dialogue(&home, &session, &posts, &turns).await
 }
 
+fn scripted(turns: &[(&str, &str)]) -> Server {
+    Server::start(
+        turns
+            .iter()
+            .map(|&(_, reply)| provider_answer(reply))
+            .collect(),
+    )
+}
+
 fn snapshot(home: &Home) -> Result<serde_json::Value> {
     let input = local_config(&home.0)?;
     Ok(serde_json::json!({
@@ -132,12 +139,16 @@ fn snapshot(home: &Home) -> Result<serde_json::Value> {
 }
 
 fn command(home: &Home, binary: &Path, backend: &str) -> Command {
+    serve(home, binary, backend, &home.0.join("data"))
+}
+
+fn serve(home: &Home, binary: &Path, backend: &str, base: &Path) -> Command {
     let mut child = home.command(binary, &home.0.join("config"));
     child
         .args(["service", "serve", "--local-raep2"])
         .arg(home.0.join(SNAPSHOT))
         .args(["--bind", "127.0.0.1:0", "--backend", backend, "--data-dir"])
-        .arg(home.0.join("data"))
+        .arg(base)
         .env("NORTE_CODE_READY_FILE", home.0.join(READY))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

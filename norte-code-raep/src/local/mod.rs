@@ -1,4 +1,4 @@
-//! Explicit, single-root HTTP/SSE embedding. No automatic startup, provisioning,
+//! Explicit, single-root HTTP/SSE embedding. No automatic startup or provisioning,
 //! plugin loading, controller extensions or recovery of unfinished work.
 //! At most 32 windows remain live. Only a confirmed SQLite terminal commit
 //! retires a window early; volatile or uncertain windows remain charged.
@@ -9,12 +9,19 @@ mod http;
 pub use embed::{LocalConfig, LocalServer, open};
 
 mod projection;
+#[cfg(unix)]
+mod provision;
+#[cfg(unix)]
+pub use provision::{ProvisionConfig, Provisioned, provision};
 
 use std::{num::NonZeroU64, sync::Arc};
 
+use norte_code_agent::{DEFAULT_SYSTEM_PROMPT, ModelSpec, Service, VendorModels};
+use norte_code_config::Agent;
+use norte_code_core::catalog::Catalog;
 #[cfg(test)]
 use norte_code_core::uploads::UploadIndex;
-use norte_code_store_sqlite::SessionJournalPolicy;
+use norte_code_store_sqlite::{SessionJournalPolicy, SqliteStore};
 use raep_server::{
     ConnectionLimits, OperationRegistry, ProtocolServer, RuntimeBinding, ServerConfig,
 };
@@ -56,6 +63,27 @@ pub const JOURNAL: SessionJournalPolicy = SessionJournalPolicy {
     pending_bytes: 16 * 1024 * 1024,
     receipt_retention: std::time::Duration::from_hours(24),
 };
+
+async fn service(
+    profile: Agent,
+    catalog: Arc<Catalog>,
+    route: ModelSpec,
+    store: Arc<SqliteStore>,
+) -> Result<Arc<Service>, Box<dyn std::error::Error>> {
+    Ok(Arc::new(
+        Service::with_directory(
+            profile,
+            catalog,
+            Some(route),
+            Arc::new(VendorModels),
+            store.clone(),
+            store.clone(),
+            store,
+            DEFAULT_SYSTEM_PROMPT,
+        )
+        .await?,
+    ))
+}
 
 #[cfg(test)]
 pub(crate) fn router(
