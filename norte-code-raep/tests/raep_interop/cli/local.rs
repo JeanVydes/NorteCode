@@ -31,8 +31,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+mod daemon;
+
 const MODE: &str = "NC_RAEP_LOCAL_FIXTURE";
-const DB: &str = "data/sessions.db";
+const DB: &str = "data/norte-code/sessions.db";
 const WAIT: Duration = Duration::from_secs(8);
 const POLL: Duration = Duration::from_millis(20);
 
@@ -42,20 +44,14 @@ async fn real_cli_reaches_reopened_local_host() -> Result<()> {
     let binary = artifact("NORTE_TEST_CLI_BIN")?;
     let home = Home::private()?;
     let model = provider();
-    new_private(&home.0.join("state/provider"))?.write_all(model.base.as_bytes())?;
-
-    finish(launch(&home, "provision_fixture")?).await?;
-    let session = session_id(&home.0)?;
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(home.0.join("work-other"))?;
+    let session = prepare(&home, &model.base).await?;
     finish(launch(&home, "mismatch_fixture")?).await?;
     assert!(home.0.join("state/mismatch").try_exists()?);
     assert!(!home.0.join("state/ready").try_exists()?);
     assert!(model.recorded().is_empty());
     let mut host = launch(&home, "serve_fixture")?;
     let prompt = async {
-        let origin = timeout(WAIT, ready(&home, &mut host)).await??;
+        let origin = origin(&timeout(WAIT, ready(&home, &mut host)).await??)?;
         home.configure(&origin)?;
         assert!(model.recorded().is_empty());
         home.submit(&binary, &session).await
@@ -65,8 +61,24 @@ async fn real_cli_reaches_reopened_local_host() -> Result<()> {
     finish(host).await?;
     prompt?;
     check_request(&model.recorded())?;
-    // Only after a clean shutdown can another process own the host database.
     check_store(&home.0.join(DB), &session).await
+}
+
+async fn prepare(home: &Home, endpoint: &str) -> Result<SessionId> {
+    new_private(&home.0.join("state/provider"))?.write_all(endpoint.as_bytes())?;
+    for name in ["work-other", "data/norte-code"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(home.0.join(name))?;
+    }
+    finish(launch(home, "provision_fixture")?).await?;
+    for suffix in ["", ".host.lock"] {
+        fs::set_permissions(
+            home.0.join(format!("{DB}{suffix}")),
+            fs::Permissions::from_mode(0o600),
+        )?;
+    }
+    session_id(&home.0)
 }
 
 fn workdir(stage: &str) -> &'static str {
@@ -101,7 +113,7 @@ async fn finish(child: Child) -> Result<()> {
     Ok(())
 }
 
-async fn ready(home: &Home, host: &mut Child) -> Result<String> {
+async fn ready(home: &Home, host: &mut Child) -> Result<PathBuf> {
     let path = home.0.join("state/ready");
     while !path.try_exists()? {
         if let Some(status) = host.try_wait()? {
@@ -109,15 +121,20 @@ async fn ready(home: &Home, host: &mut Child) -> Result<String> {
         }
         sleep(POLL).await;
     }
-    origin(&path)
+    Ok(path)
 }
 
 fn origin(path: &Path) -> Result<String> {
     let value = fs::read_to_string(path)?;
-    let addr: SocketAddrV4 = value
-        .strip_prefix("http://")
-        .ok_or("missing local origin")?
-        .parse()?;
+    loopback(
+        value
+            .strip_prefix("http://")
+            .ok_or("missing local origin")?,
+    )
+}
+
+fn loopback(value: &str) -> Result<String> {
+    let addr: SocketAddrV4 = value.parse()?;
     if *addr.ip() != Ipv4Addr::LOCALHOST || addr.port() == 0 {
         return Err("expected a bound loopback origin".into());
     }
@@ -132,7 +149,7 @@ fn session_id(root: &Path) -> Result<SessionId> {
 
 fn private_root(stage: &str) -> Result<PathBuf> {
     if env::var(MODE).as_deref() != Ok(stage) {
-        return Err("launch via real_cli_reaches_reopened_local_host".into());
+        return Err("launch via the isolated CLI test".into());
     }
     let root = PathBuf::from(env::var_os("HOME").ok_or("missing private home")?);
     let name = root

@@ -1,34 +1,57 @@
+//! One process entry point and runtime, with explicit standalone selection.
 use super::{runtime_config, worker_count};
+use norte_code_raep::storage::Backend;
+use std::{net::SocketAddr, path::PathBuf};
 
-/// Runs the RAEP server in this process. Used by the `service serve`
-/// subcommand — the daemon is launched by `service up` as a fresh
-/// session via this path.
-///
-/// # Errors
-///
-/// Returns an error when the server cannot bind or start.
-pub fn serve(
-    bind: Option<std::net::SocketAddr>,
-    backend: norte_code_raep::storage::Backend,
-    data_dir: Option<std::path::PathBuf>,
-) -> Result<(), String> {
-    init_logging();
-    let lifecycle = &runtime_config().service_lifecycle;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(worker_count(lifecycle))
+/// Arguments shared by explicit foreground serving and the legacy launcher.
+#[derive(clap::Args)]
+pub(crate) struct ServeArgs {
+    /// Listener address. The managed service alone supports NORTE_CODE_BIND or the default address.
+    #[arg(long, value_name = "ADDR")]
+    pub(super) bind: Option<SocketAddr>,
+    /// Storage kind: sqlite (managed default), jsonl or memory.
+    #[arg(long, value_name = "KIND")]
+    pub(super) backend: Option<Backend>,
+    /// Base directory under which the service's norte-code directory resides.
+    #[arg(long, value_name = "DIR")]
+    pub(super) data_dir: Option<PathBuf>,
+    /// Reopen one isolated local root using an operator-owned private snapshot.
+    #[arg(long, value_name = "SNAPSHOT", requires_all = ["bind", "backend", "data_dir"])]
+    pub(crate) local_raep2: Option<PathBuf>,
+}
+
+/// Use one runtime for the selected server. An unavailable explicit mode
+/// is an error, never an invitation to run the managed server instead.
+pub(crate) fn serve(args: ServeArgs) -> Result<(), String> {
+    let local = args.local_raep2.is_some();
+    #[cfg(not(all(unix, feature = "local-raep2")))]
+    if local {
+        return Err("this build does not support the isolated local RAEP 2 host".into());
+    }
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if local {
+        builder.worker_threads(2);
+    } else {
+        init_logging();
+        builder.worker_threads(worker_count(&runtime_config().service_lifecycle));
+    }
+    let runtime = builder
         .enable_all()
         .build()
-        .map_err(|e| format!("could not start the runtime: {e}"))?;
+        .map_err(|_| "could not start the runtime")?;
+    #[cfg(all(unix, feature = "local-raep2"))]
+    if let Some(path) = &args.local_raep2 {
+        return runtime
+            .block_on(super::local::run(path, &args))
+            .map_err(String::from);
+    }
     runtime
-        .block_on(async {
-            norte_code_raep::run_server_at_with_distribution(
-                bind,
-                backend,
-                data_dir.as_deref(),
-                crate::distribution::register,
-            )
-            .await
-        })
+        .block_on(norte_code_raep::run_server_at_with_distribution(
+            args.bind,
+            args.backend.unwrap_or_default(),
+            args.data_dir.as_deref(),
+            crate::distribution::register,
+        ))
         .map_err(|e| format!("{e}"))
 }
 

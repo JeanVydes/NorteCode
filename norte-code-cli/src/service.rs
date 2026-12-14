@@ -10,6 +10,8 @@ use norte_code_config::cli_runtime::CliRuntimeConfig;
 
 mod config_page;
 mod diagnostics;
+#[cfg(all(unix, feature = "local-raep2"))]
+mod local;
 mod process;
 mod server;
 mod status;
@@ -24,12 +26,16 @@ use process::{
     find_service_pid, logfile_path, pid_alive, pidfile_path, pidfile_service_pid, read_pidfile,
     recent_log, spawn_daemon, state_dir, stop_service_process,
 };
-pub use server::serve;
+pub(crate) use server::{ServeArgs, serve};
 pub(crate) use status::status;
 pub use tui::prepare_for_tui;
 #[cfg(test)]
 use tui::restart_local;
 pub(crate) use tui::stop_after_tui;
+
+#[cfg(test)]
+#[path = "../tests/unit/local_serve.rs"]
+mod local_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/service.rs"]

@@ -145,19 +145,17 @@ enum ServiceCommand {
     Telemetry(telemetry::OverviewArgs),
     /// Run the RAEP server in this process (internal).
     #[command(hide = true)]
-    Serve {
-        /// The address to listen on, such as `127.0.0.1:8799`; the
-        /// `NORTE_CODE_BIND` variable or `127.0.0.1:8787` when omitted.
-        #[arg(long, value_name = "ADDR")]
-        bind: Option<std::net::SocketAddr>,
-        /// Where state is kept: `sqlite`, `jsonl` or `memory`.
-        #[arg(long, value_name = "KIND", default_value = "sqlite")]
-        backend: norte_code_raep::storage::Backend,
-        /// Store state under this directory instead of `$XDG_DATA_HOME`.
-        /// `memory` ignores it.
-        #[arg(long, value_name = "DIR")]
-        data_dir: Option<std::path::PathBuf>,
-    },
+    Serve(service::ServeArgs),
+}
+
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{} {}", output::red("✗"), error);
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -176,20 +174,32 @@ fn main() -> ExitCode {
         }
     };
 
+    // A standalone host must not read client settings or install skills,
+    // even for an unsupported build or an invalid invocation.
+    let standalone = matches!(&cli.command, Some(Command::Service {
+        command: ServiceCommand::Serve(args),
+    }) if args.local_raep2.is_some());
+    if standalone && (cli.force || cli.prompt.is_some()) {
+        return report(Err(
+            "local RAEP 2 cannot be combined with --force or --prompt".into(),
+        ));
+    }
     if let Some(prompt) = cli.prompt.take() {
         return headless::invoke(prompt, cli);
     }
-    if !matches!(
-        &cli.command,
-        Some(
-            Command::Agents { .. }
-                | Command::Service {
-                    command: ServiceCommand::Config {
-                        command: Some(ConfigCommand::Validate { .. })
+    if !standalone
+        && !matches!(
+            &cli.command,
+            Some(
+                Command::Agents { .. }
+                    | Command::Service {
+                        command: ServiceCommand::Config {
+                            command: Some(ConfigCommand::Validate { .. })
+                        }
                     }
-                }
+            )
         )
-    ) && let Err(error) = skill_install::sync()
+        && let Err(error) = skill_install::sync()
     {
         eprintln!("norte: could not update the built-in skill: {error}");
         return ExitCode::FAILURE;
@@ -221,38 +231,14 @@ fn main() -> ExitCode {
             }
         },
         Some(Command::Service { command }) => match command {
-            ServiceCommand::Up => match service::up() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
-            ServiceCommand::Down => match service::down() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
-            ServiceCommand::Restart => match service::down().and_then(|()| service::up()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Up => report(service::up()),
+            ServiceCommand::Down => report(service::down()),
+            ServiceCommand::Restart => report(service::down().and_then(|()| service::up())),
             ServiceCommand::Status => {
                 service::status();
                 ExitCode::SUCCESS
             }
-            ServiceCommand::Catalog => match providers::run(None) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Catalog => report(providers::run(None)),
             ServiceCommand::Config { command } => {
                 let result = match command {
                     None => service::config(),
@@ -283,13 +269,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            ServiceCommand::Doctor => match service::doctor() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Doctor => report(service::doctor()),
             ServiceCommand::Plugins(options) => plugins::dispatch(options),
             ServiceCommand::Providers { command } => match providers::run(command) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -312,17 +292,7 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             },
-            ServiceCommand::Serve {
-                bind,
-                backend,
-                data_dir,
-            } => match service::serve(bind, backend, data_dir) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{} {}", output::red("✗"), error);
-                    ExitCode::FAILURE
-                }
-            },
+            ServiceCommand::Serve(args) => report(service::serve(args)),
         },
     }
 }

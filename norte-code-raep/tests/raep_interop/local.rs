@@ -144,7 +144,7 @@ async fn exercise(path: &Path) -> Result<()> {
     check_directory(&store, &session, &reply).await
 }
 
-async fn check_gate(origin: &str) -> Result<()> {
+pub(super) async fn check_gate(origin: &str) -> Result<()> {
     let client = reqwest::Client::builder().no_proxy().build()?;
     let info = || client.get(format!("{origin}/raep/v2/info"));
     for denied in [
