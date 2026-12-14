@@ -1,6 +1,9 @@
 //! Faults on either side of the same Client. No test peer replays a submit.
 use super::*;
 
+#[path = "replay_state.rs"]
+mod replay_state;
+
 pub(super) fn end(cut: Cut) -> Io<Option<Frame>> {
     match cut {
         Cut::Eof => Ok(None),
@@ -133,10 +136,11 @@ impl Script<'_> {
     }
 }
 
-async fn exercise(cut: Cut) -> (Result<Observed<Message>>, Trace, Trace, bool) {
-    let mut initial = Trace::default();
-    let mut resumed = Trace::default();
-    let mut opened = false;
+fn carriers<'a>(
+    cut: Cut,
+    initial: &'a mut Trace,
+    resumed: &'a mut Trace,
+) -> (Script<'a>, Script<'a>) {
     let session = SessionId::generate();
     let controller = Attachment {
         session: session.clone(),
@@ -158,21 +162,21 @@ async fn exercise(cut: Cut) -> (Result<Observed<Message>>, Trace, Trace, bool) {
     let connection = ConnectionId::generate();
     let first = Script {
         case: Case::Cut(cut),
-        trace: &mut initial,
+        trace: initial,
         queue: VecDeque::from([hello()]),
-        binding: controller.clone(),
+        binding: controller,
         execution: execution.clone(),
         connection: connection.clone(),
     };
     let second = Script {
         case: Case::Cut(cut),
-        trace: &mut resumed,
+        trace: resumed,
         queue: VecDeque::from([hello()]),
         binding: observer,
         execution: if cut == Cut::WrongExecution {
             ExecutionId::generate()
         } else {
-            execution.clone()
+            execution
         },
         connection: if cut == Cut::ReusedConnection {
             connection
@@ -180,6 +184,17 @@ async fn exercise(cut: Cut) -> (Result<Observed<Message>>, Trace, Trace, bool) {
             ConnectionId::generate()
         },
     };
+    (first, second)
+}
+
+async fn exercise(cut: Cut) -> (Result<Observed<Message>>, Trace, Trace, bool) {
+    let mut initial = Trace::default();
+    let mut resumed = Trace::default();
+    let mut opened = false;
+    let (first, second) = carriers(cut, &mut initial, &mut resumed);
+    let controller = first.binding.clone();
+    let session = controller.session.clone();
+    let execution = first.execution.clone();
     let replacement = async {
         opened = true;
         Some(second)
