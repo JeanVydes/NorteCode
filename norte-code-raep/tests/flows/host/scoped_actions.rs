@@ -14,6 +14,8 @@ struct Paused {
 }
 struct Fixture(Arc<Paused>, bool);
 
+#[path = "composition_snapshot.rs"]
+mod composition_snapshot;
 #[path = "summary_review.rs"]
 mod summary_review;
 
