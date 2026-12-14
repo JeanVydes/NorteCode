@@ -1,7 +1,7 @@
 //! Explicit, single-root HTTP/SSE embedding. No automatic startup, provisioning,
 //! plugin loading, controller extensions or recovery of unfinished work.
-//! Each instance retains at most 32 execution windows, including settled turns.
-//! Shut it down before reopening; observing a terminal is not a retirement proof.
+//! At most 32 windows remain live. Only a confirmed SQLite terminal commit
+//! retires a window early; volatile or uncertain windows remain charged.
 mod access;
 mod embed;
 mod executions;
@@ -66,13 +66,20 @@ pub(crate) fn router(
     cut: Option<BeforeSubmit>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     let policy = access::ExistingSessions::new(runtime, config, uploads, access::Target::Fixture)?;
-    compose(runtime, policy, journal, cut)
+    compose(
+        runtime,
+        policy,
+        journal,
+        executions::Readers::default(),
+        cut,
+    )
 }
 
 fn compose(
     runtime: &AgentRuntime,
     policy: access::ExistingSessions,
     journal: Option<Arc<dyn raep_ports::DurableSessionJournal>>,
+    readers: executions::Readers,
     #[cfg(test)] cut: Option<BeforeSubmit>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     // The maximum visible text leaves room for worst-case JSON escaping and
@@ -91,6 +98,7 @@ fn compose(
         runtime.service.clone(),
         policy.clone(),
         TEXT_BYTES,
+        readers,
         #[cfg(test)]
         cut.unwrap_or_else(|| Arc::new(|_, _| Ok(()))),
     );

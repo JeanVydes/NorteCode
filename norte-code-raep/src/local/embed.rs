@@ -159,7 +159,10 @@ pub struct LocalServer {
 pub async fn open(config: LocalConfig) -> Result<LocalServer> {
     config.validate()?;
     let store = Arc::new(SqliteStore::reopen_for_host(&config.database).await?);
-    let journal = store.open_session_journal(JOURNAL).await?;
+    let readers = super::executions::Readers::default();
+    let journal = store
+        .open_session_journal_observing_terminals(JOURNAL, readers.observer())
+        .await?;
     if store.session_journal_requires_reconciliation().await? {
         return Err("local session requires reconciliation".into());
     }
@@ -181,7 +184,7 @@ pub async fn open(config: LocalConfig) -> Result<LocalServer> {
     let result = bind(
         &service,
         uploads,
-        journal,
+        (journal, readers),
         config.bind,
         config.session,
         config.owner,
@@ -197,7 +200,7 @@ pub async fn open(config: LocalConfig) -> Result<LocalServer> {
 async fn bind(
     service: &Arc<Service>,
     uploads: Arc<dyn UploadIndex>,
-    journal: Arc<dyn DurableSessionJournal>,
+    (journal, readers): (Arc<dyn DurableSessionJournal>, super::executions::Readers),
     bind: SocketAddr,
     session: SessionId,
     owner: SubjectId,
@@ -231,6 +234,7 @@ async fn bind(
         &runtime,
         policy,
         Some(journal),
+        readers,
         #[cfg(test)]
         None,
     )?;

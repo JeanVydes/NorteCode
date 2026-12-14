@@ -12,7 +12,32 @@ use crate::SqliteStore;
 
 const MAX_ID_BYTES: usize = 512;
 
+type TerminalObserver = Box<
+    dyn Fn(&SessionId, &raep_types_v2::ExecutionId, &raep_ports::ObservationCursor) + Send + Sync,
+>;
+
+impl SqliteStore {
+    /// Reopen the exclusive journal and observe confirmed terminal commits only.
+    /// The synchronous observer must not block, panic, or reenter storage.
+    /// Missing notification never proves that a transaction failed.
+    ///
+    /// # Errors
+    /// Same validation as [`Self::open_session_journal`].
+    pub async fn open_session_journal_observing_terminals(
+        &self,
+        policy: Policy,
+        observe: impl Fn(&SessionId, &raep_types_v2::ExecutionId, &raep_ports::ObservationCursor)
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<std::sync::Arc<dyn raep_ports::DurableSessionJournal>, Error> {
+        self.host_journal(policy, bootstrap::Access::Reopen, Some(Box::new(observe)))
+            .await
+    }
+}
+
 struct Journal<F> {
+    terminal: Option<TerminalObserver>,
     db: DatabaseConnection,
     now_millis: F,
     policy: Policy,

@@ -1,7 +1,7 @@
 //! Wire-only witness: a single owner uses the public RAEP client, not host internals.
 mod exchange;
 mod quarantine;
-pub(super) use exchange::restart_exchange;
+pub(super) use exchange::{restart_exchange, window_exchange};
 
 use chrono::Utc;
 use raep_client::{Client, Correlated, Delivery, MessageAssembler, Processed};
@@ -165,7 +165,7 @@ async fn until_terminal(
     client: &mut Connection,
     id: &FrameId,
     output: &mut MessageAssembler,
-) -> Result<(Frame, MessageId)> {
+) -> Result<(Processed, MessageId)> {
     let mut accepted = None;
     let mut observed = None;
     let mut replied = None;
@@ -186,7 +186,7 @@ async fn until_terminal(
                 assert_eq!(observed.get_or_insert_with(|| execution.clone()), execution);
                 assert_unapplied(client, &event.header.metadata.position).await?;
                 if event.message.is_terminal() {
-                    terminal = Some(item.frame);
+                    terminal = Some(item);
                 } else {
                     assert!(
                         replied.is_none(),

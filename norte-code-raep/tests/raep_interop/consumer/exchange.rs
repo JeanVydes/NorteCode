@@ -5,16 +5,24 @@ use std::num::NonZeroUsize;
 struct Cut {
     initial: Attachment,
     output: MessageAssembler,
-    terminal: Frame,
+    terminal: Processed,
     assistant_message: MessageId,
     prefix: StreamPosition,
 }
 
 async fn submit(client: &mut Connection, session: &SessionId) -> Result<Cut> {
     let initial = attach_existing(client, session).await?;
+    submit_attached(client, initial, PROMPT).await
+}
+
+async fn submit_attached(
+    client: &mut Connection,
+    initial: Attachment,
+    prompt: &str,
+) -> Result<Cut> {
     let mut output = MessageAssembler::new(
         &initial,
-        None,
+        client.cursor().map(|p| p.sequence),
         NonZeroUsize::new(8).ok_or("zero identities")?,
         NonZeroUsize::new(16_384).ok_or("zero bytes")?,
     );
@@ -23,7 +31,7 @@ async fn submit(client: &mut Connection, session: &SessionId) -> Result<Cut> {
         invocation: InvocationId::generate(),
         message: Message {
             id: MessageId::generate(),
-            content: Content::new(vec![ContentPart::Text(PROMPT.into())])?,
+            content: Content::new(vec![ContentPart::Text(prompt.into())])?,
         },
     };
     let (commands, mut inbox) = mpsc::channel(1);
@@ -31,7 +39,7 @@ async fn submit(client: &mut Connection, session: &SessionId) -> Result<Cut> {
     let id = send_queued(client, &mut inbox).await?;
     let (terminal, assistant_message) = until_terminal(client, &id, &mut output).await?;
     let prefix = client.cursor().ok_or("no applied prefix")?;
-    let Frame::Event(event) = &terminal else {
+    let Frame::Event(event) = &terminal.frame else {
         return Err("expected terminal event".into());
     };
     assert!(matches!(
@@ -73,6 +81,15 @@ pub(super) async fn converse(
     session: &SessionId,
 ) -> Result<MessageId> {
     let cut = submit(client, session).await?;
+    reconnect_terminal(client, endpoint, binding, cut).await
+}
+
+async fn reconnect_terminal(
+    client: &mut Connection,
+    endpoint: &Endpoint,
+    binding: Binding,
+    cut: Cut,
+) -> Result<MessageId> {
     let id = client
         .reconnect(
             binding.open(endpoint).await?,
@@ -120,7 +137,7 @@ async fn verify(client: &mut Connection, id: &FrameId, cut: Cut) -> Result<Messa
     assert_eq!(client.cursor(), Some(prefix));
 
     let replay = receive(client).await?;
-    assert_eq!(replay.frame, terminal);
+    assert_eq!(replay.frame, terminal.frame);
     assert!(matches!(replay.delivery, Delivery::Deliver { .. }));
     let Frame::Event(event) = &replay.frame else {
         return Err("terminal not replayed".into());
@@ -144,4 +161,34 @@ async fn verify(client: &mut Connection, id: &FrameId, cut: Cut) -> Result<Messa
         Response::Detached(resumed.attachment)
     );
     Ok(assistant_message)
+}
+
+/// One controller, one processed cursor. Only the final terminal is left
+/// unconfirmed so the observer must replay precisely that frame.
+pub(in super::super) async fn window_exchange(
+    endpoint: &Endpoint,
+    session: &SessionId,
+    turns: usize,
+) -> Result<()> {
+    let binding = Binding::HttpSse;
+    let mut client = connect(endpoint, binding).await?;
+    let initial = attach_existing(&mut client, session).await?;
+    let mut seen = std::collections::BTreeSet::new();
+    for n in 0..turns {
+        let mut cut = submit_attached(&mut client, initial.clone(), &format!("window-{n}")).await?;
+        let Frame::Event(event) = &cut.terminal.frame else {
+            return Err("missing terminal".into());
+        };
+        let execution = event.message.execution().ok_or("missing execution")?;
+        assert!(seen.insert(execution.as_str().to_owned()));
+        if seen.len() == turns {
+            reconnect_terminal(&mut client, endpoint, binding, cut).await?;
+            break;
+        }
+        assert!(cut.output.apply(&cut.terminal)?.is_none());
+        confirm(&mut client, &cut.terminal).await?;
+    }
+    assert_eq!(seen.len(), turns);
+    client.shutdown().await?;
+    Ok(())
 }

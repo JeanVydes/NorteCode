@@ -96,7 +96,14 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         advance(&tx, entry).await?;
         self.policy.index(&tx, resource).await?;
         persist(&tx, entry, high_water, self.policy).await?;
-        tx.commit().await.map_err(backend)
+        tx.commit().await.map_err(backend)?;
+        if event.is_terminal()
+            && let (Some(notify), Some(id), Some(cursor)) =
+                (&self.terminal, event.execution(), entry.cursor.as_ref())
+        {
+            notify(entry.session(), id, cursor);
+        }
+        Ok(())
     }
 }
 

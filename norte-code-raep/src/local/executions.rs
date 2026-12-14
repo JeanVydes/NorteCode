@@ -1,8 +1,10 @@
 //! Exclusive text binding. The host's reader permit charges every
-//! entry (32 per service, including terminal windows). No eviction on read:
+//! entry (32 per service pending durable confirmation). No eviction on read:
 //! returning an observation is not evidence that the journal accepted it.
 //! Dropping this binding after shutdown releases its entire bounded batch.
 mod control;
+mod retirement;
+pub(super) use retirement::Readers;
 
 use self::raep_types::{
     ContentPart, Event, ExecutionId, InteractionAnswer, InteractionId, Message, Principal,
@@ -26,17 +28,12 @@ use std::{
 };
 use uuid::Uuid;
 
-struct Retained {
-    principal: Principal,
-    session: SessionId,
-    reader: ObservedTurn,
-}
-
+use retirement::Retained;
 #[derive(Clone)]
 pub(super) struct Executions {
     service: Arc<Service>,
     sessions: ExistingSessions,
-    readers: Arc<Mutex<HashMap<Uuid, Arc<Retained>>>>,
+    readers: Readers,
     max_text_bytes: usize,
     #[cfg(test)]
     before_submit: super::BeforeSubmit,
@@ -47,25 +44,17 @@ impl Executions {
         service: Arc<Service>,
         sessions: ExistingSessions,
         max_text_bytes: usize,
+        readers: Readers,
         #[cfg(test)] before_submit: super::BeforeSubmit,
     ) -> Self {
         Self {
             service,
             sessions,
-            readers: Arc::default(),
+            readers,
             max_text_bytes,
             #[cfg(test)]
             before_submit,
         }
-    }
-    fn lookup(&self, execution: &ExecutionId) -> Result<Option<Arc<Retained>>, RuntimeError> {
-        let id = exact_id(execution)?;
-        Ok(self
-            .readers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&id)
-            .cloned())
     }
 }
 fn exact_id(execution: &ExecutionId) -> Result<Uuid, RuntimeError> {
@@ -141,7 +130,7 @@ impl ExecutionControl for Executions {
                 invocation: ctx.invocation().as_str().to_owned(),
                 fingerprint: *ctx.fingerprint().as_bytes(),
             };
-            let readers = Arc::clone(&self.readers);
+            let readers = self.readers.clone();
             let owner = principal.clone();
             let bound = session.clone();
             let key = SessionKey::new(session.as_str());
@@ -155,16 +144,7 @@ impl ExecutionControl for Executions {
                 .submit_text_input(key, text, identity, move |execution, reader| {
                     // Receipt identity and the reader's volatile cursor namespace
                     // are independent. Neither is permission to address a session.
-                    let retained = Arc::new(Retained {
-                        principal: owner,
-                        session: bound,
-                        reader,
-                    });
-                    readers
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .entry(execution)
-                        .or_insert(retained);
+                    readers.insert(execution, owner, bound, reader);
                 })
                 .await
                 .map_err(|error| rejection(&error))?;
@@ -203,7 +183,11 @@ impl ExecutionObservationPort for Executions {
                 .map_err(read_error)?;
             while let Some((next, fact)) = reader.next(cursor).await.map_err(read_error)? {
                 if let Some(event) = project(execution, fact, self.max_text_bytes)? {
-                    return Ok(Some((ObservationCursor::new(next.checkpoint())?, event)));
+                    let token = ObservationCursor::new(next.checkpoint())?;
+                    if event.is_terminal() {
+                        retained.record_terminal(&token)?;
+                    }
+                    return Ok(Some((token, event)));
                 }
                 // Progress only. Never mutate the caller's checkpoint.
                 cursor = Some(next);

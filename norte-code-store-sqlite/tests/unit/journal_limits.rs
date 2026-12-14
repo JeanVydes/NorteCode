@@ -262,7 +262,14 @@ async fn physical_eviction_and_rejected_append_preserve_the_exact_cursor() -> Re
     assert!(!stored(&store, &first).await?);
     assert!(stored(&store, &second).await?);
     drop(journal);
-    let reopened = Journal::open_with(&store, || 11, policy).await?;
+    let mut reopened = Journal::open_with(&store, || 11, policy).await?;
+    let notifications = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = notifications.clone();
+    reopened.terminal = Some(Box::new(move |session, execution, cursor| {
+        seen.lock()
+            .unwrap()
+            .push((session.clone(), execution.clone(), cursor.clone()));
+    }));
     let read = async || reopened.recover(SESSION, 8, 8192, 1, token).await;
     let before = read().await?;
     assert_eq!(before.entries.as_slice(), std::slice::from_ref(&second));
@@ -274,6 +281,36 @@ async fn physical_eviction_and_rejected_append_preserve_the_exact_cursor() -> Re
         );
         assert_eq!(read().await?, before);
     }
+    // advance() clears the pending execution before persist() checks capacity.
+    // A rollback must retain both the old checkpoint and the reader charge.
+    let terminal = |stop_reason| {
+        entry(
+            &r,
+            &stream,
+            3,
+            phase(
+                &id,
+                Phase::Settled {
+                    outcome: ExecutionOutcome::Completed { stop_reason },
+                },
+            ),
+        )
+    };
+    assert!(matches!(
+        reopened
+            .append(&terminal(Some("x".repeat(2048))), token)
+            .await,
+        Err(Error::Capacity { .. })
+    ));
+    assert_eq!(read().await?, before);
+    assert!(notifications.lock().unwrap().is_empty());
+    let last = terminal(None);
+    reopened.append(&last, token).await?;
+    assert_eq!(read().await?.pending_executions, Vec::new());
+    assert_eq!(
+        *notifications.lock().unwrap(),
+        vec![(r.session.clone(), id.clone(), last.cursor.unwrap())]
+    );
     reopened.remove(SESSION, token).await?;
     assert_eq!(read().await?.high_water, 0);
     Ok(())

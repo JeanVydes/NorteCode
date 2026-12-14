@@ -19,13 +19,19 @@ use raep_types_v2::{SessionId, SubjectId};
 use std::{collections::HashMap, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
+mod windows;
+
 pub(super) fn provider() -> Server {
-    let delta = serde_json::json!({"choices":[{"index":0,"delta":{"role":"assistant","content":REPLY},"finish_reason":null}]});
+    Server::start(vec![provider_answer(REPLY)])
+}
+
+pub(super) fn provider_answer(text: &str) -> Answer {
+    let delta = serde_json::json!({"choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":null}]});
     let mut answer = Answer::status("200 OK").with_header("content-type", "text/event-stream");
     answer.body = format!(
         "data: {delta}\n\ndata: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
     ).into_bytes();
-    Server::start(vec![answer])
+    answer
 }
 
 pub(super) fn config(database: &Path, endpoint: &str, session: SessionId) -> Result<LocalConfig> {

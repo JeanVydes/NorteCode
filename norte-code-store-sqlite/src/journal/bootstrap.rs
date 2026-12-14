@@ -30,7 +30,7 @@ const SCHEMA: [&str; 4] = [
     ) STRICT;",
 ];
 
-enum Access {
+pub(super) enum Access {
     Create,
     Reopen,
 }
@@ -57,7 +57,7 @@ impl SqliteStore {
         &self,
         policy: Policy,
     ) -> Result<Arc<dyn DurableSessionJournal>, Error> {
-        self.host_journal(policy, Access::Create).await
+        self.host_journal(policy, Access::Create, None).await
     }
 
     /// Open the same journal without creating, repairing or resizing it.
@@ -71,7 +71,7 @@ impl SqliteStore {
         &self,
         policy: Policy,
     ) -> Result<Arc<dyn DurableSessionJournal>, Error> {
-        self.host_journal(policy, Access::Reopen).await
+        self.host_journal(policy, Access::Reopen, None).await
     }
 
     /// Check the whole validated journal before starting a single host.
@@ -103,16 +103,18 @@ impl SqliteStore {
         Ok(())
     }
 
-    async fn host_journal(
+    pub(super) async fn host_journal(
         &self,
         policy: Policy,
         access: Access,
+        terminal: Option<super::TerminalObserver>,
     ) -> Result<Arc<dyn DurableSessionJournal>, Error> {
         self.require_journal_owner()?;
         let now = || chrono::Utc::now().timestamp_millis();
-        Ok(Arc::new(
-            Journal::bootstrap(self, now, policy, access, RecoveryMode::Quarantine).await?,
-        ))
+        let mut journal =
+            Journal::bootstrap(self, now, policy, access, RecoveryMode::Quarantine).await?;
+        journal.terminal = terminal;
+        Ok(Arc::new(journal))
     }
 }
 
@@ -168,6 +170,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
     ) -> Result<Self, Error> {
         let values = policy.parameters()?;
         let journal = Self {
+            terminal: None,
             policy,
             mode,
             db: store.connection(),
