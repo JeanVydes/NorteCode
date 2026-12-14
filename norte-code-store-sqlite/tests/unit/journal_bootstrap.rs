@@ -55,6 +55,10 @@ async fn incomplete_or_incompatible_namespaces_are_never_repaired() -> Result<()
         "DROP TABLE raep_journal_format",
         "DELETE FROM raep_journal_format",
         "UPDATE raep_journal_format SET version = 999",
+        "UPDATE raep_journal_format SET retention_millis = 1",
+        "DELETE FROM main.settings",
+        "UPDATE main.settings SET value = 'invalid'",
+        "UPDATE main.settings SET value = zeroblob(524288)",
         "UPDATE raep_journal_generation SET last_fence = zeroblob(8)",
         "ALTER TABLE raep_journal_operations ADD COLUMN unexpected TEXT",
         "CREATE TEMP TABLE raep_journal_heads (resource TEXT)",
@@ -74,9 +78,12 @@ async fn incomplete_or_incompatible_namespaces_are_never_repaired() -> Result<()
             Some(store.query_text(version).await)
         };
         let generation = store.query_text(counter).await;
+        let marker = "SELECT key, typeof(value), length(value) FROM main.settings";
+        let settings = store.query_text(marker).await;
         refuse_both(&store).await;
         assert_eq!(store.query_text(schema).await, before);
         assert_eq!(store.query_text(counter).await, generation);
+        assert_eq!(store.query_text(marker).await, settings);
         if let Some(metadata) = metadata {
             assert_eq!(store.query_text(version).await, metadata);
         }
@@ -95,5 +102,83 @@ async fn partial_fresh_namespace_has_no_bootstrap_authority() -> Result<(), Erro
     let before = store.query_text(schema).await;
     refuse_both(&store).await;
     assert_eq!(store.query_text(schema).await, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn marker_failure_rolls_back_schema_allocator_and_profile() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.map_err(backend)?;
+    store
+        .execute(
+            "INSERT INTO main.settings VALUES ('unrelated', 'keep')",
+            vec![],
+        )
+        .await
+        .map_err(backend)?;
+    store
+        .execute(
+            "CREATE TRIGGER reject_marker BEFORE INSERT ON main.settings
+         BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+            vec![],
+        )
+        .await
+        .map_err(backend)?;
+    let schema = "SELECT name, sql FROM main.sqlite_schema ORDER BY name";
+    let settings = "SELECT key, value FROM main.settings ORDER BY key";
+    let before = store.query_text(schema).await;
+    let unrelated = store.query_text(settings).await;
+    assert!(matches!(
+        Journal::create(&store, || 10).await,
+        Err(Error::Backend(_))
+    ));
+    assert_eq!(store.query_text(schema).await, before);
+    assert_eq!(store.query_text(settings).await, unrelated);
+    store
+        .execute("DROP TRIGGER reject_marker", vec![])
+        .await
+        .map_err(backend)?;
+    let journal = Journal::create(&store, || 10).await?;
+    assert_eq!(journal.acquire("s", "owner", 10).await?.fencing_token, 1);
+    assert!(
+        store
+            .query_text(settings)
+            .await
+            .contains(unrelated.first().expect("sentinel"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn marker_survives_loss_of_the_entire_journal_namespace() -> Result<(), Error> {
+    let store = SqliteStore::in_memory().await.map_err(backend)?;
+    let journal = Journal::create(&store, || 10).await?;
+    journal.acquire("s", "owner", 10).await?;
+    drop(journal);
+    store
+        .db()
+        .execute_unprepared(
+            "DROP TABLE raep_journal_entries;
+         DROP TABLE raep_journal_retention;
+         DROP TABLE raep_journal_heads;
+         DROP TABLE raep_journal_interactions;
+         DROP TABLE raep_journal_operations;
+         DROP TABLE raep_journal_leases;
+         DROP TABLE raep_journal_generation;
+         DROP TABLE raep_journal_format;",
+        )
+        .await
+        .map_err(backend)?;
+    let schema = "SELECT name FROM main.sqlite_schema WHERE name GLOB 'raep_journal_*'";
+    let settings = "SELECT key, value FROM main.settings ORDER BY key";
+    assert_eq!(store.query_text(schema).await.len(), 0);
+    let before = store.query_text(settings).await;
+    assert!(
+        before
+            .iter()
+            .any(|row| row.starts_with(&[MARKER.to_owned(), FORMAT.to_string()]))
+    );
+    refuse_both(&store).await;
+    assert_eq!(store.query_text(schema).await.len(), 0);
+    assert_eq!(store.query_text(settings).await, before);
     Ok(())
 }

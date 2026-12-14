@@ -45,12 +45,10 @@ mod directory;
 mod effects;
 pub mod entity;
 mod graph;
-#[cfg(any(test, feature = "journal-fixture"))]
+#[cfg(any(test, feature = "session-journal"))]
 mod journal;
-/// Internal fixture for exercising RAEP recovery across processes.
-#[doc(hidden)]
-#[cfg(feature = "journal-fixture")]
-pub use journal::fixture as journal_fixture;
+#[cfg(any(test, feature = "session-journal"))]
+pub use journal::policy::SessionJournalPolicy;
 mod ownership;
 mod replay;
 pub mod schema;

@@ -8,7 +8,7 @@ use super::{
 };
 use chrono::Utc;
 use norte_code_core::directory::SessionDirectory;
-use norte_code_store_sqlite::{SqliteStore, journal_fixture};
+use norte_code_store_sqlite::SqliteStore;
 use norte_testing::ScriptedModel;
 use raep_net::Endpoint;
 use raep_types_v2::{MessageId, SessionId};
@@ -148,11 +148,11 @@ async fn serve_one_instance() -> Result<()> {
     let initial = stage == FIRST;
     let path = directory.join(DB);
     assert_eq!(path.try_exists()?, !initial);
-    let store = Arc::new(SqliteStore::open(&path).await?);
+    let store = Arc::new(SqliteStore::open_for_host(&path).await?);
     let journal = if initial {
-        journal_fixture::create(&store).await?
+        store.initialize_session_journal(adapter::JOURNAL).await?
     } else {
-        journal_fixture::open(&store).await?
+        store.open_session_journal(adapter::JOURNAL).await?
     };
     let script = ScriptedModel::new(norte_testing::model("test/scripted"));
     let model = Arc::new(if initial {

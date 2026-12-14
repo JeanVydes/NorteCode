@@ -8,6 +8,7 @@ mod projection;
 use std::{num::NonZeroU64, sync::Arc};
 
 use norte_code_core::uploads::UploadIndex;
+use norte_code_store_sqlite::SessionJournalPolicy;
 use raep_server::{
     ConnectionLimits, OperationRegistry, ProtocolServer, RuntimeBinding, ServerConfig,
 };
@@ -24,6 +25,17 @@ pub(super) fn loopback_router(
 }
 
 pub(super) const LEASE: std::time::Duration = std::time::Duration::from_secs(5);
+
+// The restart witness runs with one explicit storage and admission profile.
+pub(super) const JOURNAL: SessionJournalPolicy = SessionJournalPolicy {
+    value_bytes: 128 * 1024,
+    events: 2_000,
+    replay_bytes: 8 * 1024 * 1024,
+    operations: 128,
+    pending_items: 128,
+    pending_bytes: 16 * 1024 * 1024,
+    receipt_retention: std::time::Duration::from_hours(24),
+};
 
 pub(super) fn router(
     runtime: &AgentRuntime,
@@ -61,10 +73,11 @@ pub(super) fn router(
         ..ServerConfig::default()
     };
     if journal.is_some() {
-        limits.replay.events = std::num::NonZeroUsize::new(4).ok_or("zero replay")?;
-        limits.admission.receipts_per_session =
-            std::num::NonZeroUsize::new(32).ok_or("zero receipts")?;
-        limits.admission.executions_per_session = limits.admission.receipts_per_session;
+        limits.replay.events = JOURNAL.events.try_into()?;
+        limits.replay.bytes = JOURNAL.replay_bytes.try_into()?;
+        limits.admission.receipts_per_session = JOURNAL.operations.try_into()?;
+        limits.admission.executions_per_session = JOURNAL.pending_items.try_into()?;
+        limits.admission.receipt_retention = JOURNAL.receipt_retention;
         limits.admission.ownership_lease = LEASE;
     }
     let mut server = ProtocolServer::with_runtime(limits, binding)?;

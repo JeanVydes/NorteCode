@@ -1,4 +1,4 @@
--- Disposable test fixture; not a store migration.
+-- One row per operation, including its eventual receipt.
 CREATE TABLE IF NOT EXISTS raep_journal_operations (
     operation BLOB PRIMARY KEY,
     resource TEXT NOT NULL,

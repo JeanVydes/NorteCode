@@ -135,19 +135,15 @@ async fn global_conflicts_retry_and_expiry_respect_fences_and_capacity() -> Resu
     r.allow_effect = true;
     r.now_millis = 521;
     assert_eq!(admit(&r).await?, Admission::Reserved);
-    for n in 1..=MAX_OPERATIONS {
+    let max = journal.policy.operations;
+    for n in 1..=max {
         r.key = key(
             ResourceRef::Server,
             Some(TenantId::new(n.to_string()).expect("id")),
         );
         let decision = admit(&r).await;
-        if n == MAX_OPERATIONS {
-            assert_eq!(
-                decision,
-                Err(Error::Capacity {
-                    max: MAX_OPERATIONS
-                })
-            );
+        if n == max {
+            assert_eq!(decision, Err(Error::Capacity { max }));
         } else {
             assert_eq!(decision?, Admission::Reserved);
         }
@@ -332,7 +328,7 @@ async fn invocation_keeps_its_contract_and_interactions_cannot_be_reclaimed() ->
                 request: InteractionRequest::Approval("fixture".into()),
             }),
         }),
-        MAX_OPERATIONS,
+        journal.policy.operations,
     )?;
     save_challenges(&tx, "session", &ledger).await?;
     tx.commit().await.map_err(backend)?;

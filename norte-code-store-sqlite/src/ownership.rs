@@ -13,12 +13,20 @@ use std::{
 
 #[derive(Clone, Default)]
 pub(super) struct Ownership {
-    _file: Option<Arc<File>>,
+    guard: Option<(Access, Arc<File>)>,
+}
+
+impl Ownership {
+    pub(super) fn is_host(&self) -> bool {
+        matches!(self.guard, Some((Access::Host, _)))
+    }
 }
 
 impl fmt::Debug for Ownership {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Ownership").finish_non_exhaustive()
+        f.debug_struct("Ownership")
+            .field("exclusive", &self.is_host())
+            .finish_non_exhaustive()
     }
 }
 
@@ -150,7 +158,7 @@ fn acquire(path: &Path, access: Access) -> io::Result<(PathBuf, Ownership)> {
     Ok((
         database,
         Ownership {
-            _file: Some(Arc::new(file)),
+            guard: Some((access, Arc::new(file))),
         },
     ))
 }

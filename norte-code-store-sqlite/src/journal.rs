@@ -259,42 +259,7 @@ mod tests;
 
 mod bootstrap;
 
-mod policy;
-use policy::Policy;
+pub(super) mod policy;
+use policy::SessionJournalPolicy as Policy;
 
 mod operations;
-
-// Expose only the journal trait, not the concrete writer or its connection.
-#[cfg(feature = "journal-fixture")]
-/// Explicit fixture factory for cross-process RAEP integration tests.
-pub mod fixture {
-    use std::sync::Arc;
-
-    use raep_ports::{DurableSessionJournal, DurableStorageError};
-
-    use super::{Journal, SqliteStore};
-
-    fn now_millis() -> i64 {
-        chrono::Utc::now().timestamp_millis()
-    }
-
-    /// Initialize a virgin journal namespace in a disposable test database.
-    ///
-    /// # Errors
-    /// Returns a storage error if initialization fails or the namespace exists.
-    pub async fn create(
-        store: &SqliteStore,
-    ) -> Result<Arc<dyn DurableSessionJournal>, DurableStorageError> {
-        Ok(Arc::new(Journal::create(store, now_millis).await?))
-    }
-
-    /// Validate and reopen an existing disposable journal, without repairing it.
-    ///
-    /// # Errors
-    /// Returns a storage error if the journal is unavailable or incompatible.
-    pub async fn open(
-        store: &SqliteStore,
-    ) -> Result<Arc<dyn DurableSessionJournal>, DurableStorageError> {
-        Ok(Arc::new(Journal::open(store, now_millis).await?))
-    }
-}

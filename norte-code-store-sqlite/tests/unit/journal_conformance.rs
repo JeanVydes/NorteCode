@@ -11,7 +11,11 @@ async fn sqlite_passes_upstream_storage_conformance() -> Result<(), Box<dyn std:
     std::fs::create_dir(&directory)?;
     {
         let store = SqliteStore::open(directory.join("journal.db")).await?;
-        let journal = Journal::create(&store, || 10).await?;
+        let policy = crate::SessionJournalPolicy {
+            receipt_retention: std::time::Duration::from_secs(1),
+            ..crate::SessionJournalPolicy::default()
+        };
+        let journal = Journal::create_with(&store, || 10, policy).await?;
         run_storage_conformance(&journal, "nc-sqlite").await?;
         drop(journal);
         store.connection().close().await?;

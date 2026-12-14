@@ -1,4 +1,4 @@
-//! The test-only journal implements the upstream contract directly. Each
+//! The journal implements the upstream contract directly. Each
 //! operation retains its original transaction, validation and fence checks.
 use super::{
     Admission, Binding, Error, Fingerprint, Journal, OperationKey, OperationReservation, SessionId,

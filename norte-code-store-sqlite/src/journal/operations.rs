@@ -16,8 +16,6 @@ mod recovery;
 use codec::{decode, encode, key_bytes};
 
 mod retention;
-#[cfg(test)]
-use super::policy::MAX_OPERATIONS;
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -47,6 +45,11 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         token: u64,
     ) -> Result<Admission, Error> {
         let tx = self.fenced(request.session.as_str(), token).await?;
+        if request.retention_millis != self.policy.retention_millis()? {
+            return Err(Error::Integrity(
+                "journal receipt retention mismatch".into(),
+            ));
+        }
         expire(&tx, request).await?;
         let key = key_bytes(&request.key)?;
         let existing = tx
@@ -103,9 +106,6 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
 }
 
 async fn expire(tx: &DatabaseTransaction, request: &OperationReservation) -> Result<(), Error> {
-    if request.retention_millis <= 0 {
-        return Err(backend("retention must be positive"));
-    }
     // An unrepresentably early cutoff cannot expire any i64 timestamp.
     if let Some(cutoff) = request.now_millis.checked_sub(request.retention_millis) {
         tx.execute_raw(sql(

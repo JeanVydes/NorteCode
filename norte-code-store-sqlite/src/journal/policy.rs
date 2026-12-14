@@ -1,31 +1,49 @@
-//! Versioned physical profile for the disposable journal. Per-call recovery
+//! Versioned physical profile for the journal. Per-call recovery
 //! limits only narrow a read; they never define how many records we retain.
 use super::{ConnectionTrait, DatabaseTransaction, Error, QueryResult, backend, sql};
+use std::time::Duration;
 
 pub(super) const MAX_VALUE: usize = 2 * 1024 * 1024;
-pub(super) const MAX_OPERATIONS: usize = 32;
-const MAX_EVENTS: usize = 256;
+const MAX_OPERATIONS: usize = 1024;
+const MAX_EVENTS: usize = 10_000;
 const MAX_AGGREGATE: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Copy)]
-pub(super) struct Policy {
-    pub(super) value_bytes: usize,
-    pub(super) events: usize,
-    pub(super) replay_bytes: usize,
-    pub(super) operations: usize,
-    pub(super) pending_items: usize,
-    pub(super) pending_bytes: usize,
+/// Required per-session journal limits, checked at initialization and reopen.
+/// A caller must bound encoded outcomes, including failures, by `value_bytes`.
+/// Each field is at most 2 MiB and at least 1 KiB of capacity is required.
+/// The product `operations * value_bytes` cannot exceed 16 MiB. This budgets
+/// all outcomes independently of pending work before admission. Limits bound
+/// encoded payloads, not database pages, available disk or external effects.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionJournalPolicy {
+    /// Maximum bytes per encoded field, including a whole replay envelope.
+    pub value_bytes: usize,
+    /// Maximum retained replay events, subject also to the byte limit.
+    pub events: usize,
+    /// Bytes for envelopes plus operation keys and observation cursors.
+    pub replay_bytes: usize,
+    /// Maximum retained operations, including in-flight and settled receipts.
+    pub operations: usize,
+    /// Maximum pending items independently in each recovery list.
+    pub pending_items: usize,
+    /// Combined bytes for both pending lists, including their keys.
+    pub pending_bytes: usize,
+    /// Minimum receipt lifetime, a positive whole number of milliseconds.
+    pub receipt_retention: Duration,
 }
 
-impl Default for Policy {
+#[cfg(test)]
+impl Default for SessionJournalPolicy {
     fn default() -> Self {
+        const OPERATIONS: usize = 32;
         Self {
-            value_bytes: MAX_VALUE,
+            value_bytes: MAX_AGGREGATE / OPERATIONS,
             events: 4,
             replay_bytes: MAX_AGGREGATE,
-            operations: MAX_OPERATIONS,
-            pending_items: MAX_OPERATIONS,
+            operations: OPERATIONS,
+            pending_items: OPERATIONS,
             pending_bytes: MAX_AGGREGATE,
+            receipt_retention: Duration::from_millis(20),
         }
     }
 }
@@ -39,10 +57,29 @@ pub(super) fn length(row: &QueryResult, column: &str) -> Result<usize, Error> {
     usize::try_from(n).map_err(|_| invalid())
 }
 
-impl Policy {
+impl SessionJournalPolicy {
+    pub(super) fn retention_millis(self) -> Result<i64, Error> {
+        let ttl = self.receipt_retention;
+        if ttl.is_zero() || !ttl.subsec_nanos().is_multiple_of(1_000_000) {
+            return Err(invalid());
+        }
+        i64::try_from(ttl.as_millis()).map_err(|_| invalid())
+    }
+
     // Exact equality on reopen: no implicit expansion, truncation or change
     // of what counts as a recoverable reservation.
-    pub(super) fn parameters(self) -> Result<[i64; 6], Error> {
+    pub(super) fn parameters(self) -> Result<[i64; 7], Error> {
+        // Each operation has at most four variable fields: key, intent OR
+        // outcome, execution and checkpoint. Bound each entire column, even
+        // when every slot settles at maximum size. No late byte eviction.
+        if self.value_bytes < 1024
+            || self
+                .operations
+                .checked_mul(self.value_bytes)
+                .is_none_or(|n| n > MAX_AGGREGATE)
+        {
+            return Err(invalid());
+        }
         let bounded = |n, limit| {
             if (1..=limit).contains(&n) {
                 i64::try_from(n).map_err(backend)
@@ -57,6 +94,7 @@ impl Policy {
             bounded(self.operations, MAX_OPERATIONS)?,
             bounded(self.pending_items, self.operations)?,
             bounded(self.pending_bytes, MAX_AGGREGATE)?,
+            self.retention_millis()?,
         ])
     }
 

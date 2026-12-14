@@ -62,15 +62,30 @@ async fn derived_ports_hold_ownership_until_the_last_clone_drops() -> Check {
     drop(host);
     assert_busy(SqliteStore::open(&path).await);
     drop(replay);
-    #[cfg(feature = "journal-fixture")]
-    {
-        let host = SqliteStore::open_for_host(&path).await?;
-        let journal = crate::journal_fixture::create(&host).await?;
-        drop(host);
-        assert_busy(SqliteStore::open_for_host(&path).await);
-        drop(journal);
+    let policy = crate::SessionJournalPolicy::default();
+    for store in [
+        SqliteStore::in_memory().await?,
+        SqliteStore::open(&path).await?,
+    ] {
+        assert!(store.initialize_session_journal(policy).await.is_err());
+        assert!(store.open_session_journal(policy).await.is_err());
     }
-    drop(SqliteStore::open_for_host(&path).await?);
+    let host = SqliteStore::open_for_host(&path).await?;
+    assert!(host.open_session_journal(policy).await.is_err());
+    let journal = host.initialize_session_journal(policy).await?;
+    let lease = journal.acquire("s", "first", 1000).await?;
+    journal.release(&lease).await?;
+    drop(host);
+    assert_busy(SqliteStore::open_for_host(&path).await);
+    drop(journal);
+    let shared = SqliteStore::open(&path).await?;
+    assert!(shared.open_session_journal(policy).await.is_err());
+    drop(shared);
+    let host = SqliteStore::open_for_host(&path).await?;
+    assert!(host.initialize_session_journal(policy).await.is_err());
+    let reopened = host.open_session_journal(policy).await?;
+    assert!(reopened.acquire("s", "second", 1000).await?.fencing_token > lease.fencing_token);
+    drop((reopened, host));
     fs::remove_dir_all(root)?;
     Ok(())
 }

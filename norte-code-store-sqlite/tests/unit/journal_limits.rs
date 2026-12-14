@@ -2,6 +2,10 @@
 //! conformance fixture. No other host or listener is installed.
 use super::*;
 use crate::journal::Policy;
+use std::time::Duration;
+
+#[path = "journal_capacity.rs"]
+mod capacity;
 
 #[tokio::test]
 async fn incompatible_profiles_do_not_change_admission_or_generation() -> Result<(), Error> {
@@ -13,9 +17,27 @@ async fn incompatible_profiles_do_not_change_admission_or_generation() -> Result
         operations: 6,
         pending_items: 3,
         pending_bytes: 8192,
+        receipt_retention: Duration::from_millis(20),
     };
     for bad in [
         Policy { events: 0, ..p },
+        Policy {
+            receipt_retention: Duration::ZERO,
+            ..p
+        },
+        Policy {
+            receipt_retention: Duration::MAX,
+            ..p
+        },
+        Policy {
+            receipt_retention: Duration::from_micros(1500),
+            ..p
+        },
+        Policy {
+            value_bytes: 2 * 1024 * 1024,
+            operations: 1024,
+            ..p
+        },
         Policy {
             pending_items: 7,
             ..p
@@ -44,6 +66,14 @@ async fn incompatible_profiles_do_not_change_admission_or_generation() -> Result
             ..p
         },
         Policy { events: 9, ..p },
+        Policy {
+            receipt_retention: Duration::from_millis(19),
+            ..p
+        },
+        Policy {
+            receipt_retention: Duration::from_millis(21),
+            ..p
+        },
         Policy {
             replay_bytes: 4096,
             ..p

@@ -9,8 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-# Opt-in only for cross-process integration tests. Never opens a journal implicitly.
-journal-fixture = ["dep:raep-core", "dep:raep-ports", "dep:raep-types-v2"]
+# Explicit local journal API. Opening a store never initializes a journal.
+session-journal = ["dep:raep-core", "dep:raep-ports", "dep:raep-types-v2"]
 
 [dependencies]
 norte = { workspace = true }
