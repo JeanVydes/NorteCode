@@ -8,6 +8,44 @@ const MAX_OPERATIONS: usize = 1024;
 const MAX_EVENTS: usize = 10_000;
 const MAX_AGGREGATE: usize = 16 * 1024 * 1024;
 
+// Public host opens cannot opt into automatic stable-key dispatch. Only the
+// independent storage contract tests have a runtime allowed to reconcile.
+#[derive(Clone, Copy)]
+#[repr(i64)]
+pub(super) enum RecoveryMode {
+    Quarantine = 1,
+    #[cfg(test)]
+    Contract = 2,
+}
+
+impl RecoveryMode {
+    // The writer already checked the fence. Keep lookup and any subsequent
+    // claim in that transaction. This is unavailability, not a receipt.
+    pub(super) async fn require_settled(
+        self,
+        tx: &DatabaseTransaction,
+        session: &str,
+    ) -> Result<(), Error> {
+        match self {
+            #[cfg(test)]
+            Self::Contract => return Ok(()),
+            Self::Quarantine => {}
+        }
+        let pending = tx
+            .query_one_raw(sql(
+                "SELECT 1 FROM main.raep_journal_operations INDEXED BY raep_journal_unresolved
+                 WHERE resource = ? AND (phase <> 'settled' OR execution IS NOT NULL) LIMIT 1",
+                [session.into()],
+            ))
+            .await
+            .map_err(backend)?;
+        if pending.is_some() {
+            return Err(Error::Backend("session requires reconciliation".into()));
+        }
+        Ok(())
+    }
+}
+
 /// Required per-session journal limits, checked at initialization and reopen.
 /// A caller must bound encoded outcomes, including failures, by `value_bytes`.
 /// Each field is at most 2 MiB and at least 1 KiB of capacity is required.

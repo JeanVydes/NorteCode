@@ -26,8 +26,14 @@ pub(super) fn loopback_router(
 
 pub(super) const LEASE: std::time::Duration = std::time::Duration::from_secs(5);
 pub(super) const CUT_LEASE: std::time::Duration = std::time::Duration::from_secs(1);
-pub(super) type BeforeSubmit =
-    Arc<dyn Fn(&raep_ports::InvocationContext, &raep_types_v2::Message) + Send + Sync>;
+pub(super) type BeforeSubmit = Arc<
+    dyn Fn(
+            &raep_ports::InvocationContext,
+            &raep_types_v2::Message,
+        ) -> Result<(), raep_ports::RuntimeError>
+        + Send
+        + Sync,
+>;
 
 // The restart witness runs with one explicit storage and admission profile.
 pub(super) const JOURNAL: SessionJournalPolicy = SessionJournalPolicy {
@@ -61,7 +67,7 @@ pub(super) fn router(
         runtime.service.clone(),
         policy.clone(),
         TEXT_BYTES,
-        cut.unwrap_or_else(|| Arc::new(|_, _| {})),
+        cut.unwrap_or_else(|| Arc::new(|_, _| Ok(()))),
     );
     let executions = Arc::new(authorizer.clone());
     let binding = RuntimeBinding::new(

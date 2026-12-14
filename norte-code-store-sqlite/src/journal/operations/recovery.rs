@@ -26,6 +26,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             return Err(Error::RecoveryLimit { max: 0 });
         }
         let tx = self.fenced(session, token).await?;
+        self.mode.require_settled(&tx, session).await?;
         let (stream, high_water) = ensure_head(&tx, session).await?;
         let max = max_operations.min(self.policy.operations);
         let index = self.policy.index(&tx, session).await?;

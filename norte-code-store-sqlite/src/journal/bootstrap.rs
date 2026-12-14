@@ -2,15 +2,15 @@
 //! A missing allocator cannot be reconstructed from leases: released tokens
 //! must stay fenced even when the lease table is empty.
 use super::{
-    ConnectionTrait, DatabaseTransaction, Error, Journal, Policy, SqliteStore, backend, sql,
-    unsigned,
+    ConnectionTrait, DatabaseTransaction, Error, Journal, Policy, SqliteStore, backend,
+    policy::RecoveryMode, sql, unsigned,
 };
 
 use raep_ports::DurableSessionJournal;
 use std::sync::Arc;
 
 const MARKER: &str = "norte-code.raep.session-journal";
-const FORMAT: i64 = 4;
+const FORMAT: i64 = 5;
 const SCHEMA: [&str; 4] = [
     include_str!("schema.sql"),
     include_str!("operations/schema.sql"),
@@ -18,6 +18,7 @@ const SCHEMA: [&str; 4] = [
     "CREATE TABLE raep_journal_format (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         version INTEGER NOT NULL,
+        recovery_mode INTEGER NOT NULL CHECK (recovery_mode IN (1, 2)),
         value_bytes INTEGER NOT NULL, events INTEGER NOT NULL, replay_bytes INTEGER NOT NULL,
         operations INTEGER NOT NULL, pending_items INTEGER NOT NULL, pending_bytes INTEGER NOT NULL,
         retention_millis INTEGER NOT NULL CHECK (retention_millis > 0)
@@ -38,10 +39,16 @@ fn invalid() -> Error {
     Error::Integrity("incomplete or incompatible journal namespace".into())
 }
 
+fn marker(mode: RecoveryMode) -> String {
+    format!("{FORMAT}:{}", mode as i64)
+}
+
 impl SqliteStore {
     /// Initialize a virgin journal on this store's exclusive host connection.
     /// The marker detects partial namespace loss, not restoration of a whole
     /// database to a point before initialization. Never use as a reopen fallback.
+    /// Host sessions with outstanding work cannot recover, retire or claim
+    /// another effect until reconciled. The original fenced writer can finish.
     ///
     /// # Errors
     /// Fails on shared or memory stores, invalid policy, existing journal
@@ -54,7 +61,8 @@ impl SqliteStore {
     }
 
     /// Open the same journal without creating, repairing or resizing it.
-    /// This validates the namespace and allocator, not external effects.
+    /// This validates the namespace, host quarantine and allocator, not
+    /// external effects. Pending work remains available for inspection.
     ///
     /// # Errors
     /// Fails without exclusive ownership, on missing or incompatible metadata
@@ -103,7 +111,7 @@ impl SqliteStore {
         self.require_journal_owner()?;
         let now = || chrono::Utc::now().timestamp_millis();
         Ok(Arc::new(
-            Journal::bootstrap(self, now, policy, access).await?,
+            Journal::bootstrap(self, now, policy, access, RecoveryMode::Quarantine).await?,
         ))
     }
 }
@@ -124,7 +132,14 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         now_millis: F,
         policy: Policy,
     ) -> Result<Self, Error> {
-        Self::bootstrap(store, now_millis, policy, Access::Create).await
+        Self::bootstrap(
+            store,
+            now_millis,
+            policy,
+            Access::Create,
+            RecoveryMode::Contract,
+        )
+        .await
     }
 
     pub(super) async fn open_with(
@@ -132,7 +147,14 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         now_millis: F,
         policy: Policy,
     ) -> Result<Self, Error> {
-        Self::bootstrap(store, now_millis, policy, Access::Reopen).await
+        Self::bootstrap(
+            store,
+            now_millis,
+            policy,
+            Access::Reopen,
+            RecoveryMode::Contract,
+        )
+        .await
     }
 }
 
@@ -142,10 +164,12 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         now_millis: F,
         policy: Policy,
         access: Access,
+        mode: RecoveryMode,
     ) -> Result<Self, Error> {
         let values = policy.parameters()?;
         let journal = Self {
             policy,
+            mode,
             db: store.connection(),
             now_millis,
             _ownership: store.ownership.clone(),
@@ -153,30 +177,30 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         let tx = journal.writer().await?;
         let expected = layout();
         if matches!(access, Access::Create) {
-            let marker = tx
+            let existing = tx
                 .query_one_raw(sql(
                     "SELECT 1 FROM main.settings WHERE key = ?",
                     [MARKER.into()],
                 ))
                 .await
                 .map_err(backend)?;
-            if marker.is_some() || !inventory(&tx, 1).await?.is_empty() {
+            if existing.is_some() || !inventory(&tx, 1).await?.is_empty() {
                 return Err(invalid());
             }
             for ddl in SCHEMA {
                 tx.execute_unprepared(ddl).await.map_err(backend)?;
             }
             tx.execute_raw(sql(
-                "INSERT INTO raep_journal_format(singleton, version, value_bytes, events, replay_bytes,
+                "INSERT INTO raep_journal_format(singleton, version, recovery_mode, value_bytes, events, replay_bytes,
                  operations, pending_items, pending_bytes, retention_millis)
-                 VALUES(1, ?, ?, ?, ?, ?, ?, ?, ?)",
-                std::iter::once(FORMAT).chain(values).map(Into::into),
+                 VALUES(1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [FORMAT, mode as i64].into_iter().chain(values).map(Into::into),
             ))
             .await
             .map_err(backend)?;
             tx.execute_raw(sql(
                 "INSERT INTO main.settings(key, value) VALUES(?, ?)",
-                [MARKER.into(), FORMAT.to_string().into()],
+                [MARKER.into(), marker(mode).into()],
             ))
             .await
             .map_err(backend)?;
@@ -185,7 +209,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
         if inventory(&tx, limit).await? != expected {
             return Err(invalid());
         }
-        validate_allocator(&tx, values).await?;
+        validate_allocator(&tx, values, mode).await?;
         tx.commit().await.map_err(backend)?;
         Ok(journal)
     }
@@ -234,22 +258,27 @@ async fn inventory(tx: &DatabaseTransaction, limit: usize) -> Result<Vec<String>
     Ok(objects)
 }
 
-async fn validate_allocator(tx: &DatabaseTransaction, values: [i64; 7]) -> Result<(), Error> {
+async fn validate_allocator(
+    tx: &DatabaseTransaction,
+    values: [i64; 7],
+    mode: RecoveryMode,
+) -> Result<(), Error> {
     let row = tx
         .query_one_raw(sql(
             "SELECT g.last_fence FROM raep_journal_generation g
          JOIN raep_journal_format f ON f.singleton = g.singleton
-         WHERE g.singleton = 1 AND f.version = ?
+         WHERE g.singleton = 1 AND f.version = ? AND f.recovery_mode = ?
            AND f.value_bytes = ? AND f.events = ? AND f.replay_bytes = ?
            AND f.operations = ? AND f.pending_items = ? AND f.pending_bytes = ?
            AND f.retention_millis = ?
            AND EXISTS (SELECT 1 FROM main.settings WHERE key = ?
-             AND typeof(value) = 'text' AND value = CAST(f.version AS TEXT) COLLATE BINARY)
+             AND typeof(value) = 'text' AND value = ? COLLATE BINARY)
            AND NOT EXISTS (SELECT 1 FROM raep_journal_leases WHERE fence > g.last_fence)",
-            std::iter::once(FORMAT)
+            [FORMAT, mode as i64]
+                .into_iter()
                 .chain(values)
                 .map(sea_orm::Value::from)
-                .chain(std::iter::once(MARKER.into())),
+                .chain([MARKER.into(), marker(mode).into()]),
         ))
         .await
         .map_err(backend)?

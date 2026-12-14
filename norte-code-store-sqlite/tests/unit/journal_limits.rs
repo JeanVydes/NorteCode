@@ -6,6 +6,8 @@ use std::time::Duration;
 
 #[path = "journal_capacity.rs"]
 mod capacity;
+#[path = "journal_quarantine.rs"]
+mod quarantine;
 
 #[tokio::test]
 async fn incompatible_profiles_do_not_change_admission_or_generation() -> Result<(), Error> {

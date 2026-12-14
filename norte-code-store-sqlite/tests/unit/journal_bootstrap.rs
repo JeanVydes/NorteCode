@@ -55,6 +55,7 @@ async fn incomplete_or_incompatible_namespaces_are_never_repaired() -> Result<()
         "DROP TABLE raep_journal_format",
         "DELETE FROM raep_journal_format",
         "UPDATE raep_journal_format SET version = 999",
+        "UPDATE raep_journal_format SET recovery_mode = 1",
         "UPDATE raep_journal_format SET retention_millis = 1",
         "DELETE FROM main.settings",
         "UPDATE main.settings SET value = 'invalid'",
@@ -106,25 +107,74 @@ async fn partial_fresh_namespace_has_no_bootstrap_authority() -> Result<(), Erro
 }
 
 #[tokio::test]
-async fn format_three_is_not_silently_upgraded_at_startup() -> Result<(), Error> {
+async fn prior_formats_are_not_silently_upgraded_at_startup() -> Result<(), Error> {
     let store = SqliteStore::in_memory().await.map_err(backend)?;
     drop(Journal::create(&store, || 10).await?);
-    store
-        .db()
-        .execute_unprepared(
-            "DROP INDEX raep_journal_unresolved;
+    let metadata = "SELECT key, value, version FROM main.settings CROSS JOIN raep_journal_format";
+    let schema = "SELECT name, sql FROM main.sqlite_schema ORDER BY name";
+    for prior in [
+        "ALTER TABLE raep_journal_format DROP COLUMN recovery_mode;
+         UPDATE raep_journal_format SET version = 4;
+         UPDATE main.settings SET value = '4';",
+        "DROP INDEX raep_journal_unresolved;
          UPDATE raep_journal_format SET version = 3;
          UPDATE main.settings SET value = '3';",
+    ] {
+        store
+            .db()
+            .execute_unprepared(prior)
+            .await
+            .map_err(backend)?;
+        let before = store.query_text(metadata).await;
+        let layout = store.query_text(schema).await;
+        refuse_both(&store).await;
+        assert_eq!(store.query_text(metadata).await, before);
+        assert_eq!(store.query_text(schema).await, layout);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_profile_cannot_be_downgraded_by_one_open_or_one_marker() -> Result<(), Error> {
+    let dir = std::env::temp_dir().join(format!("nc-profile-{}", uuid::Uuid::new_v4()));
+    let store = SqliteStore::open_for_host(dir.join("db"))
+        .await
+        .map_err(backend)?;
+    let policy = Policy::default();
+    drop(store.initialize_session_journal(policy).await?);
+    let metadata =
+        "SELECT key,value,recovery_mode FROM main.settings CROSS JOIN raep_journal_format";
+    let before = store.query_text(metadata).await;
+    refuse_both(&store).await;
+    assert_eq!(store.query_text(metadata).await, before);
+    drop(store.open_session_journal(policy).await?);
+    store
+        .execute("UPDATE raep_journal_format SET recovery_mode=2", vec![])
+        .await
+        .map_err(backend)?;
+    refuse_both(&store).await;
+    assert!(matches!(
+        store.open_session_journal(policy).await,
+        Err(Error::Integrity(_))
+    ));
+    store
+        .execute("UPDATE raep_journal_format SET recovery_mode=1", vec![])
+        .await
+        .map_err(backend)?;
+    store
+        .execute(
+            "UPDATE main.settings SET value=? WHERE key=?",
+            vec![marker(RecoveryMode::Contract).into(), MARKER.into()],
         )
         .await
         .map_err(backend)?;
-    let metadata = "SELECT key, value, version FROM main.settings CROSS JOIN raep_journal_format";
-    let schema = "SELECT name, sql FROM main.sqlite_schema ORDER BY name";
-    let before = store.query_text(metadata).await;
-    let layout = store.query_text(schema).await;
     refuse_both(&store).await;
-    assert_eq!(store.query_text(metadata).await, before);
-    assert_eq!(store.query_text(schema).await, layout);
+    assert!(matches!(
+        store.open_session_journal(policy).await,
+        Err(Error::Integrity(_))
+    ));
+    drop(store);
+    std::fs::remove_dir_all(dir).map_err(backend)?;
     Ok(())
 }
 
@@ -198,7 +248,7 @@ async fn marker_survives_loss_of_the_entire_journal_namespace() -> Result<(), Er
     assert!(
         before
             .iter()
-            .any(|row| row.starts_with(&[MARKER.to_owned(), FORMAT.to_string()]))
+            .any(|row| row.starts_with(&[MARKER.to_owned(), marker(RecoveryMode::Contract)]))
     );
     refuse_both(&store).await;
     assert_eq!(store.query_text(schema).await.len(), 0);

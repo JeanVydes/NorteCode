@@ -133,7 +133,7 @@ impl ExecutionControl for Executions {
             {
                 return Err(RuntimeError::NotFound);
             }
-            (self.before_submit)(ctx, &input);
+            (self.before_submit)(ctx, &input)?;
             let text = text_input(input, self.max_text_bytes)?;
             let identity = InputIdentity {
                 issuer: principal.subject.as_str().to_owned(),

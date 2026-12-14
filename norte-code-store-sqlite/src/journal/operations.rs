@@ -70,8 +70,11 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
             .await
             .map_err(backend)?;
         let decision = if let Some(row) = existing {
-            classify(&tx, request, &row, &key).await?
+            classify(&tx, request, &row, &key, self.mode).await?
         } else if request.allow_effect {
+            self.mode
+                .require_settled(&tx, request.session.as_str())
+                .await?;
             insert(&tx, request, key, self.policy).await?
         } else {
             Admission::EffectLimit
@@ -124,6 +127,7 @@ async fn classify(
     request: &OperationReservation,
     row: &QueryResult,
     key: &[u8],
+    mode: super::policy::RecoveryMode,
 ) -> Result<Admission, Error> {
     if !row.try_get::<bool>("", "bound").map_err(backend)? {
         return Ok(Admission::Conflict);
@@ -148,6 +152,7 @@ async fn classify(
             if !request.allow_effect {
                 return Ok(Admission::EffectLimit);
             }
+            mode.require_settled(tx, request.session.as_str()).await?;
             let changed = tx
                 .execute_raw(sql(
                     "UPDATE raep_journal_operations SET phase = 'flight'

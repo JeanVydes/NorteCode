@@ -1,5 +1,6 @@
 //! Wire-only witness: a single owner uses the public RAEP client, not host internals.
 mod exchange;
+mod quarantine;
 pub(super) use exchange::restart_exchange;
 
 use chrono::Utc;

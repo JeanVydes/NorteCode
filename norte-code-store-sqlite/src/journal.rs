@@ -16,6 +16,7 @@ struct Journal<F> {
     db: DatabaseConnection,
     now_millis: F,
     policy: Policy,
+    mode: policy::RecoveryMode,
     _ownership: crate::ownership::Ownership,
 }
 
@@ -178,6 +179,7 @@ impl<F: Fn() -> i64 + Sync> Journal<F> {
 
     async fn remove(&self, resource: &str, token: u64) -> Result<(), Error> {
         let tx = self.fenced(resource, token).await?;
+        self.mode.require_settled(&tx, resource).await?;
         operations::retire(&tx, resource).await?;
         tx.execute_raw(sql(
             "DELETE FROM raep_journal_heads WHERE resource = ?",
