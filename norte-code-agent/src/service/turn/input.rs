@@ -11,6 +11,9 @@ use norte_code_wire::SessionKey;
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod scope;
+pub(super) use scope::Scope;
+
 /// A trusted adapter's authenticated identity, scoped to one logical session.
 /// The fingerprint must cover the entire canonical input, not its framing.
 pub struct InputIdentity {
@@ -40,96 +43,6 @@ pub enum SubmitError {
     /// No observation slot remains. No new work was admitted.
     #[error("observation capacity exhausted")]
     Capacity,
-}
-
-pub(super) struct Scope {
-    engine: norte::SessionId,
-    revision: u64,
-    identity: InputIdentity,
-}
-
-impl Scope {
-    fn matches(&self, service: &Service, key: &SessionKey) -> bool {
-        let state = service.configuration.active();
-        state.revision() == self.revision
-            && service.sessions.read(key, |record| {
-                record.id() == self.engine
-                    && record.durable.agent_profile.as_deref()
-                        == Some(state.default_profile().id.as_str())
-                    && record.durable.agent_binding.is_none()
-                    && record.durable.delegation.parent_client.is_none()
-                    && !record.live.fixed_text
-                    && !record.durable.imported_suspended
-                    && record.durable.imported_from.is_none()
-            }) == Some(true)
-    }
-
-    // This embedding is restricted to a stationary, tool-free profile. No
-    // pending action, title generation, retry or compaction may cross it.
-    fn ready(&self, service: &Service, key: &SessionKey) -> bool {
-        self.stationary(service, key, None)
-    }
-
-    fn stationary(&self, service: &Service, key: &SessionKey, pending: Option<u64>) -> bool {
-        let state = service.configuration.active();
-        let profile = state.default_profile();
-        self.matches(service, key)
-            && !profile.compaction.enabled
-            && profile.retry.max_attempts == 0
-            && !profile.skills.enabled
-            && service.interceptors.is_empty()
-            && service.plugin_configuration.get().is_none()
-            && state.plugin_tools().is_empty()
-            && profile.plugins.is_empty()
-            && profile.delegates.is_empty()
-            && profile.mcp_servers.is_empty()
-            && profile.extensions.is_empty()
-            && service.sessions.read(key, |record| {
-                record.phase().is_idle()
-                    && !record.live.compacting
-                    && record.durable.pending_terminal_turn == pending
-                    && record.durable.pending_model.is_none()
-                    && record.durable.pending_reasoning.is_none()
-                    && record.durable.title.is_some()
-                    && record.live.pending_steers.is_empty()
-                    && !record.live.delegator_suspended
-                    && record.live.pending_delegator_messages.is_empty()
-                    && record.live.pending_delegator_question_id.is_none()
-                    && record.live.delegator_queue.is_empty()
-            }) == Some(true)
-            && !service.has_running_jobs(key)
-            && service.tools(Some(key)).is_ok_and(|tools| tools.is_empty())
-            && service.configuration_revision() == self.revision
-    }
-
-    // The running owner must still see its own accepted receipt. Never publish
-    // or dispatch a reservation produced by a failed lookup on this copy.
-    pub(super) fn accepted_revision(
-        &self,
-        service: &Service,
-        key: &SessionKey,
-        turn: u64,
-        execution: Uuid,
-    ) -> Result<u64, ServiceError> {
-        if service.turns.active(key) != Some(turn) || !self.stationary(service, key, Some(turn)) {
-            return Err(ServiceError::TurnGateClosed);
-        }
-        let mut receipts = service
-            .sessions
-            .read(key, |r| r.durable.input_receipts.clone())
-            .ok_or(ServiceError::TurnGateClosed)?;
-        match receipts.reserve(
-            &self.identity.issuer,
-            &self.identity.invocation,
-            self.identity.fingerprint,
-        ) {
-            Ok(InputAdmission::Accepted {
-                execution: id,
-                turn: ordinal,
-            }) if id == execution && ordinal.get() == turn => Ok(self.revision),
-            _ => Err(ServiceError::TurnGateClosed),
-        }
-    }
 }
 
 pub(in crate::service) type Retain = Box<dyn FnOnce(Uuid) + Send>;
@@ -175,14 +88,7 @@ impl Service {
         identity: InputIdentity,
         retain: impl FnOnce(Uuid, ObservedTurn) + Send + 'static,
     ) -> Result<Uuid, SubmitError> {
-        let scope = Scope {
-            engine: self
-                .require_record(&session)
-                .map_err(|_| SubmitError::Denied)?
-                .0,
-            revision: self.configuration_revision(),
-            identity,
-        };
+        let scope = Scope::capture(self, &session, identity).ok_or(SubmitError::Denied)?;
         // Never queue a stale authorization. A busy caller may inspect an
         // existing receipt under the writer but cannot start a second runner.
         let admission = self.turns.try_admit(&session);

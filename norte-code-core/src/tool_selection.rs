@@ -32,6 +32,15 @@ impl ToolSelection {
         self.enabled_tools.as_ref().is_some_and(BTreeSet::is_empty)
     }
 
+    /// A finite allowlist with no eligible name, independent of installed tools.
+    /// A denylist alone cannot rule out future tools.
+    #[must_use]
+    pub fn denies_all(&self) -> bool {
+        self.enabled_tools
+            .as_ref()
+            .is_some_and(|enabled| enabled.is_subset(&self.disabled_tools))
+    }
+
     /// Whether both lists permit this name.
     #[must_use]
     pub fn allows(&self, name: &str) -> bool {

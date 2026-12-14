@@ -7,6 +7,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 mod factory;
 mod pause;
+mod preflight;
 use pause::{Pause, Stage, assert_untouched, seed_interaction};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -30,8 +31,16 @@ fn closed_profile() -> Config {
 }
 
 async fn fixture(store: &Arc<SqliteStore>, model: &Arc<ScriptedModel>) -> Service {
+    fixture_with_profile(store, model, closed_profile()).await
+}
+
+async fn fixture_with_profile(
+    store: &Arc<SqliteStore>,
+    model: &Arc<ScriptedModel>,
+    profile: Config,
+) -> Service {
     Service::with_directory(
-        closed_profile(),
+        profile,
         catalog(),
         Some(spec("scripted")),
         Arc::new(ScriptedFactory {

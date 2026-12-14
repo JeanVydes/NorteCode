@@ -30,7 +30,7 @@ impl Service {
     pub(super) async fn run_turn(
         self: Arc<Self>,
         plan: EnginePlan,
-        accepted: Option<(uuid::Uuid, &crate::ModelSpec)>,
+        accepted: Option<uuid::Uuid>,
         mut gate: Option<Arc<CompactionGate>>,
         request_id: u64,
         key: &SessionKey,
@@ -45,14 +45,13 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let mut engine = match (plan, accepted) {
             (EnginePlan::Local(engine), None) => *engine,
-            (EnginePlan::Submitted(scope), Some((id, route))) => {
+            (EnginePlan::Submitted(scope), Some(id)) => {
                 if cancellation.is_cancelled() {
                     return Err(ServiceError::TurnGateClosed);
                 }
-                let revision = scope.accepted_revision(&self, key, turn, id)?;
-                let engine =
-                    self.live_engine(key, None, reasoning.clone(), Some((revision, route)))?;
-                scope.accepted_revision(&self, key, turn, id)?;
+                let route = scope.accepted_route(&self, key, turn, id)?;
+                let engine = self.live_engine(key, None, reasoning.clone(), Some(route))?;
+                scope.accepted_route(&self, key, turn, id)?;
                 if cancellation.is_cancelled() || !engine.tools().is_empty() {
                     return Err(ServiceError::TurnGateClosed);
                 }

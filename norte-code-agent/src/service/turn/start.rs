@@ -9,7 +9,7 @@ use crate::service::{
     turn_coordinator::Admission,
 };
 use norte_code_wire::{ErrorCode, ServerEvent, ServerEventKind, SessionKey};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 impl Service {
     #[allow(clippy::too_many_lines)]
@@ -40,11 +40,18 @@ impl Service {
         } else if replay || !attachments.is_empty() || reasoning.is_some() || input.is_none() {
             return Err(ServiceError::TurnGateClosed);
         }
-        let (mut nid, _, _) = self.require_record(&key)?;
-        let mut spec = self
-            .effective_spec_at(&key, &self.configuration.active())?
-            .filter(|spec| !spec.model.trim().is_empty())
-            .ok_or_else(|| self.missing_model_error_for_session(&key))?;
+        let scope = reserved.as_ref().map(|r| Arc::clone(&r.scope));
+        let (mut nid, mut spec) = if let Some(scope) = &scope {
+            let (nid, route) = scope.reference()?;
+            (nid, Cow::Borrowed(route))
+        } else {
+            let (nid, _, _) = self.require_record(&key)?;
+            let spec = self
+                .effective_spec_at(&key, &self.configuration.active())?
+                .filter(|spec| !spec.model.trim().is_empty())
+                .ok_or_else(|| self.missing_model_error_for_session(&key))?;
+            (nid, Cow::Owned(spec))
+        };
         let cancellation = admission.cancellation();
         // A reserved input records the interaction with its accepted intent.
         if reserved.is_none() {
@@ -58,7 +65,7 @@ impl Service {
             let (new_nid, new_spec, _) = self.require_record(&key)?;
             let new_spec = new_spec.ok_or_else(|| self.missing_model_error_for_session(&key))?;
             nid = new_nid;
-            spec = new_spec;
+            spec = Cow::Owned(new_spec);
         }
         if reserved.is_none() && self.compaction_due(&key, &spec, nid).await? {
             // The compaction joins what the boundary already reported: a model
@@ -84,7 +91,7 @@ impl Service {
             let (new_nid, new_spec, _) = self.require_record(&key)?;
             let new_spec = new_spec.ok_or_else(|| self.missing_model_error_for_session(&key))?;
             nid = new_nid;
-            spec = new_spec;
+            spec = Cow::Owned(new_spec);
         }
         let (session_reasoning, pending_reasoning, pending_steers) = {
             self.sessions
@@ -220,7 +227,7 @@ impl Service {
             let result = runner
                 .run_turn(
                     engine,
-                    execution.map(|id| (id, &spec)),
+                    execution,
                     gate,
                     request_id,
                     &task_key,
